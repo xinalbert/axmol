@@ -1,0 +1,48 @@
+# AXMol 项目规则
+
+适用于本仓库。使用标准文件名 `AGENTS.md` 作为项目 agent 指令入口。用户当前明确指令优先于项目惯例；更新约定时同步对应文档，不把例行实现选择转成额外审批步骤。
+
+## 开始工作
+
+先读 [项目地图](docs/project-implementation-tracker/project-map.md) 与 [当前进度](docs/project-implementation-tracker/current.md)，再定位任务文件与适用 skill。小改动只读取相关章节，不每次扫描完整 PyMOL 工作树或全部文档。
+
+当前已完成 workspace 与 `axmol-core` 基础数据模型；M0 的 GUI、导入、交互与渲染验证，以及 M1-M5 尚未实施。不要报告不存在的界面、文件格式支持或性能结果。
+
+## 源码与模块边界
+
+- 应用 Rust 代码、库、WGSL、crate 内测试与示例统一放在 `src/`；根目录 `Cargo.toml` 是 virtual workspace。路径以 [源码布局](src/README.md) 为准。
+- `core` 不依赖其他项目 crate；`io/select` 依赖 `core`；`app` 依赖 `core/io/select`；`render` 使用 core 基础类型和自身渲染协议；`desktop` 组装 app 与 render。不得产生循环依赖。
+- GUI 不解析分子文件，不直接修改领域状态；业务修改进入 typed Command。Renderer 不推断化学语义、不查询或修改 Document。
+- 拓扑、坐标帧、显示配置、派生缓存分开；稳定身份、数组索引、GPU pick ID 分开。
+- CPU 表示计算先放 `axmol-app` 的 representation 模块，不依赖 egui/wgpu；需要独立复用时再拆 crate。
+
+## 项目 Skills
+
+Skills 位于 `.agents/skills/`，只约束本项目。若当前环境没有自动列出，按下表直接读取相应 `SKILL.md`；不为本项目修改全局 skills。跨边界任务可以组合使用，纯文档编辑不必加载算法 skill。
+
+| 任务 | Skill |
+| --- | --- |
+| 原子身份、拓扑、导入、轨迹数据、选择语义 | [axmol-molecular-data](.agents/skills/axmol-molecular-data/SKILL.md) |
+| 球棒 CPU 数据、cartoon、surface、几何缓存 | [axmol-representations](.agents/skills/axmol-representations/SKILL.md) |
+| wgpu、shader、相机、拾取、导出、GPU 性能 | [axmol-wgpu-rendering](.agents/skills/axmol-wgpu-rendering/SKILL.md) |
+| Command、后台任务、撤销、会话、egui 交互 | [axmol-app-workflow](.agents/skills/axmol-app-workflow/SKILL.md) |
+
+## 实施与验证
+
+- 从 [实施计划](docs/benchmark-grounded-method-research/rust-molecular-viewer/implementation-plan.md) 对应阶段选任务。跨模块工作先更新当前计划；小修复不扩写整套路线。完成后记录真实交付与验证。
+- 只在用户或适用指令明确要求时启用多 agent，不因任务较大自动委派。
+- 建立 workspace 时选择相互兼容的发布版依赖，记录工具链，提交应用 Cargo.lock；不分别追逐 egui/wgpu/winit 最新版本。
+- Rust 改动在 workspace 存在后运行 `cargo fmt --all -- --check`、受影响 crate 的 `cargo test -p <package>` 与 `cargo clippy -p <package> --all-targets -- -D warnings`；跨 crate 契约变化再扩大至 workspace。按实际 feature/backend 验证，不无条件启用互斥特性。
+- 文件和用户输入错误返回可诊断 Result，不能通过 panic 或忽略字段掩盖。新增 unsafe/FFI 仅用于有证据的需求，说明边界、不变量和验证。
+- 算法测试覆盖科学语义和真实回归；渲染变更增加相关 GPU/视觉验证。纯文档变更检查链接、格式和一致性，不运行无关基准。
+- 缺 GPU、平台或依赖时如实报告；编译通过不等于功能测试通过。
+
+## 科学证据与参考代码
+
+使用 [文献索引](docs/benchmark-grounded-method-research/rust-molecular-viewer/references.md) 和 [来源记录](docs/benchmark-grounded-method-research/rust-molecular-viewer/source-tracking.md) 定位原始证据。PyMOL 是行为与算法参考，不按 layer0-layer5 机械翻译，也不因提供了参考路径而修改外部项目。
+
+涉及选择、成键、二级结构、SAS/SES 等变化，写清输入、单位、适用范围及误差/兼容验证。引用标明版本或 DOI 与核查范围；性能声明带测量条件。仅有 README 宣传或摘要不能证明算法已经验证。
+
+## 文档维护
+
+README 保持为入口；架构、源码布局、路线在各自文档维护。改变目录或模块边界时同步引用与地图；当前状态只写当前事实，历史追加到月度记录。Skill 保持触发范围清晰，不重复整份 AGENTS 或复制参考库手册。
