@@ -2,7 +2,7 @@
 
 使用 Rust 构建的分子三维可视化桌面项目，逐步实现 PyMOL 风格的分子显示、选择、命令和科研交互。
 
-当前已建立架构、实施路线和开发规范，并完成零依赖 Rust workspace、`axmol-core` 数据模型和 `axmol-io` 的 PDB 与基础 mmCIF 导入链路。mmCIF adapter 当前覆盖 `_atom_site`、`_cell` 与 `_struct_conn`，不等同于完整 CIF 语义或无损写出；桌面应用、选择、命令和渲染器尚未实现。源码统一放在 `src/`。
+当前已建立架构、实施路线和开发规范，并完成零依赖 Rust workspace、`axmol-core` 数据模型、`axmol-io` 的 PDB/基础 mmCIF 导入，以及 `axmol-select` 的静态 topology 选择。mmCIF adapter 当前覆盖 `_atom_site`、`_cell` 与 `_struct_conn`，不等同于完整 CIF 语义或无损写出；选择当前不含空间、对象或命名语义，桌面应用、命令和渲染器尚未实现。源码统一放在 `src/`。
 
 - [开发与 agent 规则](AGENTS.md)
 - [源码布局](src/README.md)

@@ -35,3 +35,12 @@
 - 命令与验证：执行 `cargo fmt --all -- --check`、`cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo doc --workspace --no-deps`。
 - 结果：在本机 Rust 1.97.1 下，两个零第三方依赖 crate 通过 20 个单元测试、Clippy 与 Rustdoc；mmCIF 覆盖 tokenizer、`_atom_site`、`_cell` 与 `_struct_conn`。
 - 剩余风险：不支持完整 mmCIF category、fractional coordinate、`chem_comp_bond` 或写出；真实公开结构 fixture、跨平台和 GUI/GPU 仍未验证。
+
+## 静态选择实施完成
+
+- 时间：2026-09-16 09:04 +0800
+- 原因：用户要求开始下一个模块，实施 `axmol-select` 的静态 topology 选择基础。
+- 影响文件：`Cargo.toml`、`Cargo.lock`、`src/axmol-core/`、`src/axmol-select/` 和项目状态文档。
+- 命令与验证：执行 `cargo fmt --all -- --check`、`cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo doc --workspace --no-deps`。
+- 结果：在本机 Rust 1.97.1 下，三个零第三方依赖 crate 通过 25 个单元测试、Clippy 与 Rustdoc；选择覆盖 topology-bound `AtomSet`、author/label 编号、布尔 AST 和静态 predicate evaluator。
+- 剩余风险：空间、对象、命名选择与 PBC 尚未实现；真实公开结构 fixture、跨平台和 GUI/GPU 仍未验证。

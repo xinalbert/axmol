@@ -1,6 +1,6 @@
 # AXMol：Rust 分子可视化软件评估与架构建议
 
-日期：2026-09-16。状态：已建立 Rust workspace、`axmol-core` 基础数据模型和 `axmol-io` 的 PDB 与基础 mmCIF adapter；mmCIF 当前只归一化 `_atom_site`、`_cell` 和 `_struct_conn`，尚未建立 GUI 或 renderer，也未运行渲染基准。
+日期：2026-09-16。状态：已建立 Rust workspace、`axmol-core` 基础数据模型、`axmol-io` 的 PDB/基础 mmCIF adapter，以及 `axmol-select` 的静态 topology 选择；mmCIF 当前只归一化 `_atom_site`、`_cell` 和 `_struct_conn`，选择尚未含空间、对象或命名语义，尚未建立 GUI 或 renderer，也未运行渲染基准。
 
 本文以项目初始空仓库为起点，以用户提供的本地 PyMOL 源码为主要行为参考。原始证据、文件位置和版本见 [来源记录](source-tracking.md)，任务顺序和完成条件见 [实施计划](implementation-plan.md)。标为“建议”的内容是本项目的设计决策，不代表已有实现或实测结论。项目规则见 [AGENTS.md](../../../AGENTS.md)，源码位置以 [src 布局](../../../src/README.md) 为准。
 
@@ -191,6 +191,8 @@ PDB/mmCIF 先做解析器评估。pdbtbx 可作为纯 Rust 候选，但其 READM
 ## 8. 选择系统
 
 建议采用 `tokens -> AST -> query plan -> AtomSet`，先用递归下降或现成 parser 库处理明确的小语法。`AtomSet` 按对象存位图，附 topology revision，不能跨不同原子顺序直接做位运算。
+
+当前 `axmol-select` 已实现 topology-bound `AtomSet`、递归下降 parser 和静态 evaluator。已支持 `all`、`none`、`chain`、`resi`、`label_resi`、`name`、`element`、括号和 `not/and/or`，优先级为 `not > and > or`；`chain` 与 `resi` 默认匹配 author 字段，`label_resi` 显式匹配 label 编号。空间谓词、named query、对象/实例 scope、构象策略和 PBC 尚未实现。
 
 最小语义契约：
 

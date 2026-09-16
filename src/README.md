@@ -1,6 +1,6 @@
 # 源码布局
 
-所有应用和库源码置于本目录。根 virtual workspace、`axmol-core` 和 `axmol-io` 已建立；其余条目仍是后续阶段的目录约定，按实际功能需要创建。
+所有应用和库源码置于本目录。根 virtual workspace、`axmol-core`、`axmol-io` 和 `axmol-select` 已建立；其余条目仍是后续阶段的目录约定，按实际功能需要创建。
 
 ```text
 axmol/
@@ -13,7 +13,7 @@ axmol/
     axmol-io/                    # 已实现：PDB 与基础 mmCIF 导入、归一化与诊断
       Cargo.toml
       src/lib.rs
-    axmol-select/                # 计划
+    axmol-select/                # 已实现：静态 topology 选择 AST、parser 与 evaluator
       Cargo.toml
       src/lib.rs
     axmol-app/                   # 计划

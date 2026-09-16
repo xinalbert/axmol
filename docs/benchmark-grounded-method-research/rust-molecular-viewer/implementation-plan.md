@@ -1,6 +1,6 @@
 # AXMol 实施计划
 
-日期：2026-09-16。M0 已完成 workspace、`axmol-core`、PDB 和基础 mmCIF 归一化这一部分；M0 的宿主、交互、渲染验证及 M1-M5 仍为计划。基础 mmCIF adapter 只覆盖 `_atom_site`、`_cell` 和 `_struct_conn`，实际状态见 [当前进度](../../project-implementation-tracker/current.md)，源码布局见 [src/README.md](../../../src/README.md)。
+日期：2026-09-16。M0 已完成 workspace、`axmol-core`、PDB/基础 mmCIF 归一化与静态 topology 选择这一部分；M0 的宿主、交互、渲染验证及 M1-M5 仍为计划。基础 mmCIF adapter 只覆盖 `_atom_site`、`_cell` 和 `_struct_conn`；选择只覆盖静态结构谓词，实际状态见 [当前进度](../../project-implementation-tracker/current.md)，源码布局见 [src/README.md](../../../src/README.md)。
 
 架构依据见 [架构评估](architecture.md)，参考代码和来源见 [来源记录](source-tracking.md)。本计划以一名熟悉 Rust、具备基础 GPU 开发经验的开发者全职投入为估算假设；工期是规划判断，非 benchmark 或交付承诺。
 
