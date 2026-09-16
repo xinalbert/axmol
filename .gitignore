@@ -1,9 +1,26 @@
+# Rust build output
 /target/
+
+# Operating-system metadata
 .DS_Store
 Thumbs.db
+._*
+
+# Python tooling cache from documentation and validation helpers
 *.pyc
 __pycache__/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+
+# Local environments and credentials; commit an explicit template when needed.
 .venv/
+.env
+.env.*
+!.env.example
+
+# Local editor state
+/.idea/
+/.vscode/
+*.swp
+*.swo
