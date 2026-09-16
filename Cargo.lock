@@ -12,3 +12,10 @@ version = "0.1.0"
 dependencies = [
  "axmol-core",
 ]
+
+[[package]]
+name = "axmol-select"
+version = "0.1.0"
+dependencies = [
+ "axmol-core",
+]
