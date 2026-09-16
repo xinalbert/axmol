@@ -17,3 +17,21 @@
 - 命令与验证：执行 `cargo fmt --all -- --check`、`cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`。
 - 结果：Rust 2024 virtual workspace 在本机 Rust 1.97.1 下通过 10 个 core 单元测试和 Clippy；没有网络下载或服务依赖。
 - 剩余风险：其他平台、GUI/GPU、外部格式库和真实结构文件尚未进入验证范围。
+
+## PDB adapter 实施完成
+
+- 时间：2026-09-16 07:51 +0800
+- 原因：用户要求继续下一个模块，实施 `axmol-io` 的 PDB 导入基础。
+- 影响文件：`Cargo.toml`、`Cargo.lock`、`src/axmol-io/`、根和项目状态文档。
+- 命令与验证：执行 `cargo fmt --all -- --check`、`cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo doc --workspace --no-deps`。
+- 结果：在本机 Rust 1.97.1 下，两个零第三方依赖 crate 通过 15 个单元测试、Clippy 与 Rustdoc。
+- 剩余风险：PDB 未覆盖所有记录；mmCIF、第三方 parser、真实结构 fixture、GUI/GPU 仍未进入验证范围。
+
+## mmCIF adapter 实施完成
+
+- 时间：2026-09-16 08:41 +0800
+- 原因：用户要求继续下一个模块，实施 `axmol-io` 的基础 mmCIF 导入。
+- 影响文件：`src/axmol-io/`、根和项目状态文档。
+- 命令与验证：执行 `cargo fmt --all -- --check`、`cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo doc --workspace --no-deps`。
+- 结果：在本机 Rust 1.97.1 下，两个零第三方依赖 crate 通过 20 个单元测试、Clippy 与 Rustdoc；mmCIF 覆盖 tokenizer、`_atom_site`、`_cell` 与 `_struct_conn`。
+- 剩余风险：不支持完整 mmCIF category、fractional coordinate、`chem_comp_bond` 或写出；真实公开结构 fixture、跨平台和 GUI/GPU 仍未验证。

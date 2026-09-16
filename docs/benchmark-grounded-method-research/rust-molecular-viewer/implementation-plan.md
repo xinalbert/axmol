@@ -1,6 +1,6 @@
 # AXMol 实施计划
 
-日期：2026-09-15。M0 已完成 workspace 与 `axmol-core` 基础数据模型这一部分；M0 的宿主、导入、交互、渲染验证及 M1-M5 仍为计划。实际状态见 [当前进度](../../project-implementation-tracker/current.md)，源码布局见 [src/README.md](../../../src/README.md)。
+日期：2026-09-16。M0 已完成 workspace、`axmol-core`、PDB 和基础 mmCIF 归一化这一部分；M0 的宿主、交互、渲染验证及 M1-M5 仍为计划。基础 mmCIF adapter 只覆盖 `_atom_site`、`_cell` 和 `_struct_conn`，实际状态见 [当前进度](../../project-implementation-tracker/current.md)，源码布局见 [src/README.md](../../../src/README.md)。
 
 架构依据见 [架构评估](architecture.md)，参考代码和来源见 [来源记录](source-tracking.md)。本计划以一名熟悉 Rust、具备基础 GPU 开发经验的开发者全职投入为估算假设；工期是规划判断，非 benchmark 或交付承诺。
 
@@ -23,7 +23,7 @@ M0-M2 合计约 6-10 人周，达到有边界的可用 viewer；M0-M4 约 13-23 
 2. eframe wgpu 宿主展示一个离屏分子视口，独立 color/depth pass，接入 egui 面板。先验证两个遮挡球，再用真实小分子。
 3. 实现最小 OrbitCamera，支持透视和正交；覆盖右手系、深度约定、zoom、clip、DPI 和窗口坐标到 viewport 坐标变换。
 4. 创建最小 `Command::Load`、`Command::Select`、`Command::Color` 与 Document。相同操作从按钮和测试入口得到同样的领域状态。
-5. 小样本读取 PDB 与 mmCIF。检查作者/标准编号、缺失字段和多 model，输出规范化对象与导入诊断，评估 parser 适配成本。
+5. PDB adapter 已覆盖作者编号、插入码、altloc、occupancy、B-factor、CRYST1、CONECT 及按身份匹配的多 model；基础 mmCIF adapter 已覆盖 `_atom_site`、`_cell`、`_struct_conn` 与同一 identity 的多 model 对齐。下一步以公开结构 fixture 验证其范围，并评估其余 mmCIF category 或第三方 parser 的适配成本。
 6. 球实例绘制与 CPU 初始拾取；另做小型整数 ID pass/readback 验证，避免后期才发现宿主限制。
 7. 运行固定 10k/100k 合成球场景，测首帧、p95 帧时、近景覆盖影响；记录结果，不提前接受“百万原子”宣传指标。
 8. 决策记录：宿主保留 eframe 或切到 winit，说明具体证据；解析器采用/补充/更换，列未覆盖语义。

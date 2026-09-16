@@ -1,6 +1,6 @@
 # AXMol：Rust 分子可视化软件评估与架构建议
 
-日期：2026-09-15。状态：已建立 Rust workspace 与 `axmol-core` 基础数据模型；尚未建立 GUI、导入器或 renderer，也未运行渲染基准。
+日期：2026-09-16。状态：已建立 Rust workspace、`axmol-core` 基础数据模型和 `axmol-io` 的 PDB 与基础 mmCIF adapter；mmCIF 当前只归一化 `_atom_site`、`_cell` 和 `_struct_conn`，尚未建立 GUI 或 renderer，也未运行渲染基准。
 
 本文以项目初始空仓库为起点，以用户提供的本地 PyMOL 源码为主要行为参考。原始证据、文件位置和版本见 [来源记录](source-tracking.md)，任务顺序和完成条件见 [实施计划](implementation-plan.md)。标为“建议”的内容是本项目的设计决策，不代表已有实现或实测结论。项目规则见 [AGENTS.md](../../../AGENTS.md)，源码位置以 [src 布局](../../../src/README.md) 为准。
 
@@ -156,6 +156,8 @@ altloc 必须保留，并给出明确活动构象策略。同一残基关联原�
 ## 6. 文件层：选择适配器，不泄漏第三方模型
 
 建议统一入口返回 `ImportResult { structures, warnings, provenance }`。warnings 包含格式、字段/记录位置、严重程度和是否影响科学解释；遇到不支持的必需语义时应失败或降级并明确报告。
+
+当前 `axmol-io` 的零依赖 mmCIF adapter 已实现 tokenizer、loop 表和 `_atom_site` 归一化，并保留 author/label 编号、插入码、altloc、source ID、元素、formal charge、model correspondence、`_cell` 与显式 `_struct_conn`。它不读取 fractional coordinate、`chem_comp_bond`、assembly、二级结构或任意 CIF category，也不提供写出；这些能力不能因基础 adapter 已存在而被视为已完成。
 
 PDB/mmCIF 先做解析器评估。pdbtbx 可作为纯 Rust 候选，但其 README 明确列出多类元数据与连接/二级结构支持缺口，因此不能仅凭“支持 mmCIF”就认定满足 PyMOL 类需求。[E7]
 

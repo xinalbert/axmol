@@ -6,7 +6,7 @@
 
 先读 [项目地图](docs/project-implementation-tracker/project-map.md) 与 [当前进度](docs/project-implementation-tracker/current.md)，再定位任务文件与适用 skill。小改动只读取相关章节，不每次扫描完整 PyMOL 工作树或全部文档。
 
-当前已完成 workspace 与 `axmol-core` 基础数据模型；M0 的 GUI、导入、交互与渲染验证，以及 M1-M5 尚未实施。不要报告不存在的界面、文件格式支持或性能结果。
+当前已完成 workspace、`axmol-core` 和 `axmol-io` 的 PDB 与基础 mmCIF 导入；M0 的 GUI、交互与渲染验证，以及 M1-M5 尚未实施。mmCIF 仅支持当前 adapter 明列的 `_atom_site`、`_cell` 和 `_struct_conn` 范围，不要报告不存在的完整格式兼容、界面或性能结果。
 
 ## 源码与模块边界
 
