@@ -13,6 +13,8 @@ use axmol_core::{
     ResidueSpec, SourceAtomIdentifiers, Topology, TopologyBuildError, TopologyBuilder, UnitCell,
 };
 
+use crate::SecondaryStructureKind;
+use crate::secondary_structure::{self, Annotation, Endpoint};
 use crate::{
     ImportDiagnostic, ImportDiagnosticCode, ImportFormat, ImportProvenance, ImportResult,
     ImportedStructure,
@@ -35,10 +37,10 @@ pub fn import_mmcif_reader(mut reader: impl Read) -> Result<ImportResult, MmcifI
 
 /// Imports mmCIF text into normalized `AXMol` structures.
 ///
-/// This adapter handles scalar `_cell` values and looped `_atom_site` and
-/// `_struct_conn` categories. It intentionally does not interpret fractional
-/// coordinates, chemical-component templates, assembly operations, secondary
-/// structure, or arbitrary CIF categories.
+/// Supports scalar `_cell` values, looped `_atom_site` and `_struct_conn`
+/// categories, and protein ranges in `_struct_conf` and `_struct_sheet_range`.
+/// Fractional coordinates, chemical-component templates and assembly operations
+/// are outside this adapter's supported categories.
 ///
 /// # Errors
 ///
@@ -78,7 +80,16 @@ pub fn import_mmcif_text(text: &str) -> Result<ImportResult, MmcifImportError> {
         return Err(MmcifImportError::EmptyStructure);
     }
 
-    let structures = groups.into_iter().map(ModelGroup::into_structure).collect();
+    let annotations = parse_secondary_structure(&document);
+    let structures = groups
+        .into_iter()
+        .map(|group| {
+            let mut structure = group.into_structure();
+            structure.secondary_structure =
+                secondary_structure::resolve(structure.topology(), &annotations, &mut diagnostics);
+            structure
+        })
+        .collect();
     Ok(ImportResult::new(structures, diagnostics))
 }
 
@@ -416,6 +427,64 @@ impl CifDocument {
 
 fn columns_len(columns: &HashMap<String, usize>) -> usize {
     columns.len()
+}
+
+fn parse_secondary_structure<'doc>(document: &'doc CifDocument) -> Vec<Annotation> {
+    let mut annotations = Vec::new();
+    for (category, discriminator) in [
+        ("_struct_conf", "conf_type_id"),
+        ("_struct_sheet_range", "id"),
+    ] {
+        let tag = format!("{category}.{discriminator}");
+        let mut add = |line, get: &dyn Fn(&str) -> Option<&'doc CifToken>| {
+            let value = |field: &str| {
+                get(field)
+                    .map(|token| token.value.as_str())
+                    .filter(|value| !is_missing(value))
+            };
+            let kind = if category == "_struct_conf" {
+                let Some(kind) = value("conf_type_id") else {
+                    return;
+                };
+                let kind = kind.to_ascii_uppercase();
+                if !(kind.starts_with("HELX_") && kind.ends_with("_P")) {
+                    return;
+                }
+                SecondaryStructureKind::Helix
+            } else {
+                SecondaryStructureKind::Strand
+            };
+            let endpoint = |end: &str, namespace: &str| {
+                Some(Endpoint {
+                    chain: value(&format!("{end}_{namespace}_asym_id"))?.to_owned(),
+                    sequence: value(&format!("{end}_{namespace}_seq_id"))?.to_owned(),
+                    insertion: value(&format!("pdbx_{end}_pdb_ins_code")).map(str::to_owned),
+                })
+            };
+            let range =
+                |namespace| Some([endpoint("beg", namespace)?, endpoint("end", namespace)?]);
+            annotations.push(Annotation {
+                line,
+                kind,
+                label: range("label"),
+                author: range("auth"),
+            });
+        };
+        for table in document.loops.iter().filter(|table| table.has_column(&tag)) {
+            for row in &table.rows {
+                add(row[0].line, &|field| {
+                    table.token(row, &format!("{category}.{field}"))
+                });
+            }
+        }
+        if let Some(token) = document.item(&tag) {
+            add(token.line, &|field| {
+                document.item(&format!("{category}.{field}"))
+            });
+        }
+    }
+    annotations.sort_by_key(|annotation| annotation.line);
+    annotations
 }
 
 fn tokenize(text: &str) -> Result<Vec<CifToken>, MmcifImportError> {

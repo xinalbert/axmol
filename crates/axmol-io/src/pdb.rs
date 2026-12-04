@@ -13,6 +13,8 @@ use axmol_core::{
     ResidueSpec, SourceAtomIdentifiers, Topology, TopologyBuildError, TopologyBuilder, UnitCell,
 };
 
+use crate::SecondaryStructureKind;
+use crate::secondary_structure::{self, Annotation, Endpoint};
 use crate::{
     ImportDiagnostic, ImportDiagnosticCode, ImportFormat, ImportProvenance, ImportResult,
     ImportedStructure,
@@ -34,10 +36,9 @@ pub fn import_pdb_reader(mut reader: impl Read) -> Result<ImportResult, PdbImpor
 
 /// Imports PDB fixed-column text into normalized `AXMol` structures.
 ///
-/// This adapter handles ATOM/HETATM, MODEL/ENDMDL, CRYST1 and CONECT. It
-/// retains source numbering, insertion code, altloc, occupancy, B-factor and
-/// explicit connection provenance. Unsupported PDB records are ignored rather
-/// than being silently converted into unrelated domain semantics.
+/// Supports ATOM/HETATM, MODEL/ENDMDL, CRYST1, CONECT, TER, HELIX and SHEET.
+/// Retains source numbering, insertion code, altloc, occupancy, B-factor and
+/// explicit connection provenance.
 ///
 /// # Errors
 ///
@@ -84,7 +85,10 @@ pub fn import_pdb_text(text: &str) -> Result<ImportResult, PdbImportError> {
         return Err(PdbImportError::EmptyStructure);
     }
 
-    let structures = groups.into_iter().map(ModelGroup::into_structure).collect();
+    let structures = groups
+        .into_iter()
+        .map(|group| group.into_structure(&parsed.annotations, &mut diagnostics))
+        .collect();
     Ok(ImportResult::new(structures, diagnostics))
 }
 
@@ -207,6 +211,7 @@ struct ParsedDocument {
     models: Vec<PdbModel>,
     connections: Vec<PdbConnection>,
     unit_cell: Option<UnitCell>,
+    annotations: Vec<Annotation>,
 }
 
 #[derive(Debug)]
@@ -215,6 +220,7 @@ struct PdbModel {
     explicit: bool,
     first_line: usize,
     rows: Vec<PdbAtom>,
+    terminations: Vec<usize>,
 }
 
 impl PdbModel {
@@ -224,6 +230,7 @@ impl PdbModel {
             explicit: false,
             first_line,
             rows: Vec::new(),
+            terminations: Vec::new(),
         }
     }
 }
@@ -274,6 +281,7 @@ struct ModelGroup {
     identity_slots: HashMap<PdbAtomIdentity, usize>,
     frames: Vec<CoordinateFrame>,
     model_numbers: Vec<Option<i32>>,
+    chain_terminations: Vec<Vec<ResidueKey>>,
 }
 
 impl ModelGroup {
@@ -285,11 +293,13 @@ impl ModelGroup {
     ) -> Result<Self, PdbImportError> {
         let (topology, identity_slots) = build_topology(model, connections, diagnostics)?;
         let frame = build_frame(&topology, &identity_slots, model, unit_cell)?;
+        let terminations = chain_terminations(&topology, &identity_slots, model);
         Ok(Self {
             topology,
             identity_slots,
             frames: vec![frame],
             model_numbers: vec![model.number],
+            chain_terminations: vec![terminations],
         })
     }
 
@@ -309,16 +319,42 @@ impl ModelGroup {
         let frame = build_frame(&self.topology, &self.identity_slots, model, unit_cell)?;
         self.frames.push(frame);
         self.model_numbers.push(model.number);
+        self.chain_terminations.push(chain_terminations(
+            &self.topology,
+            &self.identity_slots,
+            model,
+        ));
         Ok(())
     }
 
-    fn into_structure(self) -> ImportedStructure {
-        ImportedStructure::new(
+    fn into_structure(
+        self,
+        annotations: &[Annotation],
+        diagnostics: &mut Vec<ImportDiagnostic>,
+    ) -> ImportedStructure {
+        let secondary_structure =
+            secondary_structure::resolve(&self.topology, annotations, diagnostics);
+        let mut structure = ImportedStructure::new(
             self.topology,
             self.frames,
             ImportProvenance::new(ImportFormat::Pdb, self.model_numbers),
-        )
+        );
+        structure.secondary_structure = secondary_structure;
+        structure.chain_terminations = self.chain_terminations;
+        structure
     }
+}
+
+fn chain_terminations(
+    topology: &Topology,
+    slots: &HashMap<PdbAtomIdentity, usize>,
+    model: &PdbModel,
+) -> Vec<ResidueKey> {
+    model
+        .terminations
+        .iter()
+        .map(|&row| topology.atoms()[slots[&model.rows[row].identity]].residue())
+        .collect()
 }
 
 fn parse_document(
@@ -329,6 +365,7 @@ fn parse_document(
     let mut current_model = PdbModel::implicit(1);
     let mut connections = Vec::new();
     let mut unit_cell = None;
+    let mut annotations = Vec::new();
 
     for (zero_based_line, line) in text.lines().enumerate() {
         let line_number = zero_based_line + 1;
@@ -359,6 +396,7 @@ fn parse_document(
                     explicit: true,
                     first_line: line_number,
                     rows: Vec::new(),
+                    terminations: Vec::new(),
                 };
             }
             "ENDMDL" => {
@@ -381,6 +419,27 @@ fn parse_document(
                     connections.push(connection);
                 }
             }
+            "TER" => {
+                if let Some(row) = current_model.rows.len().checked_sub(1)
+                    && current_model.terminations.last() != Some(&row)
+                {
+                    current_model.terminations.push(row);
+                }
+            }
+            "HELIX" => annotations.push(parse_annotation(
+                line,
+                line_number,
+                SecondaryStructureKind::Helix,
+                [19, 31],
+                2,
+            )),
+            "SHEET" => annotations.push(parse_annotation(
+                line,
+                line_number,
+                SecondaryStructureKind::Strand,
+                [21, 32],
+                1,
+            )),
             "END" => break,
             _ => {}
         }
@@ -391,7 +450,31 @@ fn parse_document(
         models,
         connections,
         unit_cell,
+        annotations,
     })
+}
+
+fn parse_annotation(
+    line: &str,
+    line_number: usize,
+    kind: SecondaryStructureKind,
+    starts: [usize; 2],
+    sequence_offset: usize,
+) -> Annotation {
+    let author = Some(starts.map(|chain| {
+        let seq = chain + sequence_offset;
+        Endpoint {
+            chain: fixed_field(line, chain, chain + 1).trim().to_owned(),
+            sequence: fixed_field(line, seq, seq + 4).trim().to_owned(),
+            insertion: optional_code(fixed_field(line, seq + 4, seq + 5)),
+        }
+    }));
+    Annotation {
+        kind,
+        line: line_number,
+        label: None,
+        author,
+    }
 }
 
 fn flush_model(

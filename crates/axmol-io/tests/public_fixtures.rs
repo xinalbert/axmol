@@ -139,3 +139,103 @@ fn assert_first_atom_position(structure: &axmol_io::ImportedStructure) {
         assert!((actual - expected).abs() < f64::EPSILON);
     }
 }
+
+#[test]
+fn imports_the_four_crambin_secondary_structure_ranges() {
+    use axmol_io::SecondaryStructureKind::{Helix, Strand};
+    let expected = [
+        (Helix, 7, 19),
+        (Helix, 23, 30),
+        (Strand, 1, 4),
+        (Strand, 32, 35),
+    ];
+    for (format, text) in [
+        (ImportFormat::Pdb, PDB_1CRN),
+        (ImportFormat::Mmcif, MMCIF_1CRN),
+    ] {
+        let result = import_text(format, text).unwrap();
+        let structure = &result.structures()[0];
+        assert_eq!(structure.secondary_structure().len(), expected.len());
+        for (segment, (kind, start, end)) in structure.secondary_structure().iter().zip(expected) {
+            assert_eq!(segment.kind, kind);
+            let numbers: Vec<_> = segment
+                .residues
+                .iter()
+                .map(|&key| {
+                    let residue = structure.topology().residue(key).unwrap();
+                    assert_eq!(
+                        structure
+                            .topology()
+                            .chain(residue.chain())
+                            .unwrap()
+                            .auth_asym_id(),
+                        Some("A")
+                    );
+                    residue.auth_sequence().unwrap().numeric().unwrap()
+                })
+                .collect();
+            assert_eq!(numbers, (start..=end).collect::<Vec<_>>());
+            assert!(segment.location.line() > 0);
+        }
+        if format == ImportFormat::Pdb {
+            assert_eq!(
+                structure.chain_terminations(0),
+                &[structure.topology().residues()[45].key()]
+            );
+        }
+    }
+}
+
+#[test]
+fn unusable_pdb_annotation_keeps_the_atoms() {
+    let result = import_text(ImportFormat::Pdb, &format!("HELIX\n{PDB_1CRN}")).unwrap();
+    assert_eq!(result.structures()[0].topology().atoms().len(), 327);
+    assert_eq!(result.structures()[0].secondary_structure().len(), 4);
+    assert!(result.diagnostics().iter().any(|diagnostic| {
+        diagnostic.code() == axmol_io::ImportDiagnosticCode::UnresolvedSecondaryStructure
+            && diagnostic.location().line() == 1
+    }));
+}
+
+#[test]
+fn mmcif_singleton_strand_falls_back_to_author_insertion_codes() {
+    let source = r"data_insertions
+_struct_sheet_range.id 1
+_struct_sheet_range.beg_auth_asym_id Long
+_struct_sheet_range.beg_auth_seq_id 10
+_struct_sheet_range.pdbx_beg_PDB_ins_code A
+_struct_sheet_range.end_auth_asym_id Long
+_struct_sheet_range.end_auth_seq_id 11
+loop_
+_atom_site.group_PDB
+_atom_site.id
+_atom_site.type_symbol
+_atom_site.label_atom_id
+_atom_site.label_comp_id
+_atom_site.label_asym_id
+_atom_site.label_seq_id
+_atom_site.auth_asym_id
+_atom_site.auth_seq_id
+_atom_site.pdbx_PDB_ins_code
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+ATOM 1 C CA ALA A 1 Long 10 ? 0.0 0.0 0.0
+ATOM 2 C CA ALA A 2 Long 10 A 3.8 0.0 0.0
+ATOM 3 C CA ALA A 3 Long 11 ? 7.6 0.0 0.0
+";
+    let result = import_text(ImportFormat::Mmcif, source).unwrap();
+    assert_eq!(result.diagnostics(), []);
+    let structure = &result.structures()[0];
+    let [segment] = structure.secondary_structure() else {
+        panic!("expected exactly one strand");
+    };
+    assert_eq!(segment.kind, axmol_io::SecondaryStructureKind::Strand);
+    assert_eq!(
+        segment.residues,
+        structure.topology().residues()[1..]
+            .iter()
+            .map(axmol_core::Residue::key)
+            .collect::<Vec<_>>()
+    );
+}

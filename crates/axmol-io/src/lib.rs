@@ -12,10 +12,11 @@ mod file;
 mod ligand;
 pub mod mmcif;
 pub mod pdb;
+mod secondary_structure;
 
 use std::{error::Error, fmt};
 
-use axmol_core::{CoordinateFrame, Topology};
+use axmol_core::{CoordinateFrame, ResidueKey, Topology};
 
 pub use diagnostic::{
     ImportDiagnostic, ImportDiagnosticCode, ImportDiagnosticSeverity, ImportLocation,
@@ -26,6 +27,7 @@ pub use ligand::{
 };
 pub use mmcif::{MmcifImportError, import_mmcif_reader, import_mmcif_text};
 pub use pdb::{PdbImportError, import_pdb_reader, import_pdb_text};
+pub use secondary_structure::{SecondaryStructureKind, SecondaryStructureSegment};
 
 /// Source format requested from the format-dispatch entry point.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +91,8 @@ pub struct ImportedStructure {
     frames: Vec<CoordinateFrame>,
     provenance: ImportProvenance,
     record: Option<RecordMetadata>,
+    secondary_structure: Vec<SecondaryStructureSegment>,
+    chain_terminations: Vec<Vec<ResidueKey>>,
 }
 
 impl ImportedStructure {
@@ -102,6 +106,8 @@ impl ImportedStructure {
             frames,
             provenance,
             record: None,
+            secondary_structure: Vec::new(),
+            chain_terminations: Vec::new(),
         }
     }
 
@@ -130,6 +136,20 @@ impl ImportedStructure {
     #[must_use]
     pub fn frames(&self) -> &[CoordinateFrame] {
         &self.frames
+    }
+
+    /// File-declared protein helices and beta strands, in source order.
+    #[must_use]
+    pub fn secondary_structure(&self) -> &[SecondaryStructureSegment] {
+        &self.secondary_structure
+    }
+
+    /// Residues followed by a source chain termination in the given frame.
+    #[must_use]
+    pub fn chain_terminations(&self, frame: usize) -> &[ResidueKey] {
+        self.chain_terminations
+            .get(frame)
+            .map_or(&[], Vec::as_slice)
     }
 
     /// Returns retained source-format and source-model facts.

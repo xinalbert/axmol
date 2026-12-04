@@ -26,6 +26,8 @@ pub enum ImportDiagnosticCode {
     InvalidUnitCell,
     /// An explicit source connection could not identify all of its endpoints.
     UnresolvedConnection,
+    /// A helix or strand range could not be mapped to one chain.
+    UnresolvedSecondaryStructure,
     /// A repeated explicit source connection did not add a second topology bond.
     DuplicateConnection,
     /// A source atom identifier is ambiguous for connection resolution.
