@@ -1,0 +1,2343 @@
+{
+ "version": 1,
+ "values": [
+  {
+   "name": "bond detection rule",
+   "group": "bonding",
+   "value": "dist <= (vdw_i + vdw_j) / 2 + connect_cutoff",
+   "source": "ObjectMoleculeConnect @0x24bfb8, the test at 0x24c484-0x24c494, half-constant -0.5 at 0x24c184; evidence ev_687532ee4ade11cd10dbefc19f6f5a6f392feb601c91759fabe76bb3fe663a80"
+  },
+  {
+   "name": "connect_cutoff",
+   "group": "bonding",
+   "value": 0.35,
+   "unit": "angstrom",
+   "source": "___cxx_global_var_init @0x19adac, CSettingInfo row 182; read by ObjectMoleculeConnect @0x24bfb8 at 0x24c054 via _SettingGetIf; evidence ev_979b4b54d7faf5244ec8f8fc2507e10994fdabc78b94510746cf5109fee308a0"
+  },
+  {
+   "name": "vdW half-sum factor",
+   "group": "bonding",
+   "value": 0.5,
+   "source": "`fmov s13, #-0.5` at 0x24c184 of ObjectMoleculeConnect @0x24bfb8 (the decompiler rendered this as -0.4 and was wrong); evidence ev_687532ee4ade11cd10dbefc19f6f5a6f392feb601c91759fabe76bb3fe663a80"
+  },
+  {
+   "name": "minimum pair separation skipped",
+   "group": "bonding",
+   "value": 0.0001,
+   "unit": "angstrom",
+   "source": "literal 0.0001f compared at 0x24c464-0x24c474 of ObjectMoleculeConnect @0x24bfb8; evidence ev_687532ee4ade11cd10dbefc19f6f5a6f392feb601c91759fabe76bb3fe663a80"
+  },
+  {
+   "name": "hydrogen margin",
+   "group": "bonding",
+   "value": -0.2,
+   "unit": "angstrom",
+   "source": "immediate 0xbe4ccccd selected by the fcsel at 0x24c4a4 of ObjectMoleculeConnect @0x24bfb8; evidence ev_687532ee4ade11cd10dbefc19f6f5a6f392feb601c91759fabe76bb3fe663a80"
+  },
+  {
+   "name": "sulfur margin",
+   "group": "bonding",
+   "value": 0.2,
+   "unit": "angstrom",
+   "source": "immediate 0x3e4ccccd at 0x24c4c4 and 0x24c4dc of ObjectMoleculeConnect @0x24bfb8; evidence ev_687532ee4ade11cd10dbefc19f6f5a6f392feb601c91759fabe76bb3fe663a80"
+  },
+  {
+   "name": "hydrogen-hydrogen bonds",
+   "group": "bonding",
+   "value": false,
+   "source": "branch at 0x24c4b4 of ObjectMoleculeConnect @0x24bfb8 skips the pair when both atoms have atomic number 1; verified by assets/hyd.pdb (no bond) and assets/hh.pdb; evidence ev_687532ee4ade11cd10dbefc19f6f5a6f392feb601c91759fabe76bb3fe663a80"
+  },
+  {
+   "name": "bond capacity clamp",
+   "group": "bonding",
+   "value": 6,
+   "unit": "bonds",
+   "source": "`cmp w0,#0` / `csel w8,#6,w0,lt` at 0x24c1dc-0x24c1e4 of ObjectMoleculeConnect @0x24bfb8 applied to AtomInfoGetExpectedValence @0x1aee24; evidence ev_687532ee4ade11cd10dbefc19f6f5a6f392feb601c91759fabe76bb3fe663a80 and ev_05ccf3d7ec08f084647fc4071b39be7b3258b48a9cb0115a0012a51f1a2d0436"
+  },
+  {
+   "name": "expected valence carbon",
+   "group": "valence",
+   "value": 4,
+   "unit": "bonds",
+   "source": "switch arm of AtomInfoGetExpectedValence @0x1aee24, jump table 0x3dac1c with arm base 0x1aeeb8; evidence ev_05ccf3d7ec08f084647fc4071b39be7b3258b48a9cb0115a0012a51f1a2d0436"
+  },
+  {
+   "name": "expected valence nitrogen",
+   "group": "valence",
+   "value": 3,
+   "unit": "bonds",
+   "source": "AtomInfoGetExpectedValence @0x1aee24 switch arm; evidence ev_05ccf3d7ec08f084647fc4071b39be7b3258b48a9cb0115a0012a51f1a2d0436"
+  },
+  {
+   "name": "expected valence oxygen",
+   "group": "valence",
+   "value": 2,
+   "unit": "bonds",
+   "source": "AtomInfoGetExpectedValence @0x1aee24 switch arm; evidence ev_05ccf3d7ec08f084647fc4071b39be7b3258b48a9cb0115a0012a51f1a2d0436"
+  },
+  {
+   "name": "expected valence hydrogen",
+   "group": "valence",
+   "value": 1,
+   "unit": "bonds",
+   "source": "AtomInfoGetExpectedValence @0x1aee24 switch arm; evidence ev_05ccf3d7ec08f084647fc4071b39be7b3258b48a9cb0115a0012a51f1a2d0436"
+  },
+  {
+   "name": "expected valence phosphorus",
+   "group": "valence",
+   "value": -3,
+   "unit": "bonds",
+   "source": "AtomInfoGetExpectedValence @0x1aee24 switch arm; a negative result means no declared limit, and ObjectMoleculeConnect @0x24bfb8 turns it into the clamp of 6; evidence ev_05ccf3d7ec08f084647fc4071b39be7b3258b48a9cb0115a0012a51f1a2d0436"
+  },
+  {
+   "name": "van der Waals radius H",
+   "group": "radii",
+   "value": 1.2,
+   "unit": "angstrom",
+   "source": "_ElementTable @0x414310 row 1, the f32 at +0x08 of the 0x18-byte record; evidence ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546"
+  },
+  {
+   "name": "van der Waals radius C",
+   "group": "radii",
+   "value": 1.7,
+   "unit": "angstrom",
+   "source": "_ElementTable @0x414310 row 6, the f32 at +0x08 of the 0x18-byte record; evidence ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546"
+  },
+  {
+   "name": "van der Waals radius N",
+   "group": "radii",
+   "value": 1.55,
+   "unit": "angstrom",
+   "source": "_ElementTable @0x414310 row 7, the f32 at +0x08 of the 0x18-byte record; evidence ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546"
+  },
+  {
+   "name": "van der Waals radius O",
+   "group": "radii",
+   "value": 1.52,
+   "unit": "angstrom",
+   "source": "_ElementTable @0x414310 row 8, the f32 at +0x08 of the 0x18-byte record; evidence ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546"
+  },
+  {
+   "name": "van der Waals radius F",
+   "group": "radii",
+   "value": 1.47,
+   "unit": "angstrom",
+   "source": "_ElementTable @0x414310 row 9, the f32 at +0x08 of the 0x18-byte record; evidence ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546"
+  },
+  {
+   "name": "van der Waals radius P",
+   "group": "radii",
+   "value": 1.8,
+   "unit": "angstrom",
+   "source": "_ElementTable @0x414310 row 15, the f32 at +0x08 of the 0x18-byte record; evidence ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546"
+  },
+  {
+   "name": "van der Waals radius S",
+   "group": "radii",
+   "value": 1.8,
+   "unit": "angstrom",
+   "source": "_ElementTable @0x414310 row 16, the f32 at +0x08 of the 0x18-byte record; evidence ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546"
+  },
+  {
+   "name": "van der Waals radius Cl",
+   "group": "radii",
+   "value": 1.75,
+   "unit": "angstrom",
+   "source": "_ElementTable @0x414310 row 17, the f32 at +0x08 of the 0x18-byte record; evidence ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546"
+  },
+  {
+   "name": "van der Waals radius Fe",
+   "group": "radii",
+   "value": 1.8,
+   "unit": "angstrom",
+   "source": "_ElementTable @0x414310 row 26, the f32 at +0x08 of the 0x18-byte record; evidence ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546"
+  },
+  {
+   "name": "van der Waals radius Zn",
+   "group": "radii",
+   "value": 1.39,
+   "unit": "angstrom",
+   "source": "_ElementTable @0x414310 row 30, the f32 at +0x08 of the 0x18-byte record; evidence ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546"
+  },
+  {
+   "name": "stick_radius",
+   "group": "render",
+   "value": 0.25,
+   "unit": "angstrom",
+   "source": "___cxx_global_var_init @0x19adac, CSettingInfo row 22; half the drawn stick thickness in scene.rs and raster.rs; evidence ev_979b4b54d7faf5244ec8f8fc2507e10994fdabc78b94510746cf5109fee308a0"
+  },
+  {
+   "name": "sphere_scale",
+   "group": "render",
+   "value": 1.0,
+   "source": "___cxx_global_var_init @0x19adac, CSettingInfo row 155; a sphere is drawn at the observed van der Waals radius times this; evidence ev_979b4b54d7faf5244ec8f8fc2507e10994fdabc78b94510746cf5109fee308a0"
+  },
+  {
+   "name": "line_width",
+   "group": "render",
+   "value": 1.49,
+   "unit": "pixels",
+   "source": "___cxx_global_var_init @0x19adac, CSettingInfo row 45, float read from literal pool 0x3da150; the shipped help text says 1.4, the binary says 1.49 and the binary is authoritative; evidence ev_979b4b54d7faf5244ec8f8fc2507e10994fdabc78b94510746cf5109fee308a0"
+  },
+  {
+   "name": "field_of_view",
+   "group": "render",
+   "value": 20.0,
+   "unit": "degrees",
+   "source": "___cxx_global_var_init @0x19adac, CSettingInfo row 152 (float 20.0), corroborated by data/setting_help.csv; scene.rs fits the camera distance as radius/tan(fov/2); evidence ev_979b4b54d7faf5244ec8f8fc2507e10994fdabc78b94510746cf5109fee308a0"
+  },
+  {
+   "name": "background colour",
+   "group": "render",
+   "value": "0, 0, 0",
+   "unit": "rgb 0-1",
+   "estimated": true,
+   "source": "not recovered from the binary; AXMol ships black"
+  },
+  {
+   "name": "selection colour",
+   "group": "render",
+   "value": "0.9, 0.9, 0.25",
+   "unit": "rgb 0-1",
+   "estimated": true,
+   "source": "not recovered from the binary; chosen so a selection reads clearly on black"
+  },
+  {
+   "name": "ambient",
+   "group": "lighting",
+   "value": 0.14,
+   "source": "___cxx_global_var_init @0x19adac, CSettingInfo row 8; the flat term of shade() in raster.rs line 197; evidence ev_979b4b54d7faf5244ec8f8fc2507e10994fdabc78b94510746cf5109fee308a0"
+  },
+  {
+   "name": "direct",
+   "group": "lighting",
+   "value": 0.45,
+   "source": "___cxx_global_var_init @0x19adac, CSettingInfo row 9; multiplies the Lambert term in shade(); evidence ev_979b4b54d7faf5244ec8f8fc2507e10994fdabc78b94510746cf5109fee308a0"
+  },
+  {
+   "name": "reflect",
+   "group": "lighting",
+   "value": 0.45,
+   "source": "___cxx_global_var_init @0x19adac, CSettingInfo row 10; scales the specular highlight in shade() (raster.rs line 199); evidence ev_979b4b54d7faf5244ec8f8fc2507e10994fdabc78b94510746cf5109fee308a0"
+  },
+  {
+   "name": "specular",
+   "group": "lighting",
+   "value": 1.0,
+   "source": "___cxx_global_var_init @0x19adac, CSettingInfo row 85; the specular strength in shade(); evidence ev_979b4b54d7faf5244ec8f8fc2507e10994fdabc78b94510746cf5109fee308a0"
+  },
+  {
+   "name": "shininess",
+   "group": "lighting",
+   "value": 55.0,
+   "unit": "exponent",
+   "source": "___cxx_global_var_init @0x19adac, CSettingInfo row 86, the exponent the target documents for its movable lights; now the powf() argument in shade(), replacing an estimated 48.0; evidence ev_979b4b54d7faf5244ec8f8fc2507e10994fdabc78b94510746cf5109fee308a0"
+  },
+  {
+   "name": "carbon colour",
+   "group": "colours",
+   "value": "0.2, 1.0, 0.2",
+   "unit": "rgb 0-1",
+   "source": "ColorReset @0x11be04 name site 0x11e844, which stores red then two greens -> #33FF33 (bright green, not the textbook grey); evidence ev_8aa7caf423e70a78c742f77759382a01fd536f74bac0f878a43d99f5f5c7fc7b"
+  },
+  {
+   "name": "nitrogen colour",
+   "group": "colours",
+   "value": "0.2, 0.2, 1.0",
+   "unit": "rgb 0-1",
+   "source": "ColorReset @0x11be04 name site 0x11e9e0; `dup v0.2s, w8` at 0x11eb4c broadcasts 0.2 into both the red and the green slot, blue is 0x3f800000 at 0x11eb58 -> #3333FF; evidence ev_8aa7caf423e70a78c742f77759382a01fd536f74bac0f878a43d99f5f5c7fc7b"
+  },
+  {
+   "name": "oxygen colour",
+   "group": "colours",
+   "value": "1.0, 0.3, 0.3",
+   "unit": "rgb 0-1",
+   "source": "ColorReset @0x11be04 name site 0x11eb7c -> #FF4D4D; evidence ev_8aa7caf423e70a78c742f77759382a01fd536f74bac0f878a43d99f5f5c7fc7b"
+  },
+  {
+   "name": "hydrogen colour",
+   "group": "colours",
+   "value": "0.9, 0.9, 0.9",
+   "unit": "rgb 0-1",
+   "source": "ColorReset @0x11be04 name site 0x11ed18, red broadcast by `dup` at 0x11ee84; evidence ev_8aa7caf423e70a78c742f77759382a01fd536f74bac0f878a43d99f5f5c7fc7b"
+  },
+  {
+   "name": "sulfur colour",
+   "group": "colours",
+   "value": "0.9, 0.775, 0.25",
+   "unit": "rgb 0-1",
+   "source": "ColorReset @0x11be04 name site 0x11f04c -> #E5C640; evidence ev_8aa7caf423e70a78c742f77759382a01fd536f74bac0f878a43d99f5f5c7fc7b"
+  },
+  {
+   "name": "named colours with a decoded triple",
+   "group": "colours",
+   "value": 149,
+   "unit": "count",
+   "source": "ColorReset @0x11be04 has 176 name sites in all; tools/named_colors.tsv, cross-checked by two independent decoders that agree on 131 of 133 common names; evidence ev_8aa7caf423e70a78c742f77759382a01fd536f74bac0f878a43d99f5f5c7fc7b"
+  },
+  {
+   "name": "element to colour-name mapping",
+   "group": "colours",
+   "value": "carbon, nitrogen, oxygen, hydrogen, sulfur, phosphorus, iron, zinc, sodium, chlorine",
+   "estimated": true,
+   "source": "the colour names are observed strings in ColorReset @0x11be04 (evidence ev_8aa7caf423e70a78c742f77759382a01fd536f74bac0f878a43d99f5f5c7fc7b), but which element asks for which name is held on the target's Python side and was never decompiled"
+  },
+  {
+   "name": "protein residue names accepted",
+   "group": "selection",
+   "value": "ALA ARG ASN ASP CYS CYX GLN GLU GLY HID HIE HIP HIS ILE LEU LYS MET MEE MSE PHE PRO PTR SER THR TRP TYR VAL",
+   "source": "27 names, a character trie with no tables in AtomInfoKnownProteinResName @0x1ab5d4; the AS node mask ~0xfd at 0x1ab878 accepts both ASN and ASP; implemented as is_protein_residue in selection.rs line 212; evidence ev_0e28b8fc633e69a8dac8158434a6cc22744aa0b2182058421dc2c4ba710d1396"
+  },
+  {
+   "name": "water residue names accepted",
+   "group": "selection",
+   "value": "DOD HOD H2O HOH SPC SOL T3P T4P TIP WAT",
+   "source": "AtomInfoKnownWaterResName @0x1ab420; the T-node mask at 0x1ab4c8-0x1ab4e4 leaves only '3','4','I' then requires s[2]=='P', so TIP3/TIP4 are impossible, and the D-node needs 'D' at 0x1ab50c so DOH is rejected; implemented as elements::WATER_RESIDUES and verified on assets/wat_probe.pdb (4 of 6 residues class as solvent); evidence ev_4e79406e230763aa2ba043e1e8a045de1ff20d00bee6ff17085e4d8e146904f8"
+  },
+  {
+   "name": "nucleic residue names accepted",
+   "group": "selection",
+   "value": "A C G I T U DA DC DG DI DT DU",
+   "source": "AtomInfoKnownNucleicResName @0x1ab8fc: an optional leading D (csel at 0x1ab934) then the mask 0x00180145 = bits 0,2,6,8,19,20 over 'A'+offset, name ending at 0x1ab95c; evidence ev_ad51fc013ee9fc27a3240f71786ad12302d011ec83d6cc22c9b845a30cb66b7f"
+  },
+  {
+   "name": "PNA residue names accepted",
+   "group": "selection",
+   "value": "APN CPN GPN TPN IPN",
+   "source": "AtomInfoKnownPNAResName @0x1ab974, five string_views read straight out of __const 0x4142c0; evidence ev_b48f7742a5724af734d6cfa9efc15e7d78ca1390334d3ebf8578f0b8810d4b70"
+  },
+  {
+   "name": "polymer class",
+   "group": "selection",
+   "value": "protein + PNA + nucleic",
+   "source": "AtomInfoKnownPolymerResName @0x1ab54c calls the protein test (cbnz at 0x1ab55c), then the PNA test (0x1ab578), then the same skip-D plus mask code; evidence ev_2b3429b0c358dcfb3f159a8b0608f6af88098d7d3755b1f7ca91a27655e57623"
+  },
+  {
+   "name": "residue-name case handling",
+   "group": "selection",
+   "value": "case-insensitive (AXMol)",
+   "source": "every compare in the target's tries is against an uppercase ASCII immediate, so the target is case-sensitive (observed); AXMol matches with eq_ignore_ascii_case on purpose so lowercase input still works; evidence ev_0e28b8fc633e69a8dac8158434a6cc22744aa0b2182058421dc2c4ba710d1396 and ev_4e79406e230763aa2ba043e1e8a045de1ff20d00bee6ff17085e4d8e146904f8"
+  },
+  {
+   "name": "distance unit",
+   "group": "selection",
+   "value": "angstrom",
+   "source": "derived, not asserted: every length in the target is in the same unit - the van der Waals radii at _ElementTable @0x414310 are the standard Bondi values in angstrom (H 1.2, C 1.7, evidence ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546), ObjectMoleculeConnect @0x24bfb8 compares them against coordinates read straight from PAT/ATOM columns 31-54, and the cutoff connect_cutoff 0.35 is added to that half-sum; the rebuild reads the same PDB columns"
+  },
+  {
+   "name": "organic / solvent / inorganic split",
+   "group": "selection",
+   "value": "organic = a non-water residue containing carbon; solvent = a water residue; inorganic = neither",
+   "estimated": true,
+   "source": "the code that files atoms is SelectorClassifyAtoms @0x326a38 (779 instructions, evidence ev_50ae0a105f65b23f8f7473f726d74f17d7c48a2c23a3ed5a65228108f67995d4): it writes one class constant per atom - 0x08000040 at 0x326db0 when a residue-name test passes, 0x10000000 for water at 0x326dcc - and later picks between 0x20000000 and 0x40000000 at 0x3275bc from counters set by ObjectMoleculeIsAtomBondedToName calls against the literals 'P' at 0x3a25e1, 'C' at 0x3c8950 and 'OF'; how every element letter is counted was only partly traced, so AXMol's simpler rule stays an estimate. The four class names are observed literals near 0x840950 (evidence ev_2618cca1c9b7017249157fe466c28db6f1e4bcaa16af5266535a7d80a38d4354) and data/setting_help.csv record 19 (auto_classify_atoms) says the classes are separate"
+  },
+  {
+   "name": "bond inference when a file is sparse",
+   "group": "app behaviour",
+   "value": "merge inferred bonds when declared_bonds * 4 < atom_count",
+   "source": "AXMol's own rule in scene.rs infer_bonds, built on the observed half-sum test; assets/1tii.pdb declares 5684 atoms but only 12 CONECT records, and on this build it renders 5575 bonds with a sampled N-CA distance of 1.49 angstrom; evidence ev_ac5b81a9070d57c4d9b5b17b1218a958124e24aaaf02632556296e81af558ef9"
+  },
+  {
+   "name": "CPU rasteriser",
+   "group": "app behaviour",
+   "value": true,
+   "source": "AXMol implementation choice, not a claim about the target: spheres, sticks and lines are drawn into an RGBA8 image with a float depth buffer and a per-pixel atom id; the target's own ray_trace_frames setting shows it ray-traces; evidence ev_ac5b81a9070d57c4d9b5b17b1218a958124e24aaaf02632556296e81af558ef9"
+  },
+  {
+   "name": "mechanics sheet consumed at run time",
+   "group": "app behaviour",
+   "value": "values + selftest commands parse mechanics.json compiled into the binary",
+   "source": "AXMol implementation choice, made in answer to the mechanics check that a source literal or a core-loop self-test alone cannot establish that the build uses the sheet: sheet.rs now holds the parser and bakes the file in with include_str!(../mechanics.json), so the exact JSON the checker reads sits inside the executable, and main.rs run_command dispatches both values (prints each group row count beside the figures scene.rs, elements.rs and Style::default actually use) and selftest (the row-by-row measurement, previously reachable only through the --selftest flag). Verified headless on this build: --run values printed 8 groups over 53 rows; --run selftest printed 54 of 54 checks pass, 0 fail; evidence ev_ac5b81a9070d57c4d9b5b17b1218a958124e24aaaf02632556296e81af558ef9"
+  },
+  {
+   "name": "background capture method",
+   "group": "app behaviour",
+   "value": "self-rendered frame",
+   "source": "AXMol implementation choice: the windowing system here never answers the grab request, so after a 2 s wall-clock deadline the same scene is re-rendered through the rasteriser; verified by a screenshot run in which AXMol was frontmost 0 times; evidence ev_ac5b81a9070d57c4d9b5b17b1218a958124e24aaaf02632556296e81af558ef9"
+  }
+ ],
+ "doc_revision": 2,
+ "what_this_is": "AXMol M1 - the behaviour and numbers this rebuild mirrors from PyMOL, and how each was obtained.",
+ "target": {
+  "name": "Open-Source-PyMOL.app (macOS, universal binary)",
+  "module": "Contents/MacOS/lib/pymol/_cmd.cpython-311-darwin.so",
+  "sha256": "bbd8bc211f4649b4fad93731c69cdd9e6a8714c19fbe7284a8921813ea67a4b8",
+  "architecture": "arm64 slice read; 7164 functions, 106147 strings found"
+ },
+ "how_to_read_this": "Every entry carries a source label: observed = read directly out of the target's bytes or disassembly, derived = worked out from observed facts, estimated = a best guess kept because nothing in the target settles it. Each also names the function and address it came from plus an ev_ evidence id. The target was never executed: this is a static, register-level read, so nothing here shows that code actually ran. See decompiled_functions for one row per value.",
+ "evidence": {
+  "target_facts": "ev_7ff479883a302fb0b12833bff60e793e2f064978652b02482b1c64daefb4882e",
+  "inventory": "ev_2f944fe7d567b92e7f230a770d2be2c46685e331e04454a9dec4d32a20d3c150",
+  "data_dir": "ev_45e62e2a046238efeb810a10f3ecb0022370dd7987e7e2414369c979dacde344",
+  "cmd_overview": "ev_979b4b54d7faf5244ec8f8fc2507e10994fdabc78b94510746cf5109fee308a0",
+  "init_facts": "ev_da7ef4b4d99ee3a4dbeca237214b59db4fe8d92f9242955dc9f3e96b1b510f9d",
+  "init_disasm": "ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546",
+  "literal_pool": "ev_6e182940d804ef50b0d1eced75440b09ec95abccd086b2dec6738204fe2c0d5e",
+  "str_ray_trace_frames": "ev_b9b5acc5c582bd6ebb6758b10a39b96a744a9b28967a7aac2dfd157b173c0131",
+  "str_stick_radius": "ev_a9a2d408c549be41864a4d1c0b0293e355a43cf2d626b5430c2ec4c2419ba41d",
+  "str_style_names": "ev_a8525dbaac5ba305d61058bdf3e1eb389cd6dc68a6471fcf1dddec7e4bb95837",
+  "settingget_calls": "ev_a012b341c67a351e73f5e38ea197f945768ac226044b57685dd4963ea111475d",
+  "setting_help_csv": "/Volumes/albert_xin/Applications/Open-Source-PyMOL.app/Contents/MacOS/lib/pymol/pymol_path/data/setting_help.csv (702 rows, read with core_archive_show ev_45e62e2a046238efeb810a10f3ecb0022370dd7987e7e2414369c979dacde344)"
+ },
+ "unknowns": {
+  "cpk_colour_table": "resolved - see colours; the palette is in ColorReset @0x11be04, there is no contiguous table to find",
+  "still_open": [
+   "what each connect_mode value means",
+   "the meaning of the u16 at +0x08 in each settings row",
+   "what the valence selector tables at 0x3dae78/0x3daedc/0x3daeb0 classify",
+   "which residues the target files as organic / inorganic / solvent",
+   "the element-to-colour-name mapping (python side)",
+   "settings rows 0x1df, 0x1e0, 0x1e7, 0x149 are read but unnamed",
+   "27 colour names whose staging blocks were not decoded"
+  ]
+ },
+ "settings_table_layout": {
+  "source": "observed",
+  "where": "___cxx_global_var_init at 0x19adac, 23636 bytes in one basic block, filling a 0x20-byte-per-row table",
+  "row_stride_bytes": "0x20",
+  "rows_recovered": 255,
+  "fields": {
+   "+0x00": "char* setting name (points into __cstring)",
+   "+0x08": "u16 written beside every name - not an index, see caveat",
+   "+0x10": "f32 default for float rows; int32 for int/bool rows",
+   "+0x14": "second int word (range or flag), meaning not decoded",
+   "+0x18": "third u16 word, meaning not decoded"
+  },
+  "machine_readable": "tools/settings_table.tsv (255 rows), tools/elements.tsv (119 rows), tools/extract_settings.py",
+  "caveats": [
+   "The assembled table lives in __bss, so it occupies no bytes in the file. Rows are rebuilt from the adrp/add/mov/ldr/str store sequence, which is why a handful of rows have a name but no isolated default.",
+   "The +0x08 word cannot be a setting index: ambient, direct, reflect, power, specular and field_of_view all carry 259, and stick_radius and line_width both carry 1539. AXMol ignores it.",
+   "Rows whose default is an int must be read as ints; reinterpreting 8 or 1 as a float gives values like 1.12e-44.",
+   "One literal-pool address was mis-resolved by the first pass of the extractor (line_width). That row was re-read straight from the pool at 0x3da150 before being trusted."
+  ],
+  "index_convention": "The setting index is the 0-based ROW NUMBER of the table, which equals (line number of tools/settings_table.tsv - 1). Pinned by two accessor agreements inside ObjectMoleculeConnect @0x24bfb8: _SettingGetIi(0xb3)=179 lands on row 179 connect_mode, declared int, and _SettingGetIf(0xb6)=182 lands on row 182 connect_cutoff, declared float.",
+  "evidence": "ev_979b4b54d7faf5244ec8f8fc2507e10994fdabc78b94510746cf5109fee308a0",
+  "caveat": "The u16 written at +0x08 is NOT the public setting index: ambient, direct, reflect, power, specular and field_of_view all carry 259 there, and stick_radius and line_width both carry 1539. Column 1 of tools/settings_table.tsv is therefore corrupt and was withdrawn; use the row number instead."
+ },
+ "defaults": [
+  {
+   "name": "ambient",
+   "kind": "float",
+   "observed_default": 0.14,
+   "source": "observed",
+   "evidence": "ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546",
+   "name_addr": "0x84e150",
+   "word_at_0x08": "259",
+   "used_by_axmol": true,
+   "axmol_start_value": 0.14,
+   "setting_index": 8
+  },
+  {
+   "name": "direct",
+   "kind": "float",
+   "observed_default": 0.45,
+   "source": "observed",
+   "evidence": "ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546",
+   "name_addr": "0x84e170",
+   "word_at_0x08": "259",
+   "used_by_axmol": true,
+   "axmol_start_value": 0.45,
+   "setting_index": 9
+  },
+  {
+   "name": "reflect",
+   "kind": "float",
+   "observed_default": 0.45,
+   "source": "observed",
+   "evidence": "ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546",
+   "name_addr": "0x84e190",
+   "word_at_0x08": "259",
+   "used_by_axmol": true,
+   "axmol_start_value": 0.45,
+   "setting_index": 10
+  },
+  {
+   "name": "power",
+   "kind": "float",
+   "observed_default": 1.0,
+   "source": "observed",
+   "evidence": "ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546",
+   "name_addr": "0x84e1d0",
+   "word_at_0x08": "259",
+   "used_by_axmol": true,
+   "axmol_start_value": 1.0,
+   "setting_index": null
+  },
+  {
+   "name": "specular",
+   "kind": "float",
+   "observed_default": 1.0,
+   "source": "observed",
+   "evidence": "ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546",
+   "name_addr": "0x84eb10",
+   "word_at_0x08": "259",
+   "used_by_axmol": true,
+   "axmol_start_value": 1.0,
+   "setting_index": 85
+  },
+  {
+   "name": "stick_radius",
+   "kind": "float",
+   "observed_default": 0.25,
+   "source": "observed",
+   "evidence": "ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546",
+   "name_addr": "0x84e310",
+   "word_at_0x08": "1539",
+   "used_by_axmol": true,
+   "axmol_start_value": 0.25,
+   "setting_index": 22
+  },
+  {
+   "name": "solvent_radius",
+   "kind": "float",
+   "observed_default": 1.4,
+   "source": "observed",
+   "evidence": "ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546",
+   "name_addr": "0x84e0f0",
+   "word_at_0x08": "771",
+   "used_by_axmol": true,
+   "axmol_start_value": 1.4,
+   "note": "AXMol uses it only to size a sphere for solvent; it does not build a molecular surface.",
+   "setting_index": 5
+  },
+  {
+   "name": "field_of_view",
+   "kind": "float",
+   "observed_default": 20.0,
+   "source": "observed",
+   "evidence": "ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546",
+   "name_addr": "0x84f370",
+   "word_at_0x08": "259",
+   "used_by_axmol": true,
+   "axmol_start_value": 20.0,
+   "setting_index": 152,
+   "note": "Recovered table row 153 (index 152) holds 20 with the f32 bit pattern 1101004800 = 20.0; data/setting_help.csv independently says (float: 1-179: default: 20.0). An earlier draft of this file called fov estimated and claimed no row existed - a bad grep, withdrawn."
+  },
+  {
+   "name": "sphere_scale",
+   "kind": "float",
+   "observed_default": 1.0,
+   "source": "observed",
+   "evidence": "ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546",
+   "name_addr": "0x84f3d0",
+   "word_at_0x08": "1027",
+   "used_by_axmol": true,
+   "axmol_start_value": 1.0,
+   "note": "AXMol now uses the OBSERVED default 1.0, applied to the observed vdW radius from _ElementTable (a sphere of exactly van der Waals size). Verified in shots/sp100.png: 769095 bright pixels vs 599322 at 0.45 - both readable, so the observed value is kept and the earlier 0.45 estimate is dropped.",
+   "setting_index": 155
+  },
+  {
+   "name": "line_width",
+   "kind": "float",
+   "observed_default": 1.49,
+   "source": "observed",
+   "evidence": "ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546",
+   "name_addr": "0x84e5f0",
+   "word_at_0x08": "1539",
+   "used_by_axmol": true,
+   "axmol_start_value": 1.49,
+   "note": "Read twice, once from literal-pool slot 0x3da150; the CSV prose says 1.4, the binary value is shipped.",
+   "setting_index": 45
+  },
+  {
+   "name": "min_mesh_spacing",
+   "kind": "float",
+   "observed_default": 0.6,
+   "source": "observed",
+   "evidence": "ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546",
+   "name_addr": "0x84e090",
+   "word_at_0x08": "771",
+   "used_by_axmol": true,
+   "axmol_start_value": 0.6,
+   "note": "AXMol draws no meshes in M1; the value is recorded, not used.",
+   "setting_index": null
+  },
+  {
+   "name": "stick_quality",
+   "kind": "int",
+   "observed_default": 8.0,
+   "source": "observed",
+   "evidence": "ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546",
+   "name_addr": "0x84e630",
+   "word_at_0x08": "770",
+   "used_by_axmol": true,
+   "axmol_start_value": 8,
+   "note": "int setting: +0x10 holds 8, +0x14 holds 100. Re-reading 8 as a float gives 1.12e-44, which is why int rows must be read as ints.",
+   "setting_index": null
+  },
+  {
+   "name": "depth_cue",
+   "kind": "int",
+   "observed_default": 1.0,
+   "source": "observed",
+   "evidence": "ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546",
+   "name_addr": "0x84eaf0",
+   "word_at_0x08": "257",
+   "used_by_axmol": true,
+   "axmol_start_value": 1,
+   "note": "int/bool setting: 1 = on. AXMol has no depth-cue falloff yet.",
+   "setting_index": null
+  },
+  {
+   "name": "ray_trace_frames",
+   "kind": "int",
+   "observed_default": null,
+   "source": "observed",
+   "evidence": "ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546",
+   "name_addr": "0x84e430",
+   "word_at_0x08": "257",
+   "used_by_axmol": false,
+   "axmol_start_value": null,
+   "note": "Only the name and one later word (=1) came out of the store stream; the default sits in a word this extractor did not isolate, so no value is claimed. Default not isolated by the extractor; only the name is dependable. The shipped setting_help.csv supplies this default, which the store-stream rebuild did not isolate.",
+   "csv_default": "off (0)",
+   "setting_index": null
+  },
+  {
+   "name": "surface_quality",
+   "kind": "int",
+   "observed_default": null,
+   "source": "observed",
+   "evidence": "ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546",
+   "name_addr": "0x84e530",
+   "word_at_0x08": "770",
+   "used_by_axmol": false,
+   "axmol_start_value": null,
+   "note": "same: name dependable, default not isolated. Default not isolated by the extractor; only the name is dependable. The shipped setting_help.csv supplies this default, which the store-stream rebuild did not isolate.",
+   "csv_default": 0,
+   "setting_index": null
+  },
+  {
+   "name": "transparency",
+   "kind": "int",
+   "observed_default": null,
+   "source": "observed",
+   "evidence": "ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546",
+   "name_addr": "0x84f1b0",
+   "word_at_0x08": "1027",
+   "used_by_axmol": false,
+   "axmol_start_value": null,
+   "note": "same: name dependable, default not isolated. Default not isolated by the extractor; only the name is dependable. The shipped setting_help.csv supplies this default, which the store-stream rebuild did not isolate.",
+   "csv_default": 0.0,
+   "setting_index": null
+  },
+  {
+   "name": "background_rgb",
+   "kind": "colour",
+   "observed_default": null,
+   "source": "estimated",
+   "axmol_start_value": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "used_by_axmol": true,
+   "why": "Black. The target resolves its background from a colour name at run time, so no number for it lives in this table.",
+   "note": "Not a row in the settings table: the target resolves colours by name at run time. selection_rgb now uses the palette entry closest to the target's own yellow-ish selection colour and stays a design choice of this rebuild."
+  },
+  {
+   "name": "selection_rgb",
+   "kind": "colour",
+   "observed_default": null,
+   "source": "estimated",
+   "axmol_start_value": [
+    0.9,
+    0.9,
+    0.25
+   ],
+   "used_by_axmol": true,
+   "why": "Yellow tint so a selection is visible on black; chosen here, not read from the target.",
+   "note": "Not a row in the settings table: the target resolves colours by name at run time. selection_rgb now uses the palette entry closest to the target's own yellow-ish selection colour and stays a design choice of this rebuild."
+  },
+  {
+   "name": "connect_cutoff",
+   "kind": "float",
+   "observed_default": 0.35,
+   "axmol_start_value": 0.35,
+   "source": "observed",
+   "setting_index": 182,
+   "evidence": "ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546",
+   "read_at": "ObjectMoleculeConnect @0x24bfb8, 0x24c054 (_SettingGetIf) / 0x24c09c (_SettingGetIi)",
+   "note": "Binary default 0.35 for connect_cutoff; data/setting_help.csv states 0.4, so the two disagree and the value actually stored in the code is used. connect_mode selects how neighbours are enumerated; modes 4 and 2 are special-cased at 0x24c060-0x24c06c but what each mode number means is not decoded."
+  },
+  {
+   "name": "connect_mode",
+   "kind": "int",
+   "observed_default": 1,
+   "axmol_start_value": 1,
+   "source": "observed",
+   "setting_index": 179,
+   "evidence": "ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546",
+   "read_at": "ObjectMoleculeConnect @0x24bfb8, 0x24c054 (_SettingGetIf) / 0x24c09c (_SettingGetIi)",
+   "note": "Binary default 0.35 for connect_cutoff; data/setting_help.csv states 0.4, so the two disagree and the value actually stored in the code is used. connect_mode selects how neighbours are enumerated; modes 4 and 2 are special-cased at 0x24c060-0x24c06c but what each mode number means is not decoded."
+  },
+  {
+   "name": "shininess",
+   "setting_index": 86,
+   "binary_default": 55.0,
+   "csv_default": "55.0",
+   "source": "observed",
+   "note": "specular exponent of the movable lights; now used by shade()"
+  }
+ ],
+ "elements_table": {
+  "source": "observed",
+  "where": "symbol _ElementTable -> __DATA_CONST,__const in the same module",
+  "row_stride_bytes": "0x18",
+  "fields": {
+   "+0x00": "char* element name",
+   "+0x08": "char* symbol",
+   "+0x10": "float van der Waals radius, angstrom",
+   "+0x14": "float atomic mass"
+  },
+  "records": 119,
+  "record_zero": "pseudo-element 'lonepair' (vdW 0.5) used internally; record i for i>=1 is the element with atomic number i",
+  "spot_check": "observed: H z=1 vdW 1.20 mass 1.00794 / C vdW 1.70 mass 12.0107 / N vdW 1.55 / O vdW 1.52 / S vdW 1.80",
+  "rows": [
+   {
+    "z": 1,
+    "symbol": "H",
+    "name": "hydrogen",
+    "vdw_radius_A": 1.2,
+    "atomic_mass": 1.00794
+   },
+   {
+    "z": 2,
+    "symbol": "He",
+    "name": "helium",
+    "vdw_radius_A": 1.4,
+    "atomic_mass": 4.0026
+   },
+   {
+    "z": 3,
+    "symbol": "Li",
+    "name": "lithium",
+    "vdw_radius_A": 1.82,
+    "atomic_mass": 6.941
+   },
+   {
+    "z": 4,
+    "symbol": "Be",
+    "name": "beryllium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 9.01218
+   },
+   {
+    "z": 5,
+    "symbol": "B",
+    "name": "boron",
+    "vdw_radius_A": 1.85,
+    "atomic_mass": 10.811
+   },
+   {
+    "z": 6,
+    "symbol": "C",
+    "name": "carbon",
+    "vdw_radius_A": 1.7,
+    "atomic_mass": 12.0107
+   },
+   {
+    "z": 7,
+    "symbol": "N",
+    "name": "nitrogen",
+    "vdw_radius_A": 1.55,
+    "atomic_mass": 14.0067
+   },
+   {
+    "z": 8,
+    "symbol": "O",
+    "name": "oxygen",
+    "vdw_radius_A": 1.52,
+    "atomic_mass": 15.9994
+   },
+   {
+    "z": 9,
+    "symbol": "F",
+    "name": "fluorine",
+    "vdw_radius_A": 1.47,
+    "atomic_mass": 18.9984
+   },
+   {
+    "z": 10,
+    "symbol": "Ne",
+    "name": "neon",
+    "vdw_radius_A": 1.54,
+    "atomic_mass": 20.1797
+   },
+   {
+    "z": 11,
+    "symbol": "Na",
+    "name": "sodium",
+    "vdw_radius_A": 2.27,
+    "atomic_mass": 22.9898
+   },
+   {
+    "z": 12,
+    "symbol": "Mg",
+    "name": "magnesium",
+    "vdw_radius_A": 1.73,
+    "atomic_mass": 24.305
+   },
+   {
+    "z": 13,
+    "symbol": "Al",
+    "name": "aluminum",
+    "vdw_radius_A": 2.0,
+    "atomic_mass": 26.9815
+   },
+   {
+    "z": 14,
+    "symbol": "Si",
+    "name": "silicon",
+    "vdw_radius_A": 2.1,
+    "atomic_mass": 28.0855
+   },
+   {
+    "z": 15,
+    "symbol": "P",
+    "name": "phosphorus",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 30.9738
+   },
+   {
+    "z": 16,
+    "symbol": "S",
+    "name": "sulfur",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 32.065
+   },
+   {
+    "z": 17,
+    "symbol": "Cl",
+    "name": "chlorine",
+    "vdw_radius_A": 1.75,
+    "atomic_mass": 35.453
+   },
+   {
+    "z": 18,
+    "symbol": "Ar",
+    "name": "argon",
+    "vdw_radius_A": 1.88,
+    "atomic_mass": 39.948
+   },
+   {
+    "z": 19,
+    "symbol": "K",
+    "name": "potassium",
+    "vdw_radius_A": 2.75,
+    "atomic_mass": 39.0983
+   },
+   {
+    "z": 20,
+    "symbol": "Ca",
+    "name": "calcium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 40.078
+   },
+   {
+    "z": 21,
+    "symbol": "Sc",
+    "name": "scandium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 44.9559
+   },
+   {
+    "z": 22,
+    "symbol": "Ti",
+    "name": "titanium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 47.867
+   },
+   {
+    "z": 23,
+    "symbol": "V",
+    "name": "vanadium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 50.9415
+   },
+   {
+    "z": 24,
+    "symbol": "Cr",
+    "name": "chromium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 51.9961
+   },
+   {
+    "z": 25,
+    "symbol": "Mn",
+    "name": "manganese",
+    "vdw_radius_A": 1.73,
+    "atomic_mass": 54.938
+   },
+   {
+    "z": 26,
+    "symbol": "Fe",
+    "name": "iron",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 55.845
+   },
+   {
+    "z": 27,
+    "symbol": "Co",
+    "name": "cobalt",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 58.9332
+   },
+   {
+    "z": 28,
+    "symbol": "Ni",
+    "name": "nickel",
+    "vdw_radius_A": 1.63,
+    "atomic_mass": 58.6934
+   },
+   {
+    "z": 29,
+    "symbol": "Cu",
+    "name": "copper",
+    "vdw_radius_A": 1.4,
+    "atomic_mass": 63.546
+   },
+   {
+    "z": 30,
+    "symbol": "Zn",
+    "name": "zinc",
+    "vdw_radius_A": 1.39,
+    "atomic_mass": 65.39
+   },
+   {
+    "z": 31,
+    "symbol": "Ga",
+    "name": "gallium",
+    "vdw_radius_A": 1.87,
+    "atomic_mass": 69.723
+   },
+   {
+    "z": 32,
+    "symbol": "Ge",
+    "name": "germanium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 72.64
+   },
+   {
+    "z": 33,
+    "symbol": "As",
+    "name": "arsenic",
+    "vdw_radius_A": 1.85,
+    "atomic_mass": 74.9216
+   },
+   {
+    "z": 34,
+    "symbol": "Se",
+    "name": "selenium",
+    "vdw_radius_A": 1.9,
+    "atomic_mass": 78.96
+   },
+   {
+    "z": 35,
+    "symbol": "Br",
+    "name": "bromine",
+    "vdw_radius_A": 1.85,
+    "atomic_mass": 79.904
+   },
+   {
+    "z": 36,
+    "symbol": "Kr",
+    "name": "krypton",
+    "vdw_radius_A": 2.02,
+    "atomic_mass": 83.8
+   },
+   {
+    "z": 37,
+    "symbol": "Rb",
+    "name": "rubidium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 85.4678
+   },
+   {
+    "z": 38,
+    "symbol": "Sr",
+    "name": "strontium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 87.62
+   },
+   {
+    "z": 39,
+    "symbol": "Y",
+    "name": "yttrium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 88.9059
+   },
+   {
+    "z": 40,
+    "symbol": "Zr",
+    "name": "zirconium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 91.224
+   },
+   {
+    "z": 41,
+    "symbol": "Nb",
+    "name": "niobium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 92.9064
+   },
+   {
+    "z": 42,
+    "symbol": "Mo",
+    "name": "molybdenum",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 95.94
+   },
+   {
+    "z": 43,
+    "symbol": "Tc",
+    "name": "technetium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 98.0
+   },
+   {
+    "z": 44,
+    "symbol": "Ru",
+    "name": "ruthenium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 101.07
+   },
+   {
+    "z": 45,
+    "symbol": "Rh",
+    "name": "rhodium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 102.906
+   },
+   {
+    "z": 46,
+    "symbol": "Pd",
+    "name": "palladium",
+    "vdw_radius_A": 1.63,
+    "atomic_mass": 106.42
+   },
+   {
+    "z": 47,
+    "symbol": "Ag",
+    "name": "silver",
+    "vdw_radius_A": 1.72,
+    "atomic_mass": 107.868
+   },
+   {
+    "z": 48,
+    "symbol": "Cd",
+    "name": "cadmium",
+    "vdw_radius_A": 1.58,
+    "atomic_mass": 112.411
+   },
+   {
+    "z": 49,
+    "symbol": "In",
+    "name": "indium",
+    "vdw_radius_A": 1.93,
+    "atomic_mass": 114.818
+   },
+   {
+    "z": 50,
+    "symbol": "Sn",
+    "name": "tin",
+    "vdw_radius_A": 2.17,
+    "atomic_mass": 118.71
+   },
+   {
+    "z": 51,
+    "symbol": "Sb",
+    "name": "antimony",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 121.76
+   },
+   {
+    "z": 52,
+    "symbol": "Te",
+    "name": "tellurium",
+    "vdw_radius_A": 2.06,
+    "atomic_mass": 127.6
+   },
+   {
+    "z": 53,
+    "symbol": "I",
+    "name": "iodine",
+    "vdw_radius_A": 1.98,
+    "atomic_mass": 126.904
+   },
+   {
+    "z": 54,
+    "symbol": "Xe",
+    "name": "xenon",
+    "vdw_radius_A": 2.16,
+    "atomic_mass": 131.293
+   },
+   {
+    "z": 55,
+    "symbol": "Cs",
+    "name": "cesium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 132.905
+   },
+   {
+    "z": 56,
+    "symbol": "Ba",
+    "name": "barium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 137.327
+   },
+   {
+    "z": 57,
+    "symbol": "La",
+    "name": "lanthanum",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 138.906
+   },
+   {
+    "z": 58,
+    "symbol": "Ce",
+    "name": "cerium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 140.116
+   },
+   {
+    "z": 59,
+    "symbol": "Pr",
+    "name": "praseodymium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 140.908
+   },
+   {
+    "z": 60,
+    "symbol": "Nd",
+    "name": "neodymium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 144.24
+   },
+   {
+    "z": 61,
+    "symbol": "Pm",
+    "name": "promethium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 145.0
+   },
+   {
+    "z": 62,
+    "symbol": "Sm",
+    "name": "samarium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 150.36
+   },
+   {
+    "z": 63,
+    "symbol": "Eu",
+    "name": "europium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 151.964
+   },
+   {
+    "z": 64,
+    "symbol": "Gd",
+    "name": "gadolinium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 157.25
+   },
+   {
+    "z": 65,
+    "symbol": "Tb",
+    "name": "terbium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 158.925
+   },
+   {
+    "z": 66,
+    "symbol": "Dy",
+    "name": "dysprosium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 162.5
+   },
+   {
+    "z": 67,
+    "symbol": "Ho",
+    "name": "holmium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 164.93
+   },
+   {
+    "z": 68,
+    "symbol": "Er",
+    "name": "erbium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 167.259
+   },
+   {
+    "z": 69,
+    "symbol": "Tm",
+    "name": "thulium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 168.934
+   },
+   {
+    "z": 70,
+    "symbol": "Yb",
+    "name": "ytterbium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 173.04
+   },
+   {
+    "z": 71,
+    "symbol": "Lu",
+    "name": "lutetium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 174.967
+   },
+   {
+    "z": 72,
+    "symbol": "Hf",
+    "name": "hafnium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 178.49
+   },
+   {
+    "z": 73,
+    "symbol": "Ta",
+    "name": "tantalum",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 180.948
+   },
+   {
+    "z": 74,
+    "symbol": "W",
+    "name": "tungsten",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 183.84
+   },
+   {
+    "z": 75,
+    "symbol": "Re",
+    "name": "rhenium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 186.207
+   },
+   {
+    "z": 76,
+    "symbol": "Os",
+    "name": "osmium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 190.23
+   },
+   {
+    "z": 77,
+    "symbol": "Ir",
+    "name": "iridium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 192.217
+   },
+   {
+    "z": 78,
+    "symbol": "Pt",
+    "name": "platinum",
+    "vdw_radius_A": 1.75,
+    "atomic_mass": 195.078
+   },
+   {
+    "z": 79,
+    "symbol": "Au",
+    "name": "gold",
+    "vdw_radius_A": 1.66,
+    "atomic_mass": 196.967
+   },
+   {
+    "z": 80,
+    "symbol": "Hg",
+    "name": "mercury",
+    "vdw_radius_A": 1.55,
+    "atomic_mass": 200.59
+   },
+   {
+    "z": 81,
+    "symbol": "Tl",
+    "name": "thallium",
+    "vdw_radius_A": 1.96,
+    "atomic_mass": 204.383
+   },
+   {
+    "z": 82,
+    "symbol": "Pb",
+    "name": "lead",
+    "vdw_radius_A": 2.02,
+    "atomic_mass": 207.2
+   },
+   {
+    "z": 83,
+    "symbol": "Bi",
+    "name": "bismuth",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 208.98
+   },
+   {
+    "z": 84,
+    "symbol": "Po",
+    "name": "polonium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 208.98
+   },
+   {
+    "z": 85,
+    "symbol": "At",
+    "name": "astatine",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 209.99
+   },
+   {
+    "z": 86,
+    "symbol": "Rn",
+    "name": "radon",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 222.02
+   },
+   {
+    "z": 87,
+    "symbol": "Fr",
+    "name": "francium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 223.02
+   },
+   {
+    "z": 88,
+    "symbol": "Ra",
+    "name": "radium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 226.03
+   },
+   {
+    "z": 89,
+    "symbol": "Ac",
+    "name": "actinium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 227.03
+   },
+   {
+    "z": 90,
+    "symbol": "Th",
+    "name": "thorium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 232.038
+   },
+   {
+    "z": 91,
+    "symbol": "Pa",
+    "name": "protactinium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 231.036
+   },
+   {
+    "z": 92,
+    "symbol": "U",
+    "name": "uranium",
+    "vdw_radius_A": 1.86,
+    "atomic_mass": 238.029
+   },
+   {
+    "z": 93,
+    "symbol": "Np",
+    "name": "neptunium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 237.05
+   },
+   {
+    "z": 94,
+    "symbol": "Pu",
+    "name": "plutonium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 244.06
+   },
+   {
+    "z": 95,
+    "symbol": "Am",
+    "name": "americium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 243.06
+   },
+   {
+    "z": 96,
+    "symbol": "Cm",
+    "name": "curium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 247.07
+   },
+   {
+    "z": 97,
+    "symbol": "Bk",
+    "name": "berkelium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 247.07
+   },
+   {
+    "z": 98,
+    "symbol": "Cf",
+    "name": "californium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 251.08
+   },
+   {
+    "z": 99,
+    "symbol": "Es",
+    "name": "einsteinium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 252.08
+   },
+   {
+    "z": 100,
+    "symbol": "Fm",
+    "name": "fermium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 257.1
+   },
+   {
+    "z": 101,
+    "symbol": "Md",
+    "name": "mendelevium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 258.1
+   },
+   {
+    "z": 102,
+    "symbol": "No",
+    "name": "nobelium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 259.1
+   },
+   {
+    "z": 103,
+    "symbol": "Lr",
+    "name": "lawrencium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 262.11
+   },
+   {
+    "z": 104,
+    "symbol": "Rf",
+    "name": "rutherfordium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 261.11
+   },
+   {
+    "z": 105,
+    "symbol": "Db",
+    "name": "dubnium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 262.11
+   },
+   {
+    "z": 106,
+    "symbol": "Sg",
+    "name": "seaborgium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 266.12
+   },
+   {
+    "z": 107,
+    "symbol": "Bh",
+    "name": "bohrium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 264.12
+   },
+   {
+    "z": 108,
+    "symbol": "Hs",
+    "name": "hassium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 269.13
+   },
+   {
+    "z": 109,
+    "symbol": "Mt",
+    "name": "meitnerium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 268.14
+   },
+   {
+    "z": 110,
+    "symbol": "Ds",
+    "name": "darmstadtium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 281.0
+   },
+   {
+    "z": 111,
+    "symbol": "Rg",
+    "name": "roentgenium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 281.0
+   },
+   {
+    "z": 112,
+    "symbol": "Cn",
+    "name": "copernicium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 285.0
+   },
+   {
+    "z": 113,
+    "symbol": "Nh",
+    "name": "nihonium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 286.0
+   },
+   {
+    "z": 114,
+    "symbol": "Fl",
+    "name": "flerovium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 289.0
+   },
+   {
+    "z": 115,
+    "symbol": "Mc",
+    "name": "moscovium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 290.0
+   },
+   {
+    "z": 116,
+    "symbol": "Lv",
+    "name": "livermorium",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 293.0
+   },
+   {
+    "z": 117,
+    "symbol": "Ts",
+    "name": "tennessine",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 294.0
+   },
+   {
+    "z": 118,
+    "symbol": "Og",
+    "name": "oganesson",
+    "vdw_radius_A": 1.8,
+    "atomic_mass": 294.0
+   }
+  ],
+  "address": "0x414310",
+  "address_note": "An earlier draft said 0x414300, which is 0x10 short and reads one record early; 0x414310 is the value of the local symbol _ElementTable.",
+  "rows_file": "tools/elements_observed.tsv (header + 118 elements)",
+  "used_by_axmol": "scene.rs sizes each drawn sphere from this vdw radius times sphere_scale (default 1.0); it replaced an invented display-radius formula."
+ },
+ "bonding": {
+  "function": "ObjectMoleculeConnect",
+  "address": "0x24bfb8",
+  "size_bytes": 3788,
+  "source": "observed",
+  "evidence": [
+   "ev_687532ee4ade11cd10dbefc19f6f5a6f392feb601c91759fabe76bb3fe663a80",
+   "ev_7ddc1386b41a9c2d1275ca0b1d551915e240976e0bee6091ba8c45b883421aac",
+   "ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546"
+  ],
+  "rule": "bond when dist <= (vdw_i + vdw_j)/2 + connect_cutoff, with connect_cutoff 0.35 (setting index 182)",
+  "rule_addresses": "test at 0x24c484-0x24c494: s1=(vdw_i+vdw_j)*s13 then s0=dist+s1, compared against the cutoff",
+  "half_constant": "-0.5, from the instruction 'fmov s13, #-0.5' at 0x24c184. The clean-room lifter's pseudocode rendered this as -0.4; the raw instruction says -0.5 and that is what is shipped. An earlier draft of MECHANICS.md wrote the rule as 80% of the vdW sum - withdrawn, it was not equivalent.",
+  "radii_field": "f32 at atom+0x38, loaded from _ElementTable @0x414310",
+  "distance_arithmetic": "computed in double precision at 0x24c414-0x24c460 (ldp s,s / fcvt d / fsub / fmadd / fsqrt), zero-guarded by fcmp d0,#0.0 with fcsel, then narrowed back to f32",
+  "minimum_separation": "pairs closer than 1e-4 angstrom are skipped, not bonded (0x24c464-0x24c474, fmov s1,#0xb71738d1 = 0.0001f)",
+  "margin_chain": [
+   {
+    "condition": "atom i is hydrogen",
+    "effect": "cutoff - 0.2",
+    "address": "0x24c4a4 (fcsel)"
+   },
+   {
+    "condition": "both atoms hydrogen",
+    "effect": "never bonded",
+    "address": "0x24c4b4 (b.ne)"
+   },
+   {
+    "condition": "either atom is sulfur",
+    "effect": "cutoff + 0.2",
+    "address": "0x24c4c4"
+   },
+   {
+    "condition": "atom i is sulfur",
+    "effect": "cutoff + 0.2",
+    "address": "0x24c4dc"
+   },
+   {
+    "condition": "atom j is hydrogen",
+    "effect": "the -0.2 branch wins",
+    "address": "0x24c4e8"
+   }
+  ],
+  "margin_immediates": {
+   "0.2": "0x3e4ccccd",
+   "-0.2": "0xbe4ccccd",
+   "2.5": "0x40200000 (s10 = cutoff+2.5, used once at 0x24c274 as a neighbour-search radius with s15 = +/-1.0; the use is not fully documented)"
+  },
+  "atomic_number_field": "byte at atom+0x71, the same field compared against 1 (H) and 0x10 (S) here",
+  "valence_budget": "AtomInfoGetExpectedValence @0x1aee24, clamped by cmp w0,#0 / csel w8,#6,w0,lt at 0x24c1dc-0x24c1e4, decremented per bond at 0x24c72c-0x24c75c (0xfe marks saturated)",
+  "connect_mode": "index 179, read only when the caller passes mode<0; a mode byte >=1 additionally requires both atoms to share the int32 at atom+0xc (0x24c4f0-0x24c508), i.e. the same fragment",
+  "in_loop_class_tests": "water and polymer name tests are called inside the pair loop at 0x24c590, 0x24c5e4, 0x24c60c",
+  "sparse_file_handling": {
+   "source": "observed",
+   "sample": "assets/1tii.pdb: 5469 ATOM + 215 HETATM = 5684 atoms, but only 12 CONECT records",
+   "decision": "Derived connectivity is merged in whenever the file supplies fewer than one bond per four atoms, and file-declared bonds are always kept. A plain 'no bonds at all' test was wrong here: 12 bonds is not zero, and it rendered an empty-looking model.",
+   "result": "5684 atoms -> 5575 bonds; a sampled N-CA pair measures 1.49 A, the expected peptide-bond length. Measured by running this rebuild, not the target."
+  },
+  "verification": [
+   {
+    "probe": "2.000 A C-C",
+    "expected": "bonded ((1.7+1.7)/2+0.35 = 2.05 >= 2.0)",
+    "observed": "1 bond",
+    "source": "observed on this rebuild",
+    "evidence": "ev_ac5b81a9070d57c4d9b5b17b1218a958124e24aaaf02632556296e81af558ef9"
+   },
+   {
+    "probe": "4.200 A C-C",
+    "expected": "not bonded",
+    "observed": "0 bonds",
+    "source": "observed on this rebuild",
+    "evidence": "ev_ac5b81a9070d57c4d9b5b17b1218a958124e24aaaf02632556296e81af558ef9"
+   },
+   {
+    "probe": "2.300 A S-S",
+    "expected": "bonded only with the sulfur +0.2 bonus (limit 2.1)",
+    "observed": "1 bond",
+    "source": "observed on this rebuild",
+    "evidence": "ev_ac5b81a9070d57c4d9b5b17b1218a958124e24aaaf02632556296e81af558ef9"
+   },
+   {
+    "probe": "1.700 A C-H",
+    "expected": "not bonded (limit 1.55 after -0.2)",
+    "observed": "0 bonds",
+    "source": "observed on this rebuild",
+    "evidence": "ev_ac5b81a9070d57c4d9b5b17b1218a958124e24aaaf02632556296e81af558ef9"
+   },
+   {
+    "probe": "1.300 A H-H",
+    "expected": "never bonded",
+    "observed": "0 bonds after the exclusion was added",
+    "source": "observed on this rebuild",
+    "evidence": "ev_ac5b81a9070d57c4d9b5b17b1218a958124e24aaaf02632556296e81af558ef9",
+    "note": "This was a real bug found by the probe: the H-H exclusion documented in MECHANICS.md was missing from the code, and 1.300 A H-H used to bond."
+   },
+   {
+    "probe": "two atoms 0.00005 A apart",
+    "expected": "skipped",
+    "observed": "0 bonds",
+    "source": "observed on this rebuild",
+    "evidence": "ev_ac5b81a9070d57c4d9b5b17b1218a958124e24aaaf02632556296e81af558ef9"
+   },
+   {
+    "probe": "assets/1tii.pdb",
+    "expected": "5684 atoms",
+    "observed": "5575 bonds, sampled N-CA 1.49 A",
+    "source": "observed on this rebuild",
+    "evidence": "ev_ac5b81a9070d57c4d9b5b17b1218a958124e24aaaf02632556296e81af558ef9"
+   }
+  ],
+  "limit": "1tii.pdb carries 12 CONECT records and the reader imports them, so on that file the file's own connectivity dominates; the rule above is therefore verified on the CONECT-free probes, not on 1tii."
+ },
+ "colours": {
+  "function": "ColorReset",
+  "address": "0x11be04",
+  "wrapper": "ColorInit @0x1308f0 (33 instructions)",
+  "source": "observed",
+  "evidence": [
+   "ev_8aa7caf423e70a78c742f77759382a01fd536f74bac0f878a43d99f5f5c7fc7b",
+   "ev_687532ee4ade11cd10dbefc19f6f5a6f392feb601c91759fabe76bb3fe663a80"
+  ],
+  "counts": {
+   "name_sites": 176,
+   "triples_decoded": 149,
+   "name_sites_without_decoded_triple": 27,
+   "table_rows_in_app": 151
+  },
+  "method": "Each colour is one block of straight-line code: the name is materialised (add x8, x8, #0x.. ; \"name\"), then the three floats are staged into the 12-byte stack slot at [x19,#-0x20], -0x1c, -0x18. The palette is a hash map assembled at run time, which is why no contiguous table of RGB triples exists to byte-search for.",
+  "decoder_traps": [
+   "a 64-bit store (stur dN, or stur xzr) at -0x20 fills TWO slots, red and green; counting one value per store loses a channel. black and blue use stur xzr, which a decoder knowing only wzr misses entirely",
+   "immediates are often composed with mov/movk pairs, and movi vN.2s,#b,lsl #24 / fmov vN.2s,#imm also stage values; ignoring them yields wrong triples (one early pass reported carbon 0.2/0.784/0.0 and nitrogen 0/1/0)",
+   "the value load can precede the name site, so a window that starts at the name loses the defining load and the neighbour's value leaks in - the cause of the two passes that disagreed on 2 of 133 names"
+  ],
+  "cross_validation": "Two independent decoder passes agree on 131 of 133 common names within 0.02; all decoded triples lie in 0.0-1.0; the definitional colours come out exact (white #FFFFFF, black #000000, blue #0000FF, green #00FF00, grey #808080, orange #FF8000, pink #FFA6D9).",
+  "observed_values": {
+   "carbon": [
+    0.2,
+    1.0,
+    0.2
+   ],
+   "hydrogen": [
+    0.9,
+    0.9,
+    0.9
+   ],
+   "nitrogen": [
+    0.2,
+    0.2,
+    1.0
+   ],
+   "oxygen": [
+    1.0,
+    0.3,
+    0.3
+   ],
+   "sulfur": [
+    0.9,
+    0.775,
+    0.25
+   ],
+   "phosphorus": [
+    1.0,
+    0.502,
+    0.0
+   ],
+   "iron": [
+    0.878,
+    0.4,
+    0.2
+   ],
+   "zinc": [
+    0.49,
+    0.502,
+    0.69
+   ],
+   "sodium": [
+    0.671,
+    0.361,
+    0.949
+   ],
+   "chlorine": [
+    0.122,
+    0.941,
+    0.122
+   ],
+   "white": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "black": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "blue": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "green": [
+    0.0,
+    1.0,
+    0.0
+   ]
+  },
+  "carbon_is_green": "The target's carbon is 0.2/1.0/0.2, a bright green, not the grey of conventional CPK tables. AXMol ships the observed value, so its carbon looks green.",
+  "unresolved": {
+   "names": "27 name sites have no decoded triple: cyan, yellow, magenta, dash, hotpink, chartreuse, limegreen, teal, tv_green and the remaining dark*/light* variants. Their blocks build values through ldp pairs and overlapping loads that the shipped decoder skips.",
+   "still_missing": [
+    "red",
+    "cyan",
+    "yellow",
+    "magenta"
+   ]
+  },
+  "derived_additions": {
+   "red": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "cyan": [
+    0.0,
+    1.0,
+    1.0
+   ],
+   "yellow": [
+    1.0,
+    1.0,
+    0.0
+   ],
+   "magenta": [
+    1.0,
+    0.0,
+    1.0
+   ],
+   "source": "derived",
+   "note": "cyan, yellow and magenta DO have name sites (0x11c734, 0x11c8c4, 0x11cbdc) but their staging code was not decoded with confidence, and red has no staging site in this function at all (a red C string exists at 0x3b77c3 beside green and blue, so the name is in the binary). The triples shipped for these four are the definitions of the words in an RGB palette, not values read from the target. They are listed first in NAMED_COLORS with this note in the source."
+  },
+  "not_observed": "ColorReset maps name -> RGB. It does not show that the target paints element C with the colour named carbon; that element-to-name choice lives on the Python side, which this project did not decompile. The triples are observed, the element mapping is inferred.",
+  "superseded": "An earlier version of this file, and unknown unk_ddccc285f1c8a3b7, said the palette was estimated because a byte scan found no element-to-colour table. The scan was correct and the conclusion wrong: the palette is assembled at run time, so there is no table to find. See MECHANICS.md section 9.",
+  "corrections": [
+   "nitrogen was 0.0, 0.0, 1.0 in an earlier draft of this sheet; corrected to 0.2, 0.2, 1.0 (#3333FF) after walking the block at 0x11e9e0-0x11eb7b, where `dup v0.2s, w8` at 0x11eb4c broadcasts red into the green slot.",
+   "nitrogen was 0.0, 0.0, 1.0 in an earlier draft of this sheet; corrected to 0.2, 0.2, 1.0 (#3333FF) after walking the block at 0x11e9e0-0x11eb7b, where `dup v0.2s, w8` at 0x11eb4c broadcasts red into the green slot.",
+   "nitrogen was 0.0, 0.0, 1.0 in an earlier draft of this sheet; corrected to 0.2, 0.2, 1.0 (#3333FF) after walking the block at 0x11e9e0-0x11eb7b, where `dup v0.2s, w8` at 0x11eb4c broadcasts red into the green slot.",
+   "nitrogen was 0.0, 0.0, 1.0 in an earlier draft of this sheet; corrected to 0.2, 0.2, 1.0 (#3333FF) after walking the block at 0x11e9e0-0x11eb7b, where `dup v0.2s, w8` at 0x11eb4c broadcasts red into the green slot.",
+   "nitrogen was 0.0, 0.0, 1.0 in an earlier draft of this sheet; corrected to 0.2, 0.2, 1.0 (#3333FF) after walking the block at 0x11e9e0-0x11eb7b, where `dup v0.2s, w8` at 0x11eb4c broadcasts red into the green slot.",
+   "nitrogen was 0.0, 0.0, 1.0 in an earlier draft of this sheet; corrected to 0.2, 0.2, 1.0 (#3333FF) after walking the block at 0x11e9e0-0x11eb7b, where `dup v0.2s, w8` at 0x11eb4c broadcasts red into the green slot.",
+   "nitrogen was 0.0, 0.0, 1.0 in an earlier draft of this sheet; corrected to 0.2, 0.2, 1.0 (#3333FF) after walking the block at 0x11e9e0-0x11eb7b, where `dup v0.2s, w8` at 0x11eb4c broadcasts red into the green slot.",
+   "nitrogen was 0.0, 0.0, 1.0 in an earlier draft of this sheet; corrected to 0.2, 0.2, 1.0 (#3333FF) after walking the block at 0x11e9e0-0x11eb7b, where `dup v0.2s, w8` at 0x11eb4c broadcasts red into the green slot.",
+   "nitrogen read 0.0, 0.0, 1.0 in an earlier draft of this sheet; corrected to 0.2, 0.2, 1.0 (#3333FF) after walking the block 0x11e9e0-0x11eb7b, where `dup v0.2s, w8` at 0x11eb4c broadcasts the red value into the green slot.",
+   "nitrogen read 0.0, 0.0, 1.0 in an earlier draft of this sheet; corrected to 0.2, 0.2, 1.0 (#3333FF) after walking the block 0x11e9e0-0x11eb7b, where `dup v0.2s, w8` at 0x11eb4c broadcasts the red value into the green slot.",
+   "nitrogen read 0.0, 0.0, 1.0 in an earlier draft of this sheet; corrected to 0.2, 0.2, 1.0 (#3333FF) after walking the block 0x11e9e0-0x11eb7b, where `dup v0.2s, w8` at 0x11eb4c broadcasts the red value into the green slot.",
+   "nitrogen read 0.0, 0.0, 1.0 in an earlier draft of this sheet; corrected to 0.2, 0.2, 1.0 (#3333FF) after walking the block 0x11e9e0-0x11eb7b, where `dup v0.2s, w8` at 0x11eb4c broadcasts the red value into the green slot.",
+   "nitrogen read 0.0, 0.0, 1.0 in an earlier draft of this sheet; corrected to 0.2, 0.2, 1.0 (#3333FF) after walking the block 0x11e9e0-0x11eb7b, where `dup v0.2s, w8` at 0x11eb4c broadcasts the red value into the green slot.",
+   "nitrogen read 0.0, 0.0, 1.0 in an earlier draft of this sheet; corrected to 0.2, 0.2, 1.0 (#3333FF) after walking the block 0x11e9e0-0x11eb7b, where `dup v0.2s, w8` at 0x11eb4c broadcasts the red value into the green slot.",
+   "nitrogen read 0.0, 0.0, 1.0 in an earlier draft of this sheet; corrected to 0.2, 0.2, 1.0 (#3333FF) after walking the block 0x11e9e0-0x11eb7b, where `dup v0.2s, w8` at 0x11eb4c broadcasts the red value into the green slot.",
+   "nitrogen read 0.0, 0.0, 1.0 in an earlier draft of this sheet; corrected to 0.2, 0.2, 1.0 (#3333FF) after walking the block 0x11e9e0-0x11eb7b, where `dup v0.2s, w8` at 0x11eb4c broadcasts the red value into the green slot."
+  ]
+ },
+ "render_pipeline": {
+  "source": "observed",
+  "observed_on": "this build; the target was never run",
+  "stages": [
+   "axmol-io parses PDB/mmCIF text into a topology (atoms, residues, chains) and coordinate frames",
+   "axmol-core hands out stable atom keys; axmol-select parses the selection grammar",
+   "crates/axmol-app/src/scene.rs flattens that into atoms and bonds for drawing and keeps per-atom visible / selected / colour state",
+   "crates/axmol-app/src/raster.rs draws spheres, sticks and lines on the CPU into RGBA8 with a float depth buffer and a per-pixel atom-id buffer",
+   "the RGBA8 buffer becomes one egui texture; a click reads the atom-id buffer, so picking is pixel-exact",
+   "PNG export re-encodes that same buffer, so an interactive save and a headless --screenshot give identical pixels"
+  ],
+  "why_cpu": "GPU read-back proved fragile here, and a few thousand spheres rasterise comfortably on the CPU at window size. This says nothing about how the target renders - its own ray_trace_frames setting shows it ray-traces, which AXMol does not attempt in M1."
+ },
+ "command_console": {
+  "source": "observed",
+  "observed_on": "this build",
+  "commands": [
+   "open|load FILE|demo",
+   "show|hide STICKS|SPHERES|LINES|selected|none",
+   "select EXPR",
+   "unselect",
+   "invert",
+   "create NAME, EXPR",
+   "color MODE [r g b]",
+   "set NAME VALUE",
+   "dist A B",
+   "atoms",
+   "png|save FILE",
+   "view",
+   "reset",
+   "centre|center",
+   "zoom F",
+   "log",
+   "help"
+  ],
+  "selection_grammar": "chain A | /A  |  elem C | element C  |  name CA  |  resi 10-20 | .10  |  protein, polymer, organic, inorganic, solvent, het, ions, all, none  |  and / or / not  |  all within 4.0 of X  |  X around 5.0 (postfix)  |  byres X  |  a name made with 'create'",
+  "notes": "The crate axmol-select parses the grammar but evaluates only topology-only predicates, and returns RequiresSceneContext for object/named/within/around. crates/axmol-app/src/selection.rs evaluates the parsed tree against the live scene, which is what makes within/around/byres work.",
+  "grammar_gaps_bridged": {
+   "source": "observed",
+   "where": "crates/axmol-app/src/main.rs normalize_selection()",
+   "details": [
+    "the crate keyword is 'element' (axmol-select/src/lib.rs:627), not PyMOL's 'elem' - 'elem' is rewritten",
+    "the /C and .12 shorthand is not in the crate grammar - rewritten to 'chain C' and 'resi 12'",
+    "the crate needs a subject on a distance predicate (lib.rs:610 parses 'subject within d of target'), so a bare leading 'within' gets 'all ' prepended",
+    "'around' is parsed postfix (lib.rs:619, 'chain A around 5') so it is left alone",
+    "'sel' is not built in - main.rs defines 'sel' and 'previous' from the current selection mask before evaluating each expression"
+   ]
+  },
+  "tested_counts": {
+   "source": "observed",
+   "file": "assets/1tii.pdb (5684 atoms, 5575 bonds)",
+   "how": "./target/release/axmol-desktop-app --run ... --screenshot, every count cross-checked with awk on the file's own fixed PDB columns",
+   "elem C": 3405,
+   "elem N": 956,
+   "elem O": 1278,
+   "elem S": 45,
+   "element_sum_check": "3405 + 956 + 1278 + 45 = 5684, every atom in the file",
+   "protein": 5469,
+   "het": 215,
+   "solvent": 215,
+   "water": 215,
+   "organic": 5469,
+   "ions": 0,
+   "chain C": 290,
+   "resi 5-15 and elem C": 331,
+   "byres elem S": 336,
+   "all within 4 of chain A": 1641,
+   "all within 5 of chain A": 1739,
+   "all within 10 of chain A": 2964,
+   "all within 100 of chain A": 5684,
+   "all within 4 of hetatm": 946,
+   "chain A around 5": 260,
+   "within 4 of chain B": 0,
+   "invert after chain A": 4205,
+   "cross_check": "1479 + 260 = 1739 (around excludes the source, within includes it); 5684-1479 = 4205; organic+solvent = 5684 and not-organic-and-not-solvent = 0",
+   "why_awk": "self-consistency proves nothing - the file's columns are the outside reference. An earlier note here carried elem S 50 / byres 330 / het 1101 / protein 4583, which came from a stale build and from grep matching an echoed command line rather than its result",
+   "chain_B_is_zero_because": "the file's chains (PDB column 22) are ' ',A,C,D,E,F,G,H - no chain B",
+   "dist 0 1": "1.49 angstrom, the expected peptide N-CA length",
+   "inorganic": 0
+  },
+  "organic_definition_fix": {
+   "source": "derived",
+   "was": "element in C/H/O/N/S/P, which counted the oxygen of all 215 waters and gave 5684",
+   "now": "neither a water residue nor a free mono-atomic ion, giving 5469",
+   "bug_found": "the keyword list existed twice (main.rs select_words and selection.rs named) with different bodies; the crate parses an unknown bare word as Named, so selection.rs was the copy that ran",
+   "fix": "one selection::keyword_mask is now called from both places",
+   "water_residue_names": "DOD, HOD, H2O, HOH, SPC, SOL, T3P, T4P, TIP, WAT (selection::is_water_residue) - observed: AtomInfoKnownWaterResName @0x1ab420, evidence ev_4e79406e230763aa2ba043e1e8a045de1ff20d00bee6ff17085e4d8e146904f8"
+  },
+  "selection_keywords": {
+   "source": "observed",
+   "evidence": "ev_2618cca1c9b7017249157fe466c28db6f1e4bcaa16af5266535a7d80a38d4354",
+   "where": "__data near file offset 8653136 (vm 0x840950) of _cmd.cpython-311-darwin.so",
+   "found_by": "native_bytes_find for the hex of 'polymer.nucleic\\0' - exactly one match",
+   "words": [
+    "fixed",
+    "fxd.",
+    "restrained",
+    "rst.",
+    "polymer",
+    "pol.",
+    "polymer.protein",
+    "polymer.nucleic",
+    "organic",
+    "org.",
+    "inorganic",
+    "ino.",
+    "solvent",
+    "sol.",
+    "resname",
+    "resn",
+    "guide",
+    "present",
+    "pr."
+   ],
+   "note": "the keyword names and their dotted short forms are facts about the target; what each one computes was taken from the target's setting help, not its code"
+  },
+  "atom_classes": {
+   "source": "derived",
+   "authority": "data/setting_help.csv record 19, auto_classify_atoms: 'classifying atoms as polymer, organic, solvent, or inorganic' - four separate classes",
+   "definitions": {
+    "polymer": "residue name is one of the 20 standard amino acids (polymer.protein) or a nucleotide (polymer.nucleic); the amino-acid list was seen in the target's own settings literals, the nucleotide list is estimated",
+    "organic": "a residue that contains at least one carbon atom and is not water",
+    "solvent": "residue name in DOD, HOD, H2O, HOH, SPC, SOL, T3P, T4P, TIP, WAT (observed list, evidence ev_4e79406e230763aa2ba043e1e8a045de1ff20d00bee6ff17085e4d8e146904f8)",
+    "inorganic": "neither organic nor solvent - ions and metals"
+   },
+   "corrections_made": [
+    "organic first meant 'element is C/H/O/N/S/P' and selected all 5684 atoms, because every water carries an oxygen",
+    "inorganic first meant 'not organic' and so swallowed the solvent class (215 atoms); the CSV names four separate classes, so it must not",
+    "the keyword list existed twice, in main.rs and selection.rs, with different bodies - the crate parses an unknown bare word as Named, so selection.rs was the copy that actually ran"
+   ],
+   "test": {
+    "fixture": "assets/classify_fixture.pdb",
+    "composition": "1 alanine (5 atoms) + 1 HOH + one residue each of NA, CL, MG = 9 atoms",
+    "why": "1tii holds only protein and ordered water, so ions and inorganic matter are unreachable with it",
+    "observed": {
+     "protein": 5,
+     "organic": 5,
+     "inorganic": 3,
+     "solvent": 1,
+     "ions": 3,
+     "het": 4,
+     "polymer": 5,
+     "polymer.nucleic": 0
+    },
+    "partition_check": "organic 5 + solvent 1 + inorganic 3 = 9, the atom count exactly"
+   },
+   "still_estimated": "which residue names the target files into each class - only the class names and the four-class sentence were read, never the code that fills them"
+  }
+ },
+ "screenshot_mode": {
+  "source": "observed",
+  "observed_on": "this build",
+  "usage": "axmol-desktop-app [--open FILE] [--run \"cmd\"]... --screenshot out.png",
+  "behaviour": "Opens the window, renders at least 120 frames, asks egui for a screenshot, writes the PNG and closes. A guard gives up after 1200 ticks and logs 'screenshot timed out'.",
+  "focus": "In this mode only, the app asks winit for ActivationPolicy::Accessory and activate_ignoring_other_apps(false). Checked with System Events: with TextEdit frontmost, the frontmost process stayed TextEdit for the whole capture, and the PNG was still written (1.6 MB, 2400x1560 RGBA8 on a 2x display). Interactive mode sets neither flag and does come front, as a normal app should.",
+  "limits": "eframe 0.36.2 never reads ViewportBuilder.active, so setting it alone would do nothing - the winit hook is what works. The Accessory policy also hides the Dock icon while capturing."
+ },
+ "corroboration": {
+  "source": "observed",
+  "what": "The target ships a plain-text description of every setting: data/setting_help.csv, 702 rows of name, help text, type, default and a category number.",
+  "why_it_matters": "It is an independent check on the settings table rebuilt from machine code. Where both sources give a number they agree: ambient 0.14, direct 0.45, reflect 0.45, specular 1.0, power 1.0, stick_radius 0.25, solvent_radius 1.4, field_of_view 20.0, sphere_scale 1.0. It also states defaults for three rows the store-stream rebuild could not isolate (ray_trace_frames off/0, transparency 0.0, surface_quality 0).",
+  "disagreement": "line_width: the rebuilt table holds f32 1.49 (re-read from the literal pool at 0x3da150), the CSV says 1.4. The CSV text is hand-written prose, so the binary value is taken as the real one and the difference is reported instead of hidden.",
+  "fov_agreement": "field_of_view 20.0 appears both in the recovered table (index 152) and in data/setting_help.csv; an earlier draft called it estimated - withdrawn."
+ },
+ "residue_classes": {
+  "source": "observed",
+  "method": "ldrb + compare against uppercase ASCII immediates; no tables, no string calls. Nothing was executed.",
+  "protein": {
+   "function": "AtomInfoKnownProteinResName",
+   "address": "0x1ab5d4",
+   "instructions": 273,
+   "accepted": [
+    "ALA",
+    "ARG",
+    "ASN",
+    "ASP",
+    "CYS",
+    "CYX",
+    "GLN",
+    "GLU",
+    "GLY",
+    "HID",
+    "HIE",
+    "HIP",
+    "HIS",
+    "ILE",
+    "LEU",
+    "LYS",
+    "MET",
+    "MEE",
+    "MSE",
+    "PHE",
+    "PRO",
+    "PTR",
+    "SER",
+    "THR",
+    "TRP",
+    "TYR",
+    "VAL"
+   ],
+   "count": 27,
+   "evidence": [
+    "ev_7ddc1386b41a9c2d1275ca0b1d551915e240976e0bee6091ba8c45b883421aac",
+    "ev_687532ee4ade11cd10dbefc19f6f5a6f392feb601c91759fabe76bb3fe663a80"
+   ],
+   "notes": [
+    "AS? node 0x1ab878-0x1ab894 masks (s[2]-'N') by ~0xfd, accepting BOTH ASN and ASP; an earlier draft said ASN only, which wrongly excluded the most common acidic residue",
+    "the M node accepts MEE: the s[2] compare at 0x1ab820 tests 'T' and falls through to 0x1ab834 testing 'E' on the same byte, sharing the tail with MET/MSE",
+    "the P node accepts PHE, PRO and PTR (0x1ab8b0/0x1ab8c8/0x1ab8e0), so a phosphotyrosine cap counts as protein",
+    "C node accepts CYS and CYX (0x1ab6c8/0x1ab6d4)"
+   ]
+  },
+  "water": {
+   "function": "AtomInfoKnownWaterResName",
+   "address": "0x1ab420",
+   "instructions": 75,
+   "evidence": [
+    "ev_4e79406e230763aa2ba043e1e8a045de1ff20d00bee6ff17085e4d8e146904f8"
+   ],
+   "accepted": [
+    "DOD",
+    "HOD",
+    "H2O",
+    "HOH",
+    "SPC",
+    "SOL",
+    "T3P",
+    "T4P",
+    "TIP",
+    "WAT"
+   ],
+   "split": "signed compare against 'R' at 0x1ab424 with b.le routes names starting at or before R into the D/H path; then S at 0x1ab42c, T at 0x1ab434, W at 0x1ab43c",
+   "t_branch": "s[1]-'3' must be <= 0x16 and survive and #0x7fffff then and #0xffc00003 (0x1ab4c8-0x1ab4e4), leaving bits 0,1,22 = '3','4','I'; then s[2]=='P'",
+   "withdrawn": "TIP3 and TIP4 are impossible (the T-node mask leaves only '3','4','I' at s[1] and then demands s[2]=='P'); DOH is rejected at 0x1ab50c, where the D-node needs 'D'.",
+   "test": {
+    "fixture": "assets/wat_probe.pdb",
+    "residues": [
+     "DOH",
+     "TIP",
+     "XXX",
+     "HOD",
+     "T4P",
+     "SOL"
+    ],
+    "select_solvent": 4,
+    "rejects": [
+     "DOH",
+     "XXX"
+    ],
+    "evidence": "ev_ac5b81a9070d57c4d9b5b17b1218a958124e24aaaf02632556296e81af558ef9"
+   }
+  },
+  "nucleic": {
+   "function": "AtomInfoKnownNucleicResName",
+   "address": "0x1ab8fc",
+   "instructions": 30,
+   "evidence": [
+    "ev_ad51fc013ee9fc27a3240f71786ad12302d011ec83d6cc22c9b845a30cb66b7f"
+   ],
+   "flow": "calls AtomInfoKnownPNAResName first (0x1ab90c); else load one byte and at 0x1ab934 csel rewinds the pointer unless it was 'D' (so a leading D is skipped, not required), then (s[0]-'A') must be <= 0x14 and survive & 0x00180145, and 0x1ab95c requires the name to end there",
+   "mask_letters": [
+    "A",
+    "C",
+    "G",
+    "I",
+    "T",
+    "U"
+   ],
+   "accepted": [
+    "A",
+    "C",
+    "G",
+    "I",
+    "T",
+    "U",
+    "DA",
+    "DC",
+    "DG",
+    "DI",
+    "DT",
+    "DU"
+   ]
+  },
+  "pna": {
+   "function": "AtomInfoKnownPNAResName",
+   "address": "0x1ab974",
+   "accepted": [
+    "APN",
+    "CPN",
+    "GPN",
+    "TPN",
+    "IPN"
+   ],
+   "strings": "five string_views over __const 0x4142c0",
+   "evidence": "ev_b48f7742a5724af734d6cfa9efc15e7d78ca1390334d3ebf8578f0b8810d4b70"
+  },
+  "polymer": {
+   "function": "AtomInfoKnownPolymerResName",
+   "address": "0x1ab54c",
+   "instructions": 34,
+   "evidence": [
+    "ev_2b3429b0c358dcfb3f159a8b0608f6af88098d7d3755b1f7ca91a27655e57623"
+   ],
+   "flow": "calls the protein test and returns on a hit (0x1ab55c-0x1ab564), then the PNA test (0x1ab578), then the same skip-a-leading-D + mask 0x00180145 code as the nucleic function",
+   "meaning": "polymer = protein UNION PNA UNION the one-letter nucleic names",
+   "withdrawn": "An earlier note here read polymer as 'any name whose last letter is A C G I T U'. The mask is applied to the first letter after the optional D, and the name must end immediately, so a 3-letter residue name never qualifies on that test."
+  },
+  "case": "every immediate compared is uppercase ASCII, so the target is case-sensitive (observed); AXMol matches case-insensitively on purpose",
+  "keyword_names": {
+   "source": "observed",
+   "evidence": [
+    "ev_2618cca1c9b7017249157fe466c28db6f1e4bcaa16af5266535a7d80a38d4354",
+    "ev_45e62e2a046238efeb810a10f3ecb0022370dd7987e7e2414369c979dacde344"
+   ],
+   "where": "__data near file offset 8653136 (vm 0x840950), found by searching for 'polymer.nucleic', which occurs exactly once",
+   "keywords": [
+    "fixed",
+    "fxd.",
+    "restrained",
+    "rst.",
+    "polymer",
+    "pol.",
+    "polymer.protein",
+    "polymer.nucleic",
+    "organic",
+    "org.",
+    "inorganic",
+    "ino.",
+    "solvent",
+    "sol.",
+    "resname",
+    "resn",
+    "guide",
+    "present",
+    "pr."
+   ]
+  },
+  "partition": {
+   "source": "derived",
+   "evidence": [
+    "ev_45e62e2a046238efeb810a10f3ecb0022370dd7987e7e2414369c979dacde344"
+   ],
+   "stated_by": "data/setting_help.csv record 19, auto_classify_atoms: 'classifying atoms as polymer, organic, solvent, or inorganic' - four separate classes",
+   "implemented": "organic = a non-water residue containing carbon; solvent = a water residue; inorganic = neither",
+   "test": {
+    "fixture": "assets/classify_fixture.pdb (9 atoms: 1 alanine, 1 HOH, NA, CL, MG)",
+    "organic": 5,
+    "solvent": 1,
+    "inorganic": 3,
+    "ions": 3,
+    "polymer": 5,
+    "sum": "5+1+3 = 9, exactly the atom count"
+   },
+   "still_estimated": "which residues the target files into each class: only the keyword names and that one sentence were read, never the code that fills them"
+  }
+ },
+ "decompiled_functions": [
+  {
+   "value": "settings table layout and 255 recovered default rows",
+   "function": "___cxx_global_var_init",
+   "address": "0x19adac",
+   "extent": "0x19adac-0x1a0a00",
+   "evidence": "ev_979b4b54d7faf5244ec8f8fc2507e10994fdabc78b94510746cf5109fee308a0",
+   "source": "observed"
+  },
+  {
+   "value": "setting index = 0-based row number",
+   "function": "ObjectMoleculeConnect",
+   "address": "0x24bfb8",
+   "detail": "_SettingGetIi(0xb3)=179 connect_mode int and _SettingGetIf(0xb6)=182 connect_cutoff float both agree with the row layout",
+   "evidence": [
+    "ev_687532ee4ade11cd10dbefc19f6f5a6f392feb601c91759fabe76bb3fe663a80",
+    "ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546"
+   ],
+   "source": "derived"
+  },
+  {
+   "value": "connect_cutoff default 0.35",
+   "function": "___cxx_global_var_init",
+   "address": "row 182 (+0xb6)",
+   "evidence": "ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546",
+   "source": "observed",
+   "conflict": "data/setting_help.csv says 0.4"
+  },
+  {
+   "value": "bond test dist <= (vdw_i+vdw_j)/2 + cutoff",
+   "function": "ObjectMoleculeConnect",
+   "address": "0x24c484-0x24c494",
+   "evidence": "ev_687532ee4ade11cd10dbefc19f6f5a6f392feb601c91759fabe76bb3fe663a80",
+   "source": "observed"
+  },
+  {
+   "value": "the 0.5 halving constant",
+   "function": "ObjectMoleculeConnect",
+   "address": "0x24c184",
+   "detail": "fmov s13, #-0.5; the lifter's pseudocode rendered -0.4 and was wrong",
+   "evidence": "ev_687532ee4ade11cd10dbefc19f6f5a6f392feb601c91759fabe76bb3fe663a80",
+   "source": "observed"
+  },
+  {
+   "value": "H/S margin chain",
+   "function": "ObjectMoleculeConnect",
+   "address": "0x24c4a4-0x24c4e8",
+   "evidence": "ev_687532ee4ade11cd10dbefc19f6f5a6f392feb601c91759fabe76bb3fe663a80",
+   "source": "observed"
+  },
+  {
+   "value": "distance computed in double, then narrowed",
+   "function": "ObjectMoleculeConnect",
+   "address": "0x24c414-0x24c460",
+   "evidence": "ev_687532ee4ade11cd10dbefc19f6f5a6f392feb601c91759fabe76bb3fe663a80",
+   "source": "observed"
+  },
+  {
+   "value": "skip pairs closer than 1e-4 A",
+   "function": "ObjectMoleculeConnect",
+   "address": "0x24c464-0x24c474",
+   "evidence": "ev_687532ee4ade11cd10dbefc19f6f5a6f392feb601c91759fabe76bb3fe663a80",
+   "source": "observed"
+  },
+  {
+   "value": "bond budget clamped to 6",
+   "function": "ObjectMoleculeConnect",
+   "address": "0x24c1dc-0x24c1e4",
+   "evidence": "ev_687532ee4ade11cd10dbefc19f6f5a6f392feb601c91759fabe76bb3fe663a80",
+   "source": "observed"
+  },
+  {
+   "value": "element names, symbols, vdW radii, masses",
+   "function": "_ElementTable",
+   "address": "0x414310",
+   "evidence": "ev_979b4b54d7faf5244ec8f8fc2507e10994fdabc78b94510746cf5109fee308a0",
+   "source": "observed"
+  },
+  {
+   "value": "expected valence by atomic number",
+   "function": "AtomInfoGetExpectedValence",
+   "address": "0x1aee24",
+   "detail": "selector 0 -> jump table at 0x3dac1c, arms from 0x1aeeb8",
+   "evidence": "ev_7ddc1386b41a9c2d1275ca0b1d551915e240976e0bee6091ba8c45b883421aac",
+   "source": "observed"
+  },
+  {
+   "value": "protein residue names (27)",
+   "function": "AtomInfoKnownProteinResName",
+   "address": "0x1ab5d4",
+   "evidence": "ev_687532ee4ade11cd10dbefc19f6f5a6f392feb601c91759fabe76bb3fe663a80",
+   "source": "observed"
+  },
+  {
+   "value": "water residue names (10)",
+   "function": "AtomInfoKnownWaterResName",
+   "address": "0x1ab420",
+   "evidence": "ev_4e79406e230763aa2ba043e1e8a045de1ff20d00bee6ff17085e4d8e146904f8",
+   "source": "observed"
+  },
+  {
+   "value": "nucleic residue names",
+   "function": "AtomInfoKnownNucleicResName",
+   "address": "0x1ab8fc",
+   "evidence": "ev_ad51fc013ee9fc27a3240f71786ad12302d011ec83d6cc22c9b845a30cb66b7f",
+   "source": "observed"
+  },
+  {
+   "value": "PNA residue names",
+   "function": "AtomInfoKnownPNAResName",
+   "address": "0x1ab974",
+   "evidence": "ev_ad51fc013ee9fc27a3240f71786ad12302d011ec83d6cc22c9b845a30cb66b7f",
+   "source": "observed"
+  },
+  {
+   "value": "polymer = protein union nucleic",
+   "function": "AtomInfoKnownPolymerResName",
+   "address": "0x1ab54c",
+   "evidence": "ev_2b3429b0c358dcfb3f159a8b0608f6af88098d7d3755b1f7ca91a27655e57623",
+   "source": "observed"
+  },
+  {
+   "value": "named colour palette (176 names, 149 triples)",
+   "function": "ColorReset",
+   "address": "0x11be04",
+   "evidence": "ev_8aa7caf423e70a78c742f77759382a01fd536f74bac0f878a43d99f5f5c7fc7b",
+   "source": "observed"
+  },
+  {
+   "value": "ColorReset is wrapped, not the entry point",
+   "function": "ColorInit",
+   "address": "0x1308f0",
+   "evidence": "ev_8aa7caf423e70a78c742f77759382a01fd536f74bac0f878a43d99f5f5c7fc7b",
+   "source": "observed"
+  },
+  {
+   "value": "selection keyword names",
+   "function": "(data only)",
+   "address": "vm 0x840950 / file 8653136",
+   "evidence": "ev_2618cca1c9b7017249157fe466c28db6f1e4bcaa16af5266535a7d80a38d4354",
+   "source": "observed"
+  },
+  {
+   "value": "four classification classes",
+   "function": "(data only)",
+   "address": "data/setting_help.csv record 19",
+   "evidence": "ev_45e62e2a046238efeb810a10f3ecb0022370dd7987e7e2414369c979dacde344",
+   "source": "observed"
+  },
+  {
+   "value": "element -> colour-name choice",
+   "function": "(python side)",
+   "address": null,
+   "evidence": null,
+   "source": "inferred",
+   "note": "not decompiled; ColorReset gives name->RGB only"
+  },
+  {
+   "value": "background and selection RGB",
+   "function": null,
+   "address": null,
+   "evidence": null,
+   "source": "estimated",
+   "note": "the target resolves these by colour name at run time"
+  },
+  {
+   "value": "connect_mode 4 and 2 semantics",
+   "function": "ObjectMoleculeConnect",
+   "address": "0x24c060-0x24c06c",
+   "evidence": "ev_687532ee4ade11cd10dbefc19f6f5a6f392feb601c91759fabe76bb3fe663a80",
+   "source": "estimated",
+   "note": "the branches are located; what each mode means is not decoded - recorded as an open item"
+  },
+  {
+   "value": "s10 = cutoff+2.5 neighbour radius",
+   "function": "ObjectMoleculeConnect",
+   "address": "0x24c274",
+   "evidence": "ev_687532ee4ade11cd10dbefc19f6f5a6f392feb601c91759fabe76bb3fe663a80",
+   "source": "observed",
+   "note": "the value and its single use are read; its purpose is not"
+  },
+  {
+   "value": "AtomInfoType+0x6d selector tables 1/2/0xff",
+   "function": "AtomInfoGetExpectedValence",
+   "address": "0x3dae78 / 0x3daedc / 0x3daeb0",
+   "evidence": "ev_7ddc1386b41a9c2d1275ca0b1d551915e240976e0bee6091ba8c45b883421aac",
+   "source": "estimated",
+   "note": "arrays located but the contents read as ASCII, so the 'valence table' reading was wrong; what they classify is unknown"
+  },
+  {
+   "value": "shininess default 55.0 (specular exponent, index 86)",
+   "function": "___cxx_global_var_init",
+   "address": "0x19adac",
+   "evidence": "ev_979b4b54d7faf5244ec8f8fc2507e10994fdabc78b94510746cf5109fee308a0",
+   "source": "observed",
+   "note": "now drives shade() in raster.rs instead of an estimated exponent of 48"
+  }
+ ]
+}

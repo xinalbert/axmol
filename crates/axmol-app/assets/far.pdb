@@ -1,0 +1,4 @@
+HEADER    FAR PROBE
+ATOM      1 C1   C01 A   1       0.000   0.000   0.000                       C
+ATOM      2 C1   C02 A   1       4.200   0.000   0.000                       C
+END

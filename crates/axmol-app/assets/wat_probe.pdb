@@ -1,0 +1,8 @@
+HEADER    WATER-NAME PROBE
+ATOM      1 O1   DOH A   1       0.000   0.000   0.000                       O
+ATOM      2 O1   TIP A   2       0.000   3.000   0.000                       O
+ATOM      3 O1   XXX A   3       0.000   6.000   0.000                       O
+ATOM      4 O1   HOD A   4       0.000   9.000   0.000                       O
+ATOM      5 P1   T4P A   5       0.000  12.000   0.000                       P
+ATOM      6 S1   SOL A   6       0.000  15.000   0.000                       S
+END

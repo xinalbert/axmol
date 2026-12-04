@@ -1,0 +1,4 @@
+HEADER    HYD PROBE
+ATOM      1 C1   C01 A   1       0.000   0.000   0.000                       C
+ATOM      2 H1   C02 A   1       1.700   0.000   0.000                       H
+END

@@ -1,0 +1,4 @@
+HEADER    SUL PROBE
+ATOM      1 S1   C01 A   1       0.000   0.000   0.000                       S
+ATOM      2 S1   C02 A   1       2.300   0.000   0.000                       S
+END

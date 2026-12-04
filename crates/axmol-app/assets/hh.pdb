@@ -1,0 +1,4 @@
+HEADER    HH PROBE
+ATOM      1 H1   C01 A   1       0.000   0.000   0.000                       H
+ATOM      2 H1   C02 A   1       1.300   0.000   0.000                       H
+END
