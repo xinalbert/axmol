@@ -24,11 +24,10 @@ fn junction() -> Molecule {
 }
 
 fn camera() -> Camera {
-    Camera {
-        pitch: 0.0,
-        distance: 12.0,
-        ..Camera::default()
-    }
+    let mut camera = Camera::default();
+    camera.distance = 12.0;
+    camera.set_angles(0.0, 0.0);
+    camera
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]

@@ -100,11 +100,9 @@ fn molecular_pixels_and_async_pick_match_cpu() {
     let mut mol = molecule(JUNCTION);
     mol.color[0] = [1., 0., 0.];
     mol.color[1] = [0., 0., 1.];
-    let mut cam = Camera {
-        pitch: 0.0,
-        distance: 12.0,
-        ..Camera::default()
-    };
+    let mut cam = Camera::default();
+    cam.distance = 12.0;
+    cam.set_angles(0.0, 0.0);
     let mut style = Style {
         ambient: 1.,
         direct: 0.,
@@ -118,7 +116,8 @@ fn molecular_pixels_and_async_pick_match_cpu() {
     {
         match case {
             1 => {
-                cam.yaw = 0.5;
+                cam.set_angles(0.5, std::f32::consts::FRAC_PI_2);
+                assert!(cam.orbit([0.0, 0.0], [0.0, 0.3]));
                 cam.pan = [24.0, -16.0];
                 style.spheres = true;
                 style.sphere_scale = 0.55;
@@ -133,7 +132,7 @@ fn molecular_pixels_and_async_pick_match_cpu() {
                 mol.atoms[0].pos = [0., 0., -1.];
                 mol.atoms[1].pos = [0., 0., 1.];
                 mol.bonds.retain(|b| b.a == 0 && b.b == 1);
-                cam.yaw = 0.0;
+                cam.set_angles(0.0, 0.0);
                 cam.pan = [0.0; 2];
                 style.spheres = false;
                 mol.selected[0] = false;
@@ -227,11 +226,9 @@ fn sphere_crossing_the_near_plane_occludes_farther_geometry() {
     // and depth must select the nearer of the two collinear spheres.
     let targets = Targets::new(&device, [160, 160]).unwrap();
     let center = [0.; 3];
-    let cam = Camera {
-        pitch: 0.,
-        distance: 1.,
-        ..Camera::default()
-    };
+    let mut cam = Camera::default();
+    cam.distance = 1.0;
+    cam.set_angles(0.0, 0.0);
     let solids = [
         Primitive::Sphere {
             center: [0., 0., 0.],
@@ -319,7 +316,7 @@ fn viewport_benchmark() {
         let mut completion = Vec::new();
         let mut pass = Vec::new();
         for i in 0..100 {
-            camera.yaw = (i % 20) as f32 * 0.015;
+            camera.set_angles((i % 20) as f32 * 0.015, 0.2);
             let start = Instant::now();
             std::hint::black_box(raster::render(&mol, &camera, &style, size[0], size[1], &[]));
             let cpu_ms = start.elapsed().as_secs_f64() * 1000.0;
@@ -404,11 +401,9 @@ fn swept_triangles_and_atom_solids_share_depth_and_pick_ids() {
     let (adapter, device, queue) = device();
     let mut renderer = Renderer::new(&adapter, &device).unwrap();
     let targets = Targets::new(&device, [192, 160]).unwrap();
-    let camera = Camera {
-        pitch: 0.0,
-        distance: 10.0,
-        ..Camera::default()
-    };
+    let mut camera = Camera::default();
+    camera.distance = 10.0;
+    camera.set_angles(0.0, 0.0);
     let style = Style {
         ambient: 1.0,
         direct: 0.0,

@@ -21,6 +21,8 @@ cargo run --locked -p axmol-app -- --selftest
 
 桌面默认使用 wgpu 绘制分子。可加 `--cpu-viewport` 显式启用 CPU 回退，排查渲染差异。
 
+在视口拖动可像 PyMOL 默认轨迹球一样旋转分子。靠近中心拖动会翻转视角，沿外缘拖动会绕屏幕轴滚转，旋转可以连续越过正上方和正下方。用滚轮缩放，或用控制台 `view top` 等命令切换预设视角。
+
 蛋白 cartoon 使用 PDB/mmCIF 文件的二级结构注释。使用 **Representation** 面板切换，或在控制台执行以下命令，显示 A 链 cartoon 和配体 sticks。Cα-only 数据使用 `show ribbon`。CPU 回退显示球棒和线框。
 
 ```text

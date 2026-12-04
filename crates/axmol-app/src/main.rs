@@ -823,14 +823,13 @@ impl AxmolApp {
                     ("rear", std::f32::consts::PI, 0.0),
                     ("right", std::f32::consts::FRAC_PI_2, 0.0),
                     ("left", -std::f32::consts::FRAC_PI_2, 0.0),
-                    ("top", 0.0, std::f32::consts::FRAC_PI_2 - 0.001),
-                    ("bottom", 0.0, -(std::f32::consts::FRAC_PI_2 - 0.001)),
+                    ("top", 0.0, std::f32::consts::FRAC_PI_2),
+                    ("bottom", 0.0, -std::f32::consts::FRAC_PI_2),
                 ];
                 if dir.is_empty() {
                     self.cam.pan = [0.0, 0.0];
                 } else if let Some(&(_, y, p)) = presets.iter().find(|(k, _, _)| *k == dir) {
-                    self.cam.yaw = y;
-                    self.cam.pitch = p;
+                    self.cam.set_angles(y, p);
                     self.cam.pan = [0.0, 0.0];
                     if let Some(mol) = self.mol.as_ref() {
                         self.cam.fit(mol.radius);
@@ -840,11 +839,8 @@ impl AxmolApp {
                     return;
                 }
                 self.dirty = true;
-                self.say(format!(
-                    "camera: yaw {:.0}° pitch {:.0}°",
-                    self.cam.yaw.to_degrees(),
-                    self.cam.pitch.to_degrees()
-                ));
+                let [yaw, pitch] = self.cam.angles().map(f32::to_degrees);
+                self.say(format!("camera: yaw {yaw:.0}° pitch {pitch:.0}°"));
             }
             "log" => {
                 for line in self.log.clone() {
@@ -1073,10 +1069,18 @@ impl AxmolApp {
         let rect = layout.rect();
         let [w, h] = layout.size.map(|dim| dim as f32);
 
-        if resp.dragged() {
-            let d = resp.drag_delta();
-            self.cam.orbit(d.x * 0.008, d.y * 0.008);
-            self.dirty = true;
+        if resp.dragged()
+            && let Some(pointer) = resp.interact_pointer_pos()
+        {
+            let radius = 0.45 * rect.width().min(rect.height());
+            let delta = if resp.drag_started() {
+                resp.total_drag_delta().unwrap_or_else(|| resp.drag_delta())
+            } else {
+                resp.drag_delta()
+            };
+            let position = (pointer - rect.center()) / radius;
+            let previous = position - delta / radius;
+            self.dirty |= self.cam.orbit(previous.into(), position.into());
         }
         let scroll = ui.input(|i| i.smooth_scroll_delta.y);
         if scroll.abs() > f32::EPSILON {
@@ -1602,4 +1606,45 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map_err(|_| "window closed before screenshot completed")??;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod viewport_input_tests {
+    use super::AxmolApp;
+
+    #[test]
+    fn pointer_drag_rotates_the_viewport_in_the_drag_direction() {
+        let mut app = AxmolApp::new(None, Vec::new(), None);
+        app.mol = None;
+        app.cam.set_angles(0.0, 0.0);
+        let context = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 200.0));
+        let start = screen.center();
+        let finish = start + egui::vec2(24.0, 17.0);
+
+        let mut draw = |events| {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            context
+                .run_ui(input, |ui| app.draw_viewport(ui))
+                .drop_without_applying_deltas();
+            app.cam
+                .project([0.0, 0.0, 10.0], [0.0; 3], 300.0, 200.0)
+                .unwrap()
+        };
+        draw(vec![egui::Event::PointerMoved(start)]);
+        let before = draw(vec![egui::Event::PointerButton {
+            pos: start,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        let after = draw(vec![egui::Event::PointerMoved(finish)]);
+        assert!(after.x > before.x && after.y > before.y);
+        let stationary = draw(Vec::new());
+        assert!((stationary.x - after.x).abs() < 1e-4 && (stationary.y - after.y).abs() < 1e-4);
+    }
 }

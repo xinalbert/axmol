@@ -502,12 +502,11 @@ impl Default for Style {
     }
 }
 
-/// Orbit camera around `Molecule::center`. Yaw spins around +Y; pitch tilts
-/// around the local right axis; `distance` is camera-to-target in Angstroms.
+/// Orbit camera around `Molecule::center`, with distance in angstroms.
 #[derive(Clone, Debug)]
 pub struct Camera {
-    pub yaw: f32,
-    pub pitch: f32,
+    /// Camera right, up and backward axes in model space.
+    axes: [[f32; 3]; 3],
     pub distance: f32,
     pub zoom: f32,
     pub fov_deg: f32,
@@ -517,8 +516,7 @@ pub struct Camera {
 impl Default for Camera {
     fn default() -> Self {
         Self {
-            yaw: 0.0,
-            pitch: 0.2,
+            axes: Self::axes_from_angles(0.0, 0.2),
             distance: 60.0,
             zoom: 1.0,
             fov_deg: 20.0,
@@ -534,27 +532,60 @@ impl Camera {
         self.pan = [0.0; 2];
     }
 
-    pub fn orbit(&mut self, dx: f32, dy: f32) {
-        self.yaw += dx;
-        self.pitch = (self.pitch + dy).clamp(-1.5, 1.5);
+    pub fn set_angles(&mut self, yaw: f32, pitch: f32) {
+        self.axes = Self::axes_from_angles(yaw, pitch);
     }
 
-    /// Camera position relative to the target (spherical orbit).
-    fn offset(&self) -> [f32; 3] {
-        let cy = self.yaw.cos();
-        let sy = self.yaw.sin();
-        let cp = self.pitch.cos();
-        let sp = self.pitch.sin();
+    fn axes_from_angles(yaw: f32, pitch: f32) -> [[f32; 3]; 3] {
+        let (sy, cy) = yaw.sin_cos();
+        let (sp, cp) = pitch.sin_cos();
         [
-            self.distance * sy * cp,
-            self.distance * sp,
-            self.distance * cy * cp,
+            [cy, 0.0, -sy],
+            [-sy * sp, cp, -cy * sp],
+            [sy * cp, sp, cy * cp],
         ]
     }
 
-    pub fn eye_at(&self, center: [f32; 3]) -> [f32; 3] {
-        let o = self.offset();
-        [center[0] + o[0], center[1] + o[1], center[2] + o[2]]
+    pub fn angles(&self) -> [f32; 2] {
+        let [right, _, [x, y, z]] = self.axes;
+        let horizontal = x.hypot(z);
+        let yaw = if horizontal <= f32::EPSILON {
+            (-right[2]).atan2(right[0])
+        } else {
+            x.atan2(z)
+        };
+        [yaw, y.atan2(horizontal)]
+    }
+
+    /// Rotates between two pointer positions in trackball radii from its center,
+    /// with positive screen Y pointing down.
+    pub fn orbit(&mut self, from: [f32; 2], to: [f32; 2]) -> bool {
+        let start = trackball_point(from);
+        let end = trackball_point(to);
+        let axis = cross(start, end);
+        let sine = dot(axis, axis).sqrt();
+        let cosine = dot(start, end).clamp(-1.0, 1.0);
+        let axis = if sine > f32::EPSILON {
+            axis.map(|component| component / sine)
+        } else if cosine < 0.0 {
+            // Opposite rim points take the semicircle through the front pole.
+            normalize(cross(start, [0.0, 0.0, 1.0]))
+        } else {
+            return false;
+        };
+        let world_axis = std::array::from_fn(|i| {
+            axis[0] * self.axes[0][i] + axis[1] * self.axes[1][i] + axis[2] * self.axes[2][i]
+        });
+        // Turn the camera by the inverse rotation so the molecule follows the pointer.
+        let rotate = |v| {
+            let tangent = cross(world_axis, v);
+            let along = dot(world_axis, v) * (1.0 - cosine);
+            std::array::from_fn(|i| cosine * v[i] - sine * tangent[i] + along * world_axis[i])
+        };
+        let right = normalize(rotate(self.axes[0]));
+        let up = normalize(cross(rotate(self.axes[2]), right));
+        self.axes = [right, up, cross(right, up)];
+        true
     }
 
     /// Focal length in physical pixels for this view height.
@@ -563,14 +594,10 @@ impl Camera {
     }
 
     pub(crate) fn view_transform(&self, center: [f32; 3]) -> ViewTransform {
-        let eye = self.eye_at(center);
-        let fwd = normalize([center[0] - eye[0], center[1] - eye[1], center[2] - eye[2]]);
-        let up_hint = [0.0f32, 1.0, 0.0];
-        let right = normalize(cross(fwd, up_hint));
-        let up = cross(right, fwd);
+        let [right, up, back] = self.axes;
         ViewTransform {
-            eye,
-            basis: [right, up, fwd],
+            eye: std::array::from_fn(|i| center[i] + self.distance * back[i]),
+            basis: [right, up, back.map(|component| -component)],
         }
     }
 
@@ -587,6 +614,16 @@ impl Camera {
             y: h * 0.5 - focal * vy / vz + self.pan[1],
             depth: vz,
         })
+    }
+}
+
+fn trackball_point([x, y]: [f32; 2]) -> [f32; 3] {
+    let radius_squared = x * x + y * y;
+    if radius_squared < 1.0 {
+        [x, -y, (1.0 - radius_squared).sqrt()]
+    } else {
+        let radius = radius_squared.sqrt();
+        [x / radius, -y / radius, 0.0]
     }
 }
 
@@ -624,4 +661,56 @@ fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 }
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+#[cfg(test)]
+mod camera_tests {
+    use super::Camera;
+
+    #[test]
+    fn trackball_follows_drag_in_screen_coordinates() {
+        let mut camera = Camera::default();
+        let origin = [0.0; 3];
+        let project = |camera: &Camera, point| camera.project(point, origin, 200.0, 200.0).unwrap();
+        for pointer in [[0.25, 0.0], [-0.25, 0.0], [0.0, 0.25], [0.0, -0.25]] {
+            camera.set_angles(0.0, 0.0);
+            assert!(camera.orbit([0.0; 2], pointer));
+            let screen = project(&camera, [0.0, 0.0, 10.0]);
+            let [dx, dy] = [screen.x - 100.0, screen.y - 100.0];
+            let direction = |delta: f32| {
+                if delta.abs() < 1e-4 {
+                    0.0
+                } else {
+                    delta.signum()
+                }
+            };
+            assert_eq!([direction(dx), direction(dy)], pointer.map(direction));
+        }
+
+        camera.set_angles(0.0, 0.0);
+        let right = project(&camera, [10.0, 0.0, 0.0]);
+        assert!(camera.orbit([1.0, 0.0], [1.0, 0.25]));
+        let rolled = project(&camera, [10.0, 0.0, 0.0]);
+        assert!(rolled.y > right.y && (rolled.depth - right.depth).abs() < 1e-4);
+    }
+
+    #[test]
+    fn trackball_passes_both_poles_and_completes_repeated_turns() {
+        let mut camera = Camera::default();
+        camera.set_angles(0.0, 0.0);
+        let origin = [0.0; 3];
+        for _ in 0..20 {
+            for [expected_y, expected_z] in [[1.0, 0.0], [0.0, -1.0], [-1.0, 0.0], [0.0, 1.0]] {
+                assert!(camera.orbit([0.0; 2], [0.0, 1.0]));
+                let view = camera.view_transform(origin);
+                assert!((view.eye[1] / camera.distance - expected_y).abs() < 1e-5);
+                assert!((view.eye[2] / camera.distance - expected_z).abs() < 1e-5);
+                let right = camera
+                    .project([10.0, 0.0, 0.0], origin, 200.0, 200.0)
+                    .unwrap();
+                assert!(right.x > 100.0);
+                assert!((right.y - 100.0).abs() < 1e-4);
+            }
+        }
+    }
 }
