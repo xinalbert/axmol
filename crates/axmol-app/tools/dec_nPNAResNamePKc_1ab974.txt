@@ -1,0 +1,44 @@
+function __Z23AtomInfoKnownPNAResNamePKc entry 0x1ab974
+int64_t __Z23AtomInfoKnownPNAResNamePKc()
+{
+    stack_60[0] = x20; stack_60[1] = x19;
+    x8 = *(void*)(x8);
+    var_18 = x8;
+    x8 += 0x430;
+    __asm("ldaprb w8, [x8]");
+    if (((w8 >> 0) & 1) == 0) {
+        x20 += 0x430;
+        x19 = xzr;
+        x0 = ___cxa_guard_acquire@stub(xzr);
+        x8 = xzr;
+        x0 = xzr;
+        if (w8 != 0) {
+            x8 += 0x2c0;
+            0 = *(void*)(x8 + 0x20)[0]; 0 = *(void*)(x8 + 0x20)[1];
+            stack_20[0] = 0; stack_20[1] = 0;
+            0 = *(uint64_t*)0x414300;
+            stack_40 = 0;
+            0 = *(void*)(x8)[0]; 0 = *(void*)(x8)[1];
+            stack_0[0] = 0; stack_0[1] = 0;
+            x0 += 0x458;
+            __ZNSt3__113unordered_setINS_17basic_string_viewIcNS_11char_traitsIcEEEENS_4hashIS4_EENS_8equal_toIS4_EENS_9allocatorIS4_EEEC1ESt16initializer_listIS4_E(x0, sp, 5);
+            x2 += 0;
+            ___cxa_atexit@stub(&__ZNSt3__113unordered_setINS_17basic_string_viewIcNS_11char_traitsIcEEEENS_4hashIS4_EENS_8equal_toIS4_EENS_9allocatorIS4_EEED1B8ne190107Ev, x20 + 0x28);
+            ___cxa_guard_release@stub(xzr);
+            x0 = xzr;
+        }
+    }
+    x0 = _strlen@stub(x0);
+    stack_8 = x0;
+    x0 += 0x458;
+    x0 = __ZNKSt3__112__hash_tableINS_17basic_string_viewIcNS_11char_traitsIcEEEENS_4hashIS4_EENS_8equal_toIS4_EENS_9allocatorIS4_EEE4findIS4_EENS_21__hash_const_iteratorIPNS_11__hash_nodeIS4_PvEEEERKT_(x0, sp);
+    __asm("cset w0, ne");
+    x8 = var_18;
+    x9 = *(void*)(x9);
+    if (x9 != x8) {
+        ___stack_chk_fail@stub();
+    } else {
+        x20 = stack_60[0]; x19 = stack_60[1];
+        return x0;
+    }
+}

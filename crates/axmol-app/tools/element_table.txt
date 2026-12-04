@@ -1,0 +1,6 @@
+Traceback (most recent call last):
+  File "/Volumes/albert_xin/2026/soft/axsoft/axmol/app/tools/extract_elements.py", line 67, in <module>
+    syms = sym_addr()
+  File "/Volumes/albert_xin/2026/soft/axsoft/axmol/app/tools/extract_elements.py", line 63, in sym_addr
+    res[p[-1]] = int(p[1], 16)
+ValueError: invalid literal for int() with base 16: 'l'

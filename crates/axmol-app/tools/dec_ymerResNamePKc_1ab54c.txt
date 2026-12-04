@@ -1,0 +1,46 @@
+function __Z27AtomInfoKnownPolymerResNamePKc entry 0x1ab54c
+int32_t __Z27AtomInfoKnownPolymerResNamePKc(int64_t x0)
+{
+    stack_20[0] = x20; stack_20[1] = x19;
+    x19 = xzr;
+    w0 = __Z27AtomInfoKnownProteinResNamePKc();
+    if (w0 == 0) {
+        w0 = __Z23AtomInfoKnownPNAResNamePKc(xzr);
+        x8 = xzr;
+        w0 = 1;
+        if (w8 != 0) {
+            x20 = stack_0[0]; x19 = stack_0[1];
+            return w0;
+        } else {
+            x8 = xzr;
+            w9 = *(void*)(x8);
+            __asm("csel x8, x19, x8, ne");
+            w9 = *(void*)(x8);
+            w9 -= 0x41;
+            __asm("lsl w9, w0, w9");
+            w10 = 0x145;
+            w10 = 0x180000;
+            w9 &= w10;
+            __asm("ccmp w9, #0x0, #0x4, ls");
+            if (w9 == 0) {
+                w0 = 0;
+                x20 = stack_0[0]; x19 = stack_0[1];
+                return w0;
+            } else {
+                w8 = *(void*)(x8 + 1);
+                if (w8 == 0) {
+                    x20 = stack_0[0]; x19 = stack_0[1];
+                    return w0;
+                } else {
+                    w0 = 0;
+                    x20 = stack_0[0]; x19 = stack_0[1];
+                    return w0;
+                }
+            }
+        }
+    } else {
+        w0 = 1;
+        x20 = stack_0[0]; x19 = stack_0[1];
+        return w0;
+    }
+}

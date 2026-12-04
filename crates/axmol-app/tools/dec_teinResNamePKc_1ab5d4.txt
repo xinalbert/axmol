@@ -1,0 +1,315 @@
+function __Z27AtomInfoKnownProteinResNamePKc entry 0x1ab5d4
+int32_t __Z27AtomInfoKnownProteinResNamePKc(int64_t x0)
+{
+    w8 = *(void*)(x0);
+    if (w8 <= 0x4b) {
+        if (w8 <= 0x46) {
+            if (w8 == 0x41) {
+                w8 = *(void*)(x0 + 1);
+                if (w8 == 0x53) {
+                    w8 = *(void*)(x0 + 2);
+                    w8 -= 0x4e;
+                    w9 = 0xfd;
+                    __asm("cset w8, eq");
+                    w0 = w8 & 1;
+                    return w0;
+                } else {
+                    if (w8 == 0x52) {
+                        w8 = *(void*)(x0 + 2);
+                        if (w8 != 0x47) {
+                            w0 = wzr & 1;
+                            return w0;
+                        } else {
+                            w8 = 1;
+                            w0 = w8 & 1;
+                            return w0;
+                        }
+                    } else {
+                        if (w8 != 0x4c) {
+                            w0 = wzr & 1;
+                            return w0;
+                        } else {
+                            w8 = *(void*)(x0 + 2);
+                            if (w8 != 0x41) {
+                                w0 = wzr & 1;
+                                return w0;
+                            } else {
+                                w8 = 1;
+                                w0 = w8 & 1;
+                                return w0;
+                            }
+                        }
+                    }
+                }
+            } else {
+                if (w8 != 0x43) {
+                    w0 = wzr & 1;
+                    return w0;
+                } else {
+                    w8 = *(void*)(x0 + 1);
+                    if (w8 != 0x59) {
+                        w0 = wzr & 1;
+                        return w0;
+                    } else {
+                        w8 = *(void*)(x0 + 2);
+                        w9 = 0x58;
+                        __asm("ccmp w8, w9, #0x4, ne");
+                        __asm("cset w8, eq");
+                        w0 = w8 & 1;
+                        return w0;
+                    }
+                }
+            }
+        } else {
+            if (w8 == 0x47) {
+                w8 = *(void*)(x0 + 1);
+                if (w8 != 0x4c) {
+                    w0 = wzr & 1;
+                    return w0;
+                } else {
+                    w8 = *(void*)(x0 + 2);
+                    w8 -= 0x4e;
+                    if (w8 >= 12 /* unsigned */) {
+                        w0 = wzr & 1;
+                        return w0;
+                    } else {
+                        w9 = 0x881;
+                        __asm("lsr w8, w9, w8");
+                        w0 = w8 & 1;
+                        return w0;
+                    }
+                }
+            } else {
+                if (w8 == 0x48) {
+                    w8 = *(void*)(x0 + 1);
+                    if (w8 != 0x49) {
+                        w0 = wzr & 1;
+                        return w0;
+                    } else {
+                        w8 = *(void*)(x0 + 2);
+                        w8 -= 0x44;
+                        w9 = w8 & 0xff;
+                        if (w9 >= 16 /* unsigned */) {
+                            w0 = wzr & 1;
+                            return w0;
+                        } else {
+                            w9 = 0x9003;
+                            __asm("lsr w8, w9, w8");
+                            w0 = w8 & 1;
+                            return w0;
+                        }
+                    }
+                } else {
+                    if (w8 != 0x49) {
+                        w0 = wzr & 1;
+                        return w0;
+                    } else {
+                        w8 = *(void*)(x0 + 1);
+                        if (w8 != 0x4c) {
+                            w0 = wzr & 1;
+                            return w0;
+                        } else {
+                            w8 = *(void*)(x0 + 2);
+                            if (w8 != 0x45) {
+                                w0 = wzr & 1;
+                                return w0;
+                            } else {
+                                w8 = 1;
+                                w0 = w8 & 1;
+                                return w0;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        if (w8 > 0x52) {
+            if (w8 == 0x53) {
+                w8 = *(void*)(x0 + 1);
+                if (w8 != 0x45) {
+                    w0 = wzr & 1;
+                    return w0;
+                } else {
+                    w8 = *(void*)(x0 + 2);
+                    if (w8 != 0x52) {
+                        w0 = wzr & 1;
+                        return w0;
+                    } else {
+                        w8 = 1;
+                        w0 = w8 & 1;
+                        return w0;
+                    }
+                }
+            } else {
+                if (w8 == 0x54) {
+                    w8 = *(void*)(x0 + 1);
+                    if (w8 == 0x59) {
+                        w8 = *(void*)(x0 + 2);
+                        if (w8 != 0x52) {
+                            w0 = wzr & 1;
+                            return w0;
+                        } else {
+                            w8 = 1;
+                            w0 = w8 & 1;
+                            return w0;
+                        }
+                    } else {
+                        if (w8 == 0x52) {
+                            w8 = *(void*)(x0 + 2);
+                            if (w8 != 0x50) {
+                                w0 = wzr & 1;
+                                return w0;
+                            } else {
+                                w8 = 1;
+                                w0 = w8 & 1;
+                                return w0;
+                            }
+                        } else {
+                            if (w8 != 0x48) {
+                                w0 = wzr & 1;
+                                return w0;
+                            } else {
+                                w8 = *(void*)(x0 + 2);
+                                if (w8 != 0x52) {
+                                    w0 = wzr & 1;
+                                    return w0;
+                                } else {
+                                    w8 = 1;
+                                    w0 = w8 & 1;
+                                    return w0;
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    if (w8 != 0x56) {
+                        w0 = wzr & 1;
+                        return w0;
+                    } else {
+                        w8 = *(void*)(x0 + 1);
+                        if (w8 != 0x41) {
+                            w0 = wzr & 1;
+                            return w0;
+                        } else {
+                            w8 = *(void*)(x0 + 2);
+                            if (w8 != 0x4c) {
+                                w0 = wzr & 1;
+                                return w0;
+                            } else {
+                                w8 = 1;
+                                w0 = w8 & 1;
+                                return w0;
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            if (w8 == 0x4c) {
+                w8 = *(void*)(x0 + 1);
+                if (w8 == 0x59) {
+                    w8 = *(void*)(x0 + 2);
+                    if (w8 != 0x53) {
+                        w0 = wzr & 1;
+                        return w0;
+                    } else {
+                        w8 = 1;
+                        w0 = w8 & 1;
+                        return w0;
+                    }
+                } else {
+                    if (w8 != 0x45) {
+                        w0 = wzr & 1;
+                        return w0;
+                    } else {
+                        w8 = *(void*)(x0 + 2);
+                        if (w8 != 0x55) {
+                            w0 = wzr & 1;
+                            return w0;
+                        } else {
+                            w8 = 1;
+                            w0 = w8 & 1;
+                            return w0;
+                        }
+                    }
+                }
+            } else {
+                if (w8 == 0x4d) {
+                    w8 = *(void*)(x0 + 1);
+                    if (w8 == 0x45) {
+                        w8 = *(void*)(x0 + 2);
+                        if (w8 != 0x54) {
+label_1ab834:
+                            if (w8 != 0x45) {
+                                w0 = wzr & 1;
+                                return w0;
+                            } else {
+                                w8 = 1;
+                                w0 = w8 & 1;
+                                return w0;
+                            }
+                        } else {
+                            w8 = 1;
+                            w0 = w8 & 1;
+                            return w0;
+                        }
+                    } else {
+                        if (w8 != 0x53) {
+                            w0 = wzr & 1;
+                            return w0;
+                        } else {
+                            w8 = *(void*)(x0 + 2);
+                            goto label_1ab834;
+                        }
+                    }
+                } else {
+                    if (w8 != 0x50) {
+                        w0 = wzr & 1;
+                        return w0;
+                    } else {
+                        w8 = *(void*)(x0 + 1);
+                        if (w8 == 0x54) {
+                            w8 = *(void*)(x0 + 2);
+                            if (w8 != 0x52) {
+                                w0 = wzr & 1;
+                                return w0;
+                            } else {
+                                w8 = 1;
+                                w0 = w8 & 1;
+                                return w0;
+                            }
+                        } else {
+                            if (w8 == 0x52) {
+                                w8 = *(void*)(x0 + 2);
+                                if (w8 != 0x4f) {
+                                    w0 = wzr & 1;
+                                    return w0;
+                                } else {
+                                    w8 = 1;
+                                    w0 = w8 & 1;
+                                    return w0;
+                                }
+                            } else {
+                                if (w8 != 0x48) {
+                                    w0 = wzr & 1;
+                                    return w0;
+                                } else {
+                                    w8 = *(void*)(x0 + 2);
+                                    if (w8 != 0x45) {
+                                        w0 = wzr & 1;
+                                        return w0;
+                                    } else {
+                                        w8 = 1;
+                                        w0 = w8 & 1;
+                                        return w0;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

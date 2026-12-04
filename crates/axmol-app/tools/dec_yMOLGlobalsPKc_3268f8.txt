@@ -1,0 +1,70 @@
+function __Z21SelectorNameIsKeywordP12PyMOLGlobalsPKc entry 0x3268f8
+int64_t __Z21SelectorNameIsKeywordP12PyMOLGlobalsPKc(int64_t x0, int64_t x1)
+{
+    stack_20[0] = x24; stack_20[1] = x23;
+    stack_30[0] = x22; stack_30[1] = x21;
+    stack_40[0] = x20; stack_40[1] = x19;
+    x20 = xzr;
+    x23 = *(void*)(x0 + 0xf0);
+    x0 = _strlen@stub(xzr);
+    x8 = xzr;
+    if (x0 >= x8 /* unsigned */) {
+        __ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE20__throw_length_errorB8ne190107Ev(sp + 8);
+        x19 = xzr;
+        w8 = stack_1f;
+        if (((w8 >> 31) & 1) != 0) {
+            x8 = stack_18;
+            __ZdlPvm@stub(stack_8, x8 & 0x7fffffffffffffff);
+        }
+        __Unwind_Resume@stub(xzr);
+    } else {
+        x19 = xzr;
+        if (x0 >= 0x17 /* unsigned */) {
+            x8 = x19 | 7;
+            w9 = 0x19;
+            __asm("csinc x22, x9, x8, eq");
+            x0 = __Znwm@stub(xzr);
+            x21 = xzr;
+            x8 = x22 | -0x8000000000000000;
+            stack_10[0] = x19; stack_10[1] = x8;
+            stack_8 = x0;
+label_326970:
+            _memcpy@stub(xzr, xzr, xzr);
+        } else {
+            stack_1f = w19;
+            x21 = sp + 8;
+            if (x19 != 0) {
+                goto label_326970;
+            } else {
+            }
+        }
+        *(void*)(x21 + x19) = wzr;
+        x8 = stack_1f;
+        x9 = sp + 8;
+        x10 = stack_8[0]; x11 = stack_8[1];
+        __asm("csel x19, x10, x9, lt");
+        __asm("csel x20, x11, x8, lt");
+        if (x20 != 0) {
+            while (true) {
+                x0 = ___tolower@stub(*(void*)(x19));
+                *(void*)(x19) = w0;
+                x20 -= 1;
+                if (x20 == 0) break;
+            }
+        }
+        __ZNKSt3__112__hash_tableINS_17__hash_value_typeINS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEEiEENS_22__unordered_map_hasherIS7_S8_NS_4hashIS7_EENS_8equal_toIS7_EELb1EEENS_21__unordered_map_equalIS7_S8_SD_SB_Lb1EEENS5_IS8_EEE4findIS7_EENS_21__hash_const_iteratorIPNS_11__hash_nodeIS8_PvEEEERKT_(x23 + 0x40, sp + 8);
+        w8 = stack_1f;
+        if (((w8 >> 31) & 1) != 0) {
+            x8 = stack_8;
+            x9 = stack_18;
+            x19 = xzr;
+            __ZdlPvm@stub(xzr, x9 & 0x7fffffffffffffff);
+            x0 = xzr;
+        }
+        __asm("cset w0, ne");
+        x20 = stack_40[0]; x19 = stack_40[1];
+        x22 = stack_30[0]; x21 = stack_30[1];
+        x24 = stack_20[0]; x23 = stack_20[1];
+        return x0;
+    }
+}

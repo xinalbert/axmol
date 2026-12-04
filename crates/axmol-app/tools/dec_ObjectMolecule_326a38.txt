@@ -1,0 +1,974 @@
+function __Z21SelectorClassifyAtomsP12PyMOLGlobalsiiP14ObjectMolecule entry 0x326a38
+int32_t __Z21SelectorClassifyAtomsP12PyMOLGlobalsiiP14ObjectMolecule(int64_t x0, int64_t x1, int64_t x2, int64_t x3)
+{
+    stack_90[0] = x28; stack_90[1] = x27;
+    stack_a0[0] = x26; stack_a0[1] = x25;
+    stack_b0[0] = x24; stack_b0[1] = x23;
+    stack_c0[0] = x22; stack_c0[1] = x21;
+    stack_d0[0] = x20; stack_d0[1] = x19;
+    x23 = xzr;
+    x20 = xzr;
+    x21 = xzr;
+    x26 = *(void*)(x0 + 0xf8);
+    w0 = __Z11_SettingGetIiET_iPK8CSetting(0x2f2, *(void*)(x0 + 0x90), w2);
+    x19 = xzr;
+    w8 = 0xffe00000;
+    __asm("csel w8, w8, wzr, eq");
+    stack_54 = w8;
+    w0 = __Z27OVLexicon_BorrowFromCStringP9OVLexiconPKc(*(void*)(x21 + 0x130), "pseudo");
+    __asm("csinv w8, w1, wzr, eq");
+    stack_60 = w8;
+    if (x23 == 0) {
+label_326ac8:
+        w8 = 0x11;
+        w9 = 0x880;
+        __asm("csel w8, w9, w8, eq");
+        stack_58 = w8;
+        w8 = 2;
+        __asm("csel w10, w9, w8, eq");
+        w8 = 0x20;
+        w9 = 0x40;
+        __asm("csel w8, w9, w8, eq");
+        stack_48[0] = w8; stack_48[1] = w10;
+        if (x23 != 0) {
+label_326b68:
+            var_64 = w19;
+            __ZL31SelectorUpdateTableSingleObjectP12PyMOLGlobalsP14ObjectMoleculeib(xzr, xzr, 0, 1);
+            w25 = 0;
+            x8 = *(void*)(x26 + 0x28)[0]; x9 = *(void*)(x26 + 0x28)[1];
+            if (x9 != x8) {
+label_326b90:
+                x9 = 0;
+                w24 = 0;
+                w28 = 12;
+                stack_5c = w25;
+                stack_68 = x21;
+                while (true) {
+label_326bc4:
+                    x8 += x9;
+                    x9 = *(void*)(x26 + 16);
+                    x10 = *(void*)(x8)[0]; x8 = *(void*)(x8)[1];
+                    x27 = *(void*)(x9 + x10 * 8);
+                    x9 = *(void*)(x27 + 0x1d0);
+                    x23 = x9 + x8;
+                    if (w20 < 2) {
+                        if (w20 == 0) {
+label_326c18:
+                            w0 = __Z20AtomInfoSameResiduePP12PyMOLGlobalsPK12AtomInfoTypeS3_(xzr, xzr, 0);
+                            if (w0 == 0) {
+                                __asm("csel w8, w24, w25, lt");
+                                var_58 = x8;
+                                __asm("ubfiz x22, x24, #0x4, #0x20");
+                                x19 = xzr;
+                                while (true) {
+                                    x8 = *(void*)(x26 + 0x28);
+                                    if (w25 >= w19) {
+                                        break;
+                                    } else {
+                                        x9 = x8 + x22;
+                                        x10 = *(void*)(x9 - 16);
+                                        x11 = *(void*)(x26 + 16);
+                                        x10 = *(void*)(x11 + x10 * 8);
+                                        if (x10 != x27) {
+                                            goto label_326c94;
+                                        } else {
+                                            x8 = *(void*)(x9 - 12);
+                                            x9 = *(void*)(x10 + 0x1d0);
+                                            w0 = __Z19AtomInfoSameResidueP12PyMOLGlobalsPK12AtomInfoTypeS3_(xzr, x9 + x8, xzr);
+                                            w19 -= 1;
+                                            x22 -= 16;
+                                            if (w0 != 0) {
+                                                continue;
+                                            } else {
+                                                goto label_326c88;
+                                            }
+                                            break;
+                                        }
+                                        break;
+                                    }
+                                    break;
+                                }
+label_326c9c:
+                                w25 = w24 + 1;
+                                __asm("sxtw x9, w25");
+                                x10 = *(void*)(x26 + 0x30);
+                                x10 -= x8;
+                                x19 = xzr;
+                                if (x9 < x10 /* unsigned */) {
+                                    __asm("lsl x22, x9, #0x4");
+                                    x19 = xzr;
+                                    while (true) {
+                                        x9 = *(void*)(x8 + x22);
+                                        x10 = *(void*)(x26 + 16);
+                                        x9 = *(void*)(x10 + x9 * 8);
+                                        if (x9 != x27) {
+                                            break;
+                                        } else {
+                                            x8 += x22;
+                                            x8 = *(void*)(x8 + 4);
+                                            x9 = *(void*)(x9 + 0x1d0);
+                                            w0 = __Z19AtomInfoSameResidueP12PyMOLGlobalsPK12AtomInfoTypeS3_(xzr, x9 + x8, xzr);
+                                            if (w0 == 0) {
+                                                break;
+                                            } else {
+                                                x19 += 1;
+                                                x8 = *(void*)(x26 + 0x28)[0]; x9 = *(void*)(x26 + 0x28)[1];
+                                                x9 -= x8;
+                                                x22 += 16;
+                                                if (x19 >= x9 /* unsigned */) break;
+                                                continue;
+                                            }
+                                            break;
+                                        }
+                                        break;
+                                    }
+                                }
+                                w8 = w19 - 1;
+                                var_68 = w8;
+                                w8 = *(void*)(x23 + 0x6c);
+                                stack_70 = x25;
+                                if (((w8 >> 0) & 1) != 0) {
+label_326d5c:
+                                    if (((w8 >> 0) & 1) == 0) {
+label_326d8c:
+                                        x1 = *(void*)(x23 + 16);
+                                        if (w1 == 0) {
+                                            w0 = __Z27AtomInfoKnownNucleicResNamePKc(&data_3c8d54);
+                                            if (w0 != 0) {
+label_326da4:
+                                                x23 = 0;
+                                                w8 = 0x40;
+                                                w8 = 0x8000000;
+                                                w22 = w8 + 0x40;
+label_326df0:
+                                                x11 = var_58;
+                                            } else {
+label_326dc8:
+                                                x1 = *(void*)(x23 + 16);
+                                                if (w1 == 0) {
+                                                    w0 = __Z25AtomInfoKnownWaterResNameP12PyMOLGlobalsPKc(xzr, &data_3c8d54);
+                                                    if (w0 != 0) {
+label_326de8:
+                                                        x23 = 0;
+                                                        w22 = 0x10000000;
+                                                        goto label_326df0;
+                                                    } else {
+label_327054:
+                                                        x9 = var_58;
+                                                        w25 = w19 - w9;
+                                                        if (w25 <= 0) {
+                                                            x23 = 0;
+                                                            stack_38[0] = xzr; stack_38[1] = xzr;
+                                                            stack_28[0] = xzr; stack_28[1] = xzr;
+                                                            stack_18[0] = xzr; stack_18[1] = xzr;
+                                                            stack_50 = wzr;
+                                                            stack_10 = xzr;
+                                                            w10 = 1;
+                                                        } else {
+                                                            stack_20[0] = xzr; stack_20[1] = xzr;
+                                                            stack_10[0] = xzr; stack_10[1] = xzr;
+                                                            stack_30[0] = xzr; stack_30[1] = xzr;
+                                                            stack_50 = wzr;
+                                                            stack_40 = xzr;
+                                                            x23 = 0;
+                                                            x8 = *(void*)(x26 + 0x28);
+                                                            __asm("sbfiz x10, x9, #0x4, #0x20");
+                                                            x8 += x10;
+                                                            x10 = *(void*)(x27 + 0x1d0);
+                                                            __asm("sxtw x9, w9");
+                                                            x8 = *(void*)(x8 + 4);
+                                                            x22 = x10 + x8;
+                                                            w11 = 4;
+                                                            __asm("bfi x11, x9, #0x4, #0x3c");
+                                                            w10 = 1;
+                                                            while (true) {
+label_3270d4:
+                                                                w8 = *(void*)(x22 + 0x71);
+                                                                if (w8 > 7) {
+                                                                    if (w8 == 8) {
+                                                                        var_60 = x22;
+                                                                        x1 = *(void*)(x22 + 0x14);
+                                                                        if (w1 == 0) {
+                                                                            x0 = &data_3c8d54;
+                                                                            w8 = *(uint64_t*)0x3c8d54;
+                                                                            if (w8 != 0x4f) {
+label_3270ac:
+                                                                                x21 = stack_68;
+                                                                                x22 = var_60;
+                                                                            } else {
+label_327338:
+                                                                                w8 = *(void*)(x0 + 1);
+                                                                                x21 = stack_68;
+                                                                                x22 = var_60;
+                                                                                if (w8 > 0x34) {
+                                                                                    if (w8 == 0x35) {
+                                                                                        w8 = *(void*)(x0 + 2);
+                                                                                        if (w8 == 0x2a) {
+label_32743c:
+                                                                                            w8 = 1;
+                                                                                            stack_14 = w8;
+                                                                                        } else {
+                                                                                            if (w8 == 0x27) {
+                                                                                                goto label_32743c;
+                                                                                            }
+                                                                                        }
+                                                                                    } else {
+                                                                                        if (w8 == 0x48) {
+                                                                                            w8 = *(void*)(x0 + 2);
+                                                                                            w9 = stack_20;
+                                                                                            __asm("csinc w9, w9, wzr, ne");
+                                                                                            stack_20 = w9;
+                                                                                            if (w8 == 0x2a) {
+label_32739c:
+                                                                                                x8 = *(void*)(x26 + 0x28);
+                                                                                                x21 = xzr;
+                                                                                                x25 = xzr;
+                                                                                                x22 = xzr;
+                                                                                                w0 = __Z32ObjectMoleculeIsAtomBondedToNameP14ObjectMoleculeiPKci(xzr, *(void*)(x8 + x11), &data_3a25e1, 0);
+                                                                                                x11 = xzr;
+                                                                                                x22 = var_60;
+                                                                                                x10 = xzr;
+                                                                                                x25 = xzr;
+                                                                                                x21 = stack_68;
+                                                                                                stack_18 = w0;
+                                                                                                w8 = 1;
+                                                                                                stack_38 = w8;
+                                                                                            } else {
+label_327394:
+                                                                                                if (w8 == 0x27) {
+                                                                                                    goto label_32739c;
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                } else {
+                                                                                    if (w8 == 0) {
+                                                                                        w8 = 1;
+                                                                                        stack_3c = w8;
+                                                                                    } else {
+                                                                                        if (w8 == 0x33) {
+                                                                                            w8 = *(void*)(x0 + 2);
+                                                                                            if (w8 != 0x2a) {
+                                                                                                goto label_327394;
+                                                                                            } else {
+                                                                                                goto label_32739c;
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        } else {
+                                                                            x21 = xzr;
+                                                                            x25 = xzr;
+                                                                            x22 = xzr;
+                                                                            w0 = __Z22OVLexicon_FetchCStringP9OVLexiconl(*(void*)(x21 + 0x130));
+                                                                            x11 = xzr;
+                                                                            x10 = xzr;
+                                                                            x25 = xzr;
+                                                                            w8 = *(void*)(x0);
+                                                                            if (w8 != 0x4f) {
+                                                                                goto label_3270ac;
+                                                                            } else {
+                                                                                goto label_327338;
+                                                                            }
+                                                                        }
+                                                                    } else {
+                                                                        if (w8 == 15) {
+                                                                            x1 = *(void*)(x22 + 0x14);
+                                                                            if (w1 == 0) {
+                                                                                x0 = &data_3c8d54;
+                                                                                w8 = *(uint64_t*)0x3c8d54;
+                                                                                if (w8 == 0x50) {
+label_327280:
+                                                                                    w8 = *(void*)(x0 + 1);
+                                                                                    if (w8 == 0) {
+                                                                                        stack_c = w10;
+                                                                                        x8 = *(void*)(x26 + 0x28);
+                                                                                        var_60 = x11;
+                                                                                        w0 = __Z32ObjectMoleculeIsAtomBondedToNameP14ObjectMoleculeiPKci(xzr, *(void*)(x8 + x11), &data_3c2ead, 0);
+                                                                                        if (w0 == 0) {
+                                                                                            x8 = *(void*)(x26 + 0x28);
+                                                                                            x9 = var_60;
+                                                                                            w0 = __Z32ObjectMoleculeIsAtomBondedToNameP14ObjectMoleculeiPKci(xzr, *(void*)(x8 + x9), &data_3c2eb1, 0);
+                                                                                            __asm("cset w8, ne");
+                                                                                        } else {
+                                                                                            w8 = 1;
+                                                                                        }
+                                                                                        stack_28 = w8;
+                                                                                        w10 = stack_c;
+                                                                                        x11 = var_60;
+                                                                                    }
+                                                                                }
+                                                                            } else {
+                                                                                x21 = xzr;
+                                                                                x25 = xzr;
+                                                                                var_60 = x22;
+                                                                                x22 = xzr;
+                                                                                w0 = __Z22OVLexicon_FetchCStringP9OVLexiconl(*(void*)(x21 + 0x130));
+                                                                                x11 = xzr;
+                                                                                x22 = var_60;
+                                                                                x10 = xzr;
+                                                                                x25 = xzr;
+                                                                                x21 = stack_68;
+                                                                                w8 = *(void*)(x0);
+                                                                                if (w8 == 0x50) {
+                                                                                    goto label_327280;
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                } else {
+                                                                    if (w8 == 6) {
+                                                                        var_60 = x22;
+                                                                        x1 = *(void*)(x22 + 0x14);
+                                                                        if (w1 == 0) {
+                                                                            x0 = &data_3c8d54;
+                                                                            w8 = *(uint64_t*)0x3c8d54;
+                                                                            if (w8 != 0x43) {
+label_3270a4:
+                                                                                w8 = 1;
+                                                                                stack_50 = w8;
+                                                                                goto label_3270ac;
+                                                                            } else {
+label_3272cc:
+                                                                                w8 = *(void*)(x0 + 1);
+                                                                                w9 = 1;
+                                                                                stack_50 = w9;
+                                                                                x21 = stack_68;
+                                                                                x22 = var_60;
+                                                                                if (w8 <= 0x33) {
+                                                                                    if (w8 == 0) {
+                                                                                        x8 = *(void*)(x26 + 0x28);
+                                                                                        x21 = xzr;
+                                                                                        x25 = xzr;
+                                                                                        x22 = xzr;
+                                                                                        w0 = __Z32ObjectMoleculeIsAtomBondedToNameP14ObjectMoleculeiPKci(xzr, *(void*)(x8 + x11), "OF", 0);
+                                                                                        x11 = xzr;
+                                                                                        x22 = var_60;
+                                                                                        x10 = xzr;
+                                                                                        x25 = xzr;
+                                                                                        x21 = stack_68;
+                                                                                        stack_10 = w0;
+                                                                                        w8 = 1;
+                                                                                        stack_34 = w8;
+                                                                                        stack_50 = w8;
+                                                                                    } else {
+                                                                                        if (w8 == 0x33) {
+                                                                                            w8 = *(void*)(x0 + 2);
+                                                                                            if (w8 == 0x2a) {
+label_327408:
+                                                                                                w8 = 1;
+                                                                                                stack_50 = w8;
+                                                                                                x23 = xzr;
+                                                                                                stack_2c = w8;
+                                                                                            } else {
+label_327400:
+                                                                                                if (w8 != 0x27) {
+label_327490:
+                                                                                                    w8 = 1;
+                                                                                                    stack_50 = w8;
+                                                                                                } else {
+                                                                                                    goto label_327408;
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                } else {
+                                                                                    if (w8 == 0x34) {
+                                                                                        w8 = *(void*)(x0 + 2);
+                                                                                        if (w8 == 0x2a) {
+label_32745c:
+                                                                                            w8 = 1;
+                                                                                            stack_50 = w8;
+                                                                                            stack_24 = w8;
+                                                                                        } else {
+                                                                                            if (w8 != 0x27) {
+                                                                                                goto label_327490;
+                                                                                            } else {
+                                                                                                goto label_32745c;
+                                                                                            }
+                                                                                        }
+                                                                                    } else {
+                                                                                        if (w8 == 0x35) {
+                                                                                            w8 = *(void*)(x0 + 2);
+                                                                                            if (w8 == 0x2a) {
+label_327480:
+                                                                                                w8 = 1;
+                                                                                                stack_50 = w8;
+                                                                                                stack_1c = w8;
+                                                                                            } else {
+                                                                                                if (w8 != 0x27) {
+                                                                                                    goto label_327490;
+                                                                                                } else {
+                                                                                                    goto label_327480;
+                                                                                                }
+                                                                                            }
+                                                                                        } else {
+                                                                                            if (w8 == 0x41) {
+                                                                                                w8 = *(void*)(x0 + 2);
+                                                                                                __asm("csel x23, x22, x23, eq");
+                                                                                                w9 = stack_40;
+                                                                                                __asm("csinc w9, w9, wzr, ne");
+                                                                                                stack_40 = w9;
+                                                                                                if (w8 != 0x2a) {
+                                                                                                    goto label_327400;
+                                                                                                } else {
+                                                                                                    goto label_327408;
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        } else {
+                                                                            x21 = xzr;
+                                                                            x25 = xzr;
+                                                                            x22 = xzr;
+                                                                            w0 = __Z22OVLexicon_FetchCStringP9OVLexiconl(*(void*)(x21 + 0x130));
+                                                                            x11 = xzr;
+                                                                            x10 = xzr;
+                                                                            x25 = xzr;
+                                                                            w8 = *(void*)(x0);
+                                                                            if (w8 != 0x43) {
+                                                                                goto label_3270a4;
+                                                                            } else {
+                                                                                goto label_3272cc;
+                                                                            }
+                                                                        }
+                                                                    } else {
+                                                                        if (w8 == 7) {
+                                                                            x1 = *(void*)(x22 + 0x14);
+                                                                            if (w1 == 0) {
+                                                                                x0 = &data_3c8d54;
+                                                                                w8 = *(uint64_t*)0x3c8d54;
+                                                                                if (w8 == 0x4e) {
+label_327214:
+                                                                                    w8 = *(void*)(x0 + 1);
+                                                                                    if (w8 == 0) {
+                                                                                        x8 = *(void*)(x26 + 0x28);
+                                                                                        x21 = xzr;
+                                                                                        x25 = xzr;
+                                                                                        var_60 = x22;
+                                                                                        x22 = xzr;
+                                                                                        w0 = __Z32ObjectMoleculeIsAtomBondedToNameP14ObjectMoleculeiPKci(xzr, *(void*)(x8 + x11), &data_3c8950, 0);
+                                                                                        x11 = xzr;
+                                                                                        x22 = var_60;
+                                                                                        x10 = xzr;
+                                                                                        x25 = xzr;
+                                                                                        x21 = stack_68;
+                                                                                        stack_30 = w0;
+                                                                                        w8 = 1;
+                                                                                        stack_44 = w8;
+                                                                                    }
+                                                                                }
+                                                                            } else {
+                                                                                x21 = xzr;
+                                                                                x25 = xzr;
+                                                                                var_60 = x22;
+                                                                                x22 = xzr;
+                                                                                w0 = __Z22OVLexicon_FetchCStringP9OVLexiconl(*(void*)(x21 + 0x130));
+                                                                                x11 = xzr;
+                                                                                x22 = var_60;
+                                                                                x10 = xzr;
+                                                                                x25 = xzr;
+                                                                                x21 = stack_68;
+                                                                                w8 = *(void*)(x0);
+                                                                                if (w8 == 0x4e) {
+                                                                                    goto label_327214;
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+label_327540:
+                                                        w8 = stack_40;
+                                                        if (w8 == 0) {
+label_327570:
+                                                            x11 = var_58;
+                                                            w8 = stack_38;
+                                                            if (w8 == 0) {
+label_3275bc:
+                                                                w8 = stack_50;
+                                                                if (w8 == 0) {
+                                                                    w8 = stack_20;
+                                                                    w9 = stack_3c;
+                                                                    w8 = w9 | w8;
+                                                                    w9 = 0x40000000;
+                                                                    __asm("csel w9, wzr, w9, ne");
+                                                                    w10 = var_68;
+                                                                    __asm("ccmp w8, #0x0, #0x4, eq");
+                                                                    w8 = 0x10000000;
+                                                                    __asm("csel w22, w8, w9, ne");
+                                                                } else {
+                                                                    w22 = 0x20000000;
+                                                                }
+                                                            } else {
+                                                                w8 = stack_2c;
+                                                                if (w8 == 0) {
+                                                                    goto label_3275bc;
+                                                                } else {
+                                                                    w8 = stack_24;
+                                                                    if (w8 == 0) {
+                                                                        goto label_3275bc;
+                                                                    } else {
+                                                                        w8 = stack_1c;
+                                                                        if (w8 == 0) {
+                                                                            goto label_3275bc;
+                                                                        } else {
+                                                                            w8 = stack_14;
+                                                                            if (w8 == 0) {
+                                                                                goto label_3275bc;
+                                                                            } else {
+                                                                                w8 = stack_18;
+                                                                                w9 = stack_28;
+                                                                                w8 |= w9;
+                                                                                if (w8 == 0) {
+                                                                                    goto label_3275bc;
+                                                                                } else {
+                                                                                    w8 = 0x40;
+                                                                                    w8 = 0x8000000;
+                                                                                    w22 = w8 + 0x40;
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        } else {
+                                                            w8 = stack_44;
+                                                            if (w8 == 0) {
+                                                                goto label_327570;
+                                                            } else {
+                                                                w8 = stack_34;
+                                                                if (w8 == 0) {
+                                                                    goto label_327570;
+                                                                } else {
+                                                                    w8 = stack_3c;
+                                                                    if (w8 == 0) {
+                                                                        goto label_327570;
+                                                                    } else {
+                                                                        w8 = stack_10;
+                                                                        w9 = stack_30;
+                                                                        w8 |= w9;
+                                                                        if (w8 != 0) {
+label_326d3c:
+                                                                            w22 = 0x40;
+                                                                            w22 = 0x8000000;
+                                                                            goto label_326df0;
+                                                                        } else {
+                                                                            goto label_327570;
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                } else {
+                                                    w0 = __Z22OVLexicon_FetchCStringP9OVLexiconl(*(void*)(x21 + 0x130));
+                                                    w0 = __Z25AtomInfoKnownWaterResNameP12PyMOLGlobalsPKc(xzr, xzr);
+                                                    if (w0 == 0) {
+                                                        goto label_327054;
+                                                    } else {
+                                                        goto label_326de8;
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            __Z22OVLexicon_FetchCStringP9OVLexiconl(*(void*)(x21 + 0x130));
+                                            w0 = __Z27AtomInfoKnownNucleicResNamePKc();
+                                            if (w0 == 0) {
+                                                goto label_326dc8;
+                                            } else {
+                                                goto label_326da4;
+                                            }
+                                        }
+                                    } else {
+                                        x1 = *(void*)(x23 + 16);
+                                        if (w1 == 0) {
+                                            w0 = __Z23AtomInfoKnownPNAResNamePKc(&data_3c8d54);
+                                            if (w0 == 0) {
+                                                goto label_326dc8;
+                                            } else {
+                                                goto label_326d8c;
+                                            }
+                                        } else {
+                                            __Z22OVLexicon_FetchCStringP9OVLexiconl(*(void*)(x21 + 0x130));
+                                            w0 = __Z23AtomInfoKnownPNAResNamePKc();
+                                            if (w0 != 0) {
+                                                goto label_326d8c;
+                                            } else {
+                                                goto label_326dc8;
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    x1 = *(void*)(x23 + 16);
+                                    if (w1 == 0) {
+                                        w0 = __Z27AtomInfoKnownProteinResNamePKc(&data_3c8d54);
+                                        if (w0 != 0) {
+label_326d38:
+                                            x23 = 0;
+                                            goto label_326d3c;
+                                        } else {
+label_326d58:
+                                            w8 = *(void*)(x23 + 0x6c);
+                                            goto label_326d5c;
+                                        }
+                                    } else {
+                                        __Z22OVLexicon_FetchCStringP9OVLexiconl(*(void*)(x21 + 0x130));
+                                        w0 = __Z27AtomInfoKnownProteinResNamePKc();
+                                        if (w0 == 0) {
+                                            goto label_326d58;
+                                        } else {
+                                            goto label_326d38;
+                                        }
+                                    }
+                                }
+                                __asm("sxtw x25, w11");
+                                w8 = stack_64;
+                                if (w8 == 0) {
+                                    w8 = *(void*)(x27 + 0x1d8);
+                                    w8 = stack_58;
+                                    __asm("csel w8, w8, wzr, lt");
+                                    if (w19 > w11) {
+                                        w9 = stack_48;
+                                        w8 |= w9;
+                                        x9 = *(void*)(x27 + 0x1d0);
+                                        x10 = *(void*)(x26 + 0x28);
+                                        x10 += x25;
+                                        x10 = *(void*)(x10 + 4);
+                                        x9 += x10;
+                                        x10 = var_58;
+                                        while (true) {
+label_326e68:
+                                            if (w20 < 2) {
+                                                if (w20 == 0) {
+label_326eac:
+                                                    w11 = *(void*)(x9 + 0x4c);
+                                                    w12 = var_64;
+                                                    if (w12 != 0) {
+                                                        __asm("lsr w12, w11, #0x1b");
+                                                        if (w12 == 0) {
+                                                            if (((w22 >> 29) & 1) != 0) {
+                                                                w12 = *(void*)(x9 + 0x64);
+                                                                w14 = stack_54[0]; w13 = stack_54[1];
+                                                                w12 &= w14;
+label_326f00:
+                                                                w12 |= w13;
+label_326f04:
+                                                                *(void*)(x9 + 0x64) = w12;
+                                                            } else {
+                                                                if (((w22 >> 30) & 1) != 0) {
+                                                                    w12 = *(void*)(x9 + 0x64);
+                                                                    w13 = stack_54;
+                                                                    w12 &= w13;
+                                                                    w13 = stack_4c;
+                                                                    goto label_326f00;
+                                                                } else {
+                                                                    if (((w22 >> 27) & 1) != 0) {
+                                                                        w12 = *(void*)(x9 + 0x64);
+                                                                        w13 = stack_54;
+                                                                        w12 &= w13;
+                                                                        w12 = w8 | w12;
+                                                                        goto label_326f04;
+                                                                    }
+                                                                }
+                                                            }
+                                                            w12 = *(void*)(x9 + 0x14);
+                                                            w13 = stack_60;
+                                                            if (w12 == w13) {
+                                                                *(void*)(x9 + 0x64) = wzr;
+                                                            }
+                                                        }
+                                                    }
+                                                    w11 &= 0x7ffffff;
+                                                    w11 |= w22;
+                                                    *(void*)(x9 + 0x4c) = w11;
+                                                }
+                                            } else {
+                                                w12 = *(void*)(x9 + 0x40);
+                                                if (w12 != 0) {
+                                                    x11 = *(void*)(x21 + 0xf0);
+                                                    x11 = *(void*)(x11);
+                                                    while (true) {
+                                                        __asm("smaddl x12, w12, w28, x11");
+                                                        w13 = *(void*)(x12);
+                                                        if (w13 == w20) {
+                                                            goto label_326ea4;
+                                                        } else {
+                                                            w12 = *(void*)(x12 + 8);
+                                                            if (w12 != 0) {
+                                                                continue;
+                                                            } else {
+                                                                goto label_326e98;
+                                                            }
+                                                            break;
+                                                        }
+                                                        break;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    _puts@stub("NOT IMPLEMENTED");
+                                }
+label_326f20:
+                                if (((w22 >> 27) & 1) != 0) {
+                                    var_60 = xzr;
+                                    __asm("cset w8, eq");
+                                    if (x23 == 0) {
+                                        x10 = var_58;
+                                        if (w19 > w10) {
+                                            var_60 = xzr;
+                                            x8 = *(void*)(x27 + 0x1d0);
+                                            x9 = *(void*)(x26 + 0x28);
+                                            x9 += x25;
+                                            x9 = *(void*)(x9 + 4);
+                                            x27 = x8 + x9;
+                                            w25 = w10 + 1;
+                                            while (true) {
+                                                w8 = *(void*)(x27 + 0x71);
+                                                if (w8 != 6) {
+label_326fdc:
+                                                    x23 = 0;
+label_326fe0:
+                                                    __asm("cset w8, eq");
+                                                    if (x23 != 0) {
+                                                        break;
+                                                    } else {
+                                                        x27 += 0x80;
+                                                        w9 = w25 + 1;
+                                                        x25 = xzr;
+                                                        if (w25 < w19) {
+                                                            continue;
+                                                        } else {
+                                                            goto label_327000;
+                                                        }
+                                                        break;
+                                                    }
+                                                    break;
+                                                } else {
+                                                    x1 = *(void*)(x27 + 0x14);
+                                                    if (w1 == 0) {
+                                                        x0 = &data_3c8d54;
+                                                        w8 = *(uint64_t*)0x3c8d54;
+                                                        if (w8 != 0x43) {
+                                                            goto label_326fdc;
+                                                        } else {
+label_326f9c:
+                                                            w8 = *(void*)(x0 + 1);
+                                                            if (w8 == 0x33) {
+                                                                x23 = 0;
+                                                                if (((w22 >> 7) & 1) != 0) {
+                                                                    x8 = var_60;
+                                                                    if (x8 == 0) {
+                                                                        w8 = *(void*)(x0 + 2);
+                                                                        if (w8 == 0x2a) {
+label_327028:
+                                                                            x23 = 0;
+                                                                            var_60 = x27;
+                                                                        } else {
+                                                                            if (w8 != 0x27) {
+                                                                                x23 = 0;
+                                                                                var_60 = xzr;
+                                                                            } else {
+                                                                                goto label_327028;
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                                goto label_326fe0;
+                                                            } else {
+                                                                if (w8 == 0x34) {
+                                                                    w8 = *(void*)(x0 + 2);
+                                                                    if (w8 == 0x27) {
+                                                                        goto label_3275cc;
+                                                                    } else {
+                                                                        if (w8 == 0x2a) {
+                                                                            goto label_3275cc;
+                                                                        } else {
+                                                                            goto label_326fdc;
+                                                                        }
+                                                                        break;
+                                                                    }
+                                                                    break;
+                                                                } else {
+                                                                    if (w8 != 0x41) {
+                                                                        goto label_326fdc;
+                                                                    } else {
+                                                                        w8 = *(void*)(x0 + 2);
+                                                                        __asm("csel x23, x27, xzr, eq");
+                                                                    }
+                                                                    goto label_326fe0;
+                                                                }
+                                                                break;
+                                                            }
+                                                            break;
+                                                        }
+                                                        break;
+                                                    } else {
+                                                        w0 = __Z22OVLexicon_FetchCStringP9OVLexiconl(*(void*)(x21 + 0x130));
+                                                        w8 = *(void*)(x0);
+                                                        if (w8 != 0x43) {
+                                                            goto label_326fdc;
+                                                        } else {
+                                                            goto label_326f9c;
+                                                        }
+                                                        break;
+                                                    }
+                                                    break;
+                                                }
+                                                break;
+                                            }
+                                        }
+                                    }
+label_3275d4:
+                                    x10 = var_60;
+                                    __asm("cset w9, ne");
+                                    __asm("csel x23, x10, x23, ne");
+                                }
+                                w25 = stack_5c;
+                                if (x23 != 0) {
+                                    w8 = *(void*)(x23 + 0x4c);
+                                    w8 |= 0x80000000;
+                                    *(void*)(x23 + 0x4c) = w8;
+                                }
+                                x8 = stack_70;
+                                w9 = var_68;
+                                __asm("csel w24, w9, w24, gt");
+                            }
+                        }
+                    } else {
+                        w9 = *(void*)(x23 + 0x40);
+                        if (w9 != 0) {
+                            x8 = *(void*)(x21 + 0xf0);
+                            x8 = *(void*)(x8);
+                            while (true) {
+                                __asm("smaddl x9, w9, w28, x8");
+                                w10 = *(void*)(x9);
+                                if (w10 == w20) {
+                                    goto label_326c10;
+                                } else {
+                                    w9 = *(void*)(x9 + 8);
+                                    if (w9 != 0) {
+                                        continue;
+                                    } else {
+                                        goto label_326c0c;
+                                    }
+                                    break;
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            var_64 = w19;
+            __Z23SelectorUpdateTableImplP12PyMOLGlobalsP9CSelectorii(xzr, *(void*)(x21 + 0xf8), 0, 0);
+            w25 = 2;
+            x8 = *(void*)(x26 + 0x28)[0]; x9 = *(void*)(x26 + 0x28)[1];
+            if (x9 != x8) {
+                goto label_326b90;
+            } else {
+            }
+        }
+    } else {
+        wzr = w19 + 1;
+        if (wzr != 0) {
+            goto label_326ac8;
+        } else {
+            w8 = *(void*)(x23 + 0x1d8);
+            w9 = *(void*)(x23 + 0x1e8);
+            if (w9 == 0) {
+                w9 = *(void*)(x23 + 0x1b8);
+            } else {
+                w9 = 1;
+            }
+            w8 = w9 * w8;
+            w9 = 0xa120;
+            w9 = 0x70000;
+            w10 = 3;
+            w11 = 0x11;
+            w12 = 0x880;
+            __asm("csel w8, w12, w11, gt");
+            stack_58 = w8;
+            __asm("csinv w19, w10, wzr, gt");
+            w8 = 2;
+            __asm("csel w10, w12, w8, gt");
+            w8 = 0x20;
+            w9 = 0x40;
+            __asm("csel w8, w9, w8, gt");
+            stack_48[0] = w8; stack_48[1] = w10;
+            goto label_326b68;
+        }
+    }
+label_327640:
+    w0 = 1;
+    x20 = stack_d0[0]; x19 = stack_d0[1];
+    x22 = stack_c0[0]; x21 = stack_c0[1];
+    x24 = stack_b0[0]; x23 = stack_b0[1];
+    x26 = stack_a0[0]; x25 = stack_a0[1];
+    x28 = stack_90[0]; x27 = stack_90[1];
+    return w0;
+label_326bac:
+    w24 += 1;
+    __asm("sxtw x9, w24");
+    x8 = *(void*)(x26 + 0x28)[0]; x10 = *(void*)(x26 + 0x28)[1];
+    x10 -= x8;
+    if (x9 < x10 /* unsigned */) {
+        goto label_326bc4;
+    }
+    goto label_327640;
+label_326c0c:
+    goto label_326bac;
+label_326c10:
+    w8 = *(void*)(x9 + 4);
+    if (w8 != 0) {
+        goto label_326c18;
+    }
+    goto label_326bac;
+label_326c88:
+    x8 = *(void*)(x26 + 0x28);
+    w9 = w19 + 1;
+label_326c98:
+    var_58 = x9;
+    goto label_326c9c;
+label_326c94:
+    x9 = xzr;
+    goto label_326c98;
+label_326e58:
+    x9 += 0x80;
+    w10 += 1;
+    if (w10 != w19) {
+        goto label_326e68;
+    }
+    goto label_326f20;
+label_326e98:
+    goto label_326e58;
+label_326ea4:
+    w11 = *(void*)(x12 + 4);
+    if (w11 != 0) {
+        goto label_326eac;
+    }
+    goto label_326e58;
+label_327000:
+    goto label_3275d4;
+    w8 = *(void*)(x22 + 0x71);
+    __asm("cset w8, eq");
+    w10 = w8 & w10;
+    x22 += 0x80;
+    x11 += 16;
+    w25 -= 1;
+    if (w25 != 0) {
+        goto label_3270d4;
+    }
+    goto label_327540;
+label_3275cc:
+    w8 = 0;
+    x23 = xzr;
+    goto label_3275d4;
+}

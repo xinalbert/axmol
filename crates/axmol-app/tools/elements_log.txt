@@ -1,0 +1,2 @@
+# _ElementTable base 0x414310 stride 0x18
+# 119 records
