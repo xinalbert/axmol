@@ -64,7 +64,7 @@ static NEXT_TOPOLOGY_ID: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) fn allocate_topology_id() -> Option<TopologyId> {
     let raw = NEXT_TOPOLOGY_ID
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
             current.checked_add(1)
         })
         .ok()?;
