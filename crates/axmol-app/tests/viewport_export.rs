@@ -187,11 +187,14 @@ fn check_viewport(viewport_args: &[&str], gpu: bool) {
     assert!(initial.rgba != selected.rgba, "selection highlight missing");
     assert!(selected.rgba != unlabelled.rgba, "camera change missing");
     let has_label = |image: &Image| {
-        image
-            .rgba
-            .as_chunks::<4>()
-            .0
-            .contains(&[240, 230, 120, 255])
+        image.rgba.as_chunks::<4>().0.iter().any(|pixel| {
+            // Subpixel glyph coverage can leave the brightest pixels slightly blended.
+            pixel[3] == 255
+                && pixel[..3]
+                    .iter()
+                    .zip([240_u8, 230, 120])
+                    .all(|(actual, expected)| actual.abs_diff(expected) <= 3)
+        })
     };
     assert!(!has_label(&unlabelled));
     assert!(
@@ -199,7 +202,11 @@ fn check_viewport(viewport_args: &[&str], gpu: bool) {
         "measurement text missing from viewport"
     );
 
-    // This fixture leaves the viewport borders black. Locate them in the
+    assert_viewport_crop(&viewport, &window);
+}
+
+fn assert_viewport_crop(viewport: &Image, window: &Image) {
+    // The fixtures leave the viewport borders black. Locate them in the
     // window independently of the app's egui rectangle and DPI calculation.
     let black = [0, 0, 0, 255];
     let middle = window.width / 2;
@@ -227,4 +234,89 @@ fn check_viewport(viewport_args: &[&str], gpu: bool) {
             "pixel mismatch on row {y}"
         );
     }
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_composes_cartoon_ribbon_and_scoped_ligand_sticks() {
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("protein and ligand.pdb");
+    let pdb = include_str!("../../axmol-io/tests/fixtures/rcsb/1crn.pdb");
+    let (body, _) = pdb.rsplit_once("\nEND").unwrap();
+    fs::write(
+        &file,
+        format!(
+            "{body}\n{}",
+            concat!(
+                "HETATM  401  C1  LIG L   1      19.000   5.000  18.000  1.00 10.00           C\n",
+                "HETATM  402  C2  LIG L   1      20.400   5.000  18.000  1.00 10.00           C\n",
+                "CONECT  401  402\n",
+                "END\n",
+            )
+        ),
+    )
+    .unwrap();
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command.current_dir(dir.path()).arg("--open").arg(file);
+    for action in [
+        "hide everything",
+        "show cartoon, chain A",
+        "color cyan",
+        "save cartoon.png",
+        "hide cartoon",
+        "show ribbon, chain A",
+        "save ribbon.png",
+        "hide ribbon",
+        "show cartoon, chain A",
+        "show sticks, ligand",
+        "save mixed.png",
+    ] {
+        command.args(["--run", action]);
+    }
+    let output = command
+        .args(["--screenshot", "window.png"])
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    assert!(!log.contains("using CPU viewport:"), "{log}");
+    assert!(!log.contains("selection matches no atoms:"), "{log}");
+    let read = |path| Image::read(&dir.path().join(path));
+    let cartoon = read("cartoon.png");
+    let ribbon = read("ribbon.png");
+    let mixed = read("mixed.png");
+    let black = [0, 0, 0, 255];
+    let coverage = |image: &Image| {
+        image
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|&&p| p != black)
+            .count()
+    };
+    assert!(coverage(&cartoon) > coverage(&ribbon));
+    assert!(coverage(&ribbon) > 0);
+    assert_eq!((cartoon.width, cartoon.height), (mixed.width, mixed.height));
+    let (mut ligand_pixels, mut cartoon_pixels) = (0, 0);
+    for (base, displayed) in cartoon
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(mixed.rgba.as_chunks::<4>().0)
+    {
+        if *base == black && *displayed != black {
+            ligand_pixels += 1;
+        } else if *base != black && base == displayed {
+            cartoon_pixels += 1;
+        }
+    }
+    assert!(ligand_pixels > 0);
+    assert!(cartoon_pixels > ligand_pixels);
+    assert_viewport_crop(&mixed, &read("window.png"));
 }

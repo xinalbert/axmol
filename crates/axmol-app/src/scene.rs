@@ -5,7 +5,7 @@
 //! existing `axmol-io` parsers; per-atom state (selection/visibility/colour)
 //! lives here, not in the topology.
 
-use axmol_core::BondOrder;
+use axmol_core::{BondOrder, ResidueKey};
 use axmol_io::ImportedStructure;
 
 use crate::elements;
@@ -31,8 +31,10 @@ pub struct AtomView {
     pub radius: f32,
     pub name: String,
     pub residue: i32,
+    pub residue_key: ResidueKey,
     pub residue_name: String,
     pub chain: char,
+    pub chain_id: String,
 }
 
 /// Bond between two atom slots.
@@ -45,6 +47,39 @@ pub struct BondView {
     pub order: BondOrder,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Representation {
+    Sticks,
+    Spheres,
+    Lines,
+    Cartoon,
+    Ribbon,
+}
+
+impl Representation {
+    pub const ALL: [Self; 5] = [
+        Self::Sticks,
+        Self::Spheres,
+        Self::Lines,
+        Self::Cartoon,
+        Self::Ribbon,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Sticks => "sticks",
+            Self::Spheres => "spheres",
+            Self::Lines => "lines",
+            Self::Cartoon => "cartoon",
+            Self::Ribbon => "ribbon",
+        }
+    }
+
+    pub const fn is_backbone(self) -> bool {
+        matches!(self, Self::Cartoon | Self::Ribbon)
+    }
+}
+
 /// A loaded molecule plus its per-atom render state.
 #[derive(Clone, Debug)]
 pub struct Molecule {
@@ -54,12 +89,28 @@ pub struct Molecule {
     pub explicit_bond_table: bool,
     pub selected: Vec<bool>,
     pub visible: Vec<bool>,
+    pub representation_masks: [Option<Vec<bool>>; Representation::ALL.len()],
     pub color: Vec<[f32; 3]>,
     pub center: [f32; 3],
     pub radius: f32,
 }
 
 impl Molecule {
+    pub fn representation_at(&self, style: &Style, kind: Representation, slot: usize) -> bool {
+        self.representation_masks[kind as usize]
+            .as_ref()
+            .map_or_else(|| style.representation(kind), |mask| mask[slot])
+    }
+
+    pub fn has_representation(&self, style: &Style, kind: Representation) -> bool {
+        self.representation_masks[kind as usize]
+            .as_ref()
+            .map_or_else(
+                || style.representation(kind),
+                |mask| mask.iter().any(|&show| show),
+            )
+    }
+
     /// Projects a topology + one frame into renderable form.
     #[must_use]
     pub fn from_structure(structure: &ImportedStructure, frame: usize, name: &str) -> Self {
@@ -95,11 +146,10 @@ impl Molecule {
                 .and_then(|sn| sn.numeric())
                 .unwrap_or(0);
             let residue_name = res.map(|r| r.name().to_string()).unwrap_or_default();
-            let chain_char = res
+            let chain_id = res
                 .and_then(|r| topo.chain(r.chain()))
                 .and_then(|c| c.auth_asym_id().or(c.label_asym_id()))
-                .and_then(|s| s.chars().next())
-                .unwrap_or('?');
+                .unwrap_or("");
             atoms.push(AtomView {
                 pos: positions[slot].unwrap_or_default(),
                 present: positions[slot].is_some(),
@@ -110,8 +160,10 @@ impl Molecule {
                 radius: elements::display_radius(z),
                 name: atom.name().to_string(),
                 residue: residue_number,
+                residue_key: atom.residue(),
                 residue_name,
-                chain: chain_char,
+                chain: chain_id.chars().next().unwrap_or('?'),
+                chain_id: chain_id.to_owned(),
             });
         }
         let mut bonds: Vec<BondView> = topo
@@ -141,6 +193,7 @@ impl Molecule {
             explicit_bond_table,
             selected: vec![false; n],
             visible: vec![true; n],
+            representation_masks: Default::default(),
             color: Vec::new(),
             center: [0.0; 3],
             radius: 10.0,
@@ -375,6 +428,8 @@ pub struct Style {
     pub sticks: bool,
     pub spheres: bool,
     pub lines: bool,
+    pub cartoon: bool,
+    pub ribbon: bool,
     pub stick_radius: f32,
     pub sphere_scale: f32,
     pub line_width: f32,
@@ -395,6 +450,28 @@ pub struct Style {
     pub selection_color: [f32; 3],
 }
 
+impl Style {
+    pub const fn representation(&self, kind: Representation) -> bool {
+        match kind {
+            Representation::Sticks => self.sticks,
+            Representation::Spheres => self.spheres,
+            Representation::Lines => self.lines,
+            Representation::Cartoon => self.cartoon,
+            Representation::Ribbon => self.ribbon,
+        }
+    }
+
+    pub const fn set_representation(&mut self, kind: Representation, visible: bool) {
+        match kind {
+            Representation::Sticks => self.sticks = visible,
+            Representation::Spheres => self.spheres = visible,
+            Representation::Lines => self.lines = visible,
+            Representation::Cartoon => self.cartoon = visible,
+            Representation::Ribbon => self.ribbon = visible,
+        }
+    }
+}
+
 impl Default for Style {
     /// Every numeric default below is the value stored in the target's
     /// CSettingInfo table by `___cxx_global_var_init` (0x19adac..0x1a0a00);
@@ -408,6 +485,8 @@ impl Default for Style {
             sticks: true,
             spheres: false,
             lines: false,
+            cartoon: false,
+            ribbon: false,
             stick_radius: 0.25,
             sphere_scale: 1.0,
             line_width: 1.49,

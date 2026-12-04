@@ -8,6 +8,7 @@ use egui::{Color32, Pos2, Rect, TextureHandle, TextureId, TextureOptions};
 use crate::{
     gpu, raster,
     render_data::{self, Overlay},
+    representation::Backbone,
     scene::{Camera, Molecule, Style},
 };
 
@@ -90,6 +91,11 @@ impl GpuViewport {
         if geometry_changed || self.texture.is_none() {
             let primitives = render_data::primitives(frame.molecule, frame.style);
             self.renderer.upload(device, queue, &primitives)?;
+            let sweeps = frame.backbone.map_or_else(
+                || Ok(Vec::new()),
+                |backbone| render_data::sweeps(backbone, frame.molecule, frame.style),
+            )?;
+            self.renderer.upload_sweeps(device, queue, &sweeps)?;
         }
         if self
             .targets
@@ -145,6 +151,7 @@ pub struct Frame<'a> {
     pub style: &'a Style,
     pub size: [u32; 2],
     pub overlay: Option<&'a Overlay>,
+    pub backbone: Option<&'a Backbone>,
 }
 
 #[derive(Default)]
@@ -174,6 +181,10 @@ pub struct Pick {
 }
 
 impl Viewport {
+    pub fn gpu_enabled(&self) -> bool {
+        self.gpu.is_some()
+    }
+
     pub fn with_gpu(state: RenderState) -> Result<Self, String> {
         let renderer = gpu::Renderer::new(&state.adapter, &state.device)?;
         Ok(Self {

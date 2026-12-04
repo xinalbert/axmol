@@ -20,6 +20,7 @@ mod elements;
 mod gpu;
 mod raster;
 mod render_data;
+mod representation;
 mod scene;
 mod selection;
 mod selftest;
@@ -33,7 +34,10 @@ use egui::{Color32, ViewportCommand};
 use axmol_io::{ImportFormat, ImportResult, ImportedStructure};
 use axmol_select::parse_selection;
 
-use crate::scene::{Camera, Molecule, Style};
+use crate::{
+    representation::Backbone,
+    scene::{Camera, Molecule, Representation, Style},
+};
 
 const DEMO_PDB: &str = include_str!("../assets/1tii.pdb");
 
@@ -53,6 +57,7 @@ struct AxmolApp {
     mol: Option<Molecule>,
     loaded: Option<LoadedFile>,
     style: Style,
+    backbone: Option<Result<Backbone, String>>,
     cam: Camera,
     log: Vec<String>,
     cmd: String,
@@ -84,6 +89,7 @@ impl AxmolApp {
             mol: None,
             loaded: None,
             style: Style::default(),
+            backbone: None,
             cam: Camera::default(),
             log: vec!["AXMol ready — type a command, press Enter (help for the list)".to_string()],
             cmd: String::new(),
@@ -190,6 +196,7 @@ impl AxmolApp {
             molecule.color = previous.color;
             molecule.visible = previous.visible;
             molecule.selected = previous.selected;
+            molecule.representation_masks = previous.representation_masks;
         } else {
             self.cam.fit(molecule.radius);
             self.sel_store = selection::SelStore::default();
@@ -204,6 +211,7 @@ impl AxmolApp {
         );
         file.active = Some((record, frame));
         self.mol = Some(molecule);
+        self.backbone = None;
         self.invalidate_geometry();
         self.say(message);
         Ok(())
@@ -481,6 +489,102 @@ impl AxmolApp {
         Some(out)
     }
 
+    fn set_representation(&mut self, kind: Representation, show: bool, scope: Option<&[bool]>) {
+        if let Some(scope) = scope {
+            if let Some(mol) = &mut self.mol {
+                let mask = mol.representation_masks[kind as usize]
+                    .get_or_insert_with(|| vec![self.style.representation(kind); scope.len()]);
+                for (included, visible) in scope.iter().zip(mask) {
+                    if *included {
+                        *visible = show;
+                    }
+                }
+            }
+        } else {
+            self.style.set_representation(kind, show);
+            if let Some(mol) = &mut self.mol {
+                mol.representation_masks[kind as usize] = None;
+            }
+        }
+        if show && kind.is_backbone() && !self.viewport.gpu_enabled() {
+            self.say(format!("{} needs the wgpu viewport", kind.name()));
+        }
+        self.invalidate_geometry();
+    }
+
+    fn display_command(&mut self, show: bool, args: &str) -> Result<(), String> {
+        let (name, scope) = args.split_once(',').map_or((args, None), |(name, scope)| {
+            (name.trim(), Some(scope.trim()))
+        });
+        let name = name.trim().to_ascii_lowercase();
+        if let Some(kind) = Representation::ALL
+            .into_iter()
+            .find(|kind| kind.name() == name)
+        {
+            let mask = if let Some(scope) = scope {
+                let mol = self.mol.as_ref().ok_or("load a molecule first")?;
+                if scope.is_empty() {
+                    return Err(format!("usage: show|hide {}, <selection>", kind.name()));
+                }
+                let mut mask = if matches!(scope.to_ascii_lowercase().as_str(), "sel" | "sele") {
+                    mol.selected.clone()
+                } else {
+                    let expr =
+                        parse_selection(&normalize_selection(scope)).map_err(|e| e.to_string())?;
+                    selection::eval(mol, &self.sel_store, &expr)
+                };
+                if !mask.iter().any(|&selected| selected) {
+                    return Err(format!("selection matches no atoms: {scope}"));
+                }
+                if kind.is_backbone() {
+                    selection::expand_residues(mol, &mut mask);
+                }
+                Some(mask)
+            } else {
+                None
+            };
+            self.set_representation(kind, show, mask.as_deref());
+        } else if name == "everything" && !show && scope.is_none() {
+            for kind in Representation::ALL {
+                self.set_representation(kind, false, None);
+            }
+        } else if scope.is_some() {
+            return Err(format!("unknown representation: {name}"));
+        } else if let Some(mol) = &mut self.mol {
+            // Keep the legacy atom visibility commands for all and the current selection.
+            if name.is_empty() || name == "all" {
+                mol.visible.fill(show);
+            } else {
+                mol.set_visible_selected(show);
+            }
+            self.invalidate_geometry();
+        }
+        Ok(())
+    }
+
+    fn prepare_backbone(&mut self) {
+        if self.backbone.is_some() || !self.viewport.gpu_enabled() {
+            return;
+        }
+        let (Some(mol), Some(structure), Some((_, frame))) = (
+            self.mol.as_ref(),
+            self.active_structure(),
+            self.loaded.as_ref().and_then(|file| file.active),
+        ) else {
+            return;
+        };
+        if [Representation::Cartoon, Representation::Ribbon]
+            .into_iter()
+            .any(|kind| mol.has_representation(&self.style, kind))
+        {
+            let backbone = Backbone::build(structure, frame, mol);
+            if let Err(error) = &backbone {
+                self.say(error);
+            }
+            self.backbone = Some(backbone);
+        }
+    }
+
     fn run_command(&mut self, raw: &str) {
         let line = raw.trim();
         if line.is_empty() {
@@ -493,24 +597,11 @@ impl AxmolApp {
         match cmd.to_ascii_lowercase().as_str() {
             "select" => self.select_expr(&args.join(" ")),
             "show" | "hide" => {
-                let show = cmd.eq_ignore_ascii_case("show");
-                let what = args.first().copied().unwrap_or("all");
-                match what {
-                    "all" => {
-                        if let Some(mol) = self.mol.as_mut() {
-                            mol.visible = vec![show; mol.atoms.len()];
-                        }
-                    }
-                    "sticks" => self.style.sticks = show,
-                    "spheres" => self.style.spheres = show,
-                    "lines" => self.style.lines = show,
-                    _ => {
-                        if let Some(mol) = self.mol.as_mut() {
-                            mol.set_visible_selected(show);
-                        }
-                    }
+                if let Err(error) =
+                    self.display_command(cmd.eq_ignore_ascii_case("show"), &args.join(" "))
+                {
+                    self.say(error);
                 }
-                self.invalidate_geometry();
             }
             "color" => {
                 let Some(mol) = self.mol.as_mut() else {
@@ -861,7 +952,9 @@ impl AxmolApp {
                     "                 within 4 of sel / chain A around 5 / byres name CA",
                     "create N,EXPR    save a selection under a name; select N",
                     "unselect|invert  selection",
-                    "show|hide X      all / sticks / spheres / lines / sel",
+                    "show|hide X      sticks / spheres / lines / cartoon / ribbon",
+                    "show X, expr     display on a selection (e.g. chain A or ligand)",
+                    "hide everything  disable the display representations",
                     "color MODE       cpk / chain / sel / red / blue ... ",
                     "color r g b      numbers 0..1, applied to selection",
                     "set NAME VALUE   stick_radius sphere_scale line_width",
@@ -998,6 +1091,7 @@ impl AxmolApp {
 
         let overlay = self.overlay();
         if self.dirty || changed {
+            self.prepare_backbone();
             if let Some(molecule) = &self.mol {
                 let frame = viewport::Frame {
                     molecule,
@@ -1005,6 +1099,10 @@ impl AxmolApp {
                     style: &self.style,
                     size: layout.size,
                     overlay: overlay.as_ref(),
+                    backbone: self
+                        .backbone
+                        .as_ref()
+                        .and_then(|result| result.as_ref().ok()),
                 };
                 if let Some(error) = self.viewport.render(ui.ctx(), &frame, self.geometry_dirty) {
                     self.say(format!("using CPU viewport: {error}"));
@@ -1082,13 +1180,36 @@ impl AxmolApp {
             return;
         };
         let [x, y] = pick.pixel.map(|coord| coord as f32);
-        let Some(slot) = exact
-            .filter(|&slot| slot < mol.atoms.len())
-            .or_else(|| raster::nearest_atom(mol, &self.cam, x, y, w, h, 12.0))
-        else {
-            return;
+        let residue = exact.and_then(|id| id.checked_sub(mol.atoms.len()));
+        let slot = if let Some(residue) = residue {
+            self.backbone
+                .as_ref()
+                .and_then(|result| result.as_ref().ok())
+                .and_then(|backbone| backbone.anchors.get(residue).copied().flatten())
+        } else {
+            exact.or_else(|| raster::nearest_atom(mol, &self.cam, x, y, w, h, 12.0))
         };
-        let label = raster::describe_atom(mol, slot);
+        let Some(slot) = slot else { return };
+        let label = if residue.is_some() {
+            self.active_structure()
+                .and_then(|structure| {
+                    let residue = structure.topology().residue(mol.atoms[slot].residue_key)?;
+                    let sequence = residue
+                        .auth_sequence()
+                        .or(residue.label_sequence())
+                        .map_or("?", axmol_core::ResidueNumber::raw);
+                    Some(format!(
+                        "residue /{}/{}/{}{} (CA)",
+                        mol.atoms[slot].chain_id,
+                        residue.name(),
+                        sequence,
+                        residue.insertion_code().unwrap_or("")
+                    ))
+                })
+                .unwrap_or_else(|| raster::describe_atom(mol, slot))
+        } else {
+            raster::describe_atom(mol, slot)
+        };
         let had_overlay = self.measure.a.is_some() && self.measure.b.is_some();
         if self.measure.a.is_none() {
             self.measure.a = Some(slot);
@@ -1269,11 +1390,18 @@ impl eframe::App for AxmolApp {
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         ui.collapsing("Representation", |ui| {
+                            for kind in Representation::ALL {
+                                let mut visible = self.mol.as_ref().map_or_else(
+                                    || self.style.representation(kind),
+                                    |mol| mol.has_representation(&self.style, kind),
+                                );
+                                if ui.checkbox(&mut visible, kind.name()).changed() {
+                                    self.set_representation(kind, visible, None);
+                                }
+                            }
                             let s = &mut self.style;
-                            let changed = ui.checkbox(&mut s.sticks, "sticks").changed()
-                                | ui.checkbox(&mut s.spheres, "spheres").changed()
-                                | ui.checkbox(&mut s.lines, "lines").changed()
-                                | ui.add(
+                            let changed = ui
+                                .add(
                                     egui::Slider::new(&mut s.stick_radius, 0.01..=1.5)
                                         .text("stick_radius"),
                                 )

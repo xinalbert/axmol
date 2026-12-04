@@ -5,7 +5,7 @@ use eframe::wgpu::{self, util::DeviceExt as _};
 
 use crate::{
     raster,
-    render_data::Primitive,
+    render_data::{Primitive, Sweep},
     scene::{Camera, Style},
 };
 
@@ -249,6 +249,9 @@ impl PickReadback {
 
 pub struct Renderer {
     pipeline: wgpu::RenderPipeline,
+    triangles: wgpu::RenderPipeline,
+    sweeps: Option<wgpu::Buffer>,
+    sweep_count: u32,
     uniforms: wgpu::Buffer,
     view_group: wgpu::BindGroup,
     scene: Option<wgpu::Buffer>,
@@ -269,47 +272,48 @@ impl Renderer {
         }
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let shader = device.create_shader_module(wgpu::include_wgsl!("gpu/viewport.wgsl"));
-        let targets = [COLOR, ID].map(|format| {
-            Some(wgpu::ColorTargetState {
-                format,
-                blend: None,
-                write_mask: wgpu::ColorWrites::ALL,
-            })
+        let view_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("AXMol view layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: wgpu::BufferSize::new(size_of::<View>() as u64),
+                },
+                count: None,
+            }],
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("AXMol molecular viewport"),
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: size_of::<Instance>() as u64,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &Instance::ATTRIBUTES,
-                })],
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleStrip,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Greater),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &targets,
-            }),
-            multiview_mask: None,
-            cache: None,
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("AXMol molecular viewport layout"),
+            bind_group_layouts: &[Some(&view_layout)],
+            immediate_size: 0,
         });
+        let pipeline = molecular_pipeline(
+            device,
+            &layout,
+            &shader,
+            ["vs_main", "fs_main"],
+            wgpu::PrimitiveTopology::TriangleStrip,
+            wgpu::VertexBufferLayout {
+                array_stride: size_of::<Instance>() as u64,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &Instance::ATTRIBUTES,
+            },
+        );
+        let triangles = molecular_pipeline(
+            device,
+            &layout,
+            &shader,
+            ["vs_sweep", "fs_triangles"],
+            wgpu::PrimitiveTopology::TriangleList,
+            wgpu::VertexBufferLayout {
+                array_stride: size_of::<SweepInstance>() as u64,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &SweepInstance::ATTRIBUTES,
+            },
+        );
         if let Some(error) = pollster::block_on(scope.pop()) {
             return Err(error.to_string());
         }
@@ -320,7 +324,7 @@ impl Renderer {
         });
         let view_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("AXMol viewport uniforms"),
-            layout: &pipeline.get_bind_group_layout(0),
+            layout: &view_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
                 resource: uniforms.as_entire_binding(),
@@ -334,6 +338,9 @@ impl Renderer {
         });
         Ok(Self {
             pipeline,
+            triangles,
+            sweeps: None,
+            sweep_count: 0,
             uniforms,
             view_group,
             scene: None,
@@ -377,9 +384,41 @@ impl Renderer {
         Ok(())
     }
 
+    pub fn upload_sweeps(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        sweeps: &[Sweep],
+    ) -> Result<(), String> {
+        let count = u32::try_from(sweeps.len()).map_err(|error| error.to_string())?;
+        let bytes = u64::from(count) * size_of::<SweepInstance>() as u64;
+        let limit = device.limits().max_buffer_size;
+        if bytes > limit {
+            return Err(format!(
+                "backbone controls need {bytes} bytes, GPU buffer limit is {limit}"
+            ));
+        }
+        if count == 0 {
+            self.sweeps = None;
+        } else {
+            let instances: Vec<_> = sweeps.iter().map(SweepInstance::new).collect();
+            let buffer = self
+                .sweeps
+                .get_or_insert_with(|| instance_buffer(device, bytes));
+            if buffer.size() < bytes {
+                *buffer = instance_buffer(device, bytes);
+            }
+            queue.write_buffer(buffer, 0, bytemuck::cast_slice(&instances));
+        }
+        self.sweep_count = count;
+        Ok(())
+    }
+
     pub fn clear_scene(&mut self) {
         self.scene = None;
+        self.sweeps = None;
         self.instance_count = 0;
+        self.sweep_count = 0;
         self.overlay_visible = false;
     }
 
@@ -452,9 +491,98 @@ impl Renderer {
             pass.set_vertex_buffer(0, instances.slice(..));
             pass.draw(0..4, 0..self.instance_count);
         }
+        if let Some(sweeps) = &self.sweeps {
+            pass.set_pipeline(&self.triangles);
+            pass.set_vertex_buffer(0, sweeps.slice(..));
+            pass.draw(0..SweepInstance::VERTICES, 0..self.sweep_count);
+        }
         if self.overlay_visible {
+            pass.set_pipeline(&self.pipeline);
             pass.set_vertex_buffer(0, self.overlay.slice(..));
             pass.draw(0..4, 0..1);
+        }
+    }
+}
+
+fn molecular_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    [vertex, fragment]: [&str; 2],
+    topology: wgpu::PrimitiveTopology,
+    input: wgpu::VertexBufferLayout<'_>,
+) -> wgpu::RenderPipeline {
+    let targets = [COLOR, ID].map(|format| {
+        Some(wgpu::ColorTargetState {
+            format,
+            blend: None,
+            write_mask: wgpu::ColorWrites::ALL,
+        })
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(vertex),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some(vertex),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[Some(input)],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Greater),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(fragment),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &targets,
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct SweepInstance {
+    a: [[f32; 4]; 3],
+    b: [[f32; 4]; 3],
+    color: [f32; 4],
+    ids: [u32; 4],
+}
+
+impl SweepInstance {
+    const ATTRIBUTES: [wgpu::VertexAttribute; 8] = wgpu::vertex_attr_array![
+        0 => Float32x4, 1 => Float32x4, 2 => Float32x4,
+        3 => Float32x4, 4 => Float32x4, 5 => Float32x4,
+        6 => Float32x4, 7 => Uint32x4
+    ];
+
+    // Eight quads and two optional eight-triangle caps.
+    const VERTICES: u32 = 8 * (6 + 3 + 3);
+
+    fn new(sweep: &Sweep) -> Self {
+        let [a, b] = sweep.rings.map(|ring| {
+            [
+                vec4(ring.center, ring.radii[0]),
+                vec4(ring.right, ring.radii[1]),
+                vec4(ring.up, 0.0),
+            ]
+        });
+        Self {
+            a,
+            b,
+            color: vec4(sweep.color, 0.0),
+            ids: [sweep.id, sweep.caps, 0, 0],
         }
     }
 }

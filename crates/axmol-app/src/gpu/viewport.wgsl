@@ -131,10 +131,13 @@ struct Output {
     @builtin(frag_depth) depth: f32,
 }
 
+fn quantized_rgba(color: vec3f) -> vec4f {
+    return vec4f(floor(clamp(color, vec3f(0.0), vec3f(1.0)) * 255.0) / 255.0, 1.0);
+}
+
 fn output(color: vec3f, id: u32, depth: f32) -> Output {
-    let rgba = vec4f(floor(clamp(color, vec3f(0.0), vec3f(1.0)) * 255.0) / 255.0, 1.0);
     // Reversed floating-point depth: near maps to 1, infinity to 0.
-    return Output(rgba, id, min(NEAR / depth, 1.0));
+    return Output(quantized_rgba(color), id, min(NEAR / depth, 1.0));
 }
 
 @fragment
@@ -199,4 +202,82 @@ fn fs_main(fragment: Fragment) -> Output {
         }
     }
     discard;
+}
+
+struct Sweep {
+    // Model-space center and half width; unit right and half thickness.
+    @location(0) center_a: vec4f,
+    @location(1) right_a: vec4f,
+    @location(2) up_a: vec3f,
+    @location(3) center_b: vec4f,
+    @location(4) right_b: vec4f,
+    @location(5) up_b: vec3f,
+    @location(6) color: vec3f,
+    // Pick ID and bit flags for start/end caps.
+    @location(7) ids: vec4u,
+}
+
+struct TriangleFragment {
+    @builtin(position) position: vec4f,
+    @location(0) normal: vec3f,
+    @location(1) @interpolate(flat) color: vec3f,
+    @location(2) @interpolate(flat) id: u32,
+}
+
+fn triangle_vertex(world: vec3f, normal: vec3f, color: vec3f, id: u32) -> TriangleFragment {
+    let p = to_view(world);
+    let origin = (view.projection.xy + 0.5) / view.viewport.xy;
+    let xy = (origin * 2.0 - 1.0) * p.z
+        + 2.0 * view.viewport.z * vec2f(p.x, -p.y) / view.viewport.xy;
+    let clip = vec4f(xy.x, -xy.y, NEAR, p.z);
+    let view_normal = vec3f(dot(normal, view.right), dot(normal, view.up), dot(normal, view.forward));
+    return TriangleFragment(clip, view_normal, color, id);
+}
+
+@vertex
+fn vs_sweep(sweep: Sweep, @builtin(vertex_index) vertex: u32) -> TriangleFragment {
+    // Two triangles per side, followed by triangle fans for the caps.
+    let octagon = array(
+        vec2f(1.0, 0.0), vec2f(0.70710678, 0.70710678),
+        vec2f(0.0, 1.0), vec2f(-0.70710678, 0.70710678),
+        vec2f(-1.0, 0.0), vec2f(-0.70710678, -0.70710678),
+        vec2f(0.0, -1.0), vec2f(0.70710678, -0.70710678),
+    );
+    let cap = vertex >= 48u;
+    var side = vertex / 6u;
+    var corner = vertex % 6u;
+    var end = corner == 1u || corner >= 4u;
+    var next = corner == 2u || corner == 3u || corner == 5u;
+    if cap {
+        end = vertex >= 72u;
+        side = (vertex - 48u) / 3u % 8u;
+        corner = vertex % 3u;
+        next = corner == 2u;
+        if (sweep.ids.y & select(1u, 2u, end)) == 0u {
+            return TriangleFragment(vec4f(2.0, 2.0, 0.0, 1.0), vec3f(0.0), sweep.color, sweep.ids.x);
+        }
+    }
+    let c = select(sweep.center_a, sweep.center_b, end);
+    let r = select(sweep.right_a, sweep.right_b, end);
+    let u = select(sweep.up_a, sweep.up_b, end);
+    let uv = octagon[(side + u32(next)) % 8u];
+    let radial = r.xyz * (uv.x * c.w) + u * (uv.y * r.w);
+    let position = c.xyz + select(radial, vec3f(0.0), cap && corner == 0u);
+    let normal = select(
+        normalize(r.xyz * (uv.x / c.w) + u * (uv.y / r.w)),
+        cross(r.xyz, u) * select(-1.0, 1.0, end),
+        cap,
+    );
+    return triangle_vertex(position, normal, sweep.color, sweep.ids.x);
+}
+
+struct TriangleOutput {
+    @location(0) rgba: vec4f,
+    @location(1) id: u32,
+}
+
+// Hardware clipping and interpolation use the same reversed depth as the solids.
+@fragment
+fn fs_triangles(fragment: TriangleFragment) -> TriangleOutput {
+    return TriangleOutput(quantized_rgba(shade(fragment.color, normalize(fragment.normal))), fragment.id);
 }

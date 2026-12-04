@@ -1,0 +1,479 @@
+//! Protein backbone controls in angstroms. The viewport extrudes these on the GPU.
+
+use std::collections::{BTreeMap, HashSet};
+
+use axmol_core::{Atom, BondKind, CoordinateFrame, Residue, ResidueKey, Topology};
+use axmol_io::{ImportedStructure, SecondaryStructureKind};
+
+use crate::{render_data::Point, scene::Molecule, selection::is_protein_residue};
+
+const SAMPLES: u16 = 8;
+const MAX_SPANS: usize = 250_000;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Ring {
+    pub center: Point,
+    pub right: Point,
+    pub up: Point,
+    pub radii: [f32; 2],
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Span {
+    pub first_ring: usize,
+    pub owner: ResidueKey,
+    pub trace_only: bool,
+}
+
+#[derive(Default)]
+pub struct Backbone {
+    pub rings: Vec<Ring>,
+    pub spans: Vec<Span>,
+    pub anchors: Vec<Option<usize>>,
+}
+
+#[derive(Clone, Copy)]
+struct Guide<'a> {
+    ca: usize,
+    n: Option<usize>,
+    c: Option<usize>,
+    orientation: Option<Point>,
+    alt: Option<&'a str>,
+}
+
+impl Guide<'_> {
+    fn trace_only(self) -> bool {
+        self.n.is_none()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Annotation {
+    kind: SecondaryStructureKind,
+    segment: usize,
+    last: bool,
+}
+
+impl Backbone {
+    pub fn build(
+        structure: &ImportedStructure,
+        frame: usize,
+        mol: &Molecule,
+    ) -> Result<Self, String> {
+        let topology = structure.topology();
+        let frame_data = &structure.frames()[frame];
+        let mut backbone = Self {
+            anchors: vec![None; topology.residues().len()],
+            ..Default::default()
+        };
+        let mut atom_slots = vec![Vec::new(); topology.residues().len()];
+        for (slot, atom) in topology.atoms().iter().enumerate() {
+            let number = match (atom.name(), atom.element().atomic_number()) {
+                ("N", Some(7)) => 0,
+                ("CA", Some(6)) => 1,
+                ("C", Some(6)) => 2,
+                ("O", Some(8)) => 3,
+                _ => continue,
+            };
+            atom_slots[index(atom.residue())].push((number, slot, atom));
+        }
+        let mut shapes = vec![None; topology.residues().len()];
+        for (segment, annotation) in structure.secondary_structure().iter().enumerate() {
+            for &key in &annotation.residues {
+                // First source annotation wins if ranges overlap.
+                shapes[index(key)].get_or_insert(Annotation {
+                    kind: annotation.kind,
+                    segment,
+                    last: annotation.residues.last() == Some(&key),
+                });
+            }
+        }
+        let terminations: HashSet<_> = structure
+            .chain_terminations(frame)
+            .iter()
+            .copied()
+            .collect();
+        let bonds: HashSet<_> = topology
+            .bonds()
+            .iter()
+            .filter_map(|bond| {
+                if !matches!(bond.kind(), BondKind::Covalent) {
+                    return None;
+                }
+                let a = topology.atom_index(bond.atom_a())?.get();
+                let b = topology.atom_index(bond.atom_b())?.get();
+                Some((a.min(b), a.max(b)))
+            })
+            .collect();
+        let mut chains = BTreeMap::<_, Vec<_>>::new();
+        for residue in topology
+            .residues()
+            .iter()
+            .filter(|r| is_protein_residue(r.name()))
+        {
+            chains.entry(residue.chain()).or_default().push(residue);
+        }
+        for residues in chains.values_mut() {
+            let label = residues.iter().all(|r| {
+                r.label_sequence()
+                    .and_then(axmol_core::ResidueNumber::numeric)
+                    .is_some()
+            });
+            if label
+                || residues
+                    .iter()
+                    .all(|residue| sequence(residue, false).0.is_some())
+            {
+                residues.sort_by_key(|residue| sequence(residue, label));
+            }
+            let mut run = Vec::new();
+            for &residue in residues.iter() {
+                let key = residue.key();
+                let Some(guide) = choose_guide(&atom_slots[index(key)], frame_data, topology, mol)
+                else {
+                    backbone.append_run(&run, mol, &shapes)?;
+                    run.clear();
+                    continue;
+                };
+                if let Some(&(previous, first)) = run.last()
+                    && (terminations.contains(&previous.key())
+                        || !continuous(
+                            first,
+                            guide,
+                            sequence(previous, label),
+                            sequence(residue, label),
+                            &bonds,
+                            mol,
+                        ))
+                {
+                    backbone.append_run(&run, mol, &shapes)?;
+                    run.clear();
+                }
+                backbone.anchors[index(key)] = Some(guide.ca);
+                run.push((residue, guide));
+            }
+            backbone.append_run(&run, mol, &shapes)?;
+        }
+        Ok(backbone)
+    }
+
+    fn append_run(
+        &mut self,
+        run: &[(&Residue, Guide<'_>)],
+        mol: &Molecule,
+        shapes: &[Option<Annotation>],
+    ) -> Result<(), String> {
+        let edges = run.len().saturating_sub(1);
+        if edges == 0 {
+            return Ok(());
+        }
+        if edges > (MAX_SPANS - self.spans.len()) / usize::from(SAMPLES) {
+            return Err(format!(
+                "protein backbone exceeds {MAX_SPANS} sampled spans"
+            ));
+        }
+        let position = |i: usize| mol.atoms[run[i].1.ca].pos;
+        let shape = |i: usize| shapes[index(run[i].0.key())];
+        let strand_end = |i: usize| {
+            i > 0
+                && shape(i).is_some_and(|annotation| {
+                    annotation.last
+                        && annotation.kind == SecondaryStructureKind::Strand
+                        && shape(i - 1)
+                            .is_some_and(|previous| previous.segment == annotation.segment)
+                })
+        };
+        let mut previous_frame = None;
+        for i in 0..edges {
+            let start = position(i);
+            let end = position(i + 1);
+            let previous = (i > 0).then(|| position(i - 1));
+            let next = (i + 2 < run.len()).then(|| position(i + 2));
+            let tangents = [
+                spline_tangent(previous, start, end),
+                scale(spline_tangent(next, end, start), -1.0),
+            ];
+            let last_step = if i + 1 == edges { SAMPLES } else { SAMPLES - 1 };
+            for step in 0..=last_step {
+                let t = f32::from(step) / f32::from(SAMPLES);
+                let (center, tangent) = sample([start, end], tangents, t);
+                let owner = i + usize::from(step >= SAMPLES / 2);
+                let hint = run[owner].1.orientation;
+                let right = transported_right(tangent, previous_frame, hint);
+                let up = unit(cross(tangent, right)).unwrap_or_else(|| perpendicular(tangent));
+                previous_frame = Some((tangent, right));
+                let radii = profile(
+                    shape(i),
+                    shape(i + 1),
+                    strand_end(i),
+                    strand_end(i + 1),
+                    i + 1 == edges,
+                    t,
+                );
+                if step < SAMPLES {
+                    self.spans.push(Span {
+                        first_ring: self.rings.len(),
+                        owner: run[owner].0.key(),
+                        trace_only: run[owner].1.trace_only(),
+                    });
+                }
+                self.rings.push(Ring {
+                    center,
+                    right,
+                    up,
+                    radii,
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn index(key: ResidueKey) -> usize {
+    key.get() as usize - 1
+}
+
+fn sequence(residue: &Residue, label: bool) -> (Option<i32>, Option<&str>) {
+    let id = if label {
+        residue.label_sequence()
+    } else {
+        residue.auth_sequence()
+    };
+    (
+        id.and_then(axmol_core::ResidueNumber::numeric),
+        residue.insertion_code(),
+    )
+}
+
+fn choose_guide<'a>(
+    slots: &[(usize, usize, &'a Atom)],
+    frame: &CoordinateFrame,
+    topology: &Topology,
+    mol: &Molecule,
+) -> Option<Guide<'a>> {
+    let mut variants = BTreeMap::<Option<&str>, [Option<usize>; 4]>::new();
+    let mut has_peptide_atoms = false;
+    for &(kind, slot, atom) in slots {
+        has_peptide_atoms |= kind == 0 || kind == 2;
+        if mol.atoms[slot].present {
+            variants.entry(atom.alternate_location()).or_default()[kind].get_or_insert(slot);
+        }
+    }
+    let shared = variants.get(&None).copied().unwrap_or_default();
+    let mut best = None;
+    let mut best_score = f32::NEG_INFINITY;
+    for (&alt, by_kind) in &variants {
+        let [n, ca, c, o] = std::array::from_fn(|kind| by_kind[kind].or(shared[kind]));
+        let Some(ca) = ca else { continue };
+        if has_peptide_atoms && (n.is_none() || c.is_none()) {
+            continue;
+        }
+        let occupancy = |slot: usize| {
+            topology
+                .atom_index(topology.atoms()[slot].key())
+                .and_then(|i| frame.occupancy(i))
+                .unwrap_or(1.0)
+        };
+        let score = [n, Some(ca), c].into_iter().flatten().map(occupancy).sum();
+        if score > best_score {
+            let orientation = c.and_then(|c| {
+                o.map(|o| sub(mol.atoms[o].pos, mol.atoms[c].pos))
+                    .or_else(|| n.map(|n| sub(mol.atoms[n].pos, mol.atoms[ca].pos)))
+            });
+            best_score = score;
+            best = Some(Guide {
+                ca,
+                n,
+                c,
+                orientation,
+                alt,
+            });
+        }
+    }
+    best
+}
+
+fn continuous(
+    a: Guide<'_>,
+    b: Guide<'_>,
+    a_sequence: (Option<i32>, Option<&str>),
+    b_sequence: (Option<i32>, Option<&str>),
+    bonds: &HashSet<(usize, usize)>,
+    mol: &Molecule,
+) -> bool {
+    if let (Some(a), Some(b)) = (a.alt, b.alt)
+        && a != b
+    {
+        return false;
+    }
+    let distance2 = |a: usize, b: usize| {
+        let delta = sub(mol.atoms[a].pos, mol.atoms[b].pos);
+        dot(delta, delta)
+    };
+    if !(0.04..=23.04).contains(&distance2(a.ca, b.ca)) {
+        return false;
+    }
+    let adjacent = match (a_sequence, b_sequence) {
+        ((Some(a), ins_a), (Some(b), ins_b)) => {
+            (a == b && ins_a < ins_b) || a.checked_add(1) == Some(b)
+        }
+        _ => false,
+    };
+    match (a.c, b.n) {
+        (Some(c), Some(n)) => {
+            bonds.contains(&(c.min(n), c.max(n)))
+                || (adjacent && (0.81..=3.61).contains(&distance2(c, n)))
+        }
+        (None, None) => adjacent && (4.0..=20.25).contains(&distance2(a.ca, b.ca)),
+        _ => false,
+    }
+}
+
+fn profile(
+    a: Option<Annotation>,
+    b: Option<Annotation>,
+    arrow_a: bool,
+    arrow_b: bool,
+    terminal_b: bool,
+    t: f32,
+) -> [f32; 2] {
+    let size = |shape: Option<Annotation>| -> [f32; 2] {
+        match shape.map(|value| value.kind) {
+            Some(SecondaryStructureKind::Helix) => [0.83, 0.24],
+            Some(SecondaryStructureKind::Strand) => [0.79, 0.15],
+            None => [0.24, 0.24],
+        }
+    };
+    let [wa, ha] = size(a);
+    let [wb, hb] = size(b);
+    let base = |t| (wb - wa).mul_add(t, wa);
+    let lerp = |a: f32, b: f32, t| (b - a).mul_add(t, a);
+    let shoulder = 1.28;
+    let tip = 0.06;
+    // The arrow occupies the final strand residue's midpoint-to-midpoint interval.
+    let width = if arrow_a && t <= 0.5 {
+        lerp(shoulder, tip, (t + 0.375) / 0.875)
+    } else if arrow_a && t <= 0.75 {
+        lerp(tip, base(0.75), (t - 0.5) * 4.0)
+    } else if arrow_b && (0.5..=0.625).contains(&t) {
+        lerp(base(0.5), shoulder, (t - 0.5) * 8.0)
+    } else if arrow_b && t > 0.625 {
+        let taper = if terminal_b { 0.375 } else { 0.875 };
+        lerp(shoulder, tip, (t - 0.625) / taper)
+    } else {
+        base(t)
+    };
+    [width, (hb - ha).mul_add(t, ha)]
+}
+
+fn spline_tangent(previous: Option<Point>, start: Point, end: Point) -> Point {
+    let edge = sub(end, start);
+    let Some(previous) = previous else {
+        return edge;
+    };
+    let prior = sub(start, previous);
+    let h0 = dot(prior, prior).sqrt().sqrt();
+    let h1 = dot(edge, edge).sqrt().sqrt();
+    if h0 < 1e-4 || h1 < 1e-4 {
+        return edge;
+    }
+    add(
+        scale(prior, h1 * h1 / (h0 * (h0 + h1))),
+        scale(edge, h0 / (h0 + h1)),
+    )
+}
+
+fn sample([a, b]: [Point; 2], [m0, m1]: [Point; 2], t: f32) -> (Point, Point) {
+    let t2 = t * t;
+    let edge = sub(b, a);
+    let center = add(
+        a,
+        add(
+            scale(edge, t2 * (3.0 - 2.0 * t)),
+            add(
+                scale(m0, t * (t - 1.0) * (t - 1.0)),
+                scale(m1, t2 * (t - 1.0)),
+            ),
+        ),
+    );
+    let derivative = add(
+        scale(edge, 6.0 * t * (1.0 - t)),
+        add(
+            scale(m0, 3.0 * t2 - 4.0 * t + 1.0),
+            scale(m1, 3.0 * t2 - 2.0 * t),
+        ),
+    );
+    let tangent = unit(derivative)
+        .or_else(|| unit(edge))
+        .unwrap_or([0.0, 0.0, 1.0]);
+    (center, tangent)
+}
+
+fn transported_right(tangent: Point, frame: Option<(Point, Point)>, hint: Option<Point>) -> Point {
+    let project = |v| unit(sub(v, scale(tangent, dot(v, tangent))));
+    let hint = hint.and_then(project);
+    let Some((prior, right)) = frame else {
+        return hint.unwrap_or_else(|| perpendicular(tangent));
+    };
+    // Minimal rotation between tangents, with a separate antiparallel limit.
+    let axis = cross(prior, tangent);
+    let denom = 1.0 + dot(prior, tangent);
+    let right = if denom > 1e-4 {
+        let rotated = cross(axis, right);
+        add(
+            right,
+            add(rotated, scale(cross(axis, rotated), 1.0 / denom)),
+        )
+    } else {
+        right
+    };
+    let right = project(right).unwrap_or_else(|| perpendicular(tangent));
+    if let Some(hint) = hint {
+        let alignment = dot(right, hint);
+        // Keep the sign of the transported frame through peptide-plane changes.
+        let hint = scale(hint, alignment.signum());
+        return unit(add(right, scale(hint, 0.2 * alignment.abs()))).unwrap_or(right);
+    }
+    right
+}
+
+fn perpendicular(v: Point) -> Point {
+    let axis = if v[0].abs() < 0.8 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    unit(cross(v, axis)).unwrap_or([0.0, 0.0, 1.0])
+}
+
+fn add(a: Point, b: Point) -> Point {
+    std::array::from_fn(|i| a[i] + b[i])
+}
+
+fn sub(a: Point, b: Point) -> Point {
+    std::array::from_fn(|i| a[i] - b[i])
+}
+
+fn scale(a: Point, factor: f32) -> Point {
+    a.map(|value| value * factor)
+}
+
+fn dot(a: Point, b: Point) -> f32 {
+    a[0].mul_add(b[0], a[1].mul_add(b[1], a[2] * b[2]))
+}
+
+fn cross(a: Point, b: Point) -> Point {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn unit(a: Point) -> Option<Point> {
+    let length2 = dot(a, a);
+    (length2.is_finite() && length2 > 1e-10).then(|| scale(a, length2.sqrt().recip()))
+}
+
+#[cfg(test)]
+mod tests;

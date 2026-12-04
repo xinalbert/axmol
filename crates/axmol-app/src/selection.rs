@@ -11,7 +11,7 @@
 //! A selection is a `Vec<bool>` indexed by atom slot, matching
 //! [`crate::scene::Molecule::selected`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axmol_select::SelectionExpr;
 
@@ -33,13 +33,6 @@ impl SelStore {
     }
 }
 
-/// One residue of one chain — the unit `byres` expands over.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-struct ResKey {
-    chain: char,
-    number: i32,
-}
-
 /// Evaluates `expr` against the render view `mol`.
 pub fn eval(mol: &Molecule, store: &SelStore, expr: &SelectionExpr) -> Vec<bool> {
     let n = mol.atoms.len();
@@ -47,9 +40,7 @@ pub fn eval(mol: &Molecule, store: &SelStore, expr: &SelectionExpr) -> Vec<bool>
     match expr {
         SelectionExpr::All => vec![true; n],
         SelectionExpr::None => vec![false; n],
-        SelectionExpr::AuthorChain(id) => {
-            map(atoms, n, |a| a.chain.to_string().eq_ignore_ascii_case(id))
-        }
+        SelectionExpr::AuthorChain(id) => map(atoms, n, |a| a.chain_id.eq_ignore_ascii_case(id)),
         SelectionExpr::AuthorResidue(r) | SelectionExpr::LabelResidue(r) => {
             let (lo, hi) = (r.start(), r.end());
             map(atoms, n, |a| a.residue >= lo && a.residue <= hi)
@@ -131,26 +122,9 @@ pub fn eval(mol: &Molecule, store: &SelStore, expr: &SelectionExpr) -> Vec<bool>
             out
         }
         SelectionExpr::ByResidue(inner) => {
-            let base = eval(mol, store, inner);
-            let keys: Vec<ResKey> = atoms
-                .iter()
-                .map(|a| ResKey {
-                    chain: a.chain,
-                    number: a.residue,
-                })
-                .collect();
-            let mut out = base.clone();
-            for i in 0..n {
-                if base[i] {
-                    let k = keys[i];
-                    for j in 0..n {
-                        if keys[j] == k {
-                            out[j] = true;
-                        }
-                    }
-                }
-            }
-            out
+            let mut mask = eval(mol, store, inner);
+            expand_residues(mol, &mut mask);
+            mask
         }
         SelectionExpr::Object(name) => {
             // The rebuild keeps one molecule per loaded name.
@@ -162,6 +136,18 @@ pub fn eval(mol: &Molecule, store: &SelStore, expr: &SelectionExpr) -> Vec<bool>
         }
         SelectionExpr::Instance(_) => vec![true; n],
         SelectionExpr::Named(name) => named(mol, store, name),
+    }
+}
+
+pub fn expand_residues(mol: &Molecule, mask: &mut [bool]) {
+    let residues: HashSet<_> = mol
+        .atoms
+        .iter()
+        .zip(mask.iter())
+        .filter_map(|(atom, &selected)| selected.then_some(atom.residue_key))
+        .collect();
+    for (atom, included) in mol.atoms.iter().zip(mask) {
+        *included = residues.contains(&atom.residue_key);
     }
 }
 
@@ -279,6 +265,7 @@ pub fn is_keyword(lw: &str) -> bool {
             | "poly"
             | "polymer.protein"
             | "polymer.nucleic"
+            | "ligand"
             | "organic"
             | "org."
             | "inorganic"
@@ -313,16 +300,14 @@ pub fn keyword_mask(mol: &Molecule, lw: &str) -> Vec<bool> {
     // derives the same split from the residue contents: a residue holding
     // carbon is organic, water is solvent, and anything else (ions, metals) is
     // inorganic. `derived`.
-    use std::collections::HashSet;
-    let mut has_carbon: HashSet<(char, i32, String)> = HashSet::new();
+    let mut has_carbon = HashSet::new();
     for a in &mol.atoms {
         if a.symbol == "C" {
-            has_carbon.insert((a.chain, a.residue, a.residue_name.to_ascii_uppercase()));
+            has_carbon.insert(a.residue_key);
         }
     }
     let organic = |a: &crate::scene::AtomView| -> bool {
-        !is_water_residue(&a.residue_name)
-            && has_carbon.contains(&(a.chain, a.residue, a.residue_name.to_ascii_uppercase()))
+        !is_water_residue(&a.residue_name) && has_carbon.contains(&a.residue_key)
     };
     let solvent = |a: &crate::scene::AtomView| is_water_residue(&a.residue_name);
     match lw {
@@ -333,6 +318,9 @@ pub fn keyword_mask(mol: &Molecule, lw: &str) -> Vec<bool> {
         }
         "polymer.nucleic" => map(&mol.atoms, n, |a| is_nucleic_residue(&a.residue_name)),
         "polymer" | "pol." | "poly" => map(&mol.atoms, n, |a| is_polymer_residue(&a.residue_name)),
+        "ligand" => map(&mol.atoms, n, |a| {
+            organic(a) && !is_polymer_residue(&a.residue_name)
+        }),
         "organic" | "org." => map(&mol.atoms, n, organic),
         "inorganic" | "ino." => map(&mol.atoms, n, |a| !organic(a) && !solvent(a)),
         "solvent" | "sol." | "water" => map(&mol.atoms, n, solvent),

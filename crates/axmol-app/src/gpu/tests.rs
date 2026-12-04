@@ -395,3 +395,126 @@ fn viewport_benchmark() {
         );
     }
 }
+
+#[test]
+#[ignore = "requires a native wgpu adapter"]
+fn swept_triangles_and_atom_solids_share_depth_and_pick_ids() {
+    use crate::representation::Ring;
+
+    let (adapter, device, queue) = device();
+    let mut renderer = Renderer::new(&adapter, &device).unwrap();
+    let targets = Targets::new(&device, [192, 160]).unwrap();
+    let camera = Camera {
+        pitch: 0.0,
+        distance: 10.0,
+        ..Camera::default()
+    };
+    let style = Style {
+        ambient: 1.0,
+        direct: 0.0,
+        specular: 0.0,
+        ..Style::default()
+    };
+    for (z, id, color) in [(1.0, 2, [0, 255, 0, 255]), (-1.0, 1, [255, 0, 0, 255])] {
+        let ring = |x| Ring {
+            center: [x, 0.0, z],
+            right: [0.0, 1.0, 0.0],
+            up: [0.0, 0.0, 1.0],
+            radii: [0.7, 0.2],
+        };
+        renderer
+            .upload_sweeps(
+                &device,
+                &queue,
+                &[Sweep {
+                    rings: [ring(-1.0), ring(1.0)],
+                    color: [0.0, 1.0, 0.0],
+                    id: 2,
+                    caps: 3,
+                }],
+            )
+            .unwrap();
+        renderer
+            .upload(
+                &device,
+                &queue,
+                &[Primitive::Sphere {
+                    center: [0.0; 3],
+                    radius: 0.45,
+                    material: Material {
+                        slot: 0,
+                        color: [1.0, 0.0, 0.0],
+                    },
+                }],
+            )
+            .unwrap();
+        renderer
+            .prepare_frame(&queue, &targets, &camera, [0.0; 3], &style, None)
+            .unwrap();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer.encode(&mut encoder, &targets, &style, None);
+        queue.submit([encoder.finish()]);
+        let pixel = [96, 80];
+        let pick = targets.request_pick(&device, &queue, pixel);
+        wait(&device);
+        assert_eq!(pick.try_get().unwrap().unwrap(), Some(id - 1));
+        let image = pixels(&device, &queue, targets.color(), targets.size);
+        let offset = 4 * (80 * 192 + 96);
+        assert_eq!(image[offset..offset + 4], color);
+    }
+}
+
+#[test]
+#[ignore = "requires a native wgpu adapter"]
+fn crambin_cartoon_ids_cover_helix_strand_and_loop() {
+    use crate::representation::Backbone;
+
+    let (adapter, device, queue) = device();
+    let mut renderer = Renderer::new(&adapter, &device).unwrap();
+    let targets = Targets::new(&device, [640, 480]).unwrap();
+    let import = axmol_io::import_text(axmol_io::ImportFormat::Pdb, CRAMBIN).unwrap();
+    let structure = &import.structures()[0];
+    let mol = Molecule::from_structure(structure, 0, "1CRN");
+    let backbone = Backbone::build(structure, 0, &mol).unwrap();
+    let style = Style {
+        sticks: false,
+        cartoon: true,
+        ..Style::default()
+    };
+    renderer
+        .upload_sweeps(
+            &device,
+            &queue,
+            &render_data::sweeps(&backbone, &mol, &style).unwrap(),
+        )
+        .unwrap();
+    let mut cam = Camera::default();
+    cam.fit(mol.radius);
+    renderer
+        .prepare_frame(&queue, &targets, &cam, mol.center, &style, None)
+        .unwrap();
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    renderer.encode(&mut encoder, &targets, &style, None);
+    queue.submit([encoder.finish()]);
+    let ids = pixels(&device, &queue, &targets.id, targets.size);
+    for residue in [3, 10, 20, 25, 34] {
+        let id = u32::try_from(mol.atoms.len()).unwrap() + residue;
+        let offset = ids
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .position(|&bytes| bytes == id.to_le_bytes())
+            .unwrap_or_else(|| panic!("residue {residue} is absent from the GPU pick attachment"));
+        let pixel = [
+            u32::try_from(offset % 640).unwrap(),
+            u32::try_from(offset / 640).unwrap(),
+        ];
+        let pick = targets.request_pick(&device, &queue, pixel);
+        wait(&device);
+        assert_eq!(pick.try_get().unwrap().unwrap(), Some(id as usize - 1));
+        assert_eq!(
+            mol.atoms[backbone.anchors[residue as usize - 1].unwrap()].name,
+            "CA"
+        );
+    }
+}
