@@ -1,6 +1,6 @@
 # AXMol：Rust 分子可视化软件评估与架构建议
 
-当前实现（2026-12-04）：五个包共用根 workspace。`axmol-app` 的桌面二进制通过 `axmol-io` 导入、`axmol-select` 解析表达式，在本地 scene 上求值并用 CPU 光栅器绘制。`axmol-app` 提供独立的 Document/scene selection，`axmol-render` 提供 M0 的 wgpu 球体 pass。两者与桌面的目标接入关系见第 4 节。基础 mmCIF adapter 覆盖 `_atom_site`、`_cell` 和 `_struct_conn`，显式 PBC 限同一未平移实例和相容 cell。
+当前实现（2026-12-04）：四个包共用根 workspace。`axmol-app` 的桌面二进制通过 `axmol-io` 导入、`axmol-select` 解析表达式，在本地 scene 上求值并用 CPU 光栅器绘制。同包的库目标提供 Document/scene selection。eframe 管理桌面 wgpu 后端，截图和视口保存共用最终画面。基础 mmCIF adapter 覆盖 `_atom_site`、`_cell` 和 `_struct_conn`，显式 PBC 限同一未平移实例和相容 cell。
 
 本文以项目初始空仓库为起点，以用户提供的本地 PyMOL 源码为主要行为参考。原始证据、文件位置和版本见 [来源记录](source-tracking.md)，任务顺序和完成条件见 [实施计划](implementation-plan.md)。标为“建议”的内容是本项目的设计决策，不代表已有实现或实测结论。项目规则见 [AGENTS.md](../../../AGENTS.md)，源码位置以 [源码布局](../../../crates/README.md) 为准。
 
@@ -53,7 +53,7 @@
 
 ## 4. 推荐架构与 crate 边界
 
-workspace 内有五个 Cargo 包，应用领域库与桌面二进制是同一包的两个目标。command、scene、jobs、session 先作为模块存在，出现独立复用需求后再拆 crate。
+workspace 内有四个 Cargo 包，应用领域库与桌面二进制是同一包的两个目标。command、scene、jobs、session 先作为模块存在，出现独立复用需求后再拆 crate。
 
 ```text
 axmol/
@@ -63,13 +63,14 @@ axmol/
   crates/axmol-select/                  # AST、求值、属性索引和空间查询
   crates/axmol-app/src/lib.rs           # Document 与 scene selection
   crates/axmol-app/src/main.rs          # eframe/egui 宿主（desktop feature）
-  crates/axmol-render/                  # wgpu 资源、pass、shader、readback
+  crates/axmol-app/src/raster.rs        # CPU 分子颜色、深度和 atom ID
+  crates/axmol-app/src/capture.rs       # 读取合成后的窗口、裁剪视口和编码 PNG
   docs/
 ```
 
 `axmol-app` 内部先安排 `representation/`，其中几何计算不能依赖 egui/wgpu。到 cartoon 阶段，若需要独立基准与离线复用，再抽出 `axmol-repr`。暂不为 sphere、stick、cartoon 各建 crate。
 
-静态依赖要求：`core` 不依赖其他项目 crate；`io/select` 依赖 `core`；`app` 依赖 `core/io/select`；`render` 只依赖 `core` 中的基础类型和自身渲染输入协议；应用包内的桌面目标负责把领域数据转成 renderer 输入。关闭 `desktop` feature 后，应用包的依赖树只有 core 和 select。
+静态依赖要求：`core` 不依赖其他项目 crate；`io/select` 依赖 `core`；`app` 依赖 `core/io/select`。桌面目标使用包内的光栅器与 eframe。关闭 `desktop` feature 后，应用包的依赖树只有 core 和 select。
 
 ```mermaid
 flowchart TD
@@ -87,7 +88,7 @@ flowchart TD
     PICK --> CMD
 ```
 
-这里画的是运行时数据流，不是每条边都代表 Cargo 依赖。避免让 renderer 为了获取数据而反向查询 Document，也避免把完整 Document 每帧复制给 renderer。
+上图是后续接入 typed Command 和 GPU 分子渲染时的运行时数据流。避免让 renderer 为了获取数据而反向查询 Document，也避免把完整 Document 每帧复制给 renderer。
 
 ## 5. 数据模型：先稳定身份，再考虑渲染格式
 
@@ -254,17 +255,17 @@ SES 作为独立里程碑，先用单球、相交双球、狭缝和空腔等解�
 
 ### 10.1 窗口宿主与 GPU 资源
 
-建议 UI 和分子视口共享同一组 Device/Queue。renderer 接受 GPU 上下文、目标 TextureView、尺寸及渲染数据，不持有 Window，不负责文件访问。
+未来若接入 GPU 分子表示，建议 UI 和分子视口共享同一组 Device/Queue。renderer 接受 GPU 上下文、目标 TextureView、尺寸及渲染数据，不持有 Window，不负责文件访问。
 
 首个原型优先采用独立离屏颜色/深度纹理：分子 pass 在 egui 主 pass 之前执行，UI 再显示同设备上的纹理。这样 depth、MSAA、picking 和导出更易独立；代价是纹理内存和一次合成。不得在显示路径中 GPU -> CPU -> GPU 来回复制图像。
 
 egui 的 `paint` 位于其主 render pass 内，不适合作为任意额外 pass 的唯一入口；需利用 prepare 阶段或宿主预渲染安排自己的 pass。[E1] 原型必须验证命令提交顺序、资源生命周期、resize、DPI、最小化零尺寸、菜单覆盖和异步 readback。只有发现无法合理解决的宿主限制，再换自有 winit 循环。
 
-此前的 M0 两球宿主采用该路径：`axmol-render` 在 `prepare` 阶段向独立 RGBA8Unorm/depth target 绘制两个实例化球，演示宿主再通过 native texture 显示到 egui；相机支持透视/正交、拖拽 orbit 和滚轮缩放。该宿主已由分子桌面程序取代。当前的分子视口使用 CPU 深度与 atom ID 缓冲，并将颜色缓冲作为 egui 纹理显示。
+M0 双球原型已从 workspace 移除。当前分子视口在 CPU 上生成颜色、深度与 atom ID 缓冲，将颜色作为 egui 纹理显示，再叠加测量文字。PNG 保存读取 eframe 最终合成的整窗画面，按实际设备像素裁剪视口。
 
 ### 10.2 渲染路径
 
-建议固定 pass 顺序，暂不自建通用 render graph 框架：opaque -> 可选透明 -> 高亮/轮廓 -> UI 合成；ID picking 按需单独执行，截图使用独立尺寸目标。是否 depth pre-pass、SSAO、OIT 都由阶段需求和测量决定。
+建议固定 pass 顺序，暂不自建通用 render graph 框架：opaque -> 可选透明 -> 高亮/轮廓 -> UI 合成；ID picking 按需单独执行，当前截图复用显示帧，独立分辨率出图属于后续功能。是否 depth pre-pass、SSAO、OIT 都由阶段需求和测量决定。
 
 球和棒先用共享 mesh + instancing。透明表面出现后再验证 weighted blended OIT 等近似方案；必须记录其近似行为和与不透明深度的关系。不要承诺按物体排序的 alpha blending 对交叠表面总是正确。
 

@@ -443,14 +443,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "axmol-render"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "wgpu",
-]
-
-[[package]]
 name = "axmol-select"
 version = "0.1.0"
 dependencies = [

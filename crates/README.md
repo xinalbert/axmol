@@ -20,13 +20,11 @@ axmol/
       Cargo.toml
       src/lib.rs                # Document、对象/实例、空间与命名选择
       src/main.rs               # egui 宿主、CPU 分子视口、命令与截图
+      src/raster.rs             # CPU 分子颜色、深度和拾取缓冲
+      src/capture.rs            # 已合成画面的整窗保存与视口裁剪
       assets/                   # 内置演示分子与自检输入
       mechanics.json            # 自检编译时读取的参数表
       tools/                    # 截图和验证工具
-    axmol-render/                # 已实现 M0：独立 wgpu sphere/depth pass 与 camera
-      Cargo.toml
-      src/lib.rs
-      src/shaders/              # WGSL
   docs/
   .agents/skills/
 ```

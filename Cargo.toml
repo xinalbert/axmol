@@ -3,7 +3,6 @@ members = [
     "crates/axmol-app",
     "crates/axmol-core",
     "crates/axmol-io",
-    "crates/axmol-render",
     "crates/axmol-select",
 ]
 resolver = "3"

@@ -2,15 +2,15 @@
 
 ## 当前目标
 
-- 目标 ID：20261204-workspace-layout
-- 目标：在目录名上区分 workspace 成员与包内源码。
-- 交付物：`crates/` 目录、根 workspace 成员路径和当前文档。
+- 目标 ID：20261204-viewport-export
+- 目标：移除独立 wgpu 演示包，统一显示与 PNG 输出。
+- 交付物：四成员 workspace、视口与整窗捕获、像素回归验证。
 
 ## 项目边界
 
 - 根目录：`<repo-root>`
-- 当前范围：成员目录、Cargo 和工具引用、源码布局及项目规则。
-- 不在本轮范围内：调整包边界或运行行为。
+- 当前范围：桌面渲染后端依赖、视口保存、启动命令和截屏。
+- 不在本轮范围内：更换分子几何、选择语义和科学算法。
 
 ## 当前状态
 
@@ -23,7 +23,8 @@
 
 | Step | Status | Deliverable | Verification | Notes |
 | --- | --- | --- | --- | --- |
-| L1 | completed | workspace 成员及其引用迁入 crates/ | Cargo metadata、文档链接、测试和自检 | 各包使用标准 src/ |
+| V1 | completed | 移除 GPU 演示包，导出桌面已合成的画面 | Cargo 依赖树、PNG 像素回归 | 保留 eframe wgpu 后端 |
+| V2 | completed | 实际窗口比对与文档同步 | workspace 测试、Clippy、窗口截图 | 包括实际视口尺寸与测量标签 |
 
 ## 已完成
 
@@ -39,11 +40,13 @@
 - 已实现 `within`、`around`、`byres`、`object`、`instance`、bare named reference 与 `MinimumImage` PBC。缺失坐标不参与；frozen named selection 在 scene revision 改变后报 stale，live query 检测命名引用环；PBC 只接受同一、未平移 instance 及相等 unit cell。
 - 已固定公开 RCSB 1CRN PDB/mmCIF fixture 与来源 hash；`axmol-io` integration tests 验证 327 atoms、46 residues、unit cell、source metadata、coordinates 和 3 条 explicit disulfide connections。
 - `crates/axmol-app/` 现在同时包含领域库和桌面二进制。库的 Document API 和桌面的运行参数均可继续使用。桌面的单分子显示与选择掩码仍在二进制目标内维护。
+- 已移除独立双球演示包，workspace 包含 app、core、io、select。分子视口使用 CPU 光栅器，eframe 通过 egui-wgpu 合成最终窗口。
+- PNG 保存裁剪实际窗口物理像素，包含测量文字；连续启动命令在每次保存成功后继续执行。
 
 ## 验证
 
-- 已完成：迁移前后 5 个包及其 target、feature 一致，锁文件逐字相同。核对 135 个文件，Rust 源码内容一致。格式、38 项 workspace 测试、关闭默认 feature 的 4 项库测试、54 项桌面自检和文档链接通过。macOS 从新路径打开 PDB，选中 1 个 solvent 原子，写出 2400 × 1560 PNG。
-- 未完成：严格 Clippy 在 Rust 1.99 上仍因 core 的 `fetch_update` 弃用告警停止。
+- 已完成：格式、37 项 workspace 测试、关闭桌面 feature 的 4 项库测试、54 项 release 自检。另在 macOS 运行原生窗口回归，选择、旋转、缩放并添加测距后，1708 × 1528 视口与 2400 × 1560 整窗中的对应区域逐像素相等。另在 1TII 的 5684 个原子上选中 215 个 solvent 原子并测距 1.49 Å，差异同为 0 像素。空场景输出和错误路径退出状态通过。
+- 未完成：严格 Clippy 在 Rust 1.99 上因 core 的 `fetch_update` 弃用告警停止。窗口像素回归仅在本机 macOS 运行。
 
 ## 风险与阻塞
 
@@ -55,4 +58,4 @@
 
 ## 最后更新时间
 
-- 2026-12-04 11:42 +0800
+- 2026-12-04 12:53 +0800

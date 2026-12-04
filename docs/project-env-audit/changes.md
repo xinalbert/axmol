@@ -82,3 +82,9 @@
 - 时间：2026-12-04
 - 环境变化：workspace 共五个包，`axmol-app` 默认带桌面目标，关闭默认 feature 可单独构建库。锁文件中的第三方依赖版本与合并前一致。
 - 验证：无窗口库测试、workspace 测试、桌面自检和窗口截图通过。严格 Clippy 结果见[当前实施记录](../project-implementation-tracker/current.md)。
+
+## 桌面 wgpu 后端与 PNG 导出
+
+- 时间：2026-12-04
+- 环境变化：移除独立 `axmol-render` 后 workspace 有四个成员，`wgpu` 由 `eframe -> egui-wgpu` 引入。桌面原生导出测试使用锁文件中已有的 `tempfile`。
+- 验证：macOS arm64 2× 下运行 `cargo test --locked -p axmol-app --test viewport_export -- --ignored`，整窗与视口 PNG 的对应像素完全相同。测试环境需要可绘制的窗口。

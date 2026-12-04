@@ -1,6 +1,6 @@
 # AXMol 实施计划
 
-截至 2026-12-04，`axmol-render` 保留 M0 的演示球 color/depth pass 与 OrbitCamera。根 workspace 的桌面入口现运行 CPU 分子视口，已接入真实文件导入、选择、测量和 PNG 输出。GPU 分子表示、GPU picking/readback 与性能验收仍待实施。基础 mmCIF 和 PBC 的边界见[当前进度](../../project-implementation-tracker/current.md)，源码入口见[源码布局](../../../crates/README.md)。
+截至 2026-12-04，M0 双球原型已从 workspace 移除，桌面 wgpu 后端由 eframe 管理。根 workspace 的桌面入口现运行 CPU 分子视口，已接入真实文件导入、选择、测量和 PNG 输出。GPU 分子表示、GPU picking/readback 与性能验收仍待实施。基础 mmCIF 和 PBC 的边界见[当前进度](../../project-implementation-tracker/current.md)，源码入口见[源码布局](../../../crates/README.md)。
 
 架构依据见 [架构评估](architecture.md)，参考代码和来源见 [来源记录](source-tracking.md)。本计划以一名熟悉 Rust、具备基础 GPU 开发经验的开发者全职投入为估算假设；工期是规划判断，非 benchmark 或交付承诺。
 
@@ -22,7 +22,7 @@ M0-M2 合计约 6-10 人周，达到有边界的可用 viewer；M0-M4 约 13-23 
 1. 在根目录建立 virtual workspace，成员源码位于 `crates/axmol-*`，再建立工具链锁。按同一个 egui 发布系列选择 egui/eframe/wgpu/winit，使用 `cargo tree -d` 检查重复依赖，并确认跨 API 传递的是兼容的 wgpu 类型。
 2. eframe wgpu 宿主展示一个离屏分子视口，独立 color/depth pass，接入 egui 面板。先验证两个遮挡球，再用真实小分子。
 
-GPU 路径已实现最小演示球版本。当前桌面程序对真实分子使用 CPU 光栅器。
+M0 曾用双球原型验证 color/depth pass。当前桌面程序对真实分子使用 CPU 光栅器，PNG 读取含 egui 叠加层的显示帧。
 
 3. 实现最小 OrbitCamera，支持透视和正交；覆盖右手系、深度约定、zoom、clip、DPI 和窗口坐标到 viewport 坐标变换。
 4. 创建最小 `Command::Load`、`Command::Select`、`Command::Color` 与 Document。相同操作从按钮和测试入口得到同样的领域状态。

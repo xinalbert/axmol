@@ -1,13 +1,17 @@
 ---
 name: axmol-wgpu-rendering
-description: Implement or review AXMol wgpu resources, WGSL, camera, picking, offscreen output and GPU performance. Use for axmol-render and desktop GPU integration, not chemical parsing or CPU surface algorithms.
+description: Implement or review AXMol desktop rendering, camera, picking and PNG fidelity. Covers the CPU molecular viewport, eframe composition and future wgpu integration.
 ---
 
 # AXMol WGPU Rendering
 
-Read rendering/picking sections of [architecture.md](../../../docs/benchmark-grounded-method-research/rust-molecular-viewer/architecture.md). Follow [source layout](../../../crates/README.md); WGSL belongs to the renderer crate.
+Read rendering/picking sections of [architecture.md](../../../docs/benchmark-grounded-method-research/rust-molecular-viewer/architecture.md). The desktop target draws the molecular layer on the CPU. eframe manages the wgpu device and composes the texture with egui labels. [Source layout](../../../crates/README.md)
 
-## Integration
+## Desktop export
+
+Viewport PNGs use physical pixel bounds within the composited window. Check crops, measurement labels and scripted saves against the full window with `cargo test -p axmol-app --test viewport_export -- --ignored` in a desktop session.
+
+## Future GPU integration
 
 - Renderer receives data, Device/Queue and targets. It does not own Document, Window, file parsers or chemistry inference.
 - Check locked egui/wgpu APIs. Share the UI device where practical; avoid CPU image round trips for the live GPU viewport.
