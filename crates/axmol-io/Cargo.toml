@@ -7,6 +7,10 @@ publish = false
 
 [dependencies]
 axmol-core = { path = "../axmol-core" }
+flate2 = { version = "1.1.10", default-features = false, features = ["runtime_detection", "zlib-rs"] }
+
+[dev-dependencies]
+tempfile = "3"
 
 [lints]
 workspace = true

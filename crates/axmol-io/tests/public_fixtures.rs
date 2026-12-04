@@ -58,7 +58,7 @@ fn imports_pinned_rcsb_pdb_fixture() {
 fn imports_pinned_rcsb_mmcif_fixture() {
     let result =
         import_text(ImportFormat::Mmcif, MMCIF_1CRN).expect("RCSB mmCIF fixture should import");
-    assert!(result.diagnostics().is_empty());
+    assert_eq!(result.diagnostics(), []);
     assert_eq!(result.structures().len(), 1);
 
     let structure = &result.structures()[0];

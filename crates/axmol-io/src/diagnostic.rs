@@ -32,6 +32,8 @@ pub enum ImportDiagnosticCode {
     DuplicateSourceSerial,
     /// A model has a different atom-identity set and became a separate structure.
     ModelTopologySplit,
+    /// A source feature has no current `AXMol` interpretation.
+    UnsupportedFeature,
 }
 
 /// Source location associated with an import diagnostic.

@@ -442,6 +442,8 @@ name = "axmol-io"
 version = "0.1.0"
 dependencies = [
  "axmol-core",
+ "flate2",
+ "tempfile",
 ]
 
 [[package]]

@@ -8,6 +8,8 @@
 //! the returned domain model.
 
 mod diagnostic;
+mod file;
+mod ligand;
 pub mod mmcif;
 pub mod pdb;
 
@@ -17,6 +19,10 @@ use axmol_core::{CoordinateFrame, Topology};
 
 pub use diagnostic::{
     ImportDiagnostic, ImportDiagnosticCode, ImportDiagnosticSeverity, ImportLocation,
+};
+pub use file::{FileImportError, TEXT_BYTE_LIMIT, detect_text_format, import_file};
+pub use ligand::{
+    AtomAnnotation, BondAnnotation, CoordinateDimension, LigandImportError, RecordMetadata,
 };
 pub use mmcif::{MmcifImportError, import_mmcif_reader, import_mmcif_text};
 pub use pdb::{PdbImportError, import_pdb_reader, import_pdb_text};
@@ -28,6 +34,12 @@ pub enum ImportFormat {
     Pdb,
     /// Macromolecular Crystallographic Information File text format.
     Mmcif,
+    /// MDL MOL single-molecule file.
+    Mol,
+    /// MDL SD file with one or more molecular records.
+    Sdf,
+    /// Tripos MOL2 molecular records.
+    Mol2,
 }
 
 impl fmt::Display for ImportFormat {
@@ -35,6 +47,9 @@ impl fmt::Display for ImportFormat {
         match self {
             Self::Pdb => formatter.write_str("PDB"),
             Self::Mmcif => formatter.write_str("mmCIF"),
+            Self::Mol => formatter.write_str("MOL"),
+            Self::Sdf => formatter.write_str("SDF"),
+            Self::Mol2 => formatter.write_str("MOL2"),
         }
     }
 }
@@ -73,6 +88,7 @@ pub struct ImportedStructure {
     topology: Topology,
     frames: Vec<CoordinateFrame>,
     provenance: ImportProvenance,
+    record: Option<RecordMetadata>,
 }
 
 impl ImportedStructure {
@@ -85,7 +101,23 @@ impl ImportedStructure {
             topology,
             frames,
             provenance,
+            record: None,
         }
+    }
+
+    /// Returns molecular-record annotations aligned with this structure, if present.
+    #[must_use]
+    pub const fn record(&self) -> Option<&RecordMetadata> {
+        self.record.as_ref()
+    }
+
+    /// Whether the format explicitly enumerates all bonds, even when it lists zero.
+    #[must_use]
+    pub const fn has_explicit_bond_table(&self) -> bool {
+        matches!(
+            self.provenance.format(),
+            ImportFormat::Mol | ImportFormat::Sdf | ImportFormat::Mol2
+        )
     }
 
     /// Returns the immutable atom, residue, chain, and bond topology.
@@ -147,6 +179,8 @@ pub enum ImportError {
     Mmcif(MmcifImportError),
     /// PDB parsing or normalization failed.
     Pdb(PdbImportError),
+    /// MOL/SDF or MOL2 parsing or normalization failed.
+    Ligand(LigandImportError),
 }
 
 impl fmt::Display for ImportError {
@@ -157,6 +191,7 @@ impl fmt::Display for ImportError {
             }
             Self::Mmcif(error) => error.fmt(formatter),
             Self::Pdb(error) => error.fmt(formatter),
+            Self::Ligand(error) => error.fmt(formatter),
         }
     }
 }
@@ -166,6 +201,7 @@ impl Error for ImportError {
         match self {
             Self::Mmcif(error) => Some(error),
             Self::Pdb(error) => Some(error),
+            Self::Ligand(error) => Some(error),
             Self::UnsupportedFormat(_) => None,
         }
     }
@@ -190,8 +226,13 @@ impl From<MmcifImportError> for ImportError {
 /// Returns [`ImportError::UnsupportedFormat`] for formats without an adapter,
 /// or a format-specific error when source text cannot be normalized safely.
 pub fn import_text(format: ImportFormat, text: &str) -> Result<ImportResult, ImportError> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     match format {
         ImportFormat::Pdb => import_pdb_text(text).map_err(Into::into),
         ImportFormat::Mmcif => import_mmcif_text(text).map_err(Into::into),
+        ImportFormat::Mol | ImportFormat::Sdf => {
+            ligand::mdl::import(format, text).map_err(ImportError::Ligand)
+        }
+        ImportFormat::Mol2 => ligand::mol2::import(text).map_err(ImportError::Ligand),
     }
 }

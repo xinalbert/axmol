@@ -1395,7 +1395,7 @@ covale sing AA GLY 42 N B AA GLY 42 CA .
     fn normalizes_auth_and_label_metadata_reordered_models_and_struct_conn() {
         let result = import_text(ImportFormat::Mmcif, &standard_input())
             .expect("mmCIF should import through the format dispatcher");
-        assert!(result.diagnostics().is_empty());
+        assert_eq!(result.diagnostics(), []);
         assert_eq!(result.structures().len(), 1);
 
         let structure = &result.structures()[0];
@@ -1463,7 +1463,7 @@ covale sing AA GLY 42 N B AA GLY 42 CA .
             atom_site_row(1, "N", "N", ".", [0.0, 0.0, 0.0], 1.0, 1.0, 1, 0),
         );
         let result = import_mmcif_text(&input).expect("mmCIF should import");
-        assert!(result.structures()[0].topology().bonds().is_empty());
+        assert_eq!(result.structures()[0].topology().bonds(), []);
         assert!(
             result
                 .diagnostics()

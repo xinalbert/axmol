@@ -1114,7 +1114,7 @@ mod tests {
     #[test]
     fn normalizes_reordered_models_with_source_metadata_and_connections() {
         let result = import_pdb_text(&reordered_models_input()).expect("PDB should import");
-        assert!(result.diagnostics().is_empty());
+        assert_eq!(result.diagnostics(), []);
         assert_eq!(result.structures().len(), 1);
 
         let structure = &result.structures()[0];
@@ -1240,7 +1240,7 @@ mod tests {
                 .iter()
                 .any(|diagnostic| diagnostic.code() == ImportDiagnosticCode::UnresolvedConnection)
         );
-        assert!(result.structures()[0].topology().bonds().is_empty());
+        assert_eq!(result.structures()[0].topology().bonds(), []);
     }
 
     #[test]
