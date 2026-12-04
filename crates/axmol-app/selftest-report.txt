@@ -1,0 +1,55 @@
+ok   bonding/bond detection rule: half-sum plus the cutoff, per pair: C-C bonds up to 2.05 A, C-N 1.97 A, O-S 2.21 A, and not past that
+ok   bonding/connect_cutoff: scene::CONNECT_CUTOFF = 0.35: C-C bonds at 2.00 A, not at 2.30 A
+ok   bonding/vdW half-sum factor: C-C at 3.40 A (the full sum) does not bond; H-C stops at 1.60 A, a different place again
+ok   bonding/minimum pair separation skipped: 0.000 A gives 0 bonds while the smallest gap the columns can express, 0.001 A, does bond - the row's 0.0001 sits at or below that
+ok   bonding/hydrogen margin: H-C stops at 1.60 A, -0.20 off the plain cutoff, as the row says
+ok   bonding/sulfur margin: S-C reaches 2.30 A, +0.20 off the plain cutoff, as the row says
+ok   bonding/hydrogen-hydrogen bonds: hh.pdb gives 0 bonds, a 0.10 A H-H pair never bonds, dup.pdb 0
+ok   bonding/bond capacity clamp: 8 nitrogen neighbours: carbon takes 4 (its valence), phosphorus 6 (the clamp)
+ok   valence/expected valence carbon: carbon takes 4 bonds out of 8 neighbours offered at 1.87 A
+ok   valence/expected valence nitrogen: nitrogen takes 3 bonds out of 8 neighbours offered at 1.80 A
+ok   valence/expected valence oxygen: oxygen takes 2 bonds out of 8 neighbours offered at 1.78 A
+ok   valence/expected valence hydrogen: hydrogen takes 1 bonds out of 4 neighbours offered at 1.50 A
+ok   valence/expected valence phosphorus: phosphorus takes 6 bonds out of 8 neighbours offered at 1.92 A
+ok   radii/van der Waals radius H: H drawn at 1.2 A
+ok   radii/van der Waals radius C: C drawn at 1.7 A
+ok   radii/van der Waals radius N: N drawn at 1.55 A
+ok   radii/van der Waals radius O: O drawn at 1.52 A
+ok   radii/van der Waals radius F: F drawn at 1.47 A
+ok   radii/van der Waals radius P: P drawn at 1.8 A
+ok   radii/van der Waals radius S: S drawn at 1.8 A
+ok   radii/van der Waals radius Cl: Cl drawn at 1.75 A
+ok   radii/van der Waals radius Fe: Fe drawn at 1.8 A
+ok   radii/van der Waals radius Zn: Zn drawn at 1.39 A
+ok   render/stick_radius: Style.stick_radius = 0.25
+ok   render/sphere_scale: Style.sphere_scale = 1
+ok   render/line_width: Style.line_width = 1.4900000095367432
+ok   render/field_of_view: Camera.fov_deg = 20
+ok   render/background colour [estimated]: Style default [0.0, 0.0, 0.0], which the rasteriser clears to
+ok   render/selection colour [estimated]: Style default [0.8999999761581421, 0.8999999761581421, 0.25], which the rasteriser clears to
+ok   lighting/ambient: Style.ambient = 0.14000000059604645
+ok   lighting/direct: Style.direct = 0.44999998807907104
+ok   lighting/reflect: Style.reflect = 0.44999998807907104
+ok   lighting/specular: Style.specular = 1
+ok   lighting/shininess: Style.shininess = 55
+ok   colours/carbon colour: named_color("carbon") = [0.20000000298023224, 1, 0.20000000298023224]
+ok   colours/nitrogen colour: named_color("nitrogen") = [0.20000000298023224, 0.20000000298023224, 1]
+ok   colours/oxygen colour: named_color("oxygen") = [1, 0.30000001192092896, 0.30000001192092896]
+ok   colours/hydrogen colour: named_color("hydrogen") = [0.8999999761581421, 0.8999999761581421, 0.8999999761581421]
+ok   colours/sulfur colour: named_color("sulfur") = [0.8999999761581421, 0.7749999761581421, 0.25]
+ok   colours/named colours with a decoded triple: 152 palette rows shipped, 149 of them read from a decoded triple
+ok   colours/element to colour-name mapping [estimated]: all 10 names resolve in the palette and `color` accepts them; C, N, O, H and S atoms are drawn in theirs
+ok   selection/protein residue names accepted: all 27 protein names accepted (ALA ...), ZZQQX/LIG/UNK refused
+ok   selection/water residue names accepted: all 10 water names accepted (DOD ...), ZZQQX/LIG/UNK refused
+ok   selection/nucleic residue names accepted: all 12 nucleic names accepted (A ...), ZZQQX/LIG/UNK refused
+ok   selection/PNA residue names accepted: all 5 PNA names accepted (APN ...), ZZQQX/LIG/UNK refused
+ok   selection/polymer class: the union holds: a protein name, a PNA name and a D-prefixed base pass, a ligand name does not
+ok   selection/residue-name case handling: "ala" and "hOh" match, as the row says
+ok   selection/distance unit: near.pdb atoms 2 units apart measure 2
+ok   selection/organic / solvent / inorganic split [estimated]: 5 organic + 1 solvent + 3 inorganic = 9 atoms, each in exactly one class (the 1 waters are the solvent)
+ok   app behaviour/bond inference when a file is sparse: 12 declared connections, 5684 atoms: 4*12 < 5684 fired, giving 5575 bonds
+ok   app behaviour/CPU rasteriser: 76800 bytes of RGBA8 for a 160x120 frame, 238 pixels drawn, pick ids present
+ok   app behaviour/mechanics sheet consumed at run time: the app's own values command printed 8 group lines over 53 rows, the bonding line carries cutoff 0.35 from scene.rs
+ok   app behaviour/background capture method: 238 pixels lift off a black background and 238 off a white one, and the frame's corner reads [0, 0, 0] then [255, 255, 255] - the style's own colours, so the saved PNG is this render
+ok   sheet/row count matches this module: 53 rows in the sheet, 53 bound by selftest.rs
+selftest: 54 of 54 checks pass, 0 fail

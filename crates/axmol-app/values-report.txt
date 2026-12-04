@@ -1,0 +1,10 @@
+> values
+bonding: 8 rows -> cutoff 0.35 in dist <= (vdw_i + vdw_j) * 0.5 + margin; margin 0.35 plus -0.2 next to a hydrogen, 0.2 next to sulfur
+valence: 5 rows -> max_bonds C/N/O/H/P = 4/3/2/1/6
+radii: 10 rows -> vdw_radius H/C/N/O = 1.2/1.7/1.55/1.52
+render: 6 rows, 2 estimated -> Style stick_radius 0.25 sphere_scale 1 line_width 1.49
+lighting: 5 rows -> Style ambient 0.14 direct 0.45 reflect 0.45 specular 1 shininess 55
+colours: 7 rows, 1 estimated -> 152 palette rows; carbon (0.2, 1, 0.2) nitrogen (0.2, 0.2, 1)
+selection: 8 rows, 1 estimated -> accepted as compiled: protein 27/27, water 10/10, nucleic 12/12, PNA 5/5
+app behaviour: 4 rows -> drawing happens in raster.rs on the CPU
+values: 53 rows read out of mechanics.json compiled into this binary (run `selftest` for the row-by-row measurement)
