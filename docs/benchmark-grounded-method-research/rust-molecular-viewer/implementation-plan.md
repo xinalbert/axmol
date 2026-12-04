@@ -1,6 +1,6 @@
 # AXMol 实施计划
 
-截至 2026-12-04，M0 双球原型已从 workspace 移除，桌面 wgpu 后端由 eframe 管理。根 workspace 的桌面入口现运行 CPU 分子视口，已接入真实文件导入、选择、测量和 PNG 输出。GPU 分子表示、GPU picking/readback 与性能验收仍待实施。基础 mmCIF 和 PBC 的边界见[当前进度](../../project-implementation-tracker/current.md)，源码入口见[源码布局](../../../crates/README.md)。
+截至 2026-12-04，M0 双球原型已从 workspace 移除，桌面 wgpu 后端由 eframe 管理。根 workspace 的桌面入口使用 wgpu 绘制分子，并在 macOS Metal 上验证球棒、异步原子拾取和原生 PNG 输出。后续新增表示、视口效果与分子出图默认由 GPU 绘制和验收。CPU 光栅器仅作为回退，也可显式启用以对照。基础 mmCIF 和 PBC 的边界见[当前进度](../../project-implementation-tracker/current.md)，源码入口见[源码布局](../../../crates/README.md)。
 
 架构依据见 [架构评估](architecture.md)，参考代码和来源见 [来源记录](source-tracking.md)。本计划以一名熟悉 Rust、具备基础 GPU 开发经验的开发者全职投入为估算假设；工期是规划判断，非 benchmark 或交付承诺。
 
@@ -22,12 +22,12 @@ M0-M2 合计约 6-10 人周，达到有边界的可用 viewer；M0-M4 约 13-23 
 1. 在根目录建立 virtual workspace，成员源码位于 `crates/axmol-*`，再建立工具链锁。按同一个 egui 发布系列选择 egui/eframe/wgpu/winit，使用 `cargo tree -d` 检查重复依赖，并确认跨 API 传递的是兼容的 wgpu 类型。
 2. eframe wgpu 宿主展示一个离屏分子视口，独立 color/depth pass，接入 egui 面板。先验证两个遮挡球，再用真实小分子。
 
-M0 曾用双球原型验证 color/depth pass。当前桌面程序对真实分子使用 CPU 光栅器，PNG 读取含 egui 叠加层的显示帧。
+M0 曾用双球原型验证 color/depth pass。当前桌面 GPU 视口已绘制真实分子，PNG 读取含 egui 叠加层的显示帧。
 
 3. 实现最小 OrbitCamera，支持透视和正交；覆盖右手系、深度约定、zoom、clip、DPI 和窗口坐标到 viewport 坐标变换。
 4. 创建最小 `Command::Load`、`Command::Select`、`Command::Color` 与 Document。相同操作从按钮和测试入口得到同样的领域状态。
 5. PDB adapter 已覆盖作者编号、插入码、altloc、occupancy、B-factor、CRYST1、CONECT 及按身份匹配的多 model；基础 mmCIF adapter 已覆盖 `_atom_site`、`_cell`、`_struct_conn` 与同一 identity 的多 model 对齐。固定的 RCSB 1CRN PDB/mmCIF snapshot 已验证这些当前范围；其余 mmCIF category 或第三方 parser 的适配成本尚未评估。
-6. 球实例绘制与 CPU 初始拾取；另做小型整数 ID pass/readback 验证，避免后期才发现宿主限制。
+6. 用 GPU 绘制球实例并验证整数 ID 附件和异步读回。
 7. 运行固定 10k/100k 合成球场景，测首帧、p95 帧时、近景覆盖影响；记录结果，不提前接受“百万原子”宣传指标。
 8. 决策记录：宿主保留 eframe 或切到 winit，说明具体证据；解析器采用/补充/更换，列未覆盖语义。
 
@@ -79,6 +79,37 @@ MVP 先使用 1k/10k/100k 原子场景；百万原子用于压力测试，不与
 Windows/Linux 至少在 M0 做一次 GPU 冒烟验证，完整发行放在 M4。验证字体与中文输入、剪贴板、拖放、文件路径、HiDPI、多显示器、睡眠恢复和无可用 GPU 时的错误提示。renderer 应允许在缺少可选 GPU 特性时降级，基础显示不依赖 compute culling/indirect draw。
 
 缓存验收必须有可观察计数：改颜色不重新生成表面，相机旋转不重建原子拓扑，连续播放不无限缓存帧，关闭对象能释放相关 CPU/GPU 资源。
+
+### macOS Metal 视口基准
+
+2026-12-04 实测于 Mac16,10、Apple M4、32 GiB 统一内存和 macOS 15.7.7（24G720）。工具链为 Rust 1.99.0，依赖锁为 eframe 0.36.2 与 wgpu 30.0.1。Release 构建使用默认棒状显示和光照、单采样，沿同一组 20 个相机角度循环。每个条件预热 20 帧，统计后续 80 帧。覆盖率为最后一帧中带原子 ID 的像素比例。
+
+| 样本 | 原子 / 键 / 实例 | 物理像素 | 覆盖率 | CPU 光栅 | GPU 编码与提交 | GPU 编码至完成 | GPU 分子 pass |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1CRN | 327 / 337 / 664 | 1920×1080 | 7.28% | 7.879 / 8.196 | 0.034 / 0.047 | 0.919 / 1.134 | 0.262 / 0.324 |
+| 1TII | 5684 / 5575 / 11044 | 1280×720 | 16.66% | 11.183 / 11.695 | 0.036 / 0.051 | 1.353 / 1.698 | 0.532 / 0.845 |
+| 1TII | 5684 / 5575 / 11044 | 1920×1080 | 16.67% | 23.159 / 23.698 | 0.087 / 0.111 | 1.661 / 1.899 | 0.785 / 0.805 |
+
+时间单位为 ms，均按 p50 / p95 记录。CPU 计时包括生成颜色、深度和 ID 缓冲的完整软件光栅调用。GPU 编码与提交包括 uniform 写入与队列提交。编码至完成另外等待本帧 GPU 工作结束，测量时只保留一帧在飞。分子 pass 使用 Metal timestamp query，查询读回单独提交。以上计时的范围止于分子层，桌面合成、呈现、文件导入和 PNG 编码另行计时。
+
+| 样本与尺寸 | 初次生成实例 | 首次上传并等待 | GPU 附件估算 | GPU 实例缓冲 |
+| --- | ---: | ---: | ---: | ---: |
+| 1CRN 1920×1080 | 0.015 ms | 2.384 ms | 23.73 MiB | 0.0625 MiB |
+| 1TII 1280×720 | 0.085 ms | 1.223 ms | 10.55 MiB | 1.00 MiB |
+| 1TII 1920×1080 | 0.104 ms | 0.550 ms | 23.73 MiB | 1.00 MiB |
+
+附件按颜色、深度和 ID 各 4 B/像素估算。实例缓冲为程序申请的容量。整个基准进程的峰值 RSS 为 144.81 MiB，包括 CPU 与 GPU 对照、驱动和统计读回。统一内存中的驱动实际占用未单独测量。三个条件的上传是一次性采样，相机运动复用缓冲。
+
+- 1CRN SHA-256 为 `42199a30a0701864a2a5cc76cd7f35cc544cd0e65fbcf63e03c166543249b811`。[输入](../../../crates/axmol-io/tests/fixtures/rcsb/1crn.pdb)
+- 1TII SHA-256 为 `522267ab679015f696840f5f0124e534f4695310d240a76c030d8f13d19f5d64`。[输入](../../../crates/axmol-app/assets/1tii.pdb)
+
+```sh
+cargo test --release --locked -p axmol-app --bin axmol-desktop-app viewport_benchmark -- --ignored --nocapture
+cargo test --locked -p axmol-app --bin axmol-desktop-app -- --include-ignored --skip viewport_benchmark
+cargo test --locked -p axmol-app --test viewport_export -- --ignored --test-threads=1
+```
+
+Metal 语义回归在三组球棒配置和尺寸下逐像素比对 CPU 的整数 ID，且颜色容差为每通道 2，三组均无超差像素。验证圆柱分色、端点及遮挡、球体近裁剪、隐藏原子、无精确 ID 的线段、先前布局的请求失效。原生 2× 窗口还验证了分步保存、选择与相机变化、测量文字和整窗裁剪像素一致。
 
 ## 6. M3-M4 特别约束
 

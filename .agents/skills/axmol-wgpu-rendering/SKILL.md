@@ -1,35 +1,21 @@
 ---
 name: axmol-wgpu-rendering
-description: Implement or review AXMol desktop rendering, camera, picking and PNG fidelity. Covers the CPU molecular viewport, eframe composition and future wgpu integration.
+description: Implement or review AXMol desktop wgpu rendering, shader and camera behavior, asynchronous picking, eframe composition, PNG fidelity, and CPU/GPU viewport benchmarks.
 ---
 
 # AXMol WGPU Rendering
 
-Read rendering/picking sections of [architecture.md](../../../docs/benchmark-grounded-method-research/rust-molecular-viewer/architecture.md). The desktop target draws the molecular layer on the CPU. eframe manages the wgpu device and composes the texture with egui labels. [Source layout](../../../crates/README.md)
+Work from the current [rendering architecture](../../../docs/benchmark-grounded-method-research/rust-molecular-viewer/architecture.md#10-渲染与交互边界). The desktop host and molecular pass share eframe's device and queue. Ship new molecular representations, viewport effects and molecular image exports through the default GPU path. CPU rasterization is the fallback when that path is unavailable. Use `--cpu-viewport` to exercise the fallback explicitly.
 
-## Desktop export
+## Locate the change
 
-Viewport PNGs use physical pixel bounds within the composited window. Check crops, measurement labels and scripted saves against the full window with `cargo test -p axmol-app --test viewport_export -- --ignored` in a desktop session.
+- For pass ordering, GPU resources, camera math, picking or pixel mapping, read the [viewport integration reference](references/viewport-integration.md). Start with [gpu.rs](../../../crates/axmol-app/src/gpu.rs) for GPU work or [viewport.rs](../../../crates/axmol-app/src/viewport.rs) for desktop transport and lifecycle.
+- For image regressions, adapter coverage or performance claims, use the [viewport validation reference](references/viewport-validation.md). Select the checks that exercise the changed behavior.
+- For visibility, representation geometry or scientific ownership, use [axmol-representations](../axmol-representations/SKILL.md) and follow the shared [draw data](../../../crates/axmol-app/src/render_data.rs) into both backends.
 
-## Future GPU integration
+## Migrate or extend a render path
 
-- Renderer receives data, Device/Queue and targets. It does not own Document, Window, file parsers or chemistry inference.
-- Check locked egui/wgpu APIs. Share the UI device where practical; avoid CPU image round trips for the live GPU viewport.
-- Separate molecular depth/MSAA/offscreen passes from egui composition. Validate submission order and texture lifetime; paint within the UI pass is not an unrestricted extra-pass entry point.
-- Define physical-pixel/DPI conversions, depth/clipping convention and zero-sized viewport behavior.
-
-## Geometry and picking
-
-- Reuse primitive resources with instances. Add compute culling/LOD/indirect drawing when measurements justify it.
-- Define GPU layout/alignment, index bounds and ID mapping; domain structs are not raw shader buffers.
-- Picking respects visibility, clipping and transforms. Integer IDs map to object/instance/state/target; do not blend IDs or use ordinary color resolve for them.
-- Async readback carries scene/frame/camera/viewport revisions. Discard stale hits; hover must not synchronously wait on every move.
-- Surface hits identify position/primitive; atom attribution is a separate defined operation.
-
-## Verification
-
-Inspect actual images and relevant pixel/ID behavior on an available backend. Cover the changed risks: occlusion, resize/DPI, overlays, transparency or clipping. Shader compilation alone is insufficient; report unavailable platform coverage.
-
-For performance claims, use release builds and record hardware/backend, scene size/density, bonds, resolution, quality, warmup and repeated timings. Separate CPU submit time from GPU execution. Draw-call count does not prove million-atom interactivity.
-
-Report visual/ID checks, resource lifecycle and measured performance proportional to the change.
+1. Check the APIs of the locked eframe, egui-wgpu and wgpu versions. Pass model-space primitives, materials and ownership to the GPU renderer. Reuse that data for supported CPU fallback drawing. Keep chemistry and Document access in the application and representation layers.
+2. Verify the offscreen pass on an actual adapter with a small asymmetric fixture. Check occlusion, near-plane intersections and ownership where the change affects them. Verify the feature through the default desktop GPU path. Use CPU fallback for diagnostic comparisons where it supports the same representation.
+3. Submit the molecular pass before egui composes its native color texture on the same device. Keep viewport sizing, picking and export consistent in physical pixels. Capture PNGs from the composed window to include labels.
+4. Tie async pick requests to the frame and layout they sampled. Exercise resize or redraw while a readback is pending when the change affects either. Measure a release build when the work changes performance or makes a speed claim.

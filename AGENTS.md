@@ -6,15 +6,16 @@
 
 先读 [项目地图](docs/project-implementation-tracker/project-map.md) 与 [当前进度](docs/project-implementation-tracker/current.md)，再定位任务文件与适用 skill。小改动只读取相关章节，不每次扫描完整 PyMOL 工作树或全部文档。
 
-当前根 workspace 包含四个 Cargo 包。`axmol-app` 的库目标提供 Document 和 scene selection，桌面目标 `axmol-desktop-app` 使用 eframe 和 CPU 分子视口。`desktop` feature 默认启用，纯领域构建使用 `--no-default-features`。eframe 管理 wgpu 后端，视口保存与整窗截图读取同一合成画面。typed Command 与 GPU picking 仍属规划。mmCIF 限于 adapter 明列的 `_atom_site`、`_cell` 和 `_struct_conn`。显式 PBC 属于 `axmol-app`，仅适用于同一未平移实例和相容 unit cell。
+当前根 workspace 包含四个 Cargo 包。`axmol-app` 的库目标提供 Document 和 scene selection，桌面目标 `axmol-desktop-app` 使用 eframe 和 wgpu 分子视口，附有 CPU 回退。`desktop` feature 默认启用，纯领域构建使用 `--no-default-features`。eframe 管理 wgpu 后端，视口保存与整窗截图读取同一合成画面。桌面球棒使用整数 ID 异步拾取。typed Command 仍属规划。mmCIF 限于 adapter 明列的 `_atom_site`、`_cell` 和 `_struct_conn`。显式 PBC 属于 `axmol-app`，仅适用于同一未平移实例和相容 unit cell。
 
 ## 源码与模块边界
 
 - workspace 成员位于 `crates/`，各包的 Rust 源码和 WGSL 放在包内 `src/`，集成测试和示例分别放在包内 `tests/` 和 `examples/`；根目录 `Cargo.toml` 是 virtual workspace。路径以 [源码布局](crates/README.md) 为准。
-- 目标依赖边界中，`core` 不依赖其他项目 crate；`io/select` 依赖 `core`；`app` 依赖 `core/io/select`。`axmol-app` 的桌面目标包含 CPU 分子光栅器，eframe 负责显示和截图。不得产生循环依赖。
+- 目标依赖边界中，`core` 不依赖其他项目 crate；`io/select` 依赖 `core`；`app` 依赖 `core/io/select`。`axmol-app` 的桌面目标包含 wgpu 分子渲染器和 CPU 回退，eframe 负责合成显示和截图。不得产生循环依赖。
 - GUI 不解析分子文件，不直接修改领域状态；业务修改进入 typed Command。Renderer 不推断化学语义、不查询或修改 Document。
 - 拓扑、坐标帧、显示配置、派生缓存分开；稳定身份、数组索引、GPU pick ID 分开。
-- CPU 表示计算先放 `axmol-app` 的 representation 模块，不依赖 egui/wgpu；需要独立复用时再拆 crate。
+- 桌面分子渲染默认使用 wgpu。新增表示、视口效果和分子出图以 GPU 路径交付和验收。CPU 光栅仅用于 GPU 分子路径不可用时的回退，也可通过 `--cpu-viewport` 显式复现回退。
+- 表示数据准备可在 CPU 上进行，先放在 `axmol-app` 的 representation 模块，独立于 egui/wgpu。需要独立复用时再拆 crate。
 
 ## 项目 Skills
 
@@ -23,8 +24,8 @@ Skills 位于 `.agents/skills/`，只约束本项目。若当前环境没有自�
 | 任务 | Skill |
 | --- | --- |
 | 原子身份、拓扑、导入、轨迹数据、选择语义 | [axmol-molecular-data](.agents/skills/axmol-molecular-data/SKILL.md) |
-| 球棒 CPU 数据、cartoon、surface、几何缓存 | [axmol-representations](.agents/skills/axmol-representations/SKILL.md) |
-| wgpu、shader、相机、拾取、导出、GPU 性能 | [axmol-wgpu-rendering](.agents/skills/axmol-wgpu-rendering/SKILL.md) |
+| 球棒共享绘制数据、cartoon、surface、几何缓存 | [axmol-representations](.agents/skills/axmol-representations/SKILL.md) |
+| wgpu、shader、相机、异步拾取、PNG 合成、CPU/GPU 验证与基准 | [axmol-wgpu-rendering](.agents/skills/axmol-wgpu-rendering/SKILL.md) |
 | Command、后台任务、撤销、会话、egui 交互 | [axmol-app-workflow](.agents/skills/axmol-app-workflow/SKILL.md) |
 
 ## 实施与验证

@@ -19,8 +19,12 @@ axmol/
     axmol-app/                   # 应用领域库与桌面程序
       Cargo.toml
       src/lib.rs                # Document、对象/实例、空间与命名选择
-      src/main.rs               # egui 宿主、CPU 分子视口、命令与截图
-      src/raster.rs             # CPU 分子颜色、深度和拾取缓冲
+      src/main.rs               # egui 宿主、视口控件和命令
+      src/render_data.rs        # GPU 与 CPU 共用的球棒、线段与材料数据
+      src/gpu.rs                # wgpu 离屏颜色、深度和整数拾取附件
+      src/gpu/viewport.wgsl     # 实例化球体、圆柱与线段
+      src/viewport.rs           # egui 纹理合成、视口像素映射和拾取调度
+      src/raster.rs             # CPU 光栅参考与回退
       src/capture.rs            # 已合成画面的整窗保存与视口裁剪
       assets/                   # 内置演示分子与自检输入
       mechanics.json            # 自检编译时读取的参数表

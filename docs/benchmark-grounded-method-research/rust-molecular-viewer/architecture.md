@@ -1,6 +1,6 @@
 # AXMol：Rust 分子可视化软件评估与架构建议
 
-当前实现（2026-12-04）：四个包共用根 workspace。`axmol-app` 的桌面二进制通过 `axmol-io` 导入、`axmol-select` 解析表达式，在本地 scene 上求值并用 CPU 光栅器绘制。同包的库目标提供 Document/scene selection。eframe 管理桌面 wgpu 后端，截图和视口保存共用最终画面。基础 mmCIF adapter 覆盖 `_atom_site`、`_cell` 和 `_struct_conn`，显式 PBC 限同一未平移实例和相容 cell。
+当前实现（2026-12-04）：四个包共用根 workspace。`axmol-app` 的桌面二进制通过 `axmol-io` 导入、`axmol-select` 解析表达式，在本地 scene 上求值，并由 wgpu 默认绘制分子。同包的库目标提供 Document/scene selection。eframe 管理桌面 wgpu 后端，截图和视口保存共用最终画面。基础 mmCIF adapter 覆盖 `_atom_site`、`_cell` 和 `_struct_conn`，显式 PBC 限同一未平移实例和相容 cell。
 
 本文以项目初始空仓库为起点，以用户提供的本地 PyMOL 源码为主要行为参考。原始证据、文件位置和版本见 [来源记录](source-tracking.md)，任务顺序和完成条件见 [实施计划](implementation-plan.md)。标为“建议”的内容是本项目的设计决策，不代表已有实现或实测结论。项目规则见 [AGENTS.md](../../../AGENTS.md)，源码位置以 [源码布局](../../../crates/README.md) 为准。
 
@@ -63,14 +63,16 @@ axmol/
   crates/axmol-select/                  # AST、求值、属性索引和空间查询
   crates/axmol-app/src/lib.rs           # Document 与 scene selection
   crates/axmol-app/src/main.rs          # eframe/egui 宿主（desktop feature）
-  crates/axmol-app/src/raster.rs        # CPU 分子颜色、深度和 atom ID
+  crates/axmol-app/src/gpu.rs           # wgpu 分子颜色、深度和 atom ID
+  crates/axmol-app/src/viewport.rs      # egui 纹理、拾取调度与 CPU 回退
+  crates/axmol-app/src/raster.rs        # CPU 光栅参考
   crates/axmol-app/src/capture.rs       # 读取合成后的窗口、裁剪视口和编码 PNG
   docs/
 ```
 
 `axmol-app` 内部先安排 `representation/`，其中几何计算不能依赖 egui/wgpu。到 cartoon 阶段，若需要独立基准与离线复用，再抽出 `axmol-repr`。暂不为 sphere、stick、cartoon 各建 crate。
 
-静态依赖要求：`core` 不依赖其他项目 crate；`io/select` 依赖 `core`；`app` 依赖 `core/io/select`。桌面目标使用包内的光栅器与 eframe。关闭 `desktop` feature 后，应用包的依赖树只有 core 和 select。
+静态依赖要求：`core` 不依赖其他项目 crate；`io/select` 依赖 `core`；`app` 依赖 `core/io/select`。桌面目标使用 wgpu 默认绘制，CPU 光栅器提供回退，eframe 负责合成。关闭 `desktop` feature 后，应用包的依赖树只有 core 和 select。
 
 ```mermaid
 flowchart TD
@@ -88,7 +90,7 @@ flowchart TD
     PICK --> CMD
 ```
 
-上图是后续接入 typed Command 和 GPU 分子渲染时的运行时数据流。避免让 renderer 为了获取数据而反向查询 Document，也避免把完整 Document 每帧复制给 renderer。
+上图是接入 typed Command 后的目标运行时数据流。避免让 renderer 为了获取数据而反向查询 Document，也避免把完整 Document 每帧复制给 renderer。
 
 ## 5. 数据模型：先稳定身份，再考虑渲染格式
 
@@ -255,21 +257,19 @@ SES 作为独立里程碑，先用单球、相交双球、狭缝和空腔等解�
 
 ### 10.1 窗口宿主与 GPU 资源
 
-未来若接入 GPU 分子表示，建议 UI 和分子视口共享同一组 Device/Queue。renderer 接受 GPU 上下文、目标 TextureView、尺寸及渲染数据，不持有 Window，不负责文件访问。
+egui 和分子视口共享 eframe 提供的 Device 与 Queue。分子 renderer 接收 GPU 上下文、目标 TextureView、尺寸和渲染数据。
 
-首个原型优先采用独立离屏颜色/深度纹理：分子 pass 在 egui 主 pass 之前执行，UI 再显示同设备上的纹理。这样 depth、MSAA、picking 和导出更易独立；代价是纹理内存和一次合成。不得在显示路径中 GPU -> CPU -> GPU 来回复制图像。
+桌面宿主在提交 egui 主 pass 之前提交独立的分子 pass。它把离屏 `Rgba8Unorm` 纹理注册给 egui，交由同一设备直接采样。窗口大小变化时重新分配附件并更新纹理绑定。视口按物理像素对齐，空范围跳过绘制。
 
-egui 的 `paint` 位于其主 render pass 内，不适合作为任意额外 pass 的唯一入口；需利用 prepare 阶段或宿主预渲染安排自己的 pass。[E1] 原型必须验证命令提交顺序、资源生命周期、resize、DPI、最小化零尺寸、菜单覆盖和异步 readback。只有发现无法合理解决的宿主限制，再换自有 winit 循环。
-
-M0 双球原型已从 workspace 移除。当前分子视口在 CPU 上生成颜色、深度与 atom ID 缓冲，将颜色作为 egui 纹理显示，再叠加测量文字。PNG 保存读取 eframe 最终合成的整窗画面，按实际设备像素裁剪视口。
+egui 在分子颜色纹理上叠加测量文字。PNG 保存读取 eframe 最终合成的整窗画面，按实际设备像素裁剪视口。CPU 回退使用同一套世界坐标绘制数据。
 
 ### 10.2 渲染路径
 
-建议固定 pass 顺序，暂不自建通用 render graph 框架：opaque -> 可选透明 -> 高亮/轮廓 -> UI 合成；ID picking 按需单独执行，当前截图复用显示帧，独立分辨率出图属于后续功能。是否 depth pre-pass、SSAO、OIT 都由阶段需求和测量决定。
+新增分子表示、视口效果和分子出图以 GPU 路径为默认入口，包括 cartoon、surface 和透明绘制。GPU 分子路径不可用时才使用 CPU 光栅回退，`--cpu-viewport` 可用于显式复现。文件解析、选择求值、科学几何生成和绘制数据准备可以在 CPU 上运行，生成的数据交给 GPU 绘制。
 
-球和棒先用共享 mesh + instancing。透明表面出现后再验证 weighted blended OIT 等近似方案；必须记录其近似行为和与不透明深度的关系。不要承诺按物体排序的 alpha blending 对交叠表面总是正确。
+球体和圆柱各用一个实例化屏幕四边形，WGSL 在每个覆盖像素上解析求交和着色。圆柱两端按轴向中点分色，连接处使用共享球形接头。分子 pass 单采样，采用 `Depth32Float` 反向深度和 0.001 Å 近裁剪。线框与测量线使用屏幕恒宽片元覆盖。只有表示、坐标、颜色或选择变化时重传分子实例，相机、光照和视口改变时更新 uniform。
 
-后续按实测瓶颈考虑解析球/圆柱 impostor、LOD、frustum culling、compute culling、indirect draw。impostor 必须输出与曲面一致的深度，并与裁剪、近裁剪面、正交/透视和拾取共享几何约定。
+后续按可见场景和性能测量安排透明、LOD、裁剪与间接绘制。透明表面需要验证近似算法与不透明深度的关系。
 
 GPU 结构使用明确布局和字段对齐，独立于 CPU 领域类型；不能直接把含 Rust String 或任意 glam 类型的 Atom 内存上传。CPU -> GPU 转换处检查 stride、有限坐标、ID 范围和缓冲大小。
 
@@ -284,9 +284,9 @@ PickHit = object + instance + state + target + request_revision
 target  = Atom | Bond | Residue | SurfacePrimitive | Measurement
 ```
 
-GPU picking 建议使用支持的整数 render target，0 表示背景，紧凑 ID 查表得到 PickHit。先采用单采样 ID pass；不能把 RGB 显示颜色当作科学身份，也不能对 ID 使用颜色混合或普通 MSAA 颜色 resolve。
+当前分子 pass 同时写颜色和单采样 `R32Uint` 整数附件，共享同一次深度测试。ID 0 表示背景或线段，其余值映射为当前单分子帧的原子下标加一。
 
-读回异步执行，遵守所选 wgpu 版本的 copy/map 对齐与资源规则。请求记录 viewport/DPI/camera/scene/frame revision，结果回来时匹配版本，否则丢弃或重新请求。hover 限频，不因鼠标每次移动而同步等待 GPU。
+点击时异步复制一个 ID 像素。重绘或 viewport/DPI 映射变化时清除旧请求。无精确命中时沿用邻近可见原子查询。后续多对象 Document 接入时使用上面的完整拾取标识。
 
 surface 点击优先返回表面位置和 primitive，不伪称其必然属于一个原子；最近原子归属作为单独的可解释结果。透明对象是否可穿透选择也应成为确定的交互策略。PyMOL Picking 已把对象、状态和命中元素分开建模。[P4]
 
@@ -312,7 +312,7 @@ PyMOL 的 Rep.h 提供分级失效参考；AXMol 更适合用显式依赖 revisi
 
 ## 12. Benchmark 与验证设计
 
-**本轮没有实测结果。** 未找到可靠来源支持“百万原子一定实时”或“egui 比 Slint/Bevy 快”的项目级判断。Rust Mol Viewer 自述的加速数字不能直接用于本项目预算；本轮读到的 benchmark.rs 包含 CPU Instant 计时辅助，单凭该文件不足以证明完整 GPU 执行时间测量。[E4, E5]
+AXMol 的 CPU 与 Metal 分子视口已有[同机对照基准](implementation-plan.md#macos-metal-视口基准)。框架选型阶段未找到可靠来源支持“百万原子一定实时”或“egui 比 Slint/Bevy 快”的项目级判断。Rust Mol Viewer 自述的加速数字不能直接用于本项目预算；本轮读到的 benchmark.rs 包含 CPU Instant 计时辅助，单凭该文件不足以证明完整 GPU 执行时间测量。[E4, E5]
 
 建议建立以下可复现实验，而不是给框架主观评分：
 

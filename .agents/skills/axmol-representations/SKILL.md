@@ -9,10 +9,16 @@ Read representation/invalidation sections of [architecture.md](../../../docs/ben
 
 ## Boundaries
 
-- CPU geometry starts in `crates/axmol-app/src/representation/`, independent of egui/wgpu. Split a crate only for demonstrated reuse.
+- Keep representation generation independent of egui and wgpu. Desktop ball-and-stick data lives in `render_data.rs`. Start new CPU geometry in the `axmol-app` representation module. Split a crate only for demonstrated reuse.
 - Inputs identify topology, coordinates, target and parameters. Outputs carry geometry and scientific ownership mappings; generation does not mutate molecular data.
-- Ball & Stick composes sphere and bond generation. Coexisting styles/visibility should not accidentally duplicate primitives.
 - Distinguish surface geometry target from display masking/cropping.
+- CPU geometry preparation can feed the default GPU renderer. Route drawing for new representations through wgpu and verify their GPU output. [AXMol WGPU rendering](../axmol-wgpu-rendering/SKILL.md)
+
+## Desktop ball-and-stick
+
+- Change primitive generation once in the shared [draw data](../../../crates/axmol-app/src/render_data.rs). The GPU renderer and CPU fallback consume the same world-space radii, visibility, colors and atom ownership. Preserve separate meanings for domain identity and the atom slot used by the current viewport.
+- For a visible bond, supply two endpoint materials. Sticks use a finite cylinder and one shared spherical joint per participating atom. When an atom sphere already encloses its joint, skip the redundant joint. Keep source order when a change can affect equal-depth color or ownership.
+- Check connected joints, end-on sticks, both bond halves and hidden atoms when changing ball-and-stick semantics. For the display or upload side of those checks, use [axmol-wgpu-rendering](../axmol-wgpu-rendering/SKILL.md).
 
 ## Algorithm work
 
