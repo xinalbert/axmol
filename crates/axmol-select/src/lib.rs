@@ -1,11 +1,11 @@
 #![forbid(unsafe_code)]
 #![deny(rust_2018_idioms)]
 
-//! Static molecular-topology selections for `AXMol`.
+//! Molecular selection syntax and topology-only evaluation for `AXMol`.
 //!
-//! This crate parses and evaluates structural predicates only. Spatial terms,
-//! object instances, named selections, and coordinate-frame-dependent behavior
-//! remain application-layer responsibilities.
+//! Scene-dependent expressions are parsed here but evaluated by `axmol-app`.
+//! This keeps topology predicates reusable without making this crate depend on
+//! document ownership, coordinate frames, or rendering state.
 
 use std::{error::Error, fmt};
 
@@ -313,8 +313,8 @@ impl fmt::Display for AtomSetError {
 
 impl Error for AtomSetError {}
 
-/// Parsed topology-only selection expression.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Parsed molecular selection expression.
+#[derive(Debug, Clone, PartialEq)]
 pub enum SelectionExpr {
     /// Every atom in the topology.
     All,
@@ -330,6 +330,30 @@ pub enum SelectionExpr {
     AtomName(String),
     /// A normalized chemical element.
     Element(Element),
+    /// An application-owned object name.
+    Object(String),
+    /// An application-owned instance key.
+    Instance(u32),
+    /// A named selection resolved by the application document.
+    Named(String),
+    /// Atoms from the left expression within `distance_angstrom` of the right.
+    Within {
+        /// Candidate atoms to retain.
+        subject: Box<Self>,
+        /// Inclusive cutoff in angstroms.
+        distance_angstrom: f64,
+        /// Reference atoms.
+        target: Box<Self>,
+    },
+    /// Neighbors around the source selection, excluding source members.
+    Around {
+        /// Reference atoms.
+        source: Box<Self>,
+        /// Inclusive cutoff in angstroms.
+        distance_angstrom: f64,
+    },
+    /// Expands selected atoms to complete residues within each scene instance.
+    ByResidue(Box<Self>),
     /// Boolean negation.
     Not(Box<Self>),
     /// Boolean intersection.
@@ -379,10 +403,12 @@ impl ResidueRange {
     }
 }
 
-/// Parses a topology-only selection expression.
+/// Parses a molecular selection expression.
 ///
-/// Boolean precedence is `not > and > or`. Predicate values are unquoted,
-/// exact tokens; residue ranges use `start-end`, including `-5--1`.
+/// Boolean precedence is `not > and > or`. Spatial postfix operators bind more
+/// tightly than boolean operators: `A within 5 of B`, `A around 5`, and
+/// `byres (A)`. Predicate values are unquoted exact tokens; residue ranges use
+/// `start-end`, including `-5--1`.
 ///
 /// # Errors
 ///
@@ -392,10 +418,17 @@ pub fn parse_selection(input: &str) -> Result<SelectionExpr, SelectionParseError
     Parser::new(input)?.parse()
 }
 
-/// Evaluates a static selection from immutable topology facts.
-#[must_use]
-pub fn evaluate_selection(topology: &Topology, expression: &SelectionExpr) -> AtomSet {
-    match expression {
+/// Evaluates a topology-only selection from immutable topology facts.
+///
+/// # Errors
+///
+/// Returns [`StaticSelectionError::RequiresSceneContext`] for object, instance,
+/// named, spatial, or residue-expansion expressions.
+pub fn evaluate_selection(
+    topology: &Topology,
+    expression: &SelectionExpr,
+) -> Result<AtomSet, StaticSelectionError> {
+    let selection = match expression {
         SelectionExpr::All => AtomSet::all(topology),
         SelectionExpr::None => AtomSet::empty(topology),
         SelectionExpr::AuthorChain(identifier) => {
@@ -428,18 +461,25 @@ pub fn evaluate_selection(topology: &Topology, expression: &SelectionExpr) -> At
                     .is_some_and(|atom| atom.element() == *element)
             })
         }
-        SelectionExpr::Not(inner) => evaluate_selection(topology, inner).complement(),
+        SelectionExpr::Not(inner) => evaluate_selection(topology, inner)?.complement(),
         SelectionExpr::And(left, right) => combine_evaluated(
-            evaluate_selection(topology, left),
-            evaluate_selection(topology, right),
+            evaluate_selection(topology, left)?,
+            evaluate_selection(topology, right)?,
             |left, right| left & right,
         ),
         SelectionExpr::Or(left, right) => combine_evaluated(
-            evaluate_selection(topology, left),
-            evaluate_selection(topology, right),
+            evaluate_selection(topology, left)?,
+            evaluate_selection(topology, right)?,
             |left, right| left | right,
         ),
-    }
+        SelectionExpr::Object(_)
+        | SelectionExpr::Instance(_)
+        | SelectionExpr::Named(_)
+        | SelectionExpr::Within { .. }
+        | SelectionExpr::Around { .. }
+        | SelectionExpr::ByResidue(_) => return Err(StaticSelectionError::RequiresSceneContext),
+    };
+    Ok(selection)
 }
 
 fn select_residue_range(topology: &Topology, range: ResidueRange, label: bool) -> AtomSet {
@@ -558,7 +598,35 @@ impl Parser {
         if self.consume_keyword("not") {
             return Ok(SelectionExpr::Not(Box::new(self.parse_unary()?)));
         }
-        self.parse_primary()
+        if self.consume_keyword("byres") {
+            return Ok(SelectionExpr::ByResidue(Box::new(self.parse_unary()?)));
+        }
+        self.parse_spatial()
+    }
+
+    fn parse_spatial(&mut self) -> Result<SelectionExpr, SelectionParseError> {
+        let mut expression = self.parse_primary()?;
+        while let Some(operator) = self.peek().cloned() {
+            if operator.value.eq_ignore_ascii_case("within") {
+                self.next();
+                let distance_angstrom = self.parse_distance()?;
+                self.require_keyword("of")?;
+                expression = SelectionExpr::Within {
+                    subject: Box::new(expression),
+                    distance_angstrom,
+                    target: Box::new(self.parse_primary()?),
+                };
+            } else if operator.value.eq_ignore_ascii_case("around") {
+                self.next();
+                expression = SelectionExpr::Around {
+                    source: Box::new(expression),
+                    distance_angstrom: self.parse_distance()?,
+                };
+            } else {
+                break;
+            }
+        }
+        Ok(expression)
     }
 
     fn parse_primary(&mut self) -> Result<SelectionExpr, SelectionParseError> {
@@ -584,10 +652,11 @@ impl Parser {
                 self.required_value("an atom name")?.value,
             )),
             "element" => self.parse_element(),
-            _ => Err(SelectionParseError::UnknownPredicate {
-                offset: predicate.offset,
-                predicate: predicate.value,
-            }),
+            "object" => Ok(SelectionExpr::Object(
+                self.required_value("an object name")?.value,
+            )),
+            "instance" => self.parse_instance(),
+            _ => Ok(SelectionExpr::Named(predicate.value)),
         }
     }
 
@@ -613,6 +682,47 @@ impl Parser {
                 value: token.value,
             })?;
         Ok(SelectionExpr::Element(element))
+    }
+
+    fn parse_instance(&mut self) -> Result<SelectionExpr, SelectionParseError> {
+        let token = self.required_value("an instance number")?;
+        let instance = token
+            .value
+            .parse::<u32>()
+            .ok()
+            .filter(|value| *value != 0)
+            .ok_or(SelectionParseError::InvalidInstance {
+                offset: token.offset,
+                value: token.value,
+            })?;
+        Ok(SelectionExpr::Instance(instance))
+    }
+
+    fn parse_distance(&mut self) -> Result<f64, SelectionParseError> {
+        let token = self.required_value("a non-negative distance in angstroms")?;
+        token
+            .value
+            .parse::<f64>()
+            .ok()
+            .filter(|value| value.is_finite() && *value >= 0.0)
+            .ok_or(SelectionParseError::InvalidDistance {
+                offset: token.offset,
+                value: token.value,
+            })
+    }
+
+    fn require_keyword(&mut self, expected: &'static str) -> Result<(), SelectionParseError> {
+        let token = self
+            .next()
+            .ok_or(SelectionParseError::UnexpectedEnd { expected })?;
+        if token.value.eq_ignore_ascii_case(expected) {
+            Ok(())
+        } else {
+            Err(SelectionParseError::UnexpectedToken {
+                offset: token.offset,
+                token: token.value,
+            })
+        }
     }
 
     fn required_value(&mut self, expected: &'static str) -> Result<Token, SelectionParseError> {
@@ -683,6 +793,10 @@ pub enum SelectionParseError {
     InvalidResidueRange { offset: usize, value: String },
     /// An element symbol is not in the IUPAC table.
     InvalidElement { offset: usize, value: String },
+    /// A spatial cutoff is malformed, negative, or non-finite.
+    InvalidDistance { offset: usize, value: String },
+    /// An instance number is malformed or zero.
+    InvalidInstance { offset: usize, value: String },
 }
 
 impl fmt::Display for SelectionParseError {
@@ -706,11 +820,32 @@ impl fmt::Display for SelectionParseError {
                 formatter,
                 "invalid element symbol {value:?} at byte {offset}"
             ),
+            Self::InvalidDistance { offset, value } => {
+                write!(formatter, "invalid distance {value:?} at byte {offset}")
+            }
+            Self::InvalidInstance { offset, value } => {
+                write!(formatter, "invalid instance {value:?} at byte {offset}")
+            }
         }
     }
 }
 
 impl Error for SelectionParseError {}
+
+/// Failure when scene-dependent syntax is evaluated without a scene.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StaticSelectionError {
+    /// The expression requires application-owned scene or document state.
+    RequiresSceneContext,
+}
+
+impl fmt::Display for StaticSelectionError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("selection expression requires scene context")
+    }
+}
+
+impl Error for StaticSelectionError {}
 
 #[cfg(test)]
 mod tests {
@@ -792,8 +927,10 @@ mod tests {
         let author = evaluate_selection(
             &topology,
             &parse_selection("chain A and resi 10 and element C").unwrap(),
-        );
-        let label = evaluate_selection(&topology, &parse_selection("label_resi 200").unwrap());
+        )
+        .unwrap();
+        let label =
+            evaluate_selection(&topology, &parse_selection("label_resi 200").unwrap()).unwrap();
         assert_eq!(author.len(), 1);
         assert_eq!(label.len(), 1);
         assert!(
@@ -831,9 +968,14 @@ mod tests {
     }
 
     #[test]
-    fn parser_reports_unsupported_spatial_predicates() {
+    fn parser_represents_scene_terms_and_static_evaluator_rejects_them() {
+        let expression = parse_selection("object protein within 5 of name CA").unwrap();
         assert!(
-            matches!(parse_selection("within 5 of all"), Err(SelectionParseError::UnknownPredicate { predicate, .. }) if predicate == "within")
+            matches!(expression, SelectionExpr::Within { subject, target, .. } if matches!(*subject, SelectionExpr::Object(_)) && matches!(*target, SelectionExpr::AtomName(_)))
+        );
+        assert_eq!(
+            evaluate_selection(&topology(), &parse_selection("ligand").unwrap()),
+            Err(StaticSelectionError::RequiresSceneContext)
         );
     }
 }

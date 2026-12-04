@@ -3,6 +3,14 @@
 version = 4
 
 [[package]]
+name = "axmol-app"
+version = "0.1.0"
+dependencies = [
+ "axmol-core",
+ "axmol-select",
+]
+
+[[package]]
 name = "axmol-core"
 version = "0.1.0"
 

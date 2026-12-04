@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/axmol-app",
     "crates/axmol-core",
     "crates/axmol-io",
     "crates/axmol-select",
