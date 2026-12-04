@@ -160,15 +160,17 @@ altloc 必须保留，并给出明确活动构象策略。同一残基关联原�
 
 建议统一入口返回 `ImportResult { structures, warnings, provenance }`。warnings 包含格式、字段/记录位置、严重程度和是否影响科学解释；遇到不支持的必需语义时应失败或降级并明确报告。
 
-当前 `axmol-io` 的零依赖 mmCIF adapter 已实现 tokenizer、loop 表和 `_atom_site` 归一化，并保留 author/label 编号、插入码、altloc、source ID、元素、formal charge、model correspondence、`_cell` 与显式 `_struct_conn`。它不读取 fractional coordinate、`chem_comp_bond`、assembly、二级结构或任意 CIF category，也不提供写出；这些能力不能因基础 adapter 已存在而被视为已完成。
+当前 `axmol-io` 的 mmCIF adapter 已实现 tokenizer、loop 表和 `_atom_site` 归一化，并保留 author/label 编号、插入码、altloc、source ID、元素、formal charge、model correspondence、`_cell`、显式 `_struct_conn`、`_struct_conf` 蛋白螺旋和 `_struct_sheet_range`。fractional coordinates、`chem_comp_bond`、组装操作和写出属于后续任务。
 
 PDB/mmCIF 先做解析器评估。pdbtbx 可作为纯 Rust 候选，但其 README 明确列出多类元数据与连接/二级结构支持缺口，因此不能仅凭“支持 mmCIF”就认定满足 PyMOL 类需求。[E7]
 
 建议以固定 fixture 比较第三方 parser 和项目补充解析所需成本。允许复用 tokenizer/parser，归一化层由 AXMol 控制；若必须通过大量补丁才能保留字段，再考虑更换后端。外部库的数据类型不进入 core 的公共 API。
 
-优先级：PDB/mmCIF -> SDF -> XYZ/MOL2 -> XTC/DCD 等轨迹。SDF/MOL2 的显式键级与立体信息应保留；XYZ 无键语义时必须标明推断行为。格式写出和读取分别列能力，支持读取不代表无损 round-trip。
+路径入口通过 flate2 的 `zlib-rs` 后端解压 gzip，按内层格式交给对应的 reader。SDF/MOL 和 MOL2 复用现有拓扑和坐标帧，数据项、部分电荷、源原子/键类型及源立体标记随结构记录返回。桌面尊重配体文件的显式键表，并通过同一入口切换记录和帧。后续结构、轨迹、序列和写出任务见[实施计划第 11 项](implementation-plan.md#file-format-expansion)。
 
-为文件、解压、轨迹帧数和表面内存设置预算；超预算显示诊断并允许取消。会话保存采用版本化的显式数据 schema，包含来源路径/内容摘要、导入策略、对象、选择、表示和视图；不保存 GPU 句柄。引用源文件变化时要求重新导入或报告，不按旧数组下标恢复选择。
+为文件、解压、轨迹帧数和表面内存设置预算；超预算显示诊断并允许取消。结构 writer 接收拓扑、指定的坐标帧和可用源字段。应用层负责选区、当前帧、对象坐标系和目标路径。会话采用版本化文档，普通结构可随会话保存。外部引用包含内容摘要和绑定策略，引用变更时给出诊断。恢复以持久身份解析对象和原子，GPU 资源由文档与视图重新生成。[保存与写出计划](implementation-plan.md#structure-and-session-save)
+
+会话文件分别记录容器版本和数据版本。新版通过显式迁移恢复早期会话。同主版本的未来文件只有在支持全部必需能力时才能兼容只读打开。磁盘字段定义、持久身份和验收见[AXMol 会话文件 v1](session-format.md)。
 
 ## 7. 文档状态与命令执行
 

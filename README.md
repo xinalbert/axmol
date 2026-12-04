@@ -2,7 +2,7 @@
 
 使用 Rust 构建的分子三维可视化桌面项目，逐步实现 PyMOL 风格的分子显示、选择、命令和科研交互。
 
-Cargo workspace 的四个包位于 `crates/`，每个包的 Rust 源码位于各自的 `src/`。`axmol-app` 同时提供领域库和桌面程序 `axmol-desktop-app`。桌面程序通过 `axmol-io` 导入 PDB/基础 mmCIF，通过 `axmol-select` 解析选择表达式，通过 wgpu 绘制球棒和线框，支持原子拾取、测距和 PNG 导出。领域库提供文档与场景选择模型。mmCIF 导入覆盖 `_atom_site`、`_cell` 和 `_struct_conn`，公开回归样本为 RCSB 1CRN。
+Cargo workspace 的四个包位于 `crates/`。`axmol-app` 同时提供领域库和桌面程序 `axmol-desktop-app`。桌面支持 PDB、基础 mmCIF、SDF/MOL 和 MOL2 导入，通过 wgpu 绘制球棒和线框，并支持原子拾取、测距和 PNG 导出。领域库提供文档与场景选择模型。[文件支持范围](docs/benchmark-grounded-method-research/rust-molecular-viewer/implementation-plan.md#file-format-expansion)
 
 - [开发与 agent 规则](AGENTS.md)
 - [源码布局](crates/README.md)
@@ -20,6 +20,8 @@ cargo run --locked -p axmol-app -- --selftest
 ```
 
 桌面默认使用 wgpu 绘制分子。可加 `--cpu-viewport` 显式启用 CPU 回退，排查渲染差异。
+
+在 **Load** 面板输入文件路径，或通过 `--open` 打开。支持 `.gz` 压缩输入。多记录文件可用侧栏 **Record** 或控制台的 `record 2` 切换；多模型结构可用 `frame 2` 切帧。控制台的 `properties` 显示 SDF 数据字段，`atoms` 显示可用的电荷和源原子类型。
 
 桌面控制台的 `save view.png`、`png view.png` 和 **Save PNG** 按钮按实际显示尺寸导出分子视口，包括选择高亮和测量文字。`--screenshot` 保存含侧栏的完整窗口。两种输出都取自 eframe 合成的画面，需要可绘制的桌面窗口。以下命令在同一帧保存两张图。
 

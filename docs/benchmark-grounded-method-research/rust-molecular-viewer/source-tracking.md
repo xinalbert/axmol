@@ -92,3 +92,28 @@
 三组查询同时返回 bishtref、PubRank、Wikidata、ScienceOpen、Metascience Observatory、个人引文站、Wikipedia、论文/学位论文中的转引，以及其他表面/二级结构研究。除上述 R1-R3 外均未作为本次文献条目或实施证据纳入，原因是已有更直接来源或超出三篇基础方法的索引范围；未进一步打开。
 
 本次新增来源用于建立阅读与验证任务，不调整已规划的算法选型。M0 的最小视口原型已按本机锁定版本实现并完成启动烟测；完整 M0 验收、M1-M5 及性能基准仍未完成。
+
+<a id="file-format-sources"></a>
+
+## 8. 文件格式扩展依据
+
+2026-12-04 按用户提供的结构、对接、MD 和序列格式清单核查当前 AXMol 导入入口和格式文档。来源覆盖首批输入与主要边界，未据此确认任何新增 reader 的兼容性。[格式扩展计划](implementation-plan.md#file-format-expansion)
+
+- **PDB 归档。** wwPDB 说明 PDBx/mmCIF 是标准归档格式。RCSB 提供 gzip 包装的 PDBx/mmCIF 和 BinaryCIF，并自 2024-07-02 停止提供 MMTF 下载，作为优先 BCIF、保留 MMTF 存量兼容候选的依据。[wwPDB 格式说明](https://www.wwpdb.org/documentation/file-formats-and-the-pdb) · [RCSB 下载服务](https://www.rcsb.org/docs/programmatic-access/file-download-services) · [RCSB MMTF 公告](https://www.rcsb.org/news/feature/663129f765d8a8cacaf76f9f)
+- **配体和对接。** Open Babel 的文档涉及 V2000/V3000、SDF 属性、MOL 的立体标注、Sybyl MOL2 和 PDBQT 扭转树处理，可用于定位对照工具及各格式的测试点。[MDL MOL/SDF](https://openbabel.org/docs/FileFormats/MDL_MOL_format.html) · [Tripos MOL2](https://openbabel.org/docs/FileFormats/Sybyl_Mol2_format.html) · [PDBQT](https://openbabel.org/docs/FileFormats/AutoDock_PDBQT_format.html)
+- **带单位的坐标和 MD 输入。** APBS 文档列出 PQR 的电荷、半径和可选链字段。GROMACS 文档列出 GRO 坐标单位 nm、盒向量及可选速度，也区分 TOP/ITP、TPR 和 XTC/TRR 的内容。[APBS PQR 说明](https://apbs.readthedocs.io/en/latest/formats/pqr.html) · [GROMACS 文件格式](https://manual.gromacs.org/2026.4/reference-manual/file-formats.html)
+- **小分子晶体 CIF。** IUCr coreCIF 字典中分数坐标以及晶体对称性字段是独立解析和验证的依据。[分数坐标定义](https://www.iucr.org/__data/iucr/cifdic_html/1/cif_core.dic/Iatom_site_fract_.html) · [对称位置定义](https://www.iucr.org/__data/iucr/cifdic_html/1/cif_core.dic/Igeom_bond_site_symmetry_.html)
+
+<a id="session-format-sources"></a>
+
+## 会话文件与跨查看器场景标准
+
+2026-12-04 核查下列一手来源。用途与 AXMol 的拟采用方案见[会话文件规格](session-format.md#标准与互操作)。
+
+| 来源 | 来源类型及定位 | 核查结果与证据用途 |
+| --- | --- | --- |
+| [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259)、[RFC 1952](https://www.rfc-editor.org/rfc/rfc1952)、[JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12/) | IETF RFC 和 JSON Schema 官方规格 | 纳入。用于 UTF-8 JSON、数值互操作范围、gzip 成员及校验和、磁盘数据结构验证。 |
+| [MolViewSpec 文档](https://molstar.org/mol-view-spec-docs/) 与 [论文](https://doi.org/10.1093/nar/gkaf370) | 官方文档的文件格式与视图树说明、同行评审论文 | 纳入。文档定义 `.mvsj` 和带顶层 `index.mvsj` 的 `.mvsx` ZIP。作为跨查看器视图交换候选。 |
+| [Mol* 查看器文档](https://molstar.org/viewer-docs/common-actions/) 与 [Mol* 会话文件格式](https://molstar.org/me-docs/fileformat/) | 官方查看器说明和文件格式文档 | 纳入。用于核对快照与包含资源的会话归档。 |
+| [PyMOL `exporting.py`](https://github.com/schrodinger/pymol-open-source/blob/46530027e68dcda561c2126c8e65be8e3102ccc5/modules/pymol/exporting.py#L261) | 用户指定的本地 PyMOL 工作树，提交 `46530027e68dcda561c2126c8e65be8e3102ccc5` 的 `_session_convert_legacy` 与 `get_session` | 纳入。用于核对旧版写出选项及原生会话转换入口。 |
+| [ChimeraX 1.14 会话 API](https://chimerax.readthedocs.io/en/latest/modules/core/session.html) | 项目开发文档的 `SESSION_SUFFIX`、`snapshot_methods` | 纳入。确认 `.cxs` 和对象快照接口，用于参考应用状态的保存与恢复边界。跨版恢复范围待核查。 |

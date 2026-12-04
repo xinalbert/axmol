@@ -2,7 +2,7 @@
 
 ## 项目概览
 
-- 用途：Rust 分子三维可视化软件 AXMol；已具备 core 数据模型、经公开 1CRN fixture 回归的 PDB/基础 mmCIF 导入、无 GUI scene selection、使用 wgpu 球棒、异步原子拾取与 PNG 导出的分子桌面程序。
+- 用途：Rust 分子三维可视化软件 AXMol；已具备 core 数据模型、PDB/基础 mmCIF 和常用配体格式导入、无 GUI scene selection、使用 wgpu 球棒、异步原子拾取与 PNG 导出的分子桌面程序。
 - 主要入口：`README.md`、`AGENTS.md`、`Cargo.toml`、`crates/axmol-core/src/lib.rs`、`crates/axmol-io/src/lib.rs`、`crates/axmol-select/src/lib.rs`、`crates/axmol-app/src/lib.rs`、`crates/axmol-app/src/main.rs`、`docs/README.md`。
 
 ## 索引范围
@@ -17,7 +17,7 @@
 | --- | --- | --- | --- |
 | `Cargo.toml` | Rust virtual workspace | 构建或新增 crate | 当前成员为 `axmol-app`、`axmol-core`、`axmol-io` 和 `axmol-select`，要求 Rust 1.97 |
 | `crates/axmol-core/` | 领域数据模型 | 拓扑、坐标帧、identity 变更 | 零依赖；不可依赖 UI、GPU 或文件格式 crate |
-| `crates/axmol-io/` | 文件格式 adapter | PDB/mmCIF 导入、diagnostic 或 provenance 变更 | 只依赖 core；mmCIF 限 `_atom_site`、`_cell`、`_struct_conn` |
+| `crates/axmol-io/` | 文件格式 adapter | 结构和配体导入、diagnostic 或 provenance 变更 | 项目依赖 core，gzip 使用 flate2 的 `zlib-rs` 后端。mmCIF 限 `_atom_site`、`_cell`、`_struct_conn` |
 | `crates/axmol-select/` | selection 语法与静态 predicate | AST、parser、结构谓词、`AtomSet` 变更 | 只依赖 core；scene terms 由 app 求值 |
 | `crates/axmol-app/` | 应用领域库与桌面二进制 | 对象/实例、空间/PBC 选择、egui 和 wgpu 分子视口 | `lib.rs` 依赖 core/select，`main.rs` 需要 desktop feature |
 | `crates/` | workspace 成员目录 | 开发模块 | `axmol-core`、`axmol-io`、`axmol-select`、`axmol-app` 已实现。桌面程序位于应用包 |
@@ -31,7 +31,9 @@
 | --- | --- | --- | --- |
 | `AGENTS.md` | 项目通用规则 | 源码布局、架构边界、skill 路由 | 开始项目工作 |
 | `crates/axmol-core/src/lib.rs` | core crate 入口 | public API 与模块边界 | 导出 topology、identity、frame 类型 |
-| `crates/axmol-io/src/lib.rs` | import crate 入口 | `ImportResult`、diagnostic、format dispatch | 导出 PDB 与 mmCIF reader |
+| `crates/axmol-io/src/lib.rs` | import crate 入口 | `ImportResult`、diagnostic、format dispatch | 导出路径和文本读取入口 |
+| `crates/axmol-io/src/file.rs` | 文件入口 | `import_file`、`detect_text_format` | 后缀、gzip、解压预算和格式冲突 |
+| `crates/axmol-io/src/ligand/` | 配体读取 | MDL V2000/V3000、Tripos MOL2 | 显式键表、逐记录属性及源字段 |
 | `crates/axmol-io/src/mmcif.rs` | 基础 mmCIF adapter | tokenizer、loop、`atom_site`、`cell`、`struct_conn` | 保留 author/label identity；不解析任意 CIF category |
 | `crates/axmol-io/tests/fixtures/rcsb/` | 公开导入 fixture | 1CRN PDB/mmCIF snapshot 和来源说明 | 读取 adapter 兼容边界或更新导入回归时 |
 | `crates/axmol-select/src/lib.rs` | static selection crate | `AtomSet`、AST、parser、evaluator | author/label 编号语义与 topology compatibility |
@@ -44,6 +46,7 @@
 | `crates/README.md` | 源码布局 | crate 目录、测试、shader | 创建 Cargo 成员 |
 | `docs/benchmark-grounded-method-research/rust-molecular-viewer/architecture.md` | 完整设计 | 数据、表示、命令、任务 | 模块边界 |
 | `docs/benchmark-grounded-method-research/rust-molecular-viewer/implementation-plan.md` | 长期路线 | M0-M5 | 安排实现与验收 |
+| `docs/benchmark-grounded-method-research/rust-molecular-viewer/session-format.md` | AXMol 会话规格 | 文件头、持久身份、版本迁移 | 会话读写及新旧版兼容验收 |
 | `docs/benchmark-grounded-method-research/rust-molecular-viewer/references.md` | 文献阅读索引 | 论文、源码、阅读顺序 | 科学算法实施前 |
 | `docs/project-implementation-tracker/current.md` | 本轮任务状态 | 活动计划、验证、下一步 | 判断真实完成范围 |
 
@@ -60,8 +63,8 @@
 ## 刷新规则
 
 - 刷新触发：源码入口、crate 路径、skill 路由或文档位置发生变化。
-- 最近依据：Cargo metadata 列出四个 workspace 成员。Metal 渲染、ID 读回和 GPU/CPU 桌面 PNG 的验证记录见 [macOS Metal 视口基准](../benchmark-grounded-method-research/rust-molecular-viewer/implementation-plan.md#macos-metal-视口基准)。
+- 最近依据：四个 workspace 成员已通过测试。结构路径分派与配体记录见[文件格式扩展](../benchmark-grounded-method-research/rust-molecular-viewer/implementation-plan.md#file-format-expansion)，Metal 渲染、ID 读回和 GPU/CPU 桌面 PNG 见 [macOS Metal 视口基准](../benchmark-grounded-method-research/rust-molecular-viewer/implementation-plan.md#macos-metal-视口基准)。
 
 ## 最后更新时间
 
-- 2026-12-04 16:44 +0800
+- 2026-12-04 17:44 +0800

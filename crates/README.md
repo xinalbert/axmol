@@ -10,9 +10,11 @@ axmol/
     axmol-core/                  # 已实现：身份、拓扑、坐标帧
       Cargo.toml
       src/lib.rs
-    axmol-io/                    # 已实现：PDB 与基础 mmCIF 导入、归一化、诊断与 1CRN 回归 fixture
+    axmol-io/                    # PDB、基础 mmCIF、SDF/MOL、MOL2 的导入、归一化及诊断
       Cargo.toml
       src/lib.rs
+      src/file.rs                # 路径分派、gzip 解压与文件错误
+      src/ligand/                # MDL 和 Tripos 适配器
     axmol-select/                # 已实现：选择 AST、parser 与静态 topology evaluator
       Cargo.toml
       src/lib.rs
