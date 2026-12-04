@@ -216,7 +216,7 @@ pub fn nearest_atom(
 ) -> Option<usize> {
     let mut best: Option<(f32, usize)> = None;
     for (i, a) in mol.atoms.iter().enumerate() {
-        if !mol.visible[i] {
+        if !mol.visible[i] || !a.present {
             continue;
         }
         let Some(s) = cam.project(a.pos, mol.center, w, h) else {
@@ -233,11 +233,13 @@ pub fn nearest_atom(
 /// Distance in angstroms between two atoms.
 #[must_use]
 pub fn atom_distance(mol: &Molecule, a: usize, b: usize) -> Option<f64> {
-    if a >= mol.atoms.len() || b >= mol.atoms.len() {
+    let a = mol.atoms.get(a)?;
+    let b = mol.atoms.get(b)?;
+    if !a.present || !b.present {
         return None;
     }
-    let pa = mol.atoms[a].pos;
-    let pb = mol.atoms[b].pos;
+    let pa = a.pos;
+    let pb = b.pos;
     let dx = f64::from(pa[0] - pb[0]);
     let dy = f64::from(pa[1] - pb[1]);
     let dz = f64::from(pa[2] - pb[2]);

@@ -98,11 +98,11 @@ pub fn eval(mol: &Molecule, store: &SelStore, expr: &SelectionExpr) -> Vec<bool>
             // Atoms of the subject that lie within the cutoff of any target atom.
             let mut out = vec![false; n];
             for i in 0..n {
-                if !s[i] {
+                if !s[i] || !atoms[i].present {
                     continue;
                 }
                 for j in 0..n {
-                    if t[j] && dist2(atoms, i, j) <= d2 {
+                    if t[j] && atoms[j].present && dist2(atoms, i, j) <= d2 {
                         out[i] = true;
                         break;
                     }
@@ -118,11 +118,11 @@ pub fn eval(mol: &Molecule, store: &SelStore, expr: &SelectionExpr) -> Vec<bool>
             let d2 = (*distance_angstrom) as f32 * (*distance_angstrom) as f32;
             let mut out = vec![false; n];
             for i in 0..n {
-                if s[i] {
+                if s[i] || !atoms[i].present {
                     continue;
                 }
                 for j in 0..n {
-                    if s[j] && dist2(atoms, i, j) <= d2 {
+                    if s[j] && atoms[j].present && dist2(atoms, i, j) <= d2 {
                         out[i] = true;
                         break;
                     }

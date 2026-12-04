@@ -5,7 +5,8 @@
 //! existing `axmol-io` parsers; per-atom state (selection/visibility/colour)
 //! lives here, not in the topology.
 
-use axmol_core::{BondOrder, CoordinateFrame, Topology};
+use axmol_core::BondOrder;
+use axmol_io::ImportedStructure;
 
 use crate::elements;
 
@@ -22,6 +23,7 @@ pub const CONNECT_CUTOFF: f32 = 0.35;
 #[allow(dead_code)]
 pub struct AtomView {
     pub pos: [f32; 3],
+    pub present: bool,
     pub symbol: String,
     pub element_name: String,
     pub z: u8,
@@ -40,7 +42,7 @@ pub struct AtomView {
 pub struct BondView {
     pub a: usize,
     pub b: usize,
-    pub order: u8,
+    pub order: BondOrder,
 }
 
 /// A loaded molecule plus its per-atom render state.
@@ -49,6 +51,7 @@ pub struct Molecule {
     pub name: String,
     pub atoms: Vec<AtomView>,
     pub bonds: Vec<BondView>,
+    pub explicit_bond_table: bool,
     pub selected: Vec<bool>,
     pub visible: Vec<bool>,
     pub color: Vec<[f32; 3]>,
@@ -59,14 +62,22 @@ pub struct Molecule {
 impl Molecule {
     /// Projects a topology + one frame into renderable form.
     #[must_use]
-    pub fn from_imported(topo: &Topology, frame: Option<&CoordinateFrame>, name: &str) -> Self {
+    pub fn from_structure(structure: &ImportedStructure, frame: usize, name: &str) -> Self {
+        let topo = structure.topology();
         let n = topo.atoms().len();
-        let mut positions: Vec<[f32; 3]> = vec![[0.0; 3]; n];
-        if let Some(fr) = frame {
+        let mut positions = vec![None; n];
+        if let Some(fr) = structure.frames().get(frame) {
             for (idx, p) in fr.present_positions() {
                 let s = idx.get();
                 if s < n {
-                    positions[s] = [p[0] as f32, p[1] as f32, p[2] as f32];
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        reason = "the viewport uses f32; non-finite results are excluded"
+                    )]
+                    let pos = [p[0] as f32, p[1] as f32, p[2] as f32];
+                    if pos.iter().all(|value| value.is_finite()) {
+                        positions[s] = Some(pos);
+                    }
                 }
             }
         }
@@ -90,7 +101,8 @@ impl Molecule {
                 .and_then(|s| s.chars().next())
                 .unwrap_or('?');
             atoms.push(AtomView {
-                pos: positions[slot],
+                pos: positions[slot].unwrap_or_default(),
+                present: positions[slot].is_some(),
                 symbol: sym.to_string(),
                 element_name: nm.to_string(),
                 z,
@@ -111,20 +123,22 @@ impl Molecule {
                 Some(BondView {
                     a: ia,
                     b: ib,
-                    order: order_to_u8(b.order()),
+                    order: b.order(),
                 })
             })
             .collect();
         // Files without CONECT records get distance-derived bonds, using the
         // target's own rule and its `connect_cutoff` default of 0.35 A
         // (ObjectMoleculeConnect @0x24bfb8, setting index 182).
-        if bonds.is_empty() {
+        let explicit_bond_table = structure.has_explicit_bond_table();
+        if !explicit_bond_table && bonds.is_empty() {
             bonds = infer_bonds(&atoms, CONNECT_CUTOFF);
         }
         let mut mol = Molecule {
             name: name.to_string(),
             atoms,
             bonds,
+            explicit_bond_table,
             selected: vec![false; n],
             visible: vec![true; n],
             color: Vec::new(),
@@ -135,7 +149,7 @@ impl Molecule {
         // A real molecule has about as many bonds as atoms. PDB files with no
         // (or almost no) CONECT records need distance-derived bonding, which is
         // also what the target does for files lacking connectivity.
-        if mol.bonds.len() * 4 < n {
+        if !explicit_bond_table && !mol.bonds.is_empty() && mol.bonds.len() * 4 < n {
             let mut have: Vec<(usize, usize)> = mol
                 .bonds
                 .iter()
@@ -161,12 +175,12 @@ impl Molecule {
     }
 
     fn refresh_bounds(&mut self) {
-        if self.atoms.is_empty() {
+        if !self.atoms.iter().any(|atom| atom.present) {
             return;
         }
         let mut mn = [f32::MAX; 3];
         let mut mx = [f32::MIN; 3];
-        for a in &self.atoms {
+        for a in self.atoms.iter().filter(|atom| atom.present) {
             for k in 0..3 {
                 mn[k] = mn[k].min(a.pos[k]);
                 mx[k] = mx[k].max(a.pos[k]);
@@ -236,15 +250,6 @@ impl Molecule {
     }
 }
 
-fn order_to_u8(o: BondOrder) -> u8 {
-    match o {
-        BondOrder::Double => 2,
-        BondOrder::Triple => 3,
-        BondOrder::Aromatic => 1,
-        _ => 1,
-    }
-}
-
 fn chain_palette() -> Vec<[f32; 3]> {
     vec![
         [0.95, 0.35, 0.35],
@@ -297,7 +302,7 @@ fn infer_bonds(atoms: &[AtomView], cutoff: f32) -> Vec<BondView> {
     let mut out = Vec::new();
     for i in 0..atoms.len() {
         for j in (i + 1)..atoms.len() {
-            if left[i] == 0 || left[j] == 0 {
+            if !atoms[i].present || !atoms[j].present || left[i] == 0 || left[j] == 0 {
                 continue;
             }
             let dx = atoms[i].pos[0] - atoms[j].pos[0];
@@ -321,7 +326,7 @@ fn infer_bonds(atoms: &[AtomView], cutoff: f32) -> Vec<BondView> {
                 out.push(BondView {
                     a: i,
                     b: j,
-                    order: 1,
+                    order: BondOrder::Single,
                 });
                 left[i] -= 1;
                 left[j] -= 1;

@@ -1,10 +1,26 @@
 use super::*;
 
+#[test]
+fn explicit_empty_bond_table_draws_atoms_without_distance_bonds() {
+    let text = include_str!("../../../axmol-io/tests/fixtures/ligands/records.sdf");
+    let result = axmol_io::import_text(axmol_io::ImportFormat::Sdf, text).unwrap();
+    let molecule = Molecule::from_structure(&result.structures()[1], 0, "explicit zero bonds");
+    assert_eq!(molecule.bonds.len(), 0);
+    let primitives = crate::render_data::primitives(&molecule, &Style::default());
+    assert_eq!(primitives.len(), 2);
+    for (slot, primitive) in primitives.iter().enumerate() {
+        assert!(matches!(
+            primitive,
+            crate::render_data::Primitive::Sphere { material, .. } if material.slot == slot
+        ));
+    }
+}
+
 fn junction() -> Molecule {
     let input = include_str!("../../tests/fixtures/stick_junction.pdb");
     let data = axmol_io::import_text(axmol_io::ImportFormat::Pdb, input).unwrap();
     let structure = &data.structures()[0];
-    Molecule::from_imported(structure.topology(), structure.frames().first(), "junction")
+    Molecule::from_structure(structure, 0, "junction")
 }
 
 fn camera() -> Camera {

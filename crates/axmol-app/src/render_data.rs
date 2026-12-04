@@ -54,7 +54,10 @@ pub fn primitives(mol: &Molecule, style: &Style) -> Vec<Primitive> {
     let mut joints = vec![None; mol.atoms.len()];
     let visible_bonds = || {
         mol.bonds.iter().filter(|bond| {
-            mol.visible.get(bond.a) == Some(&true) && mol.visible.get(bond.b) == Some(&true)
+            mol.visible.get(bond.a) == Some(&true)
+                && mol.visible.get(bond.b) == Some(&true)
+                && mol.atoms[bond.a].present
+                && mol.atoms[bond.b].present
         })
     };
     if style.lines {
@@ -97,13 +100,15 @@ pub fn primitives(mol: &Molecule, style: &Style) -> Vec<Primitive> {
         }
     }
     for (slot, atom) in mol.atoms.iter().enumerate() {
-        if !mol.visible[slot] {
+        if !mol.visible[slot] || !atom.present {
             continue;
         }
         let ball_radius = if style.spheres {
             atom.vdw * style.sphere_scale.max(0.02)
         } else if mol.selected[slot] {
             style.stick_radius.max(0.25) * 1.2
+        } else if mol.explicit_bond_table && mol.bonds.is_empty() && (style.sticks || style.lines) {
+            stick_radius
         } else {
             0.0
         };

@@ -30,7 +30,7 @@ use std::{collections::VecDeque, path::PathBuf, sync::mpsc, time::Instant};
 
 use egui::{Color32, ViewportCommand};
 
-use axmol_io::ImportFormat;
+use axmol_io::{ImportFormat, ImportResult, ImportedStructure};
 use axmol_select::parse_selection;
 
 use crate::scene::{Camera, Molecule, Style};
@@ -43,13 +43,20 @@ struct Measure {
     b: Option<usize>,
 }
 
+struct LoadedFile {
+    name: String,
+    result: ImportResult,
+    active: Option<(usize, usize)>,
+}
+
 struct AxmolApp {
     mol: Option<Molecule>,
-    topo: Option<axmol_core::Topology>,
+    loaded: Option<LoadedFile>,
     style: Style,
     cam: Camera,
     log: Vec<String>,
     cmd: String,
+    input_path: String,
     input_text: String,
     input_name: String,
     measure: Measure,
@@ -75,11 +82,12 @@ impl AxmolApp {
     ) -> Self {
         let mut app = AxmolApp {
             mol: None,
-            topo: None,
+            loaded: None,
             style: Style::default(),
             cam: Camera::default(),
             log: vec!["AXMol ready — type a command, press Enter (help for the list)".to_string()],
             cmd: String::new(),
+            input_path: String::new(),
             input_text: String::new(),
             input_name: String::new(),
             measure: Measure::default(),
@@ -110,43 +118,164 @@ impl AxmolApp {
     }
 
     fn load_text(&mut self, text: &str, format: ImportFormat, name: &str) {
-        match axmol_io::import_text(format, text) {
-            Ok(result) => {
-                if let Some(st) = result.structures().first() {
-                    let topo = st.topology().clone();
-                    let frame = st.frames().first();
-                    let mol = Molecule::from_imported(&topo, frame, name);
-                    let report = mol.selection_report();
-                    self.cam.fit(mol.radius);
-                    self.topo = Some(topo);
-                    self.mol = Some(mol);
-                    self.measure = Measure::default();
-                    self.invalidate_geometry();
-                    self.say(format!("loaded {name}: {report}"));
-                } else {
-                    self.say(format!("{name}: no structures found"));
-                }
-            }
-            Err(e) => self.say(format!("load failed: {e}")),
+        match axmol_io::import_text(format, text)
+            .map_err(|error| error.to_string())
+            .and_then(|result| self.load_result(result, name.to_owned()))
+        {
+            Ok(()) => {}
+            Err(error) => self.say(format!("load failed: {error}")),
         }
     }
 
-    fn load_path(&mut self, path: &str) {
+    fn load_path(&mut self, path: &str) -> Result<(), String> {
         let pb = PathBuf::from(path);
-        let Ok(text) = std::fs::read_to_string(&pb) else {
-            self.say(format!("cannot read {path}"));
-            return;
-        };
-        let format = match pb.extension().and_then(|e| e.to_str()) {
-            Some("cif") | Some("mmcif") => ImportFormat::Mmcif,
-            _ => ImportFormat::Pdb,
-        };
+        let result = axmol_io::import_file(&pb).map_err(|error| format!("{path}: {error}"))?;
         let name = pb
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or("molecule")
             .to_string();
-        self.load_text(&text, format, &name);
+        self.load_result(result, name)
+    }
+
+    fn load_result(&mut self, result: ImportResult, name: String) -> Result<(), String> {
+        if result
+            .structures()
+            .first()
+            .is_none_or(|structure| structure.frames().is_empty())
+        {
+            return Err(format!("{name}: no structure with coordinates"));
+        }
+        for diagnostic in result.diagnostics() {
+            self.say(format!(
+                "{name}:{}: {}",
+                diagnostic.location().line(),
+                diagnostic.message()
+            ));
+        }
+        self.loaded = Some(LoadedFile {
+            name,
+            result,
+            active: None,
+        });
+        self.activate_record(0, 0)
+    }
+
+    fn active_structure(&self) -> Option<&ImportedStructure> {
+        let file = self.loaded.as_ref()?;
+        file.result.structures().get(file.active?.0)
+    }
+
+    fn activate_record(&mut self, record: usize, frame: usize) -> Result<(), String> {
+        let file = self.loaded.as_mut().ok_or("load a molecule first")?;
+        let structures = file.result.structures();
+        let structure = structures
+            .get(record)
+            .ok_or_else(|| format!("record must be 1–{}", structures.len()))?;
+        let frames = structure.frames().len();
+        if frame >= frames {
+            return Err(format!("frame must be 1–{frames}"));
+        }
+        if file.active == Some((record, frame)) {
+            return Ok(());
+        }
+        let name = structure
+            .record()
+            .filter(|metadata| !metadata.name.is_empty())
+            .map_or(&file.name, |metadata| &metadata.name);
+        let mut molecule = Molecule::from_structure(structure, frame, name);
+        if file.active.is_some_and(|(previous, _)| previous == record)
+            && let Some(previous) = self.mol.take()
+        {
+            molecule.color = previous.color;
+            molecule.visible = previous.visible;
+            molecule.selected = previous.selected;
+        } else {
+            self.cam.fit(molecule.radius);
+            self.sel_store = selection::SelStore::default();
+            self.measure = Measure::default();
+        }
+        let message = format!(
+            "loaded {name}: record {}/{}, frame {}/{frames} | {}",
+            record + 1,
+            structures.len(),
+            frame + 1,
+            molecule.selection_report(),
+        );
+        file.active = Some((record, frame));
+        self.mol = Some(molecule);
+        self.invalidate_geometry();
+        self.say(message);
+        Ok(())
+    }
+
+    fn handle_record_command(
+        &mut self,
+        command: &str,
+        argument: Option<&str>,
+    ) -> Result<(), String> {
+        let (record, _) = self
+            .loaded
+            .as_ref()
+            .and_then(|file| file.active)
+            .ok_or("load a molecule first")?;
+        let index = argument
+            .and_then(|value| value.parse::<usize>().ok())
+            .and_then(|value| value.checked_sub(1))
+            .ok_or_else(|| format!("usage: {command} <number starting at 1>"))?;
+        if command == "record" {
+            self.activate_record(index, 0)
+        } else {
+            self.activate_record(record, index)
+        }
+    }
+
+    fn record_controls(&mut self, ui: &mut egui::Ui) {
+        let Some(file) = &self.loaded else { return };
+        let Some((record, frame)) = file.active else {
+            return;
+        };
+        let structures = file.result.structures();
+        let structure = &structures[record];
+        let mut record_number = record + 1;
+        let mut frame_number = frame + 1;
+        if structures.len() > 1 {
+            ui.add(
+                egui::DragValue::new(&mut record_number)
+                    .range(1..=structures.len())
+                    .prefix("Record ")
+                    .suffix(format!(" / {}", structures.len())),
+            );
+        }
+        if structure.frames().len() > 1 {
+            ui.add(
+                egui::DragValue::new(&mut frame_number)
+                    .range(1..=structure.frames().len())
+                    .prefix("Frame ")
+                    .suffix(format!(" / {}", structure.frames().len())),
+            );
+        }
+        if let Some(metadata) = structure.record() {
+            if metadata.dimension == Some(axmol_io::CoordinateDimension::Two) {
+                ui.label("2D coordinates");
+            }
+            if !metadata.properties.is_empty() {
+                ui.collapsing("Record properties", |ui| {
+                    for (name, value) in &metadata.properties {
+                        ui.label(name);
+                        ui.label(value);
+                    }
+                });
+            }
+        }
+        if record_number != record + 1 {
+            frame_number = 1;
+        }
+        if (record_number, frame_number) != (record + 1, frame + 1)
+            && let Err(error) = self.activate_record(record_number - 1, frame_number - 1)
+        {
+            self.say(error);
+        }
     }
 
     /// PyMOL's `sel` names the selection that is current *before* a new one
@@ -482,7 +611,9 @@ impl AxmolApp {
                         self.measure.b = Some(b);
                         self.dirty = true;
                     }
-                    None => self.say("atom index out of range"),
+                    None => {
+                        self.say("atom index out of range or coordinates missing in this frame");
+                    }
                 }
             }
             "create" => {
@@ -518,6 +649,7 @@ impl AxmolApp {
                     return;
                 };
                 let n = mol.atoms.len();
+                let structure = self.active_structure();
                 let any_sel = mol.selected.iter().any(|s| *s);
                 let mut shown = 0usize;
                 let mut buf = String::new();
@@ -528,7 +660,7 @@ impl AxmolApp {
                     let _ = std::fmt::write(
                         &mut buf,
                         format_args!(
-                            "#{i} {} {} res{r} ch{c} {:>6.2} u   ",
+                            "#{i} {} {} res{r} ch{c} {:>6.2} u",
                             a.symbol,
                             a.name,
                             // from _ElementTable @0x414310, the same 0x18-byte
@@ -539,6 +671,26 @@ impl AxmolApp {
                             c = a.chain
                         ),
                     );
+                    if let Some(structure) = structure
+                        && let Some(record) = structure.record()
+                    {
+                        use std::fmt::Write as _;
+                        let atom = &structure.topology().atoms()[i];
+                        let annotation = &record.atoms[i];
+                        if let Some(id) = &atom.source_ids().file_atom_id {
+                            let _ = write!(buf, " id={id}");
+                        }
+                        if let Some(formal) = atom.formal_charge() {
+                            let _ = write!(buf, " formal_charge={formal:+}");
+                        }
+                        if let Some(partial) = annotation.partial_charge {
+                            let _ = write!(buf, " partial_charge={partial:+}");
+                        }
+                        if let Some(source_type) = &annotation.source_type {
+                            let _ = write!(buf, " type={source_type}");
+                        }
+                    }
+                    buf.push_str("   ");
                     shown += 1;
                     if shown >= 24 {
                         break;
@@ -626,14 +778,39 @@ impl AxmolApp {
                 }
             }
             "open" | "load" => {
-                if let Some(p) = args.first() {
-                    if *p == "demo" || p.ends_with("demo") {
-                        self.load_text(DEMO_PDB, ImportFormat::Pdb, "1tii.pdb");
-                    } else {
-                        self.load_path(p);
-                    }
+                let path = line[cmd.len()..].trim();
+                let path = path
+                    .strip_prefix('"')
+                    .and_then(|value| value.strip_suffix('"'))
+                    .unwrap_or(path);
+                if path == "demo" {
+                    self.load_text(DEMO_PDB, ImportFormat::Pdb, "1tii.pdb");
+                } else if path.is_empty() {
+                    self.say("usage: open <structure file>");
+                } else if let Err(error) = self.load_path(path) {
+                    self.say(format!("load failed: {error}"));
+                }
+            }
+            "record" | "frame" => {
+                if let Err(error) =
+                    self.handle_record_command(&cmd.to_ascii_lowercase(), args.first().copied())
+                {
+                    self.say(error);
+                }
+            }
+            "properties" => {
+                if let Some(record) = self.active_structure().and_then(ImportedStructure::record)
+                    && !record.properties.is_empty()
+                {
+                    let fields = record
+                        .properties
+                        .iter()
+                        .map(|(name, value)| format!("{name}: {value}"))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    self.say(fields);
                 } else {
-                    self.say("usage: open <file.pdb|file.cif>");
+                    self.say("no data fields on the current record");
                 }
             }
             "save" | "png" => {
@@ -644,7 +821,8 @@ impl AxmolApp {
             "delete" | "remove" => {
                 if args.is_empty() {
                     self.mol = None;
-                    self.topo = None;
+                    self.loaded = None;
+                    self.sel_store = selection::SelStore::default();
                     self.measure = Measure::default();
                     self.invalidate_geometry();
                 }
@@ -688,7 +866,9 @@ impl AxmolApp {
                     "color r g b      numbers 0..1, applied to selection",
                     "set NAME VALUE   stick_radius sphere_scale line_width",
                     "                 ambient direct reflect power specular shininess fov",
-                    "open FILE        load PDB/mmCIF; demo reloads the bundled 1tii",
+                    "open FILE        load PDB/mmCIF, SDF/MOL, MOL2; .gz is supported",
+                    "record N        choose a molecular record; frame N chooses a model",
+                    "properties      show SDF data fields; atoms lists source atom fields",
                     "save FILE.png    write the viewport to a PNG",
                     "view DIR|centre  front/rear/left/right/top/bottom; centre recentres",
                     "reset zoom N     camera;   log   print the log;   clear   help",
@@ -1138,18 +1318,28 @@ impl eframe::App for AxmolApp {
                                 .changed();
                         });
                         ui.collapsing("Load", |ui| {
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.input_path)
+                                        .hint_text("Structure file path")
+                                        .desired_width(160.0),
+                                );
+                                if ui.button("Open").clicked() {
+                                    let path = self.input_path.trim().to_owned();
+                                    if let Err(error) = self.load_path(&path) {
+                                        self.say(format!("load failed: {error}"));
+                                    }
+                                }
+                            });
                             ui.text_edit_singleline(&mut self.input_name);
                             ui.add_sized(
                                 [ui.available_width(), 90.0],
                                 egui::TextEdit::multiline(&mut self.input_text)
-                                    .hint_text("paste PDB / mmCIF text here"),
+                                    .hint_text("Paste PDB, mmCIF, SDF, MOL or MOL2"),
                             );
                             if ui.button("Import text").clicked() && !self.input_text.is_empty() {
-                                let fmt = if self.input_text.contains("data_") {
-                                    ImportFormat::Mmcif
-                                } else {
-                                    ImportFormat::Pdb
-                                };
+                                let fmt = axmol_io::detect_text_format(&self.input_text)
+                                    .unwrap_or(ImportFormat::Pdb);
                                 let name = if self.input_name.is_empty() {
                                     "pasted".to_string()
                                 } else {
@@ -1176,6 +1366,7 @@ impl eframe::App for AxmolApp {
                     ui.label(mol.name.clone());
                     ui.label(mol.selection_report());
                 }
+                self.record_controls(ui);
             });
 
         egui::CentralPanel::default().show(ui, |ui| {
@@ -1272,7 +1463,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             if let Some(p) = open {
-                app.load_path(&p);
+                app.load_path(&p)?;
             }
             Ok(Box::new(app))
         }),

@@ -174,11 +174,7 @@ fn cluster(z_centre: u8, z_n: u8, n: usize, r: f64) -> String {
 fn load(text: &str) -> Option<Molecule> {
     let result = axmol_io::import_text(ImportFormat::Pdb, text).ok()?;
     let st = result.structures().first()?;
-    Some(Molecule::from_imported(
-        st.topology(),
-        st.frames().first(),
-        "selftest",
-    ))
+    Some(Molecule::from_structure(st, 0, "selftest"))
 }
 
 /// The margin the app applies to a pair, in the row's own terms: the plain

@@ -11,7 +11,7 @@ const CRAMBIN: &str = include_str!("../../../axmol-io/tests/fixtures/rcsb/1crn.p
 fn molecule(input: &str) -> Molecule {
     let data = axmol_io::import_text(axmol_io::ImportFormat::Pdb, input).unwrap();
     let structure = &data.structures()[0];
-    Molecule::from_imported(structure.topology(), structure.frames().first(), "fixture")
+    Molecule::from_structure(structure, 0, "fixture")
 }
 
 pub(crate) fn device() -> (wgpu::Adapter, wgpu::Device, wgpu::Queue) {

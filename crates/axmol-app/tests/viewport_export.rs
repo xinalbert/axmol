@@ -45,6 +45,100 @@ fn cpu_viewport_matches_the_displayed_frame() {
     check_viewport(&["--cpu-viewport"], false);
 }
 
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_opens_and_switches_molecular_records() {
+    let dir = tempfile::tempdir().unwrap();
+    let sdf = dir.path().join("molecular records.SDF");
+    let mol2 = dir.path().join("ligand file.mol2");
+    let models = dir.path().join("model file.pdb");
+    std::fs::write(
+        &sdf,
+        include_str!("../../axmol-io/tests/fixtures/ligands/records.sdf"),
+    )
+    .unwrap();
+    std::fs::write(
+        &mol2,
+        include_str!("../../axmol-io/tests/fixtures/ligands/basic.mol2"),
+    )
+    .unwrap();
+    std::fs::write(
+        &models,
+        concat!(
+            "MODEL        1\n",
+            "ATOM      1  C1  LIG A   1       0.000   0.000   0.000  1.00  0.00           C\n",
+            "ATOM      2  C2  LIG A   1       1.420   0.000   0.000  1.00  0.00           C\n",
+            "ENDMDL\nMODEL        2\n",
+            "ATOM      2  C2  LIG A   1       2.840   0.000   0.000  1.00  0.00           C\n",
+            "ATOM      1  C1  LIG A   1       0.000   0.000   0.000  1.00  0.00           C\n",
+            "ENDMDL\n",
+        ),
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"))
+        .current_dir(dir.path())
+        .arg("--open")
+        .arg(sdf)
+        .args([
+            "--run",
+            "properties",
+            "--run",
+            "atoms",
+            "--run",
+            "save first.png",
+            "--run",
+            "record 2",
+            "--run",
+            "save second.png",
+            "--run",
+            "open \"ligand file.mol2\"",
+            "--run",
+            "atoms",
+            "--run",
+            "open model file.pdb",
+            "--run",
+            "select elem C",
+            "--run",
+            "frame 2",
+            "--run",
+            "dist 0 1",
+            "--screenshot",
+            "window.png",
+        ])
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    assert!(log.contains("LABEL: first line\nsecond line"), "{log}");
+    assert!(log.contains("formal_charge=+1"), "{log}");
+    assert!(
+        log.contains("record 2/3, frame 1/1 | 2 atoms, 0 bonds"),
+        "{log}"
+    );
+    assert!(
+        log.contains("Tripos fields: record 1/1, frame 1/1 | 4 atoms, 2 bonds"),
+        "{log}"
+    );
+    assert!(log.contains("partial_charge=-0.125 type=C.ar"), "{log}");
+    assert!(
+        log.contains("frame 2/2 | 2 atoms, 0 bonds | selected 2"),
+        "{log}"
+    );
+    assert!(log.contains("dist 0..1 = 2.84 A"), "{log}");
+    let first = Image::read(&dir.path().join("first.png"));
+    let second = Image::read(&dir.path().join("second.png"));
+    assert_ne!(first.rgba, second.rgba);
+    assert!(
+        second
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| *pixel != [0, 0, 0, 255])
+    );
+}
+
 fn check_viewport(viewport_args: &[&str], gpu: bool) {
     let dir = tempfile::tempdir().unwrap();
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/classify_fixture.pdb");
