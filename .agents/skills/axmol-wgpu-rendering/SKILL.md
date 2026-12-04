@@ -5,7 +5,7 @@ description: Implement or review AXMol wgpu resources, WGSL, camera, picking, of
 
 # AXMol WGPU Rendering
 
-Read rendering/picking sections of [architecture.md](../../../docs/benchmark-grounded-method-research/rust-molecular-viewer/architecture.md). Follow [source layout](../../../src/README.md); WGSL belongs to the renderer crate.
+Read rendering/picking sections of [architecture.md](../../../docs/benchmark-grounded-method-research/rust-molecular-viewer/architecture.md). Follow [source layout](../../../crates/README.md); WGSL belongs to the renderer crate.
 
 ## Integration
 

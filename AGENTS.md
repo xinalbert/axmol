@@ -10,7 +10,7 @@
 
 ## 源码与模块边界
 
-- 应用 Rust 代码、库、WGSL、crate 内测试与示例统一放在 `src/`；根目录 `Cargo.toml` 是 virtual workspace。路径以 [源码布局](src/README.md) 为准。
+- 应用 Rust 代码、库、WGSL、crate 内测试与示例统一放在 `crates/`；根目录 `Cargo.toml` 是 virtual workspace。路径以 [源码布局](crates/README.md) 为准。
 - `core` 不依赖其他项目 crate；`io/select` 依赖 `core`；`app` 依赖 `core/io/select`；`render` 使用 core 基础类型和自身渲染协议；`desktop` 组装 app 与 render。不得产生循环依赖。
 - GUI 不解析分子文件，不直接修改领域状态；业务修改进入 typed Command。Renderer 不推断化学语义、不查询或修改 Document。
 - 拓扑、坐标帧、显示配置、派生缓存分开；稳定身份、数组索引、GPU pick ID 分开。

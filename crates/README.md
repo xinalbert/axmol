@@ -4,9 +4,9 @@
 
 ```text
 axmol/
-  Cargo.toml                    # 根 virtual workspace，成员指向 src/
+  Cargo.toml                    # 根 virtual workspace，成员指向 crates/
   Cargo.lock                    # 应用依赖锁
-  src/
+  crates/
     axmol-core/                  # 已实现：身份、拓扑、坐标帧
       Cargo.toml
       src/lib.rs
@@ -31,7 +31,7 @@ axmol/
   .agents/skills/
 ```
 
-每个 crate 的集成测试放在其 `tests/`，示例放在其 `examples/`，均位于仓库 `src/` 内。小 fixture 放在所属 crate 的 `tests/fixtures/`；多个 crate 确实共享时可放 `src/test-data/`，它不是 workspace 成员。测试数据记录来源和预期值，大轨迹及生成结果不作为普通 fixture 入库。
+每个 crate 的集成测试放在其 `tests/`，示例放在其 `examples/`，均位于仓库 `crates/` 内。小 fixture 放在所属 crate 的 `tests/fixtures/`；多个 crate 确实共享时可放 `crates/test-data/`，它不是 workspace 成员。测试数据记录来源和预期值，大轨迹及生成结果不作为普通 fixture 入库。
 
 根 Cargo.toml 不定义可执行 package，不通过自定义 `[lib] path` 绕开各 crate 的常规 `src/lib.rs`。只创建当前功能需要的成员，不提前生成无功能空壳。
 

@@ -1,6 +1,6 @@
 # AXMol 实施计划
 
-日期：2026-09-16。M0 已完成 workspace、`axmol-core`、PDB/基础 mmCIF 归一化与静态 topology 选择这一部分；M0 的宿主、交互、渲染验证及 M1-M5 仍为计划。基础 mmCIF adapter 只覆盖 `_atom_site`、`_cell` 和 `_struct_conn`；选择只覆盖静态结构谓词，实际状态见 [当前进度](../../project-implementation-tracker/current.md)，源码布局见 [src/README.md](../../../src/README.md)。
+日期：2026-09-16。M0 已完成 workspace、`axmol-core`、PDB/基础 mmCIF 归一化与静态 topology 选择这一部分；M0 的宿主、交互、渲染验证及 M1-M5 仍为计划。基础 mmCIF adapter 只覆盖 `_atom_site`、`_cell` 和 `_struct_conn`；选择只覆盖静态结构谓词，实际状态见 [当前进度](../../project-implementation-tracker/current.md)，源码布局见 [crates/README.md](../../../crates/README.md)。
 
 架构依据见 [架构评估](architecture.md)，参考代码和来源见 [来源记录](source-tracking.md)。本计划以一名熟悉 Rust、具备基础 GPU 开发经验的开发者全职投入为估算假设；工期是规划判断，非 benchmark 或交付承诺。
 
@@ -19,7 +19,7 @@ M0-M2 合计约 6-10 人周，达到有边界的可用 viewer；M0-M4 约 13-23 
 
 ## 2. M0 的具体任务
 
-1. 在根目录建立 virtual workspace，成员源码位于 `src/axmol-*`，再建立工具链锁。按同一个 egui 发布系列选择 egui/eframe/wgpu/winit，使用 `cargo tree -d` 检查重复依赖，并确认跨 API 传递的是兼容的 wgpu 类型。
+1. 在根目录建立 virtual workspace，成员源码位于 `crates/axmol-*`，再建立工具链锁。按同一个 egui 发布系列选择 egui/eframe/wgpu/winit，使用 `cargo tree -d` 检查重复依赖，并确认跨 API 传递的是兼容的 wgpu 类型。
 2. eframe wgpu 宿主展示一个离屏分子视口，独立 color/depth pass，接入 egui 面板。先验证两个遮挡球，再用真实小分子。
 3. 实现最小 OrbitCamera，支持透视和正交；覆盖右手系、深度约定、zoom、clip、DPI 和窗口坐标到 viewport 坐标变换。
 4. 创建最小 `Command::Load`、`Command::Select`、`Command::Color` 与 Document。相同操作从按钮和测试入口得到同样的领域状态。
@@ -35,7 +35,7 @@ M0 不需要漂亮的全套菜单，但必须覆盖科学身份和输入/渲染�
 以下是拟议命令子集，不表示当前可运行，也不表示完整 PyMOL 语法兼容：
 
 ```text
-load "src/test-data/protein-ligand.cif", complex
+load "crates/test-data/protein-ligand.cif", complex
 select ligand, organic
 show sticks, ligand
 color green, ligand

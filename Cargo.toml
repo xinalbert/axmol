@@ -1,5 +1,9 @@
 [workspace]
-members = ["src/axmol-core", "src/axmol-io", "src/axmol-select"]
+members = [
+    "crates/axmol-core",
+    "crates/axmol-io",
+    "crates/axmol-select",
+]
 resolver = "3"
 
 [workspace.package]

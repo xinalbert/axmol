@@ -9,7 +9,7 @@ Read representation/invalidation sections of [architecture.md](../../../docs/ben
 
 ## Boundaries
 
-- CPU geometry starts in `src/axmol-app/src/representation/`, independent of egui/wgpu. Split a crate only for demonstrated reuse.
+- CPU geometry starts in `crates/axmol-app/src/representation/`, independent of egui/wgpu. Split a crate only for demonstrated reuse.
 - Inputs identify topology, coordinates, target and parameters. Outputs carry geometry and scientific ownership mappings; generation does not mutate molecular data.
 - Ball & Stick composes sphere and bond generation. Coexisting styles/visibility should not accidentally duplicate primitives.
 - Distinguish surface geometry target from display masking/cropping.

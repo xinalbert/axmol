@@ -2,7 +2,7 @@
 
 日期：2026-09-16。状态：已建立 Rust workspace、`axmol-core` 基础数据模型、`axmol-io` 的 PDB/基础 mmCIF adapter，以及 `axmol-select` 的静态 topology 选择；mmCIF 当前只归一化 `_atom_site`、`_cell` 和 `_struct_conn`，选择尚未含空间、对象或命名语义，尚未建立 GUI 或 renderer，也未运行渲染基准。
 
-本文以项目初始空仓库为起点，以用户提供的本地 PyMOL 源码为主要行为参考。原始证据、文件位置和版本见 [来源记录](source-tracking.md)，任务顺序和完成条件见 [实施计划](implementation-plan.md)。标为“建议”的内容是本项目的设计决策，不代表已有实现或实测结论。项目规则见 [AGENTS.md](../../../AGENTS.md)，源码位置以 [src 布局](../../../src/README.md) 为准。
+本文以项目初始空仓库为起点，以用户提供的本地 PyMOL 源码为主要行为参考。原始证据、文件位置和版本见 [来源记录](source-tracking.md)，任务顺序和完成条件见 [实施计划](implementation-plan.md)。标为“建议”的内容是本项目的设计决策，不代表已有实现或实测结论。项目规则见 [AGENTS.md](../../../AGENTS.md)，源码位置以 [源码布局](../../../crates/README.md) 为准。
 
 ## 1. 需求定义与总体判断
 
@@ -58,12 +58,12 @@
 ```text
 axmol/
   Cargo.toml                         # virtual workspace
-  src/axmol-desktop/                 # eframe 或自有 winit 宿主；egui 界面
-  src/axmol-core/                    # ID、拓扑、坐标、属性、科学基础运算
-  src/axmol-io/                      # 格式适配、导入诊断、帧源
-  src/axmol-select/                  # AST、求值、属性索引和空间查询
-  src/axmol-app/                     # Document、Command、Scene、jobs、session
-  src/axmol-render/                  # wgpu 资源、pass、shader、readback
+  crates/axmol-desktop/                 # eframe 或自有 winit 宿主；egui 界面
+  crates/axmol-core/                    # ID、拓扑、坐标、属性、科学基础运算
+  crates/axmol-io/                      # 格式适配、导入诊断、帧源
+  crates/axmol-select/                  # AST、求值、属性索引和空间查询
+  crates/axmol-app/                     # Document、Command、Scene、jobs、session
+  crates/axmol-render/                  # wgpu 资源、pass、shader、readback
   docs/
 ```
 
