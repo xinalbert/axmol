@@ -1,6 +1,10 @@
 # Rust build output
 /target/
 
+# Local build and investigation logs
+/build-activity.log
+/investigation.cany/journal/*.jsonl
+
 # Operating-system metadata
 .DS_Store
 Thumbs.db
