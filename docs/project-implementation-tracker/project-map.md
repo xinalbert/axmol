@@ -2,7 +2,7 @@
 
 ## 项目概览
 
-- 用途：Rust 分子三维可视化软件 AXMol；已具备 core 数据模型、PDB/基础 mmCIF 和常用配体格式导入、无 GUI scene selection、使用 wgpu 球棒、cartoon、ribbon、异步原子与残基拾取及 PNG 导出的分子桌面程序。
+- 用途：Rust 分子三维可视化软件 AXMol。支持 PDB、基础 mmCIF 和常用配体格式导入，无 GUI scene selection，wgpu 球棒、cartoon、ribbon、VdW/SAS/SES 表面、异步拾取及 PNG 导出。
 - 主要入口：`README.md`、`AGENTS.md`、`Cargo.toml`、`crates/axmol-core/src/lib.rs`、`crates/axmol-io/src/lib.rs`、`crates/axmol-select/src/lib.rs`、`crates/axmol-app/src/lib.rs`、`crates/axmol-app/src/main.rs`、`docs/README.md`。
 
 ## 索引范围
@@ -40,10 +40,14 @@
 | `crates/axmol-app/src/lib.rs` | scene selection crate | `Document`、object/instance、named selection、PBC | scene revision 与空间求值边界 |
 | `crates/axmol-app/src/main.rs` | 桌面入口 | egui、控制台、拾取与截图 | 桌面程序和无窗口自检 |
 | `crates/axmol-app/src/representation.rs` | 主链表示数据 | `Backbone`、分段、采样和截面 | 蛋白 cartoon 与 ribbon |
+| `crates/axmol-app/src/surface.rs` | 表面场前置数据 | 半径、探针、网格预算、空间分桶、缓存键 | VdW/SAS/SES 网格输入或科学边界变化 |
+| `crates/axmol-app/src/surface/ses.rs` | SES 探针中心 | 外部连通、边界样本与 CPU 几何对照 | 探针可达性、空腔或距离场输入变化 |
 | `crates/axmol-app/src/render_data.rs` | 桌面绘制数据 | 球体、圆柱、线段、截面和材料 | 显示掩码、着色和拾取归属 |
-| `crates/axmol-app/src/gpu.rs` | wgpu 分子渲染器 | 离屏附件、绘制、ID 读回 | 分子颜色、球棒与三角面遮挡、着色器和整数拾取 |
+| `crates/axmol-app/src/gpu.rs` | wgpu 分子渲染器 | 离屏附件、绘制、WBOIT、ID 读回 | 分子颜色、球棒与表面遮挡、浮点混合能力和整数拾取 |
+| `crates/axmol-app/src/gpu/surface.rs`、`surface_compute.wgsl` | GPU 表面场与三角网格 | 有限距离搜索、六四面体提取、间接绘制 | GPU 表面场、容量、显示样式和拾取回归 |
+| `crates/axmol-app/tests/viewport_export.rs` | 桌面窗口和 PNG 回归 | GPU/CPU 视口、表面输出、整窗裁剪 | 原生窗口截图失败或超时 |
 | `crates/axmol-app/src/viewport.rs` | 桌面渲染适配 | 原生纹理、CPU 回退与拾取队列 | resize、DPI 和拾取失效 |
-| `crates/axmol-app/src/capture.rs` | 视口与整窗 PNG | 设备像素、截图读回、裁剪与编码 | 修改导出范围或核对屏幕一致性 |
+| `crates/axmol-app/src/capture.rs` | 视口与整窗 PNG | 设备像素、截图事件、裁剪、编码与窗口遮挡诊断 | 修改导出范围、定位超时或核对屏幕一致性 |
 | `crates/README.md` | 源码布局 | crate 目录、测试、shader | 创建 Cargo 成员 |
 | `docs/benchmark-grounded-method-research/rust-molecular-viewer/architecture.md` | 完整设计 | 数据、表示、命令、任务 | 模块边界 |
 | `docs/benchmark-grounded-method-research/rust-molecular-viewer/implementation-plan.md` | 长期路线 | M0-M5 | 安排实现与验收 |
@@ -64,8 +68,8 @@
 ## 刷新规则
 
 - 刷新触发：源码入口、crate 路径、skill 路由或文档位置发生变化。
-- 最近依据：四个 workspace 成员已通过测试。蛋白主链的 Metal 挤出与拾取见[GPU 表示计划](../benchmark-grounded-method-research/rust-molecular-viewer/gpu-representation-plan.md)。结构路径分派与配体记录见[文件格式扩展](../benchmark-grounded-method-research/rust-molecular-viewer/implementation-plan.md#file-format-expansion)，Metal 渲染、ID 读回和 GPU/CPU 桌面 PNG 见 [macOS Metal 视口基准](../benchmark-grounded-method-research/rust-molecular-viewer/implementation-plan.md#macos-metal-视口基准)。
+- 最近依据：69 项 workspace 测试、6 项 Apple M1 Pro Metal 表面测试通过。SES 的原生窗口复验需要解锁 macOS 控制台会话。 [当前进度](current.md) · [GPU 表示计划](../benchmark-grounded-method-research/rust-molecular-viewer/gpu-representation-plan.md)
 
 ## 最后更新时间
 
-- 2026-12-04 17:51 +0800
+- 2026-12-05 01:28 +0800

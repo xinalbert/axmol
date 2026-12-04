@@ -9,6 +9,7 @@
 | [源码布局](../crates/README.md) | workspace 成员、shader 和测试的位置 |
 | [文献与源码](benchmark-grounded-method-research/rust-molecular-viewer/references.md) | 按算法与阶段组织的阅读入口 |
 | [来源记录](benchmark-grounded-method-research/rust-molecular-viewer/source-tracking.md) | 来源版本、访问范围与证据缺口 |
+| [GPU 表示计划](benchmark-grounded-method-research/rust-molecular-viewer/gpu-representation-plan.md) | Cartoon、VdW/SAS、SES 与 GPU 表面实施及验收 |
 
 ## 开发与进度
 

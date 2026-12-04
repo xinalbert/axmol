@@ -207,4 +207,17 @@
 | `src/bundles/surface/src/surfacecmds.py`、`src/bundles/atomic/src/molsurf.py` | `surface`、`calculate_surface_geometry`、`vertex_to_atom_map`、`_atom_triangle_mask` | 参与计算的 `enclose` 与控制显示的原子集合独立。SES、Gaussian 有各自生成入口。可通过顶点归属映射只更新三角面掩码。 |
 | `src/bundles/surface/src/gridsurf.py`、`sasa.py` | `ses_surface_geometry`、`surface_area_of_spheres` | 膨胀球距离网格先生成 SAS，SAS 网格顶点再作为探针球心，通过第二次等值面提取近似 SES，随后过滤远离原子球的连通片。另有球并集面积参考，可用相同半径与探针核对 10a。 |
 
-核查到的 ChimeraX 路径在 CPU 准备 ribbon 网格和表面。AXMol 用其几何语义与操作模式做参考，继续用 WGSL 挤出和绘制，VdW/SAS 场和网格优先以 GPU 实现。ChimeraX 的 SES 探针顶点采样和连通片过滤属于离散近似。比较前需对齐采样间距、原子集合、半径、探针及空腔定义。本轮完成静态源码核查，尚未执行 ChimeraX 或生成同条件基准。 [专项计划](gpu-representation-plan.md#chimerax-源码参考)
+核查到的 ChimeraX 路径在 CPU 准备 ribbon 网格和表面。AXMol 的 10c 在 CPU 准备外部连通域与亚体素探针样本，在 GPU 计算有限欧氏距离并提取网格。两边对照时需对齐采样间距、原子集合、半径、探针和空腔策略。当前核查范围是源码与原论文，量化验收使用解析构型和 AXMol 的 CPU 参考搜索。 [专项计划](gpu-representation-plan.md#10c-数值结果) · [EDTSurf 原论文](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0008140)
+
+<a id="tetrahedral-isosurface-sources"></a>
+
+## 12. 六四面体等值面提取
+
+2026-12-04 为了在 GPU 上一致处理共享立方体面的三角剖分，读取以下来源的原文相关章节。
+
+| 来源 | 核查范围 | AXMol 用途 |
+| --- | --- | --- |
+| [Merry 与 Held，MLS reconstruction from noisy point sets](https://pubs.cs.uct.ac.za/id/eprint/737/1/mls-cpu-techrep.pdf)（University of Cape Town CS11-04-00，2011） | 第 3.5 节及图 3；固定立方网格分解成六个四面体，重用格点标量场。报告说明 marching tetrahedra 避免 marching cubes 的拓扑歧义，并指出三角形 soup 需要后处理合并顶点。 | 支持六四面体作为共享面一致的等值面提取方式，并提示三角形 soup 的连接性需要单独检查。AXMol 首版不做顶点焊接。 |
+| [Carneiro、Silva 与 Kaufman，Tetra-Cubes](https://www.visgraf.impa.br/sibgrapi96/trabs/pdf/a26.pdf)（SIBGRAPI 1996） | 论文对比 tetrahedral cell 与 marching cubes，描述单元转换、四面体内部案例和相邻单元关联处理。 | 作为四面体分解处理立方网格的早期来源；该论文提出五四面体及棋盘交替方案，未据此声称 AXMol 实现与其规则相同。 |
+
+AXMol 使用固定对角线的 Freudenthal 六四面体分解，对表面交点统一排序以确保相同格点边具有一致插值结果。对精确零值采样添加全局格点索引确定的微扰以回避退化交点。Metal 测试覆盖单球、相交双球、面积/体积收敛、闭合边和拾取。尚未测量性能开销或与 Marching Cubes 33 对比。

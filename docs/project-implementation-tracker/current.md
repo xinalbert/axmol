@@ -2,19 +2,20 @@
 
 ## 当前目标
 
-- 目标 ID：20261204-gpu-protein-representations
-- 目标：在默认 wgpu 视口实现蛋白 cartoon、ribbon 和残基拾取。
-- 交付物：[GPU 表示计划](../benchmark-grounded-method-research/rust-molecular-viewer/gpu-representation-plan.md#开发顺序)第 12a、7a 和 7b 项的首批桌面功能。
+- 目标 ID：20261205-gpu-ses
+- 目标：按 GPU 表示计划 10c 实现带外部探针可达性的溶剂排除表面。
+- 交付物：CPU 外部连通域与独立数值对照、GPU 欧氏距离与网格生成、显式 SES 命令和原生窗口验收。
 
 ## 项目边界
 
 - 根目录：`<repo-root>`
-- 当前范围：PDB/mmCIF 文件注释、蛋白主链抽样、GPU 截面挤出与合成、同一结构内按选区共显、PNG。
-- 不在本轮范围内：DSSP、核酸、VdW/SAS、SES、透明、多对象渲染。
+- 当前范围：SES 已接入 GPU。剩余工作在 `crates/axmol-app/src/capture.rs`、原生窗口入口、锁定依赖的截图路径和窗口回归。
+- 依赖：复用原子半径、选区、网格及三角面绘制。Rust 1.97.1，eframe 0.36.2，wgpu 30.0.1。无新依赖。
+- 不在本轮范围内：SES 点表示、Gaussian、跨对象计算、封闭空腔显式显示，以及 PyMOL 默认命令兼容切换。
 
 ## 当前状态
 
-- 阶段：已完成
+- 阶段：验证中
 - 开工判定：允许开工
 - 是否需要联网：否
 - 多 agent：未使用
@@ -23,30 +24,39 @@
 
 | Step | Status | Deliverable | Verification | Notes |
 | --- | --- | --- | --- | --- |
-| C1 | completed | 文件注释与主链控制数据 | 1CRN PDB/mmCIF、主链断点、短段和 altloc | CPU 准备 |
-| C2 | completed | GPU 挤出与残基拾取、桌面控制 | Metal 深度/ID、作用域、PNG | GPU 绘制 |
-| C3 | completed | 原生回归与文档同步 | workspace 和适用原生测试 | 记录后续表面阶段 |
+| S1 | completed | 环境、方法和参考源码 | 锁定 Cargo 版本，核查 EDTSurf 原论文与本地 ChimeraX 表面源码 | 延续 10a–10b |
+| S2 | completed | 外部探针中心、亚体素边界种子、CPU 对照 | 6 邻接空腔与连续双球、三球构型测试通过 | 固定探针 1.4 Å |
+| S3 | completed | GPU 窄带距离场、法线、原子归属和显存预算 | Metal 场读回、闭合网格与连续解析误差测试通过 | CPU 对照遍历全部种子 |
+| S4 | blocked | 桌面 SES、文档和验证 | 1CRN 的实体、透明网格线及拾取通过 Metal 离屏回归，窗口 PNG 等待解锁后复验 | VdW 为默认值 |
+| S5 | completed | 定位截图超时并改进错误提示 | 锁屏时请求到达 eframe，Metal 持续返回 `Occluded`。原生用例验证了新提示 | 视口与整窗沿用同一合成帧 |
 
 ## 已完成
 
-- PDB 的 `HELIX/SHEET`、`TER` 与 mmCIF 的蛋白螺旋和 β 链区间接入归一化导入。1CRN 的两个输入都得到 4 段、29 个带标注的残基。
-- 桌面支持 `cartoon`、`ribbon`、按选区控制表示和配体 sticks 共显。CPU 准备并缓存帧内主链控制数据，WGSL 挤出截面并绘制，与球棒共用颜色、深度和拾取附件。残基测距使用当前 Cα。
-- 按提交 `1d862c60` 查阅 ChimeraX 的截面、残基拾取、计算／显示原子集合和 SES 对照方法，补充 GPU 表示计划。 [ChimeraX 源码记录](../benchmark-grounded-method-research/rust-molecular-viewer/source-tracking.md#chimerax-representation-sources)
+- CPU 用 6 邻接识别外部探针中心，按网格边生成亚体素样本。GPU 精确搜索有限距离内的最近样本并提取三角网格。
+- `surface_mode ses` 和 Representation 面板提供 SES。进入 SES 时会将 dots 自动切为 solid。原子拾取沿用最近原子归属。
+- PNG 失败消息区分未完成布局、截图事件未返回和捕获期间出现遮挡。遮挡时提示解锁并使窗口可见。
 
 ## 验证
 
-- 已完成：54 项 workspace 常规测试、5 项原生 GPU 测试、4 项 macOS 原生窗口回归、4 项无 desktop 库测试、Rust 格式检查及 IO 严格 Clippy。Apple M4 Metal 上验证残基 ID、与球棒互相遮挡、断链、altloc、插入码、Cα trace 和视口 PNG 裁剪。Release 构建完成 1CRN cartoon 与 ribbon 原生出图。
-- 未完成：桌面严格 Clippy 由已有 `axmol-select` 的 `manual_slice_fill` 告警阻塞。新表示的 Windows/Linux 原生验证和独立性能基准待执行。
+- 已完成：69 项 workspace 测试通过，18 项默认忽略。6 项 Apple M1 Pro Metal 表面测试通过。0.25 Å 间距下，单球 SES 面积和体积误差分别为 0.67% 和 1.30%，双球、三球再入深度误差分别为 0.00137 Å 和 0.00160 Å。
+- 严格 app Clippy 仍报告已有的 84 项桌面目标和 85 项测试目标 lint。未在本轮表面模块中报告新 lint。
+- 未完成：前一轮原生窗口 6 项用例均在第一张图超时。此次单独重跑 SES 窗口用例，在第一张 SAS 截图时复现，应用返回了新的遮挡错误提示。
+
+## 验收边界
+
+- 各长度使用 Å，探针半径 1.4 Å。对膨胀原子球外的格点用 6 邻接从网格边界 flood fill，封闭的探针中心空腔不参与生成外表面。
+- 单球对照解析面积和体积，双球和三球对照连续探针的再入深度。GPU 窄带距离与 CPU 全种子搜索对照，记录 0.5 和 0.25 Å 的误差。
+- SES 实体及网格线复用透明与拾取，原子归属为最近原子近似。
 
 ## 风险与阻塞
 
-- 首版使用单活动结构与帧，采用文件二级结构注释。每帧最多 250,000 个主链跨度。CPU 光栅回退覆盖球棒和线框。
+- 网格离散可能改变狭窄通道连通性。CPU 种子准备仍同步执行，大分子开销与其他 GPU 后端有待测量。
+- macOS 15.7.4 的控制台会话报告屏幕已锁定。实测 wgpu Metal 在这一状态下无法获取可呈现帧，eframe 跳过截图。切换到 Aqua 会话仍受同一屏幕锁定状态影响。
 
 ## 下一步
 
-- 第 10a 项接入 GPU 驻留的通用三角网格，实施 VdW/SAS 场与等值面生成。继续独立验收透明和 SES。
-- [AXMol 会话文件 v1](../benchmark-grounded-method-research/rust-molecular-viewer/session-format.md) 已有版本与兼容规格，读写实现待推进。
+- 解锁 Mac 并保持桌面可见后，复跑 6 项窗口测试，核验 1CRN 的 SAS、SES、透明网格线和同帧像素裁剪。
 
 ## 最后更新时间
 
-- 2026-12-04 17:51 +0800
+- 2026-12-05 01:28 +0800

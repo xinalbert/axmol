@@ -31,6 +31,18 @@ show cartoon, chain A
 show sticks, ligand
 ```
 
+**Representation** 面板提供 GPU 分子表面，默认类型为 VdW。可用 `show surface, chain A` 为 A 链开启表面，再用 `surface_mode sas` 或 `surface_mode ses` 切换类型。SAS 和 SES 使用 1.4 Å 探针。三种类型都支持 `surface_display solid` 和 `surface_display wireframe`，VdW 与 SAS 还支持 `dots`。网格间距 `surface_spacing` 默认为 0.5 Å，可设为 0.25 到 1.0 Å，透明度 `surface_opacity` 可设为 0.05 到 1.0。表面模式及适配器要求见[表面计划与验收](docs/benchmark-grounded-method-research/rust-molecular-viewer/gpu-representation-plan.md#表面类型预算与透明)。
+
+```text
+show surface, chain A
+surface_mode sas
+set surface_spacing 0.25
+surface_display wireframe
+surface_display dots
+set surface_dot_spacing 1.5
+set surface_opacity 0.5
+```
+
 在 **Load** 面板输入文件路径，或通过 `--open` 打开。支持 `.gz` 压缩输入。多记录文件可用侧栏 **Record** 或控制台的 `record 2` 切换；多模型结构可用 `frame 2` 切帧。控制台的 `properties` 显示 SDF 数据字段，`atoms` 显示可用的电荷和源原子类型。
 
 桌面控制台的 `save view.png`、`png view.png` 和 **Save PNG** 按钮按实际显示尺寸导出分子视口，包括选择高亮和测量文字。`--screenshot` 保存含侧栏的完整窗口。两种输出都取自 eframe 合成的画面，需要可绘制的桌面窗口。以下命令在同一帧保存两张图。

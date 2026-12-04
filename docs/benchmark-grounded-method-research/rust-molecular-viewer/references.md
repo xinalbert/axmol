@@ -28,6 +28,8 @@ Lorensen, W. E.; Cline, H. E. (1987). *Marching Cubes: A High Resolution 3D Surf
 
 核查状态：已取得 PDF 文本并核查题录、摘要及算法入口章节；未完成全部配置或实现验证。检索出现会议版与期刊版 DOI，此处保留已核实的原论文链接，不混用版本。
 
+AXMol 10a 首版实际采用六四面体立方分解。单元内四面体使用同一个空间对角线，邻接单元共享面因此使用同一对角线。该路径旨在统一面内三角划分和避免不一致接缝，不复现 Marching Cubes 33 的拓扑判定，也会产生更多三角形。六四面体等值面提取的拓扑处理依据见 [Merry 与 Held，MLS reconstruction from noisy point sets（2011 技术报告）](https://pubs.cs.uct.ac.za/id/eprint/737/1/mls-cpu-techrep.pdf#page=6) 与 [Carneiro、Silva、Kaufman，Tetra-Cubes（SIBGRAPI 1996）](https://www.visgraf.impa.br/sibgrapi96/trabs/pdf/a26.pdf)。AXMol 的性能、接缝和数值表现仍按本地 adapter 验证，来源引用不表示实现已验证。
+
 ## 源码与工程资料
 
 | 主题 | 入口 | 建议关注 |

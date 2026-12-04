@@ -88,3 +88,51 @@
 - 时间：2026-12-04
 - 环境变化：移除独立 `axmol-render` 后 workspace 有四个成员，`wgpu` 由 `eframe -> egui-wgpu` 引入。桌面原生导出测试使用锁文件中已有的 `tempfile`。
 - 验证：macOS arm64 2× 下运行 `cargo test --locked -p axmol-app --test viewport_export -- --ignored`，整窗与视口 PNG 的对应像素完全相同。测试环境需要可绘制的窗口。
+
+## 10a GPU VdW/SAS 施工前环境复核
+
+- 日期：2026-12-04
+- 变化摘要：环境记忆原记录的本机 Rust/Cargo 1.99.0 与当前工具链不符，测试数量也已变化。复核后以 Rust/Cargo/Clippy 1.97.1、四包 workspace 和当前测试结果刷新当前态。
+- 受影响文件：`docs/project-env-audit/current.md`、`docs/project-env-audit/changes.md`。
+- 更新后的命令或环境：`cargo fmt --all -- --check`、`cargo test --locked --workspace`、`cargo clippy --locked --workspace --all-targets -- -D warnings`；wgpu 30.0.1 由锁定的 eframe 0.36.2 和 egui-wgpu 0.36.2 提供。
+- 验证结果：格式检查通过；workspace 测试 57 项通过、10 项被忽略；严格 Clippy 报告桌面代码多项 lint。没有发现 CI workflow。
+
+## 10b GPU 表面显示施工前环境复核
+
+- 日期：2026-12-04
+- 变化摘要：确认本机 Rust/Cargo 1.97.1、workspace Rust 2024/MSRV 1.97、eframe/egui-wgpu 0.36.2 与 wgpu 30.0.1。依赖和项目边界没有变化。
+- 受影响文件：`docs/project-env-audit/current.md`、`docs/project-env-audit/changes.md`。
+- 更新后的命令或环境：`cargo tree --locked -p axmol-app -i wgpu` 确认 wgpu 由 eframe 与 egui-wgpu 路径引入。
+- 验证结果：沿用最近通过的 63 项 workspace 测试、5 项原生窗口测试与 2 项 Metal 表面测试结果。严格 app Clippy 有 85 项既有 lint。
+
+## 10b GPU 表面显示实施验证
+
+- 日期：2026-12-04
+- 变化摘要：当前主机 Rust/Cargo/Clippy 为 1.97.1，Apple arm64，锁定 `eframe`/`egui-wgpu` 0.36.2 与 `wgpu` 30.0.1。无新依赖。
+- 受影响文件：`docs/project-env-audit/current.md`、`docs/project-env-audit/changes.md`。
+- 更新后的命令或环境：workspace 测试 66 项通过、17 项默认忽略。额外运行 2 项 Apple M1 Pro Metal 离屏表面样式和透明测试。格式检查通过。
+- 验证结果：原生窗口截图用例等待 eframe 截图事件超时，基础视口用例也出现同类失败。严格 app Clippy 有 84 项 app 目标和 85 项测试目标 lint，新增 GPU surface 和 viewport 文件没有 lint。
+
+## 10b 原生窗口回归复验
+
+- 日期：2026-12-05
+- 变化摘要：使用当前无文件系统沙箱限制的会话复跑 macOS 15.7.4 窗口用例。Rust/Cargo 与锁定依赖版本未变。
+- 受影响文件：`docs/project-env-audit/current.md`、本记录。
+- 更新后的命令或环境：`cargo test --locked -p axmol-app --test viewport_export -- --ignored --test-threads=1`。
+- 验证结果：修复选区表面绘制后 6 项原生窗口用例全部通过。排查中部分受限运行在发送截图前出现 LaunchServices/XPC 连接错误，另一次运行记录到窗口暂时返回 `Occluded`，重试后收到截图。
+
+## 10c SES 实施验证
+
+- 日期：2026-12-05
+- 变化摘要：继续使用 Rust 1.97.1、eframe 0.36.2 和 wgpu 30.0.1。锁文件未变。
+- 受影响文件：`docs/project-env-audit/current.md`、本记录。
+- 更新后的命令或环境：运行 workspace 回归、6 项 Metal 表面测试，以及在 macOS Aqua 会话运行的 6 项原生窗口测试。
+- 验证结果：workspace 68 项通过、18 项默认忽略，Metal 表面测试通过。原生窗口回归均在第一次截图等待 eframe 事件超时。普通启动模式同样超时。严格 app Clippy 报告数与上轮相同。
+
+## 锁屏时的原生窗口 PNG 诊断
+
+- 日期：2026-12-05
+- 变化摘要：macOS 15.7.4 的本机控制台会话报告锁屏。测试子进程进入 Aqua 会话后仍持续收到 Metal 的 `Occluded`。
+- 受影响文件：`docs/project-env-audit/current.md`、本记录。
+- 更新后的命令或环境：运行原生窗口回归前需解锁并保持窗口可见。锁屏复现验证了新的遮挡提示。
+- 验证结果：69 项 workspace 测试及 6 项 Metal 表面测试通过，严格 Clippy 的既有告警数量不变。

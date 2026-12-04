@@ -58,7 +58,7 @@ M0-M2 合计约 6-10 人周，达到有边界的可用 viewer；M0-M4 约 13-23 
 
 #### 后续 GPU 表示
 
-主链、蛋白 cartoon、ribbon 已接入共用 GPU 深度与拾取路径。下一阶段接入通用表面网格绘制并实现第 10a 项的 VdW/SAS。网格线、采样点、透明和 SES 按各自的科学含义与显存成本分期验收。 [实现分工、依赖与验收](gpu-representation-plan.md)
+主链、蛋白 cartoon、ribbon、VdW、SAS 和 SES 已接入共用 GPU 深度与拾取路径。10a 和 10b 已通过基础表面、网格线、采样点、透明和 macOS PNG 验收。10c 已接入显式 SES 并通过 Metal 数值和原子拾取回归，原生 PNG 状态单列。后续表示按 7c / 10d 推进。 [实现分工、依赖与验收](gpu-representation-plan.md) · [当前进度](../../project-implementation-tracker/current.md)
 
 <a id="dssp-assignment"></a>
 

@@ -1,9 +1,49 @@
 # 当前项目环境
 
-- 边界：`<repo-root>`。四个包共用根 Cargo workspace、锁文件和 `target/`。
-- 环境记忆：2026-12-04 桌面 PNG 合成路径核验，历史见 [changes.md](changes.md)。
-- 运行环境：本机 `rustc/cargo 1.99.0`、`aarch64-apple-darwin`。workspace 声明 Rust 2024、最低 Rust 1.97。锁定 `eframe/egui 0.36.2`、`wgpu 30.0.1`，桌面直接使用 `png 0.17.16`。
-- 运行入口：`cargo run --locked -p axmol-app`。追加 `-- --selftest` 可执行无窗口自检。库测试使用 `cargo test --locked -p axmol-app --no-default-features --lib`。
-- 测试环境：本机格式检查、37 项 workspace 测试、release 构建和 54 项桌面自检通过。另在原生窗口回归中核对选择、相机、测量文字及视口与整窗的像素一致性。
-- 变化与风险：严格 Clippy 在本机工具链报告 core 弃用 API 和桌面原有实现的 lint。窗口烟测仅覆盖本机 macOS，GPU 分子视口和跨平台性能待验证。
-- 开工判定：允许开工。
+## 项目类型
+
+- 类型：Rust 桌面分子 viewer，根目录为独立 Cargo virtual workspace，包含 `axmol-app`、`axmol-core`、`axmol-io` 和 `axmol-select` 四个包。
+- 边界：`<repo-root>`。四个包共用 `Cargo.toml`、`Cargo.lock` 和构建目录。
+
+## 运行环境
+
+- 工具链约束：workspace 使用 Rust 2024，最低 Rust 1.97。
+- 本机工具链：`rustc`、`cargo`、`clippy` 1.97.1，目标 `aarch64-apple-darwin`。
+- 桌面依赖：锁定 `eframe`/`egui-wgpu` 0.36.2、`wgpu` 30.0.1。`wgpu` 由 `eframe -> egui-wgpu` 提供。
+- 启动入口：`cargo run --locked -p axmol-app`。无窗口自检：`cargo run --locked -p axmol-app -- --selftest`。
+- 包管理器：Cargo，提交 workspace `Cargo.lock`。
+
+## 测试环境
+
+- 测试框架：Rust 内置单元测试、集成测试和被忽略的原生窗口/GPU 测试。
+- 格式检查：`cargo fmt --all -- --check`。
+- workspace 测试：`cargo test --locked --workspace`。
+- 领域库测试：`cargo test --locked -p axmol-app --no-default-features --lib`。
+- 严格 lint：`cargo clippy --locked --workspace --all-targets -- -D warnings`。
+- CI：在根目录可见的 workflow、Makefile、Taskfile 和 rust-toolchain 配置中未发现 CI 命令。
+- 最近验证：格式检查通过。workspace 测试 69 项通过、18 项默认忽略。Apple M1 Pro Metal 离屏测试通过，其中 6 项为分子表面。macOS 15.7.4 锁屏时，Aqua 会话中的 SES 原生窗口回归复现首张 PNG 超时，并返回窗口遮挡提示。严格 app Clippy 仍报告 84 项桌面目标、85 项测试目标既有 lint。
+
+## 关键命令
+
+- 运行桌面：`cargo run --locked -p axmol-app`
+- 无窗口自检：`cargo run --locked -p axmol-app -- --selftest`
+- 格式：`cargo fmt --all -- --check`
+- 测试：`cargo test --locked --workspace`
+- 严格 lint：`cargo clippy --locked --workspace --all-targets -- -D warnings`
+
+## 外部依赖
+
+- 不要求数据库、外部服务或运行时密钥。
+- crates.io 依赖由锁文件固定。当前构建已具备本机缓存依赖。
+- 原生 GPU 测试需要可用的 wgpu adapter。原生窗口 PNG 还需要已解锁桌面和可绘制窗口。这两类测试默认忽略。
+
+## 证据文件
+
+- `Cargo.toml`、`Cargo.lock`
+- `crates/axmol-app/Cargo.toml`
+- `docs/project-implementation-tracker/current.md`
+- `.agents/skills/axmol-wgpu-rendering/references/viewport-validation.md`
+
+## 最后确认时间
+
+- 2026-12-05 01:28 +0800
