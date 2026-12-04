@@ -1,0 +1,74 @@
+{
+  "id": "ev_2618cca1c9b7017249157fe466c28db6f1e4bcaa16af5266535a7d80a38d4354",
+  "subject": {
+    "kind": "mach-o",
+    "sha256": "bbd8bc211f4649b4fad93731c69cdd9e6a8714c19fbe7284a8921813ea67a4b8",
+    "name": "_cmd.cpython-311-darwin.so"
+  },
+  "operation": "native_bytes_find",
+  "params": {
+    "encoding": "both",
+    "limit": 10,
+    "offset": 0,
+    "path": "/Volumes/albert_xin/Applications/Open-Source-PyMOL.app/Contents/MacOS/lib/pymol/_cmd.cpython-311-darwin.so",
+    "pattern": "706f6c796d65722e6e75636c65696300",
+    "text": null
+  },
+  "result": {
+    "file_size": 9808208,
+    "limit": 10,
+    "match_cap_reached": false,
+    "matches": [
+      {
+        "address": "0x840950",
+        "bytes": "706f6c796d65722e6e75636c65696300",
+        "file_offset": 8653136,
+        "file_offset_hex": "0x840950",
+        "length": 16,
+        "matched": "pattern",
+        "section": "__data"
+      }
+    ],
+    "native_container": "mach-o",
+    "offset": 0,
+    "path": "/Volumes/albert_xin/Applications/Open-Source-PyMOL.app/Contents/MacOS/lib/pymol/_cmd.cpython-311-darwin.so",
+    "searched_for": [
+      {
+        "kind": "pattern",
+        "length": 16
+      }
+    ],
+    "total_matches": 1
+  },
+  "summary": "1 match(es) for pattern in _cmd.cpython-311-darwin.so; showing 1 from #0.",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "macos-aarch64"
+  },
+  "limitations": [
+    {
+      "code": "file_bytes_only",
+      "message": "The file's bytes are searched as stored: compressed, encrypted or packed regions and data built at run time are not seen, so no match is not proof of absence."
+    },
+    {
+      "code": "unmapped_regions",
+      "message": "Matches in headers, overlays or debug data that are not loaded into memory have no virtual address."
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 1,
+    "total": 1
+  },
+  "locations": [
+    {
+      "kind": "file_offset",
+      "value": "0x840950"
+    }
+  ],
+  "links": []
+}

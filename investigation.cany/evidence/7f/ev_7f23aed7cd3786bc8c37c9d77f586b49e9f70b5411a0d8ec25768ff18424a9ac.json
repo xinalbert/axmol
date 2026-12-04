@@ -1,0 +1,152 @@
+{
+  "id": "ev_7f23aed7cd3786bc8c37c9d77f586b49e9f70b5411a0d8ec25768ff18424a9ac",
+  "subject": {
+    "kind": "mach-o",
+    "sha256": "bbd8bc211f4649b4fad93731c69cdd9e6a8714c19fbe7284a8921813ea67a4b8",
+    "name": "_cmd.cpython-311-darwin.so"
+  },
+  "operation": "native_functions_search",
+  "params": {
+    "case_sensitive": true,
+    "limit": 40,
+    "mode": "literal",
+    "offset": 0,
+    "pattern": "ColorGet"
+  },
+  "result": {
+    "functions": 16,
+    "imports": 0,
+    "matches": [
+      {
+        "address": "0x1195a4",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z21ColorGetBkrdContColorP12PyMOLGlobalsPfi",
+        "size": 408
+      },
+      {
+        "address": "0x11973c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z8ColorGetP12PyMOLGlobalsi",
+        "size": 356
+      },
+      {
+        "address": "0x1198a0",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z17ColorGet32BitWordP12PyMOLGlobalsPKf",
+        "size": 164
+      },
+      {
+        "address": "0x119944",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z12ColorGetNextP12PyMOLGlobals",
+        "size": 84
+      },
+      {
+        "address": "0x119998",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z15ColorGetCurrentP12PyMOLGlobals",
+        "size": 52
+      },
+      {
+        "address": "0x1199d8",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z12ColorGetRampP12PyMOLGlobalsi",
+        "size": 204
+      },
+      {
+        "address": "0x119aa4",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z14ColorGetRampedP12PyMOLGlobalsiPKfPfi",
+        "size": 308
+      },
+      {
+        "address": "0x11a00c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z19ColorGetCheckRampedP12PyMOLGlobalsiPKfPfi",
+        "size": 108
+      },
+      {
+        "address": "0x11b688",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z13ColorGetIndexP12PyMOLGlobalsPKc",
+        "size": 992
+      },
+      {
+        "address": "0x11bc24",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z13ColorGetNamedP12PyMOLGlobalsPKc",
+        "size": 40
+      },
+      {
+        "address": "0x11bc4c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z12ColorGetNameP12PyMOLGlobalsi",
+        "size": 240
+      },
+      {
+        "address": "0x11bd3c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z14ColorGetStatusP12PyMOLGlobalsi",
+        "size": 116
+      },
+      {
+        "address": "0x11bdb0",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z14ColorGetNColorP12PyMOLGlobals",
+        "size": 32
+      },
+      {
+        "address": "0x130c6c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z15ColorGetSpecialP12PyMOLGlobalsi",
+        "size": 32
+      },
+      {
+        "address": "0x130c8c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z11ColorGetRawP12PyMOLGlobalsi",
+        "size": 152
+      },
+      {
+        "address": "0x130d24",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z15ColorGetEncodedP12PyMOLGlobalsiPf",
+        "size": 496
+      }
+    ],
+    "total": 16
+  },
+  "summary": "16 functions and 0 imports match \"ColorGet\".",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "macos-aarch64"
+  },
+  "limitations": [],
+  "coverage": {
+    "status": "complete",
+    "examined": 16,
+    "total": 16
+  },
+  "locations": [],
+  "links": []
+}

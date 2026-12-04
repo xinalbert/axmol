@@ -1,0 +1,16 @@
+{
+  "id": "unk_dfc083e7d76208ad",
+  "revision": 2,
+  "question": "Which residue names does the target actually file into the polymer / organic / solvent / inorganic classes? The four class names and their dotted short forms are observed in __data, and setting_help.csv row 38 states the four-class scheme, but the membership lists themselves were never read: AXMol's water list (HOH, DOD, TIP3, TIP4, SOL, WAT) and nucleotide list (DA, DC, DG, DT, DI, A, C, G, T, U) are estimates, and 'organic = a non-water residue containing carbon' is a derived rule rather than the target's code. On the bundled 1tii the rule cannot be wrong in an observable way (all non-water residues are standard amino acids), so a fixture with NA/CL/MG was needed to exercise it at all.",
+  "severity": "low",
+  "domain": "selection",
+  "status": "resolved",
+  "probes": [
+    "Disassemble SelectorGetByClass / SelectorDefineClass (or whatever references the __data keyword block at vm 0x840950) and read the residue-name lists it passes",
+    "Search __cstring for the water model names (HOH, TIP3, DOD) and the nucleotide names (DA, DC, DG, DT) in _cmd.so to recover the target's own membership lists",
+    "Check the target's Python-side const module for a CLASS_ enum that names the four classes"
+  ],
+  "evidence_for": [],
+  "evidence_against": [],
+  "resolution": "RESOLVED for the membership lists, which are now read from the code rather than guessed. Four character-trie functions decide them: AtomInfoKnownProteinResName @0x1ab5d4 accepts 27 names (ALA ARG ASN ASP CYS CYX GLN GLU GLY HID HIE HIP HIS ILE LEU LYS MET MEE MSE PHE PRO PTR SER THR TRP TYR VAL); AtomInfoKnownWaterResName @0x1ab420 accepts 10 (DOD HOD H2O HOH SPC SOL T3P T4P TIP WAT) - so the guesses TIP3/TIP4 were wrong and are withdrawn, while HOD/T3P/T4P were missing; AtomInfoKnownNucleicResName @0x1ab8fc accepts A C G I T U and their optional-D forms via mask 0x00180145; AtomInfoKnownPNAResName @0x1ab974 accepts APN CPN GPN TPN IPN; AtomInfoKnownPolymerResName @0x1ab54c is the union protein + PNA + nucleic. Still open, and now narrower: which class the target FILES a given residue into (organic versus inorganic versus solvent) - the four class names and the setting_help.csv sentence are observed, but the code that assigns atoms to classes (SelectorGetByClass / the auto_classify_atoms path) was never decompiled. AXMol's 'organic = non-water residue containing carbon' remains a derived rule."
+}

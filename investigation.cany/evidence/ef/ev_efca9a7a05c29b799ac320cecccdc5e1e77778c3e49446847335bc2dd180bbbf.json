@@ -1,0 +1,74 @@
+{
+  "id": "ev_efca9a7a05c29b799ac320cecccdc5e1e77778c3e49446847335bc2dd180bbbf",
+  "subject": {
+    "kind": "mach-o",
+    "sha256": "bbd8bc211f4649b4fad93731c69cdd9e6a8714c19fbe7284a8921813ea67a4b8",
+    "name": "_cmd.cpython-311-darwin.so"
+  },
+  "operation": "native_function_pseudocode",
+  "params": {
+    "function": "0x1ab974"
+  },
+  "result": {
+    "calls": [
+      "__ZNKSt3__112__hash_tableINS_17basic_string_viewIcNS_11char_traitsIcEEEENS_4hashIS4_EENS_8equal_toIS4_EENS_9allocatorIS4_EEE4findIS4_EENS_21__hash_const_iteratorIPNS_11__hash_nodeIS4_PvEEEERKT_",
+      "__ZNSt3__113unordered_setINS_17basic_string_viewIcNS_11char_traitsIcEEEENS_4hashIS4_EENS_8equal_toIS4_EENS_9allocatorIS4_EEEC1ESt16initializer_listIS4_E",
+      "___cxa_atexit@stub",
+      "___cxa_guard_acquire@stub",
+      "___cxa_guard_release@stub",
+      "___stack_chk_fail@stub",
+      "_strlen@stub"
+    ],
+    "engine": "clean-room lifter",
+    "entry": "0x1ab974",
+    "function": "__Z23AtomInfoKnownPNAResNamePKc",
+    "gotos": 0,
+    "inline_asm": 2,
+    "pseudo_code": "int64_t __Z23AtomInfoKnownPNAResNamePKc()\n{\n    stack_60[0] = x20; stack_60[1] = x19;\n    x8 = *(void*)(x8);\n    var_18 = x8;\n    x8 += 0x430;\n    __asm(\"ldaprb w8, [x8]\");\n    if (((w8 >> 0) & 1) == 0) {\n        x20 += 0x430;\n        x19 = xzr;\n        x0 = ___cxa_guard_acquire@stub(xzr);\n        x8 = xzr;\n        x0 = xzr;\n        if (w8 != 0) {\n            x8 += 0x2c0;\n            0 = *(void*)(x8 + 0x20)[0]; 0 = *(void*)(x8 + 0x20)[1];\n            stack_20[0] = 0; stack_20[1] = 0;\n            0 = *(uint64_t*)0x414300;\n            stack_40 = 0;\n            0 = *(void*)(x8)[0]; 0 = *(void*)(x8)[1];\n            stack_0[0] = 0; stack_0[1] = 0;\n            x0 += 0x458;\n            __ZNSt3__113unordered_setINS_17basic_string_viewIcNS_11char_traitsIcEEEENS_4hashIS4_EENS_8equal_toIS4_EENS_9allocatorIS4_EEEC1ESt16initializer_listIS4_E(x0, sp, 5);\n            x2 += 0;\n            ___cxa_atexit@stub(&__ZNSt3__113unordered_setINS_17basic_string_viewIcNS_11char_traitsIcEEEENS_4hashIS4_EENS_8equal_toIS4_EENS_9allocatorIS4_EEED1B8ne190107Ev, x20 + 0x28);\n            ___cxa_guard_release@stub(xzr);\n            x0 = xzr;\n        }\n    }\n    x0 = _strlen@stub(x0);\n    stack_8 = x0;\n    x0 += 0x458;\n    x0 = __ZNKSt3__112__hash_tableINS_17basic_string_viewIcNS_11char_traitsIcEEEENS_4hashIS4_EENS_8equal_toIS4_EENS_9allocatorIS4_EEE4findIS4_EENS_21__hash_const_iteratorIPNS_11__hash_nodeIS4_PvEEEERKT_(x0, sp);\n    __asm(\"cset w0, ne\");\n    x8 = var_18;\n    x9 = *(void*)(x9);\n    if (x9 != x8) {\n        ___stack_chk_fail@stub();\n    } else {\n        x20 = stack_60[0]; x19 = stack_60[1];\n        return x0;\n    }\n}\n",
+    "signature": "int64_t __Z23AtomInfoKnownPNAResNamePKc()",
+    "strings": [],
+    "structured": true
+  },
+  "summary": "Pseudo-C for __Z23AtomInfoKnownPNAResNamePKc (43 lines).",
+  "confidence": "inferred",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "macos-aarch64"
+  },
+  "limitations": [
+    {
+      "code": "register_level",
+      "message": "variables are machine registers and stack slots; types are not recovered"
+    },
+    {
+      "code": "calling_convention_assumed",
+      "message": "call arguments follow the usual arm64 convention and may be wrong for unusual functions"
+    },
+    {
+      "code": "conditions_from_flags",
+      "message": "branch conditions are rebuilt from the last compare and may be approximate"
+    },
+    {
+      "code": "inline_asm",
+      "message": "2 instructions have no C rule and are shown as __asm(...)"
+    },
+    {
+      "code": "deep_engine_unavailable",
+      "message": "Ghidra couldn't open this program (could not start Ghidra: this Ghidra has no decompiler program for this computer, which its public downloads leave out on macOS. Build it once by running `./gradlew buildNatives` in /Users/albertxin/Library/Application Support/craft-anything/engines/ghidra/ghidra_12.1.4_PUBLIC/support/gradle). So this came from the built-in decompiler, which is less exact."
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x1ab974"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}

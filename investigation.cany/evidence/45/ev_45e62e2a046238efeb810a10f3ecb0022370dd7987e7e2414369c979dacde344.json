@@ -1,0 +1,1847 @@
+{
+  "id": "ev_45e62e2a046238efeb810a10f3ecb0022370dd7987e7e2414369c979dacde344",
+  "subject": {
+    "kind": "directory",
+    "sha256": "06b953ca021d9e95f3ca9210168b07b9e83b708e3e4012b18c54a91e1ed47518",
+    "name": "data"
+  },
+  "operation": "core_archive_show",
+  "params": {
+    "if_tampered": true,
+    "limit": 300,
+    "max_depth": 1,
+    "max_entries": 200000,
+    "max_total_bytes": 4294967296,
+    "offset": 0,
+    "path": "/Volumes/albert_xin/Applications/Open-Source-PyMOL.app/Contents/Resources/lib/pymol/pymol_path/data"
+  },
+  "result": {
+    "by_kind": {
+      "binary": 135,
+      "directory": 21,
+      "gif": 10,
+      "json": 2,
+      "png": 7,
+      "svg": 4,
+      "text": 78
+    },
+    "containers": [],
+    "content_id": "inv_06b953ca021d9e95f3ca9210168b07b9e83b708e3e4012b18c54a91e1ed47518",
+    "contradictions": [],
+    "entries": [
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "chempy",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "demo",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "openvr",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "pmg_qt",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "pmg_tk",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "pymol",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "shaders",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "startup",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "test",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "tut",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "startup/apbs_gui",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "startup/lightingsettings_gui",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "pymol/icons",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "pymol/matrices",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "pmg_tk/bitmaps",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "pmg_tk/bitmaps/builder",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "pmg_qt/icons",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "pmg_qt/styles",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "chempy/fragments",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "chempy/sidechains",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "chempy/tinker",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "chem_comp_bond-top100.cif",
+        "sha256": "19bb93dc0bf93845a0962c66df1e440ad46d9a2346ec74d67e96c03c2e1cd7a3",
+        "size": 58216
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ace.pkl",
+        "sha256": "907f1c00c2fdf56e23a799c80002dad2119ea8a9f2893c4a59eb834c447675d0",
+        "size": 1301
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/acetylene.pkl",
+        "sha256": "0cc083a05a835183235acf8a8f71fe59ee462610ff3f09ea8a20fa8524e0abf8",
+        "size": 1367
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ala.pkl",
+        "sha256": "9eb0993a5926b01116b44958e0bd541fa28b88c10392d9b97c45d7951867ce09",
+        "size": 1997
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/arg.pkl",
+        "sha256": "0889647251156f43ec42f414c20eb3063298fa593d2173f80bfc52108b9d1141",
+        "size": 5414
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/argn.pkl",
+        "sha256": "94130a8840fc12daa3078f6e27509844633a4578dba2f4130c890485b2861b1a",
+        "size": 5050
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/asn.pkl",
+        "sha256": "cdbf0f5e19e0f4a0f5c0ff0f221865cf24118e35075354d4f5aefdc86084deff",
+        "size": 2701
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/asp.pkl",
+        "sha256": "ac23070413a110c8ea2e7b174058523da9f46ce85035a84c1c9285d71fbbb9b6",
+        "size": 2825
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/asph.pkl",
+        "sha256": "4e5448a809daae6fcc47cdc3b046fb9b3ede2c32c9cdb6571628187c03cdf590",
+        "size": 2970
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/atp.pkl",
+        "sha256": "df7fdc7ae9c48a59889cb02695a594e769382ea8f1d96a045d9aac7d51158cc5",
+        "size": 5763
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/atpA.pkl",
+        "sha256": "bdcc4313d856f054e15edf3f4c13f74a3cd0dfc36b56ceb59168540cb70a36fd",
+        "size": 3448
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/atpB.pkl",
+        "sha256": "378da07210f2327a54672ac1fedcd0b25c57f4f862344db8024be7adc5a7632e",
+        "size": 3448
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/atp_ttpA.pkl",
+        "sha256": "17fef5c28888d4b235bfcc4cdc5bb9356b6d97ea97acb86bbbd727b079ef613f",
+        "size": 9118
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/atp_ttpB.pkl",
+        "sha256": "33f8e436a8251d494486e52ad383234e3e292b0090d1082b4217b41539d9f142",
+        "size": 9118
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/benzene.pkl",
+        "sha256": "185b5feb1f79a19043b714aa95ad51b49aa97a43dfc1fca6ad604e644afda762",
+        "size": 3594
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/benzocycloheptane.pkl",
+        "sha256": "70e39c5d2027e0e22570c886305183a53ebafe320e4317a67c38541f380453d6",
+        "size": 7212
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/butane.pkl",
+        "sha256": "26c446e68303103af9a9825cf5df5d4fa3a71ccc64602ef6fe32bb61b41ae96f",
+        "size": 2786
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ct_ala.pkl",
+        "sha256": "539d34d8572cff029ec5889cb3c70507045fcf00178fb16eb7b97319401a17bd",
+        "size": 2615
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ct_arg.pkl",
+        "sha256": "57c45e6ea1ee569b2988ac3222562734c4c62b36591cea594c9e6a5fc7208b1d",
+        "size": 5637
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ct_argn.pkl",
+        "sha256": "617e3a6e9abba4ddaf61f17ed146bd3c24b5c217801a69600d25c7563953dfd7",
+        "size": 5263
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ct_asn.pkl",
+        "sha256": "215df67ce002f9142ae6e3a50abd3f3b9e2d6ca8fa80d99c7aa1ed574e67c751",
+        "size": 3469
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ct_asp.pkl",
+        "sha256": "c42bae54867a08cbe5bff07a3077d4ebfcc4cc125904ba2c13ca2a9b9253ef1f",
+        "size": 3048
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ct_asph.pkl",
+        "sha256": "e968d26f74a517039211ebb7e23c17cda52f411c3f9e9cf4d58b7c00f7fee925",
+        "size": 3183
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ct_cys.pkl",
+        "sha256": "0d45792ea814657d66e96c0a701cea9e4bd78b5e15b725c8da569abf2c9b7f91",
+        "size": 2830
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ct_gln.pkl",
+        "sha256": "88b73d9c743ac4bf6d3639e68b017cd33f644de09e22c559ab6913d7c8691956",
+        "size": 4119
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ct_glu.pkl",
+        "sha256": "3cc43f4fc32b73f6d7b51ac5e5567019e55662fc33124c18ebc6eb9a0c19243b",
+        "size": 3698
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ct_gluh.pkl",
+        "sha256": "2e06d51b94e75de185310100f8e67638bfc4e273b29796ebb221bba40aa4f049",
+        "size": 3812
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ct_gly.pkl",
+        "sha256": "c8a8817cf56ef9a1e0cb9db3425d63f4fa579a07a2723eb96cf3e50975909649",
+        "size": 2008
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ct_hid.pkl",
+        "sha256": "967d745a3e72e4e60ecffe8cd4c5fd110ac74b98a6b2ece779c7e526e6ac61f9",
+        "size": 4165
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ct_hie.pkl",
+        "sha256": "727f40b071aed6d5bb8e6bb041c5fe39ae6310f233a74c988fcc330e9d13790d",
+        "size": 4165
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ct_hip.pkl",
+        "sha256": "8cf6ff7e2cb24b1942c5a42fbd4578030848389b064199f3a34579fa215176ab",
+        "size": 4379
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ct_his.pkl",
+        "sha256": "187b0ca19e1f895d04bdc28228ae40bd87e93dbf1b1c182dcae406ab8d8c68da",
+        "size": 4165
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ct_ile.pkl",
+        "sha256": "bda3fcff8e7ce58824ada161536aeddc7b4f5d23508b2bbeb2526e7ba3407afc",
+        "size": 4575
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ct_leu.pkl",
+        "sha256": "b959e301fe0ac5e450669f752ec47113f507a612f314d6968dba6a3149f91ac5",
+        "size": 4572
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ct_lys.pkl",
+        "sha256": "5f79a86175c88e856f443c6dea6c09e18c03f808703ccaf9b264758328d9f364",
+        "size": 5206
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ct_lysn.pkl",
+        "sha256": "750b52ac5bb1a8643f74a6036e3500d860ae5f0d1d16a36547fba110ae3ec0f4",
+        "size": 4842
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ct_met.pkl",
+        "sha256": "3a5be4ed33da808b15e40bd1fd1b8f966636f0d7ecf2aacb0ae7a87a99e646ec",
+        "size": 4128
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ct_phe.pkl",
+        "sha256": "2f47f2ce2e32ccade774f4650406e9ed05627841e701402bbb894da86aa43786",
+        "size": 4817
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ct_pro.pkl",
+        "sha256": "a49709ec4af70c6eb015a6ffdb717eb90b90e29a825ced1f1b02e3bfe5a294c5",
+        "size": 3523
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ct_ser.pkl",
+        "sha256": "143a2b98134dce01591bb89c03b9107f4403f33981204340f42464f7fba2dfa1",
+        "size": 2830
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ct_thr.pkl",
+        "sha256": "1a953888f81e569972a0a5b0e663732c1b21507edb67fa525f2d48302ec76523",
+        "size": 3485
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ct_trp.pkl",
+        "sha256": "48c4650c0a9a9f5cd423a30cb2a0676dfb7631b9cf1f1873a7d5af6a4ac45041",
+        "size": 5719
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ct_tyr.pkl",
+        "sha256": "e46e7d7399250de367a6ec9f71591f0708520fbb724c4da16ca19d2465b60804",
+        "size": 5114
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ct_val.pkl",
+        "sha256": "52cc5d81718e8c3c866cfcb8312cba7a65a06391c0243705a98a6cdf5e504412",
+        "size": 3922
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ctp.pkl",
+        "sha256": "2aeff856d78d7216c719c16c5898459c5343ad63454a7af2cbafd020be32a157",
+        "size": 5463
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ctpA.pkl",
+        "sha256": "2230e9edc08f772e72efe41c371bd081996c00444cc8c7c77ffb4453ec4ba4a0",
+        "size": 3115
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ctpB.pkl",
+        "sha256": "800f92a8c597941cac3f75ddec9930fcefdaeb645d5d3fc57d250282816b6d03",
+        "size": 3115
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ctp_gtpA.pkl",
+        "sha256": "2d0ee253119cdfa979e8bea4bc7c3d7c2b014dccae399172ad686903a1850417",
+        "size": 9123
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ctp_gtpB.pkl",
+        "sha256": "bb766e102eedb4ff41092d5dbdde0c59d15718ca1e33c0af99b4a2c3dfaff1a1",
+        "size": 9123
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/cyanide.pkl",
+        "sha256": "d974975554d2b83cbf8869153522555ae2d4e312d9061da65f6d58a7b5687d3b",
+        "size": 1093
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/cyclobutane.pkl",
+        "sha256": "938b76ac6622201fbee64ad28ce482183fc7f478062166c49ac8d399fc11be3f",
+        "size": 3594
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/cycloheptane.pkl",
+        "sha256": "a0010395c80b25a7a95444f1abf2a46af15ca731379473600b264b9898db04d6",
+        "size": 6060
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/cyclohexane.pkl",
+        "sha256": "be182fa3fa1abf26b11bf4d8ae60e27670368029632551f03c6a2dd2970c475f",
+        "size": 5238
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/cyclopentadiene.pkl",
+        "sha256": "eb1aff45a3c4a37616440dab14b170f254bf86367872b167ea62b9acb541c990",
+        "size": 3320
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/cyclopentane.pkl",
+        "sha256": "19b8e6bf6964e7b9ee20851bc8e91e9adf6b5478848a66a9450109988f4f4a08",
+        "size": 4416
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/cyclopropane.pkl",
+        "sha256": "2fb006b383f46928692bfd9d248b6915f249819a099454ae0834a506afa025aa",
+        "size": 2772
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/cys.pkl",
+        "sha256": "89987f012714ec62c76ffbcf321efffe816229efdd5ac71015154a79a5bebe5d",
+        "size": 2172
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ethylene.pkl",
+        "sha256": "d6fd549d80d4317229c05cf491b125aefc331ff80ac23f16de798ec1f20bf937",
+        "size": 1915
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/formaldehyde.pkl",
+        "sha256": "dafe6c28059b081711952037193edf85484df5f3302a036998da05435813b355",
+        "size": 1367
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/formamide.pkl",
+        "sha256": "365b64153fb6b9a97ac43b7aef0272323d20bb48d6f7ffb8dd64e9f0ca6c5952",
+        "size": 1915
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/formic.pkl",
+        "sha256": "9f77cadb2a9606ccf7b76787d56be1e78eacb6e4ddc5a59c70543ddceae55a10",
+        "size": 1641
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/gln.pkl",
+        "sha256": "f52be7ba97b5e2331fa794dcefc62041df53b82625abf12bbf10569d108a60c0",
+        "size": 3231
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/glu.pkl",
+        "sha256": "56e3a4cbe78d60ab0532099d5f113dfc7217b6f3fd43ed34928cd591f6ed568a",
+        "size": 3475
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/gluh.pkl",
+        "sha256": "26cb54908718869fe7bf54335bacaed265ae0fa3e8315c75bc8ace048d2c7acc",
+        "size": 3599
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/gly.pkl",
+        "sha256": "a5a1458b3d5f709fe4095ae9018dd2792fba36383f76da346b288bfd0ac18c66",
+        "size": 1492
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/gtp.pkl",
+        "sha256": "a5b0e990bc8928bf061d3e1511d9489f2c13765c036c7a0c657de992f2151894",
+        "size": 5895
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/gtpA.pkl",
+        "sha256": "1a487c2e819b45754efeb37835a6d2e52347d30cd0323aefa89a235c853915b1",
+        "size": 3590
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/gtpB.pkl",
+        "sha256": "fdbdd30a90d9de6ca2ed52f269746f37d392701f3680cf93a3afe91a9ef9434e",
+        "size": 3590
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/gtp_ctpA.pkl",
+        "sha256": "0dedb975b57c77b633f398c99a07cf547093f8187035c9fb427d1e5cbc1f1625",
+        "size": 9114
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/gtp_ctpB.pkl",
+        "sha256": "7641423e6de40779a4ee07f047526510409ac005b574b3f10dcec8e1f701bb16",
+        "size": 9114
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/hid.pkl",
+        "sha256": "d7b65a41958a90c4e5152620b7b38c1b2e6a90d32130a34fa4ecc05fe03d6d23",
+        "size": 3259
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/hie.pkl",
+        "sha256": "0be7b8339ac15232d840e5e4fc40abd1a41bbc68b982d5f77fed3f8728d38aa1",
+        "size": 3259
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/hip.pkl",
+        "sha256": "41821c8f376673b05668575e953aba7551411b875fe6fed2bbde6bc585a4b41a",
+        "size": 3507
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/his.pkl",
+        "sha256": "0a331f0d42efe5474a30abb89234f870d972267e690aa92b0c753dde5cd3f1d1",
+        "size": 3259
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ile.pkl",
+        "sha256": "d69cf014b5769d737c76e177d5987ee7ea0d17b09f4bff414f860763846e9c8c",
+        "size": 3597
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/indane.pkl",
+        "sha256": "974d66742d890289773ef20e4f4ddd9794fdb72a866e297987d8f7a0d00942b4",
+        "size": 5547
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/leu.pkl",
+        "sha256": "5f9f37fcbc55d8979d96ba9f1ee15446deb46c7a93cc54ffc487a47eef83c154",
+        "size": 3594
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/lys.pkl",
+        "sha256": "baf285e59750cae93699f3a97219d2bef7d5559c6dcb47f67d0ecc3685c5b8a8",
+        "size": 4983
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/lysn.pkl",
+        "sha256": "7ec661de33997f88690388170330c7c41465dbb3fff364953dbffe1270b22479",
+        "size": 4629
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/met.pkl",
+        "sha256": "9bdd1cfc4442020f5fb097626c9923f794e102d682e809c711f868b086503071",
+        "size": 3232
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/methane.pkl",
+        "sha256": "feaeff7d4f14fa098c784195f4af9b0d6706014b40ea18d7d768ac435a75cc91",
+        "size": 1641
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/methanol.pkl",
+        "sha256": "26a58ec604e9235013d9b8eae4e58bbfc595c3728c0e33aa3735201ddb31d18f",
+        "size": 1927
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/napthylene.pkl",
+        "sha256": "e077b5c5ce842639f44873600999661ba4c1b479e7aab8fdece9deff72c111c0",
+        "size": 5273
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nhh.pkl",
+        "sha256": "1fe1f92be82b8883e1c881f794a3c9bb098489362f1d6086801342f79038085c",
+        "size": 888
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nitro.pkl",
+        "sha256": "a7f66ffb604a523185931511ef60bec2bcfd5371d313bfd3e873e3e2191408bc",
+        "size": 1370
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nme.pkl",
+        "sha256": "904df7cb443e83add24cb040c9f1693b1a77fcca04ee145cc1a88a2bde051206",
+        "size": 1307
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nt_ala.pkl",
+        "sha256": "4f3eae0652a648b581f4fce34f501a1cb98a2b1295245556801d618170b57bd1",
+        "size": 2827
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nt_arg.pkl",
+        "sha256": "a0c15210c306d811e67fad0ee5c64d24eba61957014fce2b08fa6d70d5dc8964",
+        "size": 5849
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nt_argn.pkl",
+        "sha256": "30c7e528dacbc90d4fb3b10e0bcde9483aec46854c2d3d15031bb33d01175023",
+        "size": 5474
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nt_asn.pkl",
+        "sha256": "b0772d4636b68e58923843509fc7df2706719b8417924804e99b8b985f48786e",
+        "size": 3681
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nt_asp.pkl",
+        "sha256": "880d47377faae7571fbdd74ee410d6a59073f30d7786ea3a7a91f912e92e2891",
+        "size": 3260
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nt_asph.pkl",
+        "sha256": "8135c16df6f97360f5232a88a7cb89e63a616e3a0e8d267a6a2d883d361543a8",
+        "size": 3394
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nt_cys.pkl",
+        "sha256": "a9308ebd47e329cec92af3c7b85bc683a0b250bb1c8657340936176ac7c8dd2a",
+        "size": 3042
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nt_gln.pkl",
+        "sha256": "a48efce535a5cf331a83510a3f53602b016bae2cdcc04dec25356b248b20e4f2",
+        "size": 4331
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nt_glu.pkl",
+        "sha256": "8966f76c7f902d517827d8aa697b863659a6aa9180f1942e6d07be1d9f9e11a6",
+        "size": 3910
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nt_gluh.pkl",
+        "sha256": "1772fe4fb01e0ba64eb79aec9b5cd55faf33170fe9da811b675a7f51dc852625",
+        "size": 4023
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nt_gly.pkl",
+        "sha256": "1f8b6f3207c7ed572f15b4ea2e638fe367b60ccfe2799a8392256eb2c6bd7640",
+        "size": 2227
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nt_hid.pkl",
+        "sha256": "feee40ad6e913d82669070146fed806a2e63de7f290a43ab3a0dbbce00e0bb52",
+        "size": 4377
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nt_hie.pkl",
+        "sha256": "6c54e48fa845af7794110c0a2dcd42a06fd264b01f27733119198f5c6af64c88",
+        "size": 4377
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nt_hip.pkl",
+        "sha256": "111cc919881dfeff2721c7890b411cd34ffdce9b926b276b28f3a3b2eda96d0d",
+        "size": 4591
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nt_his.pkl",
+        "sha256": "4360fbec271f70f7d1486f57c9ee01525e4dfda951c97c19c012b36f1f6c9245",
+        "size": 4377
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nt_ile.pkl",
+        "sha256": "8fd360a6d92cf4416f6ddbb6d7220c2084d42a67c4e07745162373a95dce80c2",
+        "size": 4787
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nt_leu.pkl",
+        "sha256": "10300cf2f35ca8b9414ff94604fe5562210d92e5683beb734ecbd33399344f4e",
+        "size": 4784
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nt_lys.pkl",
+        "sha256": "49a7008a5a7cb0b36321116fbcc19b2512e01709f9dbca024a35fd99d5c2029e",
+        "size": 5418
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nt_lysn.pkl",
+        "sha256": "8d5fed8155a420f76e97dd6eadae502d7505577843729136d38cded5f2e2b3e4",
+        "size": 5053
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nt_met.pkl",
+        "sha256": "e9ecf536474368c84aa78b5a57c5b669a96b9ed6cfb84d8d52cf56f896ed7206",
+        "size": 4340
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nt_phe.pkl",
+        "sha256": "22d0daf663cbbc1849df14f5272018de9d6f61c673e1ab9a76e3e82bb9a5f8d1",
+        "size": 5029
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nt_pro.pkl",
+        "sha256": "bbb795a6900bd5180490d8213c2cd4ece88d9b4155bd8a3aae0dc5cd306cf65f",
+        "size": 3729
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nt_ser.pkl",
+        "sha256": "73d828152549604cb06519f4e2c08dedffb320c5dad97779743795c528818fe6",
+        "size": 3042
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nt_thr.pkl",
+        "sha256": "85030b239946be27cd2140c81ed377f584f9ab7ba31922a47c262ba191b93947",
+        "size": 3697
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nt_trp.pkl",
+        "sha256": "90b31515a02c17adfbd1e6ede9d4791aefcebdaa265a235ac8736a4bedc8f4da",
+        "size": 5949
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nt_tyr.pkl",
+        "sha256": "8d83b1678a85907479b512e0f70c11dfb533c34bf11dff2b241af9511b2ed0dc",
+        "size": 5333
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/nt_val.pkl",
+        "sha256": "afd05e80f60aeb2b0875988b3b58bb42e27228d4ae2ae048c67b27a285c9cc82",
+        "size": 4134
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/peptide.pkl",
+        "sha256": "d02ac758714f9c9e7f27c1178749a2ab75913be2a79b9e10acb03167002efaef",
+        "size": 72534
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/phe.pkl",
+        "sha256": "1fbafd4499c26832b96b96dcf6470a476fc677328ca97dae8c437610075e9263",
+        "size": 3789
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/phosphite.pkl",
+        "sha256": "30252c2daa6d9193043808c4d73d8e6edbcebd0e5f456de8fd90f9460720d579",
+        "size": 1915
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/pro.pkl",
+        "sha256": "08e3de67adab7072cfeb545f918f1d3586eef6d6797fdc602bbf44d35d7d1151",
+        "size": 2731
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/realtime.pkl",
+        "sha256": "013911868f7605b6b24824a32e20e73e6691d32602b1c3dc8f051d5b1818e0aa",
+        "size": 2051
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ser.pkl",
+        "sha256": "ddca6524f80b3f3d80e9b13222f1b3bbfb9a98541cf2cf12657002c2219f1fcf",
+        "size": 2172
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/sulfone.pkl",
+        "sha256": "0c1e99b078a69445837f4c9bc458861c4cd943f69efce6b59de1207cfefaf4a7",
+        "size": 1641
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/thr.pkl",
+        "sha256": "85dd0763896cbef81a08df96e44005bfe476e3b89b581e9fb9648909686cb86c",
+        "size": 2707
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/trifluoromethane.pkl",
+        "sha256": "f59b0cea2d4be5cd16b6aa24b3eb965b0db5e87b4b5a9f2bc259ce358a015054",
+        "size": 1654
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/trp.pkl",
+        "sha256": "5bf22f65b54f5d35abbf172d239cc001a73cb4fd2b035d3141886c0dd27b168b",
+        "size": 4523
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ttp.pkl",
+        "sha256": "17968df2b686cebcd30488bd5b1d8c47c942fc869e5012aa9cd9ae6c7a017493",
+        "size": 5599
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ttpA.pkl",
+        "sha256": "53f7cf36fcdab2f2e17b63b3b25d8774a780131d4ce499ecdb149b99d8476ade",
+        "size": 3264
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ttpB.pkl",
+        "sha256": "2b5605935b0ee49ccd84a810599b985293f33197304dbcf8dc4e843780394895",
+        "size": 3264
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ttp_atpA.pkl",
+        "sha256": "e848bc9f8ffc16b9f6943671e7e42a3bd3a09346fc9290f3449bc9544bcd8780",
+        "size": 9121
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/ttp_atpB.pkl",
+        "sha256": "46185be56685129d203247dd256a7e22bbf8fdd0a2050634ad920687d6222bd5",
+        "size": 9121
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/tyr.pkl",
+        "sha256": "1d99a8257370fa5f4086af7a50e52c758a7c425ffc996387bfb8fac156e7334f",
+        "size": 4007
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/utp.pkl",
+        "sha256": "d2cf6af0d891b78d57dc99802c894d51eab5758b86ab099115c98ccce882af6e",
+        "size": 5319
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/utpA.pkl",
+        "sha256": "ff009517951bf6c8405174544690cdba70a9c80be36ddf7e148b536ce87b9eed",
+        "size": 2433
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/fragments/val.pkl",
+        "sha256": "e7a8f0d3d7029d97ac2bd296cda5c28b773ebcd34b605ef334c58fb013b1fac9",
+        "size": 3064
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/sidechains/sc_bb_dep.pkl",
+        "sha256": "b316303cfb66c16808d729592999dcb6127e7e84da70a90f4855a3d5fabeebfb",
+        "size": 1458700
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/sidechains/sc_bb_ind.pkl",
+        "sha256": "383c374a4d71b47fa1b27789c2c6011865b62d9b1414b866c3ae98b4eb677948",
+        "size": 19885
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "chempy/sidechains/sc_library.pkl",
+        "sha256": "7b36796c015f61322df972a15ae429e4d8eab5e9aa591c3ed8c89286b2bd107f",
+        "size": 28305
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "chempy/tinker/Makefile.delsci",
+        "sha256": "849eaadbbdf30d21458b516a4fbb77430f6b23f815173065e8c6024fdec6421e",
+        "size": 161
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "chempy/tinker/chempy.prm",
+        "sha256": "9271babd49548de3eab66109c288c604b25b8035a8434990af919f7d791ddcde",
+        "size": 42843
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "chempy/tinker/parm94.dat",
+        "sha256": "756188934dc518baf383aeacfe7dbe4144c109aa3bf7ea45c41f8773326ba527",
+        "size": 27556
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "chempy/tinker/parm94_rsm.dat",
+        "sha256": "971d5fd8bcd0de8aaeea1de59a253fd4b9cce8150e06e075e6ec00059debcc5f",
+        "size": 47187
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "chempy/tinker/parm96.dat",
+        "sha256": "c1df10d26f0e50ecb90ef4566a1c970b2c4440ceda246dbb694b38bbc132feb1",
+        "size": 29981
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "chempy/tinker/parm96_rsm.dat",
+        "sha256": "caae94d076fc7043c4172ce57793c9d4689b1eb2420574a3a554c98febb6c9d9",
+        "size": 46619
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "chempy/tinker/parm99.dat",
+        "sha256": "450517eda96bcea3819a593aec6fa350cedf6b8b1bb9dbec4133c050e243a222",
+        "size": 44014
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "chempy/tinker/parm99_simple.dat",
+        "sha256": "b17ac617972c4ec6b60b8bd8be199a9a5f11d2e06a0ded71e51b407b6a85260e",
+        "size": 108364
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "chempy/tinker/parm99_wld.dat",
+        "sha256": "f5dd40cb5afe37806715f4f49097e5f7e01d8ee728a80c7676e93d3cc3a5add0",
+        "size": 50431
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "chempy/tinker/parm_simple.dat",
+        "sha256": "b1411acf707ca5945fd90250d317ddb0035fd50aee3f20b45ef7c0f9ab77eb7e",
+        "size": 59099
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "chempy/tinker/parm_simple.inp",
+        "sha256": "fc76ba2c825942352accaf6ff468a5eb6b0ad46875e4dc8d01aa0ae5ae0275e6",
+        "size": 54430
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "chempy/water.pdb",
+        "sha256": "9b4ac3060c298486d490c98e323981ced1c089d1b00a3cad69127bfaf661697e",
+        "size": 35752
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "demo/1hpv.r3d",
+        "sha256": "ee4ead2fddb1ee0048810d7de57c5227d0984002d7457418863cbc286c8259ce",
+        "size": 343298
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "demo/1tii.pdb",
+        "sha256": "522267ab679015f696840f5f0124e534f4695310d240a76c030d8f13d19f5d64",
+        "size": 496044
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "demo/il2.pdb",
+        "sha256": "835670adcab37d43eb7794a95063fa3ee73982fbf10ca7a0929aefde927f8a55",
+        "size": 168966
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "demo/pept.pdb",
+        "sha256": "1bb5df715f4403472c94369fc2192129973ded5a5ea3f8616f8b4ab75f1b497e",
+        "size": 8457
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "demo/pept.pkl",
+        "sha256": "39f29106100884dd81c6fc011fd8af9eee49df7b6a987cb850a4754c9e0d44ed",
+        "size": 56865
+      },
+      {
+        "depth": 0,
+        "kind": "json",
+        "path": "openvr/actions.json",
+        "sha256": "8da8618515c8c2519f74db5e0785f9fcacce02d6603f0e8722ce8a769c32b3df",
+        "size": 920
+      },
+      {
+        "depth": 0,
+        "kind": "json",
+        "path": "openvr/bindings_vive_controller.json",
+        "sha256": "bc0fce7376668eee904a4ecc15fe5cda2aff39f7f0aec638329b2d82800e5f39",
+        "size": 2996
+      },
+      {
+        "depth": 0,
+        "kind": "png",
+        "path": "openvr/hints_vive_controller.png",
+        "sha256": "0836261e21500395e3f691ac4b4da690f8b0571b63edd2e484d15850e5ec4cdc",
+        "size": 45479
+      },
+      {
+        "depth": 0,
+        "kind": "svg",
+        "path": "openvr/hints_vive_controller.svg",
+        "sha256": "607334a985502bc5eafd39915d62c3eb3a016757359bbf450611a03a3c90930d",
+        "size": 11216
+      },
+      {
+        "depth": 0,
+        "kind": "png",
+        "path": "openvr/menu_splash.png",
+        "sha256": "21cbe5ec5acc02b6641026c8a4b92692b2c1f929070c192dd2f882dd52e4e733",
+        "size": 20658
+      },
+      {
+        "depth": 0,
+        "kind": "svg",
+        "path": "openvr/menu_splash.svg",
+        "sha256": "a1a985cb8e025e3e7b0dd460c520d89a4bc1cfb47ea53458f81eb4dda78b4a1b",
+        "size": 4758
+      },
+      {
+        "depth": 0,
+        "kind": "svg",
+        "path": "pmg_qt/icons/refresh.svg",
+        "sha256": "306b892e85f20994a35ed1864f300edaaa2ba980c29a504d6bc386797514d00d",
+        "size": 833
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "pmg_qt/styles/pymol.sty",
+        "sha256": "a832ab759d0ef5f240a6e4a67b80e9269bcf32003d6ddeea929627295a95b14a",
+        "size": 255
+      },
+      {
+        "depth": 0,
+        "kind": "gif",
+        "path": "pmg_tk/bitmaps/builder/aro5.gif",
+        "sha256": "1986f0de0aecf4cb533976225648e65f8e711a6bcdc1a0ee604c66d151bc36fb",
+        "size": 108
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "pmg_tk/bitmaps/builder/aro5.xbm",
+        "sha256": "3837241f67959f9eebbdbce86697cdd18be173256cd59c0bf5c03db6a12da68f",
+        "size": 453
+      },
+      {
+        "depth": 0,
+        "kind": "gif",
+        "path": "pmg_tk/bitmaps/builder/aro6.gif",
+        "sha256": "b4de4dca67a0c732e529c84e1df967d872e758875ba8f8006b57969e13c217ce",
+        "size": 112
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "pmg_tk/bitmaps/builder/aro6.xbm",
+        "sha256": "ac8dac0ec3fa8210131a285a5f9596ea6a93a6099ebe252a399e0ceae3d02d07",
+        "size": 453
+      },
+      {
+        "depth": 0,
+        "kind": "gif",
+        "path": "pmg_tk/bitmaps/builder/aro65.gif",
+        "sha256": "f278e16427058c3274a5aa78ba70443f12cbcea58acd9546c26697eb164e5873",
+        "size": 132
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "pmg_tk/bitmaps/builder/aro65.xbm",
+        "sha256": "7ee41aea03100b6efd4b2558d5854b0cdeaac4ee786d5cf1f5e73ad05ea842ae",
+        "size": 705
+      },
+      {
+        "depth": 0,
+        "kind": "gif",
+        "path": "pmg_tk/bitmaps/builder/aro66.gif",
+        "sha256": "587ab76172a57aef087e36a33a6926caf2807643962241f33b6cc3c6c39f4a48",
+        "size": 141
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "pmg_tk/bitmaps/builder/aro66.xbm",
+        "sha256": "1a8bd1d6a0c6698df28caf81e42fc1a6969184e3579efcad40e122831d592d46",
+        "size": 705
+      },
+      {
+        "depth": 0,
+        "kind": "gif",
+        "path": "pmg_tk/bitmaps/builder/aro67.gif",
+        "sha256": "a7d35e9dffefd954921dd2482e7a369fca2ee239d59268c786e7ae01779a70a1",
+        "size": 139
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "pmg_tk/bitmaps/builder/aro67.xbm",
+        "sha256": "2e633d67c8d7da8ce4fd92674b9798c0fed7e0a9bd7f17f52219dcb833973ee6",
+        "size": 705
+      },
+      {
+        "depth": 0,
+        "kind": "gif",
+        "path": "pmg_tk/bitmaps/builder/cyc3.gif",
+        "sha256": "020b998c34d778adf279deb83f3a59a15233dcf90d69022a279807e799644915",
+        "size": 97
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "pmg_tk/bitmaps/builder/cyc3.xbm",
+        "sha256": "ef4c0eb37622beb4adaad638dc5fc3dd90f03529ce5f3029a7d766f31d6d9c6d",
+        "size": 453
+      },
+      {
+        "depth": 0,
+        "kind": "gif",
+        "path": "pmg_tk/bitmaps/builder/cyc4.gif",
+        "sha256": "6cd0ca543be48bd3c1af58acb394eb0920c9927c70481aa7089bdfe17258f59f",
+        "size": 101
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "pmg_tk/bitmaps/builder/cyc4.xbm",
+        "sha256": "e279dc7346a40525bc94675ef452c0fc9c858d08df59000acde22f2e1fecd1a7",
+        "size": 453
+      },
+      {
+        "depth": 0,
+        "kind": "gif",
+        "path": "pmg_tk/bitmaps/builder/cyc5.gif",
+        "sha256": "9decb38a280719a04d183f396ef62b6acad01a76cdb30d82e0b3e34f95ac9f40",
+        "size": 104
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "pmg_tk/bitmaps/builder/cyc5.xbm",
+        "sha256": "109bbf9b56d28b806feb1190c0eee7cdd6a00946d9aea7068927b16a7b5ee6e6",
+        "size": 453
+      },
+      {
+        "depth": 0,
+        "kind": "gif",
+        "path": "pmg_tk/bitmaps/builder/cyc6.gif",
+        "sha256": "81e705db2421a349ddf5343faecae81b2e3c092a5f27f714774bc8b58ccdb8eb",
+        "size": 103
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "pmg_tk/bitmaps/builder/cyc6.xbm",
+        "sha256": "95c1401c977277621fa3545bf34fd3390f114306c2a37e9010e491548e1aea68",
+        "size": 453
+      },
+      {
+        "depth": 0,
+        "kind": "gif",
+        "path": "pmg_tk/bitmaps/builder/cyc7.gif",
+        "sha256": "4018cdb24b48c81a4da9a257189e30d7286626d33b57908d961a347651cc4dcf",
+        "size": 101
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "pmg_tk/bitmaps/builder/cyc7.xbm",
+        "sha256": "37f50b495aeee929598a18d337f9b5d3bc7ac99ef414e3267ec1f339cc6a7a4e",
+        "size": 453
+      },
+      {
+        "depth": 0,
+        "kind": "png",
+        "path": "pymol/cmyk.png",
+        "sha256": "75503ba4730103db494f6ff5c3c1c72f6feed16f0afc7199dc1173d102eea32b",
+        "size": 255652
+      },
+      {
+        "depth": 0,
+        "kind": "binary",
+        "path": "pymol/hsv.ppm",
+        "sha256": "948b4c99614c80cbd9fec933b8f594299497b5427e5d762124c6e580c8e46109",
+        "size": 216060
+      },
+      {
+        "depth": 0,
+        "kind": "svg",
+        "path": "pymol/icons/icon2.svg",
+        "sha256": "a4406d7143159b8199882f3cffdb960354924bf40818a81ea3013f9b718b18a8",
+        "size": 6022
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "pymol/matrices/BLOSUM62",
+        "sha256": "85510d3846ee6d5f4778e425cf8daf6e0dbb889b306f2d13434e1254780efb40",
+        "size": 2122
+      },
+      {
+        "depth": 0,
+        "kind": "png",
+        "path": "pymol/splash.png",
+        "sha256": "998e1491d9e91ad49274de6900ddc0af2489fea1912f03497532d2e23ab09e00",
+        "size": 154295
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "setting_help.csv",
+        "sha256": "39327dff742ec1c56f2cce9cc41df76aa23199d0681b64ead2aa38bfbead7776",
+        "size": 86009
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/anaglyph_header.fs",
+        "sha256": "f22fb1d75dfa7e261fbcf96adcf55505fc18769dde0abf31bfdff6e7eb598f7d",
+        "size": 3667
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/bezier.fs",
+        "sha256": "b468ecdcb0f20ad704c1e870bf36996acb585e3dbc083bc28a6cbf397f147a98",
+        "size": 63
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/bezier.tsc",
+        "sha256": "a5011bd292e5c4e3c5053093f42a78f4796815123d1c0f97d02f3b19b54ae682",
+        "size": 271
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/bezier.tse",
+        "sha256": "51896798f3a25aa2dd2f1893ded5e5b0a96cf392d66c575a9143447dd9ba13ce",
+        "size": 585
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/bezier.vs",
+        "sha256": "920d125abbe7dff8ffc583f3f2bf7d74723c9d889eb4ff87a78472c9d19b2995",
+        "size": 81
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/bg.fs",
+        "sha256": "383901c33fad964f9c5354c475dd665dc2a608b176741a5fab3a0df891889a43",
+        "size": 235
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/bg.vs",
+        "sha256": "f6015d6161e1ed551158fb02aedac66128cb8fc7be70374c0f1d845172c5e45e",
+        "size": 241
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/call_compute_color_for_light.fs",
+        "sha256": "b1c54f0c42e75e379016e33c1b110a7d752e186c1aa0b96a2f45ad5984cddec0",
+        "size": 381
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/compute_color_for_light.fs",
+        "sha256": "1bdb49b0cb75ffc664e89c4aea2db24dfd8facc7dc6c5bad47b262190c0e259a",
+        "size": 2270
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/compute_fog_color.fs",
+        "sha256": "d4e8cf2c5261032ee36a2ba2731692c7bbd48ebc1aaba7d15f1a5a0a19ec762b",
+        "size": 1162
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/connector.fs",
+        "sha256": "36b47c8110b783a8ba3b603864668cb12fbc45206335725bdb6cde00bf59ef63",
+        "size": 841
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/connector.gs",
+        "sha256": "c8cfbab24cc7c26fd82076c0ab71fa0a8a1d6d1a8cde08333cfdfb2d93c472a2",
+        "size": 15162
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/connector.shared",
+        "sha256": "469464f3a81efe4da1817a2233dfc2cc26d0a6680abdc2d95053f7f177809c74",
+        "size": 8907
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/connector.vs",
+        "sha256": "f2ce56a409e17b984f82a387587e705183b2e7fae20a93431eb897e195ca628f",
+        "size": 3855
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/copy.fs",
+        "sha256": "5f11f5d0ef579f2fc4d812cd0dce182931e6f9b00219c9ec88ff0c774bab8414",
+        "size": 194
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/copy.vs",
+        "sha256": "72b6192799c64b156cf071001b839f3e2e1fcaf3c87247ae6e0df19e376320ba",
+        "size": 258
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/cylinder.fs",
+        "sha256": "640fc13b9c6a4b2b845f93d1dfa2533fb2e6fc04eb897a00a95c735f0b137529",
+        "size": 5144
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/cylinder.vs",
+        "sha256": "d12b1c2b8cc90514e361793035615d6fa630f06fba4a644af985d4f1b2da954e",
+        "size": 3327
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/default.fs",
+        "sha256": "666911ba0b9bbb04cc554f3c28cb20e1b5cbfbe967f68ccdc81e81c783035538",
+        "size": 835
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/default.vs",
+        "sha256": "0b8b9065aed7c75d720b43463d70a35fe73bc7ce482ec19017e849f8d8a0ea54",
+        "size": 758
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/indicator.fs",
+        "sha256": "d4ab706b0cf1fe0ae5be2079d35af8f772af2a819d285cf77ba708679c7b8ce0",
+        "size": 654
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/indicator.vs",
+        "sha256": "47c0912c67256fe80921ace0881e99a8ca9ad4f818c20f7a097827f51b513cab",
+        "size": 369
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/label.fs",
+        "sha256": "a0f3a47b3a832d3345cb896e5b06bce9225c5d214aef52acc344d8d84a168775",
+        "size": 808
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/label.vs",
+        "sha256": "b9088957d7fe7ea360cc3f39801f8326b59903c421add153318671182ccad1df",
+        "size": 3554
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/line.fs",
+        "sha256": "868675d84b5d7582a26faa27325d53dc473ce120196829c19094281bc1aa4a1d",
+        "size": 1118
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/line.vs",
+        "sha256": "3c64fd9727893fba4818ded642e1f9e5072a2a8d6502b6508a27bc2894452f69",
+        "size": 1299
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/oit.fs",
+        "sha256": "8f0922679f365c02e9d01170ff5d1da1587c18929b9f5eeb3d88d848875dacc8",
+        "size": 758
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/oit.vs",
+        "sha256": "1192c53a4016b55ba9a5a9b5f5acff2d468312bcc39d0d219c93e31ebea847fc",
+        "size": 229
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/ramp.fs",
+        "sha256": "69b7f6f9b5b42c60bad864f48c1a088648719c1feb4f0501a80c0b043f85cbb0",
+        "size": 318
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/ramp.vs",
+        "sha256": "853a503d65956e5b7d1b695173284ead8541d577edfd0786e7f2d227e41008f7",
+        "size": 316
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/screen.fs",
+        "sha256": "49f6ce50cb8a08d5c3c472cc40af459f4e834618b60e517a557a5bd0b3b832a7",
+        "size": 472
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/screen.vs",
+        "sha256": "658be31acb27a5a86015785546639dd1eae5852a5a09754dd57e12aeb1136564",
+        "size": 568
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/sphere.fs",
+        "sha256": "edf384a4f1a38fbb77c9bcd31df582fec28fd620213e79844ffed6a26fcf85e6",
+        "size": 2426
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/sphere.vs",
+        "sha256": "6e8a14e42ce733d65e96b48c3815d31bde0781a956006b7db510536628158a08",
+        "size": 2473
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/surface.fs",
+        "sha256": "7abb2b202a3f668677e754289729bc3e9965cabbb90ef6a7e418fcd83f99bfe0",
+        "size": 1355
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/surface.vs",
+        "sha256": "c9c0a522e0bba0574415e4e4160f35c6e2696f973c11f038e47df7a46455a711",
+        "size": 1889
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/trilines.fs",
+        "sha256": "0feac4d911edbe490969d219debb9124c5e702f7a284c035676bcf5c27341b14",
+        "size": 792
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/trilines.vs",
+        "sha256": "38e1aa2ee5ee1e86c8a867c6e0366f0c373d6b1701d4b15b2a5dfaee565a353e",
+        "size": 1851
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/volume.fs",
+        "sha256": "55ad5ead192cf76f1258124a11a16f5e17bd8d282385a7919765ecf3f80eeda0",
+        "size": 969
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/volume.vs",
+        "sha256": "ddcbbe6c0616a076452029959fd97ac8b9814a9aa8b582cb40c31e400365b922",
+        "size": 450
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/vrcontroller.fs",
+        "sha256": "f68f04a7e62db8fd4bc5e6d4ba15a726d031d44da1fc1573487b2c5f875cb935",
+        "size": 116
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/vrcontroller.vs",
+        "sha256": "49d3528735a47d83825e1b3009b3168e29c6346c454fd5aa5afdcff4172e9e2d",
+        "size": 189
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/webgl_header.fs",
+        "sha256": "e03d3810113090774a937a073da49618351dcb772858726ba9d4e55a7318cbbf",
+        "size": 157
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "shaders/webgl_header.vs",
+        "sha256": "405d8ec4147f60cecb830d6cb544aa7254a00a4fbfcb540c23774796c9f2fe19",
+        "size": 205
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "startup/README.txt",
+        "sha256": "2082b7209c5d22c3bda80ce2d7da032a8cecd7d265f90aa7a5ab7a6e76cb1698",
+        "size": 33
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "startup/apbs_gui/apbs.ui",
+        "sha256": "3208e0a3d2f3e7440c3b3ecfafcd71ee327aaa6a661f715a232d46b2602ce97b",
+        "size": 49899
+      },
+      {
+        "depth": 0,
+        "kind": "png",
+        "path": "test/double.png",
+        "sha256": "0a6b43b7594daced1652a7d53cd38cbe46d3b1c8a5f23ae7c5ddc436c885c4dc",
+        "size": 3513
+      },
+      {
+        "depth": 0,
+        "kind": "png",
+        "path": "test/single-right.png",
+        "sha256": "971b5ea0fba639580888b2bcf8491e821bb67217998922d5d9adfa38fa3848fb",
+        "size": 2042
+      },
+      {
+        "depth": 0,
+        "kind": "png",
+        "path": "test/single.png",
+        "sha256": "29058c4526cb09e492715470de89702261ef83fa0f13086be6cc2254e198788e",
+        "size": 1640
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "tut/1hpv.pdb",
+        "sha256": "5e4a3e559491dcde705665959e34f52b51582c5104d933732a25db92804ba153",
+        "size": 150174
+      }
+    ],
+    "entries_total": 257,
+    "files": 236,
+    "hashed_bytes": 4870904,
+    "path": "/Volumes/albert_xin/Applications/Open-Source-PyMOL.app/Contents/Resources/lib/pymol/pymol_path/data",
+    "root": "data",
+    "root_kind": "directory",
+    "truncated": false,
+    "unopened_nested": 0
+  },
+  "summary": "data (directory) holds 236 files in 257 entries; 0 nested container(s).",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "macos-aarch64"
+  },
+  "limitations": [
+    {
+      "code": "no_disk_images",
+      "message": "Disk images (DMG), installers (PKG/MSI) and compressed tarballs are listed as single files, not opened."
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 257,
+    "total": 257
+  },
+  "locations": [
+    {
+      "kind": "path",
+      "value": "/Volumes/albert_xin/Applications/Open-Source-PyMOL.app/Contents/Resources/lib/pymol/pymol_path/data"
+    }
+  ],
+  "links": []
+}

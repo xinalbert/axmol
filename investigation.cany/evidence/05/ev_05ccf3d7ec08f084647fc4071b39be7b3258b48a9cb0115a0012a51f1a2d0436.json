@@ -1,0 +1,40 @@
+{
+  "id": "ev_05ccf3d7ec08f084647fc4071b39be7b3258b48a9cb0115a0012a51f1a2d0436",
+  "subject": {
+    "kind": "mach-o",
+    "sha256": "bbd8bc211f4649b4fad93731c69cdd9e6a8714c19fbe7284a8921813ea67a4b8",
+    "name": "_cmd.cpython-311-darwin.so"
+  },
+  "operation": "native_function_disassemble",
+  "params": {
+    "function": "0x1aee24"
+  },
+  "result": {
+    "assembly": "__Z26AtomInfoGetExpectedValenceP12PyMOLGlobalsPK12AtomInfoType:\n  0x1aee24  28b44139             ldrb w8, [x1, #0x6d]\n  0x1aee28  00008012             mov w0, #0xffffffff\n  0x1aee2c  1f050071             cmp w8, #0x1\n  0x1aee30  8c010054             b.gt 0x1aee60\nloc_1aee34:\n  0x1aee34  e8020034             cbz w8, 0x1aee90\nloc_1aee38:\n  0x1aee38  1f050071             cmp w8, #0x1\n  0x1aee3c  21050054             b.ne 0x1aeee0\nloc_1aee40:\n  0x1aee40  28c44139             ldrb w8, [x1, #0x71]\n  0x1aee44  081d0051             sub w8, w8, #0x7\n  0x1aee48  1f390071             cmp w8, #0xe\n  0x1aee4c  a2040054             b.hs 0x1aeee0\nloc_1aee50:\n  0x1aee50  081d4092             and x8, x8, #0xff\n  0x1aee54  69110090             adrp x9, 0x3da000\n  0x1aee58  29e13991             add x9, x9, #0xe78\n  0x1aee5c  20000014             b 0x1aeedc\nloc_1aee60:\n  0x1aee60  1f090071             cmp w8, #0x2\n  0x1aee64  e0020054             b.eq 0x1aeec0\nloc_1aee68:\n  0x1aee68  1ffd0371             cmp w8, #0xff\n  0x1aee6c  a1030054             b.ne 0x1aeee0\nloc_1aee70:\n  0x1aee70  28c44139             ldrb w8, [x1, #0x71]\n  0x1aee74  08190051             sub w8, w8, #0x6\n  0x1aee78  1f2d0071             cmp w8, #0xb\n  0x1aee7c  22030054             b.hs 0x1aeee0\nloc_1aee80:\n  0x1aee80  081d4092             and x8, x8, #0xff\n  0x1aee84  69110090             adrp x9, 0x3da000\n  0x1aee88  29c13a91             add x9, x9, #0xeb0\n  0x1aee8c  14000014             b 0x1aeedc\nloc_1aee90:\n  0x1aee90  28c44139             ldrb w8, [x1, #0x71]\n  0x1aee94  08050051             sub w8, w8, #0x1\n  0x1aee98  1fd10071             cmp w8, #0x34\n  0x1aee9c  28020054             b.hi 0x1aeee0\nloc_1aeea0:\n  0x1aeea0  69110090             adrp x9, 0x3da000\n  0x1aeea4  29713091             add x9, x9, #0xc1c\n  0x1aeea8  8a000010             adr x10, 0x1aeeb8  ; sub_1aeeb8\n  0x1aeeac  2b696838             ldrb w11, [x9, x8]\n  0x1aeeb0  4a090b8b             add x10, x10, x11, lsl #2\n  0x1aeeb4  40011fd6             br x10\nloc_1aeec0:\n  0x1aeec0  28c44139             ldrb w8, [x1, #0x71]\n  0x1aeec4  08310051             sub w8, w8, #0xc\n  0x1aeec8  1f150071             cmp w8, #0x5\n  0x1aeecc  a2000054             b.hs 0x1aeee0\nloc_1aeed0:\n  0x1aeed0  081d4092             and x8, x8, #0xff\n  0x1aeed4  69110090             adrp x9, 0x3da000\n  0x1aeed8  29713b91             add x9, x9, #0xedc\nloc_1aeedc:\n  0x1aeedc  207968b8             ldr w0, [x9, x8, lsl #2]\nloc_1aeee0:\n  0x1aeee0  c0035fd6             ret\n",
+    "entry": "0x1aee24",
+    "function": "__Z26AtomInfoGetExpectedValenceP12PyMOLGlobalsPK12AtomInfoType",
+    "instructions": 46
+  },
+  "summary": "46 instructions of __Z26AtomInfoGetExpectedValenceP12PyMOLGlobalsPK12AtomInfoType.",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "macos-aarch64"
+  },
+  "limitations": [],
+  "coverage": {
+    "status": "complete",
+    "examined": 46,
+    "total": 46
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x1aee24"
+    }
+  ],
+  "links": []
+}

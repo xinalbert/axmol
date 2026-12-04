@@ -1,0 +1,75 @@
+{
+  "id": "ev_6eb24e8463ccd96fdd23d56373b9e4d84d66092f5da6add5bb2238e4ca497ce9",
+  "subject": {
+    "kind": "mach-o",
+    "sha256": "bbd8bc211f4649b4fad93731c69cdd9e6a8714c19fbe7284a8921813ea67a4b8",
+    "name": "_cmd.cpython-311-darwin.so"
+  },
+  "operation": "native_function_pseudocode",
+  "params": {
+    "function": "0x2430dc"
+  },
+  "result": {
+    "calls": [
+      "__Z14WordMatchExactP12PyMOLGlobalsPKcS2_i",
+      "__Z19AtomInfoSameResidueP12PyMOLGlobalsPK12AtomInfoTypeS3_",
+      "__Z22OVLexicon_FetchCStringP9OVLexiconl",
+      "__ZN13AtomNeighborsC1EPK14ObjectMoleculei"
+    ],
+    "engine": "clean-room lifter",
+    "entry": "0x2430dc",
+    "function": "__Z32ObjectMoleculeIsAtomBondedToNameP14ObjectMoleculeiPKci",
+    "gotos": 11,
+    "inline_asm": 2,
+    "pseudo_code": "int32_t __Z32ObjectMoleculeIsAtomBondedToNameP14ObjectMoleculeiPKci(int64_t x1)\n{\n    if (((w1 >> 31) & 1) != 0) {\n        w0 = 0;\n        return w0;\n    } else {\n        stack_10[0] = x28; stack_10[1] = x27;\n        stack_20[0] = x26; stack_20[1] = x25;\n        stack_30[0] = x24; stack_30[1] = x23;\n        stack_40[0] = x22; stack_40[1] = x21;\n        stack_50[0] = x20; stack_50[1] = x19;\n        stack_60[0] = x29; stack_60[1] = x30;\n        x22 = xzr;\n        x19 = xzr;\n        x23 = xzr;\n        x20 = xzr;\n        x21 = *(void*)(x0 + 8);\n        x24 = *(void*)(x0 + 0x1d0);\n        __ZN13AtomNeighborsC1EPK14ObjectMoleculei(sp + 8, xzr, xzr);\n        x8 = stack_8;\n        w9 = *(void*)(x8);\n        if (w9 == 0) {\nlabel_24323c:\n            w0 = 0;\n        } else {\n            __asm(\"lsl x25, x9, #0x3\");\n            x26 = x8 + 4;\n            if (((w22 >> 31) & 1) != 0) {\n                x22 += 0xd54;\n                while (true) {\n                    x8 = *(void*)(x20 + 0x1d0);\n                    x9 = *(void*)(x26);\n                    x8 += x9;\n                    x1 = *(void*)(x8 + 0x14);\n                    if (w1 == 0) {\n                        w0 = __Z14WordMatchExactP12PyMOLGlobalsPKcS2_i(xzr, xzr, xzr, 1);\n                        if (w0 != 0) {\n                            goto label_2431c8;\n                        } else {\nlabel_243230:\n                            x26 += 8;\n                            x25 -= 8;\n                            if (x25 != 0) {\n                                continue;\n                            } else {\n                                goto label_24323c;\n                            }\n                            break;\n                        }\n                        break;\n                    } else {\n                        w0 = __Z22OVLexicon_FetchCStringP9OVLexiconl(*(void*)(x21 + 0x130));\n                        w0 = __Z14WordMatchExactP12PyMOLGlobalsPKcS2_i(xzr, xzr, xzr, 1);\n                        if (w0 == 0) {\n                            goto label_243230;\n                        } else {\n                            goto label_243214;\n                        }\n                        break;\n                    }\n                    break;\n                }\n            } else {\n                __asm(\"sxtw x8, w23\");\n                x23 = x24 + x8;\n                x27 += 0xd54;\n                while (true) {\n                    x8 = *(void*)(x20 + 0x1d0);\n                    x9 = *(void*)(x26);\n                    x24 = x8 + x9;\n                    x1 = *(void*)(x24 + 0x14);\n                    if (w1 == 0) {\n                        w0 = __Z14WordMatchExactP12PyMOLGlobalsPKcS2_i(xzr, xzr, xzr, 1);\n                        if (w0 == 0) {\nlabel_243154:\n                            x26 += 8;\n                            x25 -= 8;\n                            if (x25 == 0) {\n                                goto label_24323c;\n                            } else {\n                                continue;\n                            }\n                            break;\n                        } else {\nlabel_2431b0:\n                            w0 = __Z19AtomInfoSameResidueP12PyMOLGlobalsPK12AtomInfoTypeS3_(xzr, xzr, xzr);\n                            if (w0 != w22) {\n                                goto label_243154;\n                            } else {\n                                goto label_2431c8;\n                            }\n                            break;\n                        }\n                        break;\n                    } else {\n                        w0 = __Z22OVLexicon_FetchCStringP9OVLexiconl(*(void*)(x21 + 0x130));\n                        w0 = __Z14WordMatchExactP12PyMOLGlobalsPKcS2_i(xzr, xzr, xzr, 1);\n                        if (w0 != 0) {\n                            goto label_2431b0;\n                        } else {\n                            goto label_243154;\n                        }\n                        break;\n                    }\n                    break;\n                }\n            }\n        }\nlabel_243240:\n        x20 = stack_50[0]; x19 = stack_50[1];\n        x22 = stack_40[0]; x21 = stack_40[1];\n        x24 = stack_30[0]; x23 = stack_30[1];\n        x26 = stack_20[0]; x25 = stack_20[1];\n        x28 = stack_10[0]; x27 = stack_10[1];\n        return w0;\n    }\nlabel_2431c8:\n    w0 = 1;\n    goto label_243240;\nlabel_243214:\n    goto label_2431c8;\n}\n",
+    "signature": "int32_t __Z32ObjectMoleculeIsAtomBondedToNameP14ObjectMoleculeiPKci(int64_t x1)",
+    "strings": [],
+    "structured": false
+  },
+  "summary": "Pseudo-C for __Z32ObjectMoleculeIsAtomBondedToNameP14ObjectMoleculeiPKci (122 lines, partly unstructured).",
+  "confidence": "inferred",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "macos-aarch64"
+  },
+  "limitations": [
+    {
+      "code": "register_level",
+      "message": "variables are machine registers and stack slots; types are not recovered"
+    },
+    {
+      "code": "calling_convention_assumed",
+      "message": "call arguments follow the usual arm64 convention and may be wrong for unusual functions"
+    },
+    {
+      "code": "conditions_from_flags",
+      "message": "branch conditions are rebuilt from the last compare and may be approximate"
+    },
+    {
+      "code": "unstructured_flow",
+      "message": "11 gotos remain where the control flow isn't a simple if/loop"
+    },
+    {
+      "code": "inline_asm",
+      "message": "2 instructions have no C rule and are shown as __asm(...)"
+    },
+    {
+      "code": "deep_engine_unavailable",
+      "message": "Ghidra couldn't open this program (could not start Ghidra: this Ghidra has no decompiler program for this computer, which its public downloads leave out on macOS. Build it once by running `./gradlew buildNatives` in /Users/albertxin/Library/Application Support/craft-anything/engines/ghidra/ghidra_12.1.4_PUBLIC/support/gradle). So this came from the built-in decompiler, which is less exact."
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x2430dc"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}

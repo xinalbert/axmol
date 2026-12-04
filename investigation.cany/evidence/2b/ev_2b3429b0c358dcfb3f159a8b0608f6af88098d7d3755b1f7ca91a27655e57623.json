@@ -1,0 +1,40 @@
+{
+  "id": "ev_2b3429b0c358dcfb3f159a8b0608f6af88098d7d3755b1f7ca91a27655e57623",
+  "subject": {
+    "kind": "mach-o",
+    "sha256": "bbd8bc211f4649b4fad93731c69cdd9e6a8714c19fbe7284a8921813ea67a4b8",
+    "name": "_cmd.cpython-311-darwin.so"
+  },
+  "operation": "native_function_disassemble",
+  "params": {
+    "function": "0x1ab54c"
+  },
+  "result": {
+    "assembly": "__Z27AtomInfoKnownPolymerResNamePKc:\n  0x1ab54c  f44fbea9             stp x20, x19, [sp, #-0x20]!\n  0x1ab550  fd7b01a9             stp x29, x30, [sp, #0x10]\n  0x1ab554  fd430091             add x29, sp, #0x10\n  0x1ab558  f30300aa             mov x19, x0\n  0x1ab55c  1e000094             bl 0x1ab5d4  ; __Z27AtomInfoKnownProteinResNamePKc\n  0x1ab560  a0000034             cbz w0, 0x1ab574\nloc_1ab564:\n  0x1ab564  20008052             mov w0, #0x1\nloc_1ab568:\n  0x1ab568  fd7b41a9             ldp x29, x30, [sp, #0x10]\n  0x1ab56c  f44fc2a8             ldp x20, x19, [sp], #0x20\n  0x1ab570  c0035fd6             ret\nloc_1ab574:\n  0x1ab574  e00313aa             mov x0, x19\n  0x1ab578  ff000094             bl 0x1ab974  ; __Z23AtomInfoKnownPNAResNamePKc\n  0x1ab57c  e80300aa             mov x8, x0\n  0x1ab580  20008052             mov w0, #0x1\n  0x1ab584  28ffff35             cbnz w8, 0x1ab568\nloc_1ab588:\n  0x1ab588  e80313aa             mov x8, x19\n  0x1ab58c  09154038             ldrb w9, [x8], #0x1\n  0x1ab590  3f110171             cmp w9, #0x44\n  0x1ab594  6812889a             csel x8, x19, x8, ne\n  0x1ab598  09014039             ldrb w9, [x8]\n  0x1ab59c  29050151             sub w9, w9, #0x41\n  0x1ab5a0  3f510071             cmp w9, #0x14\n  0x1ab5a4  0920c91a             lsl w9, w0, w9\n  0x1ab5a8  aa288052             mov w10, #0x145\n  0x1ab5ac  0a03a072             movk w10, #0x18, lsl #16\n  0x1ab5b0  29010a0a             and w9, w9, w10\n  0x1ab5b4  2499407a             ccmp w9, #0x0, #0x4, ls\n  0x1ab5b8  60000054             b.eq 0x1ab5c4\nloc_1ab5bc:\n  0x1ab5bc  08054039             ldrb w8, [x8, #0x1]\n  0x1ab5c0  48fdff34             cbz w8, 0x1ab568\nloc_1ab5c4:\n  0x1ab5c4  00008052             mov w0, #0x0\n  0x1ab5c8  fd7b41a9             ldp x29, x30, [sp, #0x10]\n  0x1ab5cc  f44fc2a8             ldp x20, x19, [sp], #0x20\n  0x1ab5d0  c0035fd6             ret\n",
+    "entry": "0x1ab54c",
+    "function": "__Z27AtomInfoKnownPolymerResNamePKc",
+    "instructions": 34
+  },
+  "summary": "34 instructions of __Z27AtomInfoKnownPolymerResNamePKc.",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "macos-aarch64"
+  },
+  "limitations": [],
+  "coverage": {
+    "status": "complete",
+    "examined": 34,
+    "total": 34
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x1ab54c"
+    }
+  ],
+  "links": []
+}

@@ -1,0 +1,42 @@
+{
+  "id": "ev_cb9ea0aaabe8bc8214a4a7d452fdecf612e85cb417dc2f9a3faff84b6259480e",
+  "subject": {
+    "kind": "mach-o",
+    "sha256": "bbd8bc211f4649b4fad93731c69cdd9e6a8714c19fbe7284a8921813ea67a4b8",
+    "name": "_cmd.cpython-311-darwin.so"
+  },
+  "operation": "native_bytes_show",
+  "params": {
+    "address": "0x3a25cf",
+    "length": 48
+  },
+  "result": {
+    "address": "0x3a25cf",
+    "ascii": "N.O.F.Ne.Na.Mg.Al.P.S.Ar.K.Ca.Sc.Ti.V.Cr.Mn.Fe.C",
+    "file_offset": 3810767,
+    "hex": "4e004f0046004e65004e61004d6700416c00500053004172004b0043610053630054690056004372004d6e0046650043",
+    "length": 48
+  },
+  "summary": "48 bytes at 0x3a25cf.",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "macos-aarch64"
+  },
+  "limitations": [],
+  "coverage": {
+    "status": "complete",
+    "examined": 48,
+    "total": 48
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x3a25cf"
+    }
+  ],
+  "links": []
+}

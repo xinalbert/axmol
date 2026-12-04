@@ -1,0 +1,40 @@
+{
+  "id": "ev_40283f55341674c5620dbb7bebc0779c9beb769c9c7951273dd31efed66e0493",
+  "subject": {
+    "kind": "mach-o",
+    "sha256": "bbd8bc211f4649b4fad93731c69cdd9e6a8714c19fbe7284a8921813ea67a4b8",
+    "name": "_cmd.cpython-311-darwin.so"
+  },
+  "operation": "native_function_disassemble",
+  "params": {
+    "function": "0x1308f0"
+  },
+  "result": {
+    "assembly": "__Z9ColorInitP12PyMOLGlobals:\n  0x1308f0  f44fbea9             stp x20, x19, [sp, #-0x20]!\n  0x1308f4  fd7b01a9             stp x29, x30, [sp, #0x10]\n  0x1308f8  fd430091             add x29, sp, #0x10\n  0x1308fc  f30300aa             mov x19, x0\n  0x130900  00178052             mov w0, #0xb8\n  0x130904  6a810994             bl 0x390eac  ; __Znwm@stub\n  0x130908  00e4006f             movi v0.2d, #0x0\n  0x13090c  000003ad             stp q0, q0, [x0, #0x60]\n  0x130910  000004ad             stp q0, q0, [x0, #0x80]\n  0x130914  000000ad             stp q0, q0, [x0]\n  0x130918  000001ad             stp q0, q0, [x0, #0x20]\n  0x13091c  000002ad             stp q0, q0, [x0, #0x40]\n  0x130920  0028803d             str q0, [x0, #0xa0]\n  0x130924  08f0a752             mov w8, #0x3f800000\n  0x130928  0080853c             stur q0, [x0, #0x58]\n  0x13092c  0080863c             stur q0, [x0, #0x68]\n  0x130930  087800b9             str w8, [x0, #0x78]\n  0x130934  1f7c08a9             stp xzr, xzr, [x0, #0x80]\n  0x130938  1f600239             strb wzr, [x0, #0x98]\n  0x13093c  1f4800f9             str xzr, [x0, #0x90]\n  0x130940  00f6030f             fmov v0.2s, #1.0\n  0x130944  00c009fc             stur d0, [x0, #0x9c]\n  0x130948  08a400b9             str w8, [x0, #0xa4]\n  0x13094c  1ffc0aa9             stp xzr, xzr, [x0, #0xa8]\n  0x130950  1fb000b9             str wzr, [x0, #0xb0]\n  0x130954  601a00f9             str x0, [x19, #0x30]\n  0x130958  087c0a29             stp w8, wzr, [x0, #0x50]\n  0x13095c  e00313aa             mov x0, x19\n  0x130960  29adff97             bl 0x11be04  ; __Z10ColorResetP12PyMOLGlobals\n  0x130964  20008052             mov w0, #0x1\n  0x130968  fd7b41a9             ldp x29, x30, [sp, #0x10]\n  0x13096c  f44fc2a8             ldp x20, x19, [sp], #0x20\n  0x130970  c0035fd6             ret\n",
+    "entry": "0x1308f0",
+    "function": "__Z9ColorInitP12PyMOLGlobals",
+    "instructions": 33
+  },
+  "summary": "33 instructions of __Z9ColorInitP12PyMOLGlobals.",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "macos-aarch64"
+  },
+  "limitations": [],
+  "coverage": {
+    "status": "complete",
+    "examined": 33,
+    "total": 33
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x1308f0"
+    }
+  ],
+  "links": []
+}

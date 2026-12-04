@@ -1,0 +1,42 @@
+{
+  "id": "ev_062dc9d26e4e7d69b8089eeb2dbe01d39218f74d8e2127f15c118eacf308aa5a",
+  "subject": {
+    "kind": "mach-o",
+    "sha256": "bbd8bc211f4649b4fad93731c69cdd9e6a8714c19fbe7284a8921813ea67a4b8",
+    "name": "_cmd.cpython-311-darwin.so"
+  },
+  "operation": "native_bytes_show",
+  "params": {
+    "address": "0x414300",
+    "length": 160
+  },
+  "result": {
+    "address": "0x414300",
+    "ascii": "..<..............};.......<........?....qx;.....vY<........?...?Mz;......%:.....33.?Q..@Tz;......%:........?...@\\z;......%:.....ff.?.1.Afz;......%:........?..,A",
+    "file_offset": 4276992,
+    "hex": "bc103c00000000000300000000000000dc7d3b0000000000da103c00000000000000003f0000000071783b000000000076593c00000000009a99993f2e04813f4d7a3b0000000000c4253a00000000003333b33f51158040547a3b0000000000c7253a0000000000c3f5e83fac1cde405c7a3b0000000000ca253a00000000006666e63fe6311041667a3b0000000000cd253a0000000000cdccec3fdbf92c41",
+    "length": 160
+  },
+  "summary": "160 bytes at 0x414300.",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "macos-aarch64"
+  },
+  "limitations": [],
+  "coverage": {
+    "status": "complete",
+    "examined": 160,
+    "total": 160
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x414300"
+    }
+  ],
+  "links": []
+}

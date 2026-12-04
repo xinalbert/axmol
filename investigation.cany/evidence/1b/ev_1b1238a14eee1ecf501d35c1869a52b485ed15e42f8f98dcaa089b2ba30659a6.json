@@ -1,0 +1,461 @@
+{
+  "id": "ev_1b1238a14eee1ecf501d35c1869a52b485ed15e42f8f98dcaa089b2ba30659a6",
+  "subject": {
+    "kind": "mach-o",
+    "sha256": "bbd8bc211f4649b4fad93731c69cdd9e6a8714c19fbe7284a8921813ea67a4b8",
+    "name": "_cmd.cpython-311-darwin.so"
+  },
+  "operation": "native_functions_search",
+  "params": {
+    "case_sensitive": true,
+    "limit": 60,
+    "mode": "literal",
+    "offset": 0,
+    "pattern": "Selector"
+  },
+  "result": {
+    "functions": 122,
+    "imports": 0,
+    "matches": [
+      {
+        "address": "0x10c8ec",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN20SelectorAtomIteratorD0Ev",
+        "size": 8
+      },
+      {
+        "address": "0x2a667c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN11SelectorTmpD1Ev",
+        "size": 44
+      },
+      {
+        "address": "0x2b0c2c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN5pymol6ResultI12SelectorTmp2ED1Ev",
+        "size": 128
+      },
+      {
+        "address": "0x2b432c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN5pymol6ResultI11SelectorTmpED1Ev",
+        "size": 128
+      },
+      {
+        "address": "0x2e85dc",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z17ExecutiveRMSPairsP12PyMOLGlobalsRKNSt3__16vectorI11SelectorTmpNS1_9allocatorIS3_EEEEib",
+        "size": 1648
+      },
+      {
+        "address": "0x2eefac",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN12SelectorTmp2D1Ev",
+        "size": 44
+      },
+      {
+        "address": "0x2fc0f4",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN11SelectorTmpD2Ev",
+        "size": 44
+      },
+      {
+        "address": "0x3056c0",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZNSt3__16vectorI11SelectorTmpNS_9allocatorIS1_EEED1B8ne190107Ev",
+        "size": 104
+      },
+      {
+        "address": "0x306550",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZNSt3__128__exception_guard_exceptionsINS_6vectorI11SelectorTmpNS_9allocatorIS2_EEE16__destroy_vectorEED1B8ne190107Ev",
+        "size": 120
+      },
+      {
+        "address": "0x3065cc",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZNKSt3__16vectorI11SelectorTmpNS_9allocatorIS1_EEE20__throw_length_errorB8ne190107Ev",
+        "size": 20
+      },
+      {
+        "address": "0x325c54",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN20SelectorAtomIterator4nextEv",
+        "size": 76
+      },
+      {
+        "address": "0x325ca0",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z25SelectorRenameObjectAtomsP12PyMOLGlobalsP14ObjectMoleculeibb",
+        "size": 360
+      },
+      {
+        "address": "0x325e08",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z19SelectorUpdateTableP12PyMOLGlobalsii",
+        "size": 36
+      },
+      {
+        "address": "0x325e2c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z16SelectorIsMemberP12PyMOLGlobalsii",
+        "size": 80
+      },
+      {
+        "address": "0x325e7c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z34SelectorResidueVLAsTo3DMatchScoresP12PyMOLGlobalsP6CMatchPiiiS3_iiffffff",
+        "size": 2624
+      },
+      {
+        "address": "0x3268f8",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z21SelectorNameIsKeywordP12PyMOLGlobalsPKc",
+        "size": 320
+      },
+      {
+        "address": "0x326a38",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z21SelectorClassifyAtomsP12PyMOLGlobalsiiP14ObjectMolecule",
+        "size": 3116
+      },
+      {
+        "address": "0x327664",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZL31SelectorUpdateTableSingleObjectP12PyMOLGlobalsP14ObjectMoleculeib",
+        "size": 808
+      },
+      {
+        "address": "0x3279b4",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z34SelectorGetSpacialMapFromSeleCoordP12PyMOLGlobalsiifPPf",
+        "size": 948
+      },
+      {
+        "address": "0x327dbc",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN9CSelectorC1EP12PyMOLGlobalsP16CSelectorManager",
+        "size": 24
+      },
+      {
+        "address": "0x327dd4",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z23SelectorUpdateTableImplP12PyMOLGlobalsP9CSelectorii",
+        "size": 1916
+      },
+      {
+        "address": "0x328578",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZL23SelectorGetIndexVLAImplP12PyMOLGlobalsP9CSelectori",
+        "size": 364
+      },
+      {
+        "address": "0x3286e4",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN9CSelectorD1Ev",
+        "size": 4
+      },
+      {
+        "address": "0x3286e8",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZNSt3__110unique_ptrI9CSelectorNS_14default_deleteIS1_EEED1B8ne190107Ev",
+        "size": 64
+      },
+      {
+        "address": "0x328728",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z18SelectorDefragmentP12PyMOLGlobals",
+        "size": 544
+      },
+      {
+        "address": "0x328984",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z24SelectorGetNameFromIndexP12PyMOLGlobalsi",
+        "size": 96
+      },
+      {
+        "address": "0x3289e4",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z16SelectorAssignSSP12PyMOLGlobalsiiiiP14ObjectMoleculei",
+        "size": 9460
+      },
+      {
+        "address": "0x32affc",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z20SelectorGetSeleNCSetP12PyMOLGlobalsi",
+        "size": 392
+      },
+      {
+        "address": "0x32b184",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z22SelectorCheckNeighborsP12PyMOLGlobalsiP14ObjectMoleculeiiPiS3_",
+        "size": 436
+      },
+      {
+        "address": "0x32b338",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z22SelectorColorectionGetP12PyMOLGlobalsPKc",
+        "size": 800
+      },
+      {
+        "address": "0x32b6a4",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZL27SelectorManagerInsertMemberR16CSelectorManagerR12AtomInfoTypeii",
+        "size": 420
+      },
+      {
+        "address": "0x32b848",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z24SelectorColorectionApplyP12PyMOLGlobalsP7_objectPKc",
+        "size": 576
+      },
+      {
+        "address": "0x32baac",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z19SelectorIndexByNameP12PyMOLGlobalsPKci",
+        "size": 272
+      },
+      {
+        "address": "0x32bbc0",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z26SelectorColorectionSetNameP12PyMOLGlobalsP7_objectPKcPc",
+        "size": 436
+      },
+      {
+        "address": "0x32bdd0",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z15SelectorSetNameP12PyMOLGlobalsPKcS2_",
+        "size": 128
+      },
+      {
+        "address": "0x32be50",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z23SelectorColorectionFreeP12PyMOLGlobalsP7_objectPKc",
+        "size": 436
+      },
+      {
+        "address": "0x32c028",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z23SelectorSecretsAsPyListP12PyMOLGlobals",
+        "size": 400
+      },
+      {
+        "address": "0x32c1b8",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z16SelectorAsPyListP12PyMOLGlobalsi",
+        "size": 932
+      },
+      {
+        "address": "0x32c55c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z25SelectorSecretsFromPyListP12PyMOLGlobalsP7_object",
+        "size": 412
+      },
+      {
+        "address": "0x32c724",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z18SelectorFromPyListP12PyMOLGlobalsPKcP7_object",
+        "size": 1540
+      },
+      {
+        "address": "0x32cd28",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z14SelectorDeleteP12PyMOLGlobalsPKc",
+        "size": 120
+      },
+      {
+        "address": "0x32cda0",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z14SelectorVdwFitP12PyMOLGlobalsiiiifi",
+        "size": 928
+      },
+      {
+        "address": "0x32d1a4",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z27SelectorGetInterstateVectorP12PyMOLGlobalsiiiif",
+        "size": 1192
+      },
+      {
+        "address": "0x32d754",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z22SelectorGetPairIndicesP12PyMOLGlobalsiiiiiffPPiPPP14ObjectMolecule",
+        "size": 1128
+      },
+      {
+        "address": "0x32dbe4",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z24SelectorCreateAlignmentsP12PyMOLGlobalsPiiS1_iS1_PKcS3_ii",
+        "size": 1676
+      },
+      {
+        "address": "0x32e270",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZL23SelectorGetObjAtmOffsetP9CSelectorPK14ObjectMoleculei",
+        "size": 480
+      },
+      {
+        "address": "0x32e450",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZL22SelectorEmbedSelectionP12PyMOLGlobalsPKiN5pymol12zstring_viewEP14ObjectMoleculeii",
+        "size": 1104
+      },
+      {
+        "address": "0x32e8a0",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z19SelectorCountStatesP12PyMOLGlobalsi",
+        "size": 392
+      },
+      {
+        "address": "0x32ea28",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z25SelectorCheckIntersectionP12PyMOLGlobalsii",
+        "size": 520
+      },
+      {
+        "address": "0x32ec30",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z18SelectorCountAtomsP12PyMOLGlobalsii",
+        "size": 248
+      },
+      {
+        "address": "0x32ed28",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z40SelectorSetDeleteFlagOnSelectionInObjectP12PyMOLGlobalsiP14ObjectMoleculea",
+        "size": 348
+      },
+      {
+        "address": "0x32ee84",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z21SelectorGetResidueVLAP12PyMOLGlobalsiiP14ObjectMolecule",
+        "size": 816
+      },
+      {
+        "address": "0x32f22c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z24SelectorUpdateObjectSeleP12PyMOLGlobalsP14ObjectMolecule",
+        "size": 372
+      },
+      {
+        "address": "0x32f3a0",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z14SelectorCreateP12PyMOLGlobalsPKcS2_P14ObjectMoleculeiP9Multipick",
+        "size": 92
+      },
+      {
+        "address": "0x32f3fc",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z15SelectorLogSeleP12PyMOLGlobalsPKc",
+        "size": 1800
+      },
+      {
+        "address": "0x32fb80",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z18SelectorMoveMemberP12PyMOLGlobalsiii",
+        "size": 88
+      },
+      {
+        "address": "0x32fbd8",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z35SelectorGetFastSingleObjectMoleculeP12PyMOLGlobalsi",
+        "size": 136
+      },
+      {
+        "address": "0x32fc60",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z31SelectorGetSingleObjectMoleculeP12PyMOLGlobalsi",
+        "size": 292
+      },
+      {
+        "address": "0x32fd84",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z36SelectorGetFastSingleAtomObjectIndexP12PyMOLGlobalsiPi",
+        "size": 472
+      },
+      {
+        "address": "0x32ff5c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z32SelectorGetSingleAtomObjectIndexP12PyMOLGlobalsi",
+        "size": 816
+      }
+    ],
+    "total": 122
+  },
+  "summary": "122 functions and 0 imports match \"Selector\".",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "macos-aarch64"
+  },
+  "limitations": [],
+  "coverage": {
+    "status": "partial",
+    "examined": 60,
+    "total": 122,
+    "next_offset": 60
+  },
+  "locations": [],
+  "links": []
+}

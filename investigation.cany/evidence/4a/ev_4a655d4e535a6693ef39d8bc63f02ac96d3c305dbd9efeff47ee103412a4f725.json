@@ -1,0 +1,75 @@
+{
+  "id": "ev_4a655d4e535a6693ef39d8bc63f02ac96d3c305dbd9efeff47ee103412a4f725",
+  "subject": {
+    "kind": "mach-o",
+    "sha256": "bbd8bc211f4649b4fad93731c69cdd9e6a8714c19fbe7284a8921813ea67a4b8",
+    "name": "_cmd.cpython-311-darwin.so"
+  },
+  "operation": "native_functions_search",
+  "params": {
+    "case_sensitive": true,
+    "limit": 40,
+    "mode": "literal",
+    "offset": 0,
+    "pattern": "AtomInfoKnown"
+  },
+  "result": {
+    "functions": 5,
+    "imports": 0,
+    "matches": [
+      {
+        "address": "0x1ab420",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z25AtomInfoKnownWaterResNameP12PyMOLGlobalsPKc",
+        "size": 300
+      },
+      {
+        "address": "0x1ab54c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z27AtomInfoKnownPolymerResNamePKc",
+        "size": 136
+      },
+      {
+        "address": "0x1ab5d4",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z27AtomInfoKnownProteinResNamePKc",
+        "size": 808
+      },
+      {
+        "address": "0x1ab8fc",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z27AtomInfoKnownNucleicResNamePKc",
+        "size": 120
+      },
+      {
+        "address": "0x1ab974",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z23AtomInfoKnownPNAResNamePKc",
+        "size": 252
+      }
+    ],
+    "total": 5
+  },
+  "summary": "5 functions and 0 imports match \"AtomInfoKnown\".",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "macos-aarch64"
+  },
+  "limitations": [],
+  "coverage": {
+    "status": "complete",
+    "examined": 5,
+    "total": 5
+  },
+  "locations": [],
+  "links": []
+}

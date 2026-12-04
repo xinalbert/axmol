@@ -1,0 +1,19 @@
+{
+  "id": "unk_6b30a1115f9b58cb",
+  "revision": 2,
+  "question": "Inside SelectorClassifyAtoms @0x326a38, which of the per-element bonded-neighbour counters decides class flag 0x08000080, i.e. how does the target file an atom as organic versus inorganic versus solvent? The calls to ObjectMoleculeIsAtomBondedToName @0x2430dc with element symbols from the two-byte table at 0x3a25cf are observed, and each result lands in a distinct stack counter, but the branch around 0x327520-0x3275f0 (fcmp s10, s11 at 0x3275a0, the constant 0x08000080 stored at 0x3275ac/0x3275b0) was not walked to a conclusion.",
+  "severity": "low",
+  "domain": "selection",
+  "status": "open",
+  "probes": [
+    "objdump -d 0x327480..0x327a00 of _cmd.so into a file and walk the counter uses in python, mapping each stack slot to the branch that stores 0x08000080",
+    "check whether the class byte is also written by the residue-name tries already read (AtomInfoKnown*ResName) rather than by the neighbour counters"
+  ],
+  "evidence_for": [
+    "ev_50ae0a10b0e94c0dcf8fbfd3f2d7dd2d7ea55c1c8a2fe3e79e18f45a25ab95d4",
+    "ev_cb9ea0aaabe8bc8214a4a7d452fdecf612e85cb417dc2f9a3faff84b6259480e",
+    "ev_c385b35507964f15f5967da405c1d3f7d7f36ebd8c57b9a28311960cbc6bd939"
+  ],
+  "evidence_against": [],
+  "resolution": "Partially settled this turn by walking the full disassembly (ev_353c27f9, ev_dc62c8c9, ev_cb9ea0aa, ev_607bc604). Observed: SelectorClassifyAtoms keeps bonded-neighbour booleans in stack slots and gates class flags with them. Each of the 5 calls to ObjectMoleculeIsAtomBondedToName @0x2430dc passes a name read straight from __cstring (adr x2 -> that address, confirmed by reading the bytes there): 'C' at 0x3c8950 (inside ' for bonding' + NUL + C) goes to slot 0x30; \"O3'\" at 0x3c2eb1, cset-converted, to slot 0x28; 'N' at 0x3a25cf (the two-byte symbol table) to slot 0x10; 'P' at 0x3a25e1 to slot 0x18; \"O3*\" at 0x3c2ead to a zero-test at 0x3272a8; also \"O4'/O4*\" to 0x2c, \"O1X\" to 0x24, \"O2X/O2*\" to 0x1c, \"C/O2'\" to 0x14, 'S' to 0x38. Three outcomes: if slots 0x38, 0x2c, 0x24, 0x1c, 0x14 are ALL zero but 0x18 OR 0x28 is set, w22 = mov 0x40 / movk 0x800 lsl 16 / add 0x40 = 0x08000080; if 0x34 and 0x3c are set and 0x10 OR 0x30 is set, w22 = 0x08000040; if only the 0x50 flag (no neighbour name matched) is set, w22 = 0x10000000 or 0x40000000 by csel. Also observed 0x3275f0 OR-ing 0x80000000 into [atom+0x4c]. Inferred: 0x08000080 marks phosphate-linked / nucleic-ish atoms (gated on a bonded P or O3'), 0x08000040 marks N-or-C bonded atoms, 0x08000000 is the base. Still unknown: which selector class each bit means, because the flag names are compile-time constants, there are 0 'CLASS_' strings in the 16,745,904 bytes, and constants.pyc exposes no class constants. Sheet row 26 therefore stays estimated."
+}

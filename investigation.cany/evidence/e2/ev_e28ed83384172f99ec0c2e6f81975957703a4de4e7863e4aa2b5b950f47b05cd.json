@@ -1,0 +1,768 @@
+{
+  "id": "ev_e28ed83384172f99ec0c2e6f81975957703a4de4e7863e4aa2b5b950f47b05cd",
+  "subject": {
+    "kind": "mach-o",
+    "sha256": "bbd8bc211f4649b4fad93731c69cdd9e6a8714c19fbe7284a8921813ea67a4b8",
+    "name": "_cmd.cpython-311-darwin.so"
+  },
+  "operation": "native_functions_search",
+  "params": {
+    "case_sensitive": true,
+    "limit": 120,
+    "mode": "literal",
+    "offset": 0,
+    "pattern": "Bond"
+  },
+  "result": {
+    "functions": 104,
+    "imports": 0,
+    "matches": [
+      {
+        "address": "0x4fc5c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN12_GLOBAL__N_19BondArrayD1Ev",
+        "size": 4
+      },
+      {
+        "address": "0x4fc60",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN12_GLOBAL__N_19BondArrayD0Ev",
+        "size": 8
+      },
+      {
+        "address": "0x4fc68",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN12_GLOBAL__N_19BondArray10set_schemaERKNSt3__16vectorINS_8schema_tENS1_9allocatorIS3_EEEE",
+        "size": 248
+      },
+      {
+        "address": "0x4fd60",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN12_GLOBAL__N_19BondArray10insert_rowERKNSt3__16vectorINS1_12basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEENS6_IS8_EEEE",
+        "size": 436
+      },
+      {
+        "address": "0x1835f4",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z18SceneClickPickBondP12PyMOLGlobalsiiiRK12NamedPicking",
+        "size": 1700
+      },
+      {
+        "address": "0x1aaddc",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z21AtomInfoCheckUniqueIDP12PyMOLGlobalsP8BondType",
+        "size": 56
+      },
+      {
+        "address": "0x1aae14",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z12BondTypeInitP8BondType",
+        "size": 12
+      },
+      {
+        "address": "0x1aae20",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z13BondTypeInit2P8BondTypeiii",
+        "size": 20
+      },
+      {
+        "address": "0x1acd0c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z16AtomInfoBondCopyP12PyMOLGlobalsPK8BondTypePS1_",
+        "size": 132
+      },
+      {
+        "address": "0x1acd90",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z17AtomInfoPurgeBondP12PyMOLGlobalsP8BondType",
+        "size": 80
+      },
+      {
+        "address": "0x1ade14",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z21AtomInfoGetBondLengthP12PyMOLGlobalsPK12AtomInfoTypeS3_",
+        "size": 1028
+      },
+      {
+        "address": "0x1afae4",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZNK8BondType8hasSymOpEv",
+        "size": 52
+      },
+      {
+        "address": "0x1b3128",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z31Copy_Into_BondType_From_VersionPKviP8BondTypei",
+        "size": 348
+      },
+      {
+        "address": "0x1b3284",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z24Copy_To_BondType_VersioniP8BondTypei",
+        "size": 432
+      },
+      {
+        "address": "0x1c03c8",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN5pymol3vlaI8BondTypeED1Ev",
+        "size": 48
+      },
+      {
+        "address": "0x1c7684",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZL13BondTypeInit3P12PyMOLGlobalsP8BondTypejjPKcS4_i",
+        "size": 316
+      },
+      {
+        "address": "0x1e8fa8",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z11BondComparePK8BondTypeS1_",
+        "size": 84
+      },
+      {
+        "address": "0x1e8ffc",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z11BondInOrderPK8BondTypeii",
+        "size": 104
+      },
+      {
+        "address": "0x1f3264",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z13MOLV3000ParseP12PyMOLGlobalsPKcRP12AtomInfoTypeRP8BondTypeRPfRiSB_",
+        "size": 2648
+      },
+      {
+        "address": "0x21de60",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z8VLASize2I8BondTypeEvRN5pymol3vlaIT_EEm",
+        "size": 80
+      },
+      {
+        "address": "0x2227ec",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z26ObjectMoleculeCheckBondSepP14ObjectMoleculeiii",
+        "size": 464
+      },
+      {
+        "address": "0x2232b0",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z28ObjectMoleculeAreAtomsBondedP14ObjectMoleculeii",
+        "size": 96
+      },
+      {
+        "address": "0x22605c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z32ObjectMoleculeInferChemFromBondsP14ObjectMoleculei",
+        "size": 1664
+      },
+      {
+        "address": "0x229260",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z21ObjectMoleculeAddBondP14ObjectMoleculeiiiN5pymol12zstring_viewE",
+        "size": 516
+      },
+      {
+        "address": "0x229468",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z30ObjectMoleculeAddBondByIndicesP14ObjectMoleculejji",
+        "size": 704
+      },
+      {
+        "address": "0x229744",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z25ObjectMoleculeAdjustBondsP14ObjectMoleculeiiiiN5pymol12zstring_viewE",
+        "size": 684
+      },
+      {
+        "address": "0x2299f0",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z25ObjectMoleculeRemoveBondsP14ObjectMoleculeii",
+        "size": 584
+      },
+      {
+        "address": "0x239a5c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z26ObjectMoleculeInitBondPathP14ObjectMoleculeP19ObjectMoleculeBPRec",
+        "size": 116
+      },
+      {
+        "address": "0x239ad0",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z27ObjectMoleculePurgeBondPathP14ObjectMoleculeP19ObjectMoleculeBPRec",
+        "size": 64
+      },
+      {
+        "address": "0x239b10",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z26ObjectMoleculeGetBondPathsP14ObjectMoleculeiiP19ObjectMoleculeBPRec",
+        "size": 336
+      },
+      {
+        "address": "0x239c60",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z26ObjectMoleculeGetBondPrintP14ObjectMoleculeiiPi",
+        "size": 852
+      },
+      {
+        "address": "0x239fb4",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z31ObjectMoleculeGetAvgHBondVectorP14ObjectMoleculeiiPfS1_",
+        "size": 948
+      },
+      {
+        "address": "0x23c3bc",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZL15BondTypeInOrderP12PyMOLGlobalsPK8BondTypeii",
+        "size": 68
+      },
+      {
+        "address": "0x242300",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZL14populate_otherP8OtherReciPK12AtomInfoTypePK8BondTypePK14ObjectMolecule",
+        "size": 972
+      },
+      {
+        "address": "0x2430dc",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z32ObjectMoleculeIsAtomBondedToNameP14ObjectMoleculeiPKci",
+        "size": 388
+      },
+      {
+        "address": "0x243260",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z29ObjectMoleculeAreAtomsBonded2P14ObjectMoleculeiS0_i",
+        "size": 128
+      },
+      {
+        "address": "0x2432e0",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z32ObjectMoleculeIsAtomBondedToSelePK14ObjectMoleculeii",
+        "size": 176
+      },
+      {
+        "address": "0x249cd0",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z31ObjectMoleculeInitHBondCriteriaP12PyMOLGlobalsP13HBondCriteria",
+        "size": 368
+      },
+      {
+        "address": "0x249e40",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z27ObjectMoleculeGetCheckHBondPP12AtomInfoTypePfP14ObjectMoleculeiiS4_iiP13HBondCriteria",
+        "size": 580
+      },
+      {
+        "address": "0x24a33c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZL23ObjectMoleculeTestHBondPfS_S_S_P13HBondCriteria",
+        "size": 568
+      },
+      {
+        "address": "0x24bfb8",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z21ObjectMoleculeConnectP14ObjectMoleculeRiRN5pymol3vlaI8BondTypeEEP8CoordSetiib",
+        "size": 3788
+      },
+      {
+        "address": "0x269e4c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN10RepCylBondD2Ev",
+        "size": 64
+      },
+      {
+        "address": "0x269e90",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN10RepCylBondD1Ev",
+        "size": 64
+      },
+      {
+        "address": "0x269ed4",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN10RepCylBondD0Ev",
+        "size": 72
+      },
+      {
+        "address": "0x269f20",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN10RepCylBond6renderEP10RenderInfo",
+        "size": 1048
+      },
+      {
+        "address": "0x26a3dc",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z13RepCylBondNewP8CoordSeti",
+        "size": 9364
+      },
+      {
+        "address": "0x26cb28",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZZ13RepCylBondNewP8CoordSetiENK3$_0clEP12AtomInfoTypeiiPKf",
+        "size": 408
+      },
+      {
+        "address": "0x26cfc0",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z25RepCylBondRenderImmediateP8CoordSetP10RenderInfo",
+        "size": 784
+      },
+      {
+        "address": "0x2919b4",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN11RepWireBondD2Ev",
+        "size": 64
+      },
+      {
+        "address": "0x2919f8",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN11RepWireBondD1Ev",
+        "size": 64
+      },
+      {
+        "address": "0x291a3c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN11RepWireBondD0Ev",
+        "size": 72
+      },
+      {
+        "address": "0x291a88",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z26RepWireBondRenderImmediateP8CoordSetP10RenderInfo",
+        "size": 664
+      },
+      {
+        "address": "0x291d20",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN11RepWireBond6renderEP10RenderInfo",
+        "size": 456
+      },
+      {
+        "address": "0x291ee8",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZL22RepWireBondCGOGenerateP11RepWireBondP10RenderInfo",
+        "size": 624
+      },
+      {
+        "address": "0x292188",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z14RepWireBondNewP8CoordSeti",
+        "size": 8168
+      },
+      {
+        "address": "0x29442c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZNK11RepWireBond4typeEv",
+        "size": 8
+      },
+      {
+        "address": "0x29a438",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z35SideChainHelperMarkNonCartoonBondedPbPK14ObjectMoleculePK8CoordSetbb",
+        "size": 596
+      },
+      {
+        "address": "0x29a68c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z25SideChainHelperFilterBondP12PyMOLGlobalsPKbPK12AtomInfoTypeS5_iiiPiS6_",
+        "size": 932
+      },
+      {
+        "address": "0x2a3ccc",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z16EditorIsBondModeP12PyMOLGlobals",
+        "size": 12
+      },
+      {
+        "address": "0x2c83bc",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z21ExecutiveGetBondPrintP12PyMOLGlobalsPKciiPi",
+        "size": 124
+      },
+      {
+        "address": "0x2ddf50",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z13ExecutiveBondP12PyMOLGlobalsPKcS2_iiiN5pymol12zstring_viewE",
+        "size": 4500
+      },
+      {
+        "address": "0x2e9300",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z33ExecutiveSetBondSettingFromStringP12PyMOLGlobalsiPKcS2_S2_iii",
+        "size": 1368
+      },
+      {
+        "address": "0x2e9858",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z23ExecutiveGetBondSettingP12PyMOLGlobalsiPcPKciii",
+        "size": 772
+      },
+      {
+        "address": "0x2e9b5c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z23ExecutiveSetBondSettingP12PyMOLGlobalsiP7_objectPKcS4_iii",
+        "size": 1344
+      },
+      {
+        "address": "0x2ea09c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z25ExecutiveUnsetBondSettingP12PyMOLGlobalsiPKcS2_iii",
+        "size": 976
+      },
+      {
+        "address": "0x2f7aec",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z25ExecutiveAddBondByIndicesP12PyMOLGlobalsN5pymol12zstring_viewEjji",
+        "size": 528
+      },
+      {
+        "address": "0x308178",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN5pymol19HalogenBondCriteriaC2EP12PyMOLGlobals",
+        "size": 272
+      },
+      {
+        "address": "0x308288",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN5pymol19HalogenBondCriteriaC1EP12PyMOLGlobals",
+        "size": 4
+      },
+      {
+        "address": "0x3084b0",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN5pymol27FindHalogenBondInteractionsEP12PyMOLGlobalsP7DistSetiiiifPf",
+        "size": 1780
+      },
+      {
+        "address": "0x308e28",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN5pymolL26CheckHalogenBondAsAcceptorEP14ObjectMoleculeiiS1_iiPNS_19HalogenBondCriteriaE",
+        "size": 592
+      },
+      {
+        "address": "0x309078",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN5pymolL23CheckHalogenBondAsDonorEP14ObjectMoleculeiiS1_iiPNS_19HalogenBondCriteriaE",
+        "size": 548
+      },
+      {
+        "address": "0x309dc8",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN5pymolL23TestHalogenBondAcceptorEPfS0_S0_PNS_19HalogenBondCriteriaE",
+        "size": 412
+      },
+      {
+        "address": "0x309f64",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN5pymolL20TestHalogenBondDonorEPfS0_S0_PNS_19HalogenBondCriteriaE",
+        "size": 400
+      },
+      {
+        "address": "0x30a370",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z21MaeExportGetBondStylePK12AtomInfoTypeS1_",
+        "size": 48
+      },
+      {
+        "address": "0x30a880",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN16MoleculeExporter14isExcludedBondEii",
+        "size": 8
+      },
+      {
+        "address": "0x30a888",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN16MoleculeExporter14isExcludedBondEPK8BondType",
+        "size": 20
+      },
+      {
+        "address": "0x30aa24",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN16MoleculeExporter16populateBondRefsEv",
+        "size": 420
+      },
+      {
+        "address": "0x30b850",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z26MoleculeExporterGetPyBondsP12PyMOLGlobalsPKci",
+        "size": 488
+      },
+      {
+        "address": "0x30bae4",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN23MoleculeExporterPyBondsD1Ev",
+        "size": 108
+      },
+      {
+        "address": "0x30c140",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN19MoleculeExporterPDB14isExcludedBondEii",
+        "size": 64
+      },
+      {
+        "address": "0x30c270",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN19MoleculeExporterPDB10writeBondsEv",
+        "size": 1396
+      },
+      {
+        "address": "0x30cf7c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN21MoleculeExporterPMCIF10writeBondsEv",
+        "size": 180
+      },
+      {
+        "address": "0x30d36c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN19MoleculeExporterCIF10writeBondsEv",
+        "size": 12
+      },
+      {
+        "address": "0x30d778",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN19MoleculeExporterMOL14isExcludedBondEPK8BondType",
+        "size": 52
+      },
+      {
+        "address": "0x30d930",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN19MoleculeExporterSDF10writeBondsEv",
+        "size": 276
+      },
+      {
+        "address": "0x30dbf4",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN19MoleculeExporterMOL10writeBondsEv",
+        "size": 268
+      },
+      {
+        "address": "0x30e9d0",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN20MoleculeExporterMOL210writeBondsEv",
+        "size": 580
+      },
+      {
+        "address": "0x30ef0c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN19MoleculeExporterXYZ10writeBondsEv",
+        "size": 92
+      },
+      {
+        "address": "0x30f0fc",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZNK19MoleculeExporterMAE17excludeSymOpBondsEv",
+        "size": 16
+      },
+      {
+        "address": "0x30f6d8",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN19MoleculeExporterMAE10writeBondsEv",
+        "size": 852
+      },
+      {
+        "address": "0x311d40",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN23MoleculeExporterPyBondsD0Ev",
+        "size": 108
+      },
+      {
+        "address": "0x311db0",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN23MoleculeExporterPyBonds10writeBondsEv",
+        "size": 200
+      },
+      {
+        "address": "0x312000",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZN22MoleculeExporterChemPy10writeBondsEv",
+        "size": 508
+      },
+      {
+        "address": "0x312434",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZNKSt3__16vectorI7BondRefNS_9allocatorIS1_EEE20__throw_length_errorB8ne190107Ev",
+        "size": 20
+      },
+      {
+        "address": "0x330be0",
+        "demangled": null,
+        "kind": "function",
+        "name": "__Z26SelectorIsAtomBondedToSeleP12PyMOLGlobalsP14ObjectMoleculeii",
+        "size": 80
+      },
+      {
+        "address": "0x350e04",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZL7CmdBondP7_objectS0_",
+        "size": 796
+      },
+      {
+        "address": "0x351134",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZL10CmdAddBondP7_objectS0_",
+        "size": 676
+      },
+      {
+        "address": "0x35a34c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZL15CmdGetBondPrintP7_objectS0_",
+        "size": 568
+      },
+      {
+        "address": "0x35d698",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZL11CmdGetBondsP7_objectS0_",
+        "size": 544
+      },
+      {
+        "address": "0x372638",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZL10CmdSetBondP7_objectS0_",
+        "size": 1676
+      },
+      {
+        "address": "0x372d20",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZL10CmdGetBondP7_objectS0_",
+        "size": 1560
+      },
+      {
+        "address": "0x37d40c",
+        "demangled": null,
+        "kind": "function",
+        "name": "__ZL12CmdUnsetBondP7_objectS0_",
+        "size": 1636
+      },
+      {
+        "address": "0x384568",
+        "demangled": null,
+        "kind": "function",
+        "name": "_PyMOL_CmdSetBond",
+        "size": 496
+      },
+      {
+        "address": "0x38476c",
+        "demangled": null,
+        "kind": "function",
+        "name": "_PyMOL_CmdUnsetBond",
+        "size": 476
+      }
+    ],
+    "total": 104
+  },
+  "summary": "104 functions and 0 imports match \"Bond\".",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "macos-aarch64"
+  },
+  "limitations": [],
+  "coverage": {
+    "status": "complete",
+    "examined": 104,
+    "total": 104
+  },
+  "locations": [],
+  "links": []
+}

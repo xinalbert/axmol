@@ -1,0 +1,130 @@
+{
+  "id": "ev_979b4b54d7faf5244ec8f8fc2507e10994fdabc78b94510746cf5109fee308a0",
+  "subject": {
+    "kind": "mach-o",
+    "sha256": "bbd8bc211f4649b4fad93731c69cdd9e6a8714c19fbe7284a8921813ea67a4b8",
+    "name": "_cmd.cpython-311-darwin.so"
+  },
+  "operation": "core_overview_show",
+  "params": {},
+  "result": {
+    "architecture": "arm64",
+    "bits": 64,
+    "counts": {
+      "basic_blocks": 151133,
+      "cross_references": 205745,
+      "exports": 3715,
+      "functions": 7164,
+      "functions_with_generated_names": 34,
+      "imports": 0,
+      "instructions": 899545,
+      "jump_tables": 0,
+      "strings": 106147,
+      "symbols": 12135
+    },
+    "discovered_by": {
+      "call": 5,
+      "code_pointer": 29,
+      "stub": 500,
+      "symbol": 6630
+    },
+    "endianness": "little",
+    "entry_point": null,
+    "file": "_cmd.cpython-311-darwin.so",
+    "format": "mach-o",
+    "image_base": "0x0",
+    "info": {
+      "fixups": "dyld info (rebase/bind opcodes)",
+      "install_name": "@rpath/_cmd.cpython-311-darwin.so",
+      "min_os": "11.0.0",
+      "platform": "macos",
+      "sdk": "15.1.0",
+      "uuid": "a74fc9496d4a39feac89c58ce7283a69"
+    },
+    "kind": "shared-library",
+    "libraries": [
+      "@executable_path/lib/libpng16.16.dylib",
+      "@executable_path/lib/libfreetype.6.dylib",
+      "/usr/lib/libxml2.2.dylib",
+      "@rpath/libGLEW.2.1.dylib",
+      "@executable_path/lib/libnetcdf.22.dylib",
+      "/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL",
+      "@rpath/libc++.1.dylib",
+      "/usr/lib/libSystem.B.dylib"
+    ],
+    "mitigations": {
+      "canary": true,
+      "code_signature": true,
+      "control_flow_guard": null,
+      "encrypted": null,
+      "fortify": null,
+      "high_entropy_va": null,
+      "no_seh": null,
+      "nx": true,
+      "pie": false,
+      "relro": null,
+      "stripped": false
+    },
+    "section_count": 19,
+    "segments": [
+      {
+        "end": "0x404000",
+        "name": "__TEXT",
+        "perms": "r-x",
+        "size": 4210688,
+        "start": "0x0"
+      },
+      {
+        "end": "0x41c000",
+        "name": "__DATA_CONST",
+        "perms": "rw-",
+        "size": 98304,
+        "start": "0x404000"
+      },
+      {
+        "end": "0x858000",
+        "name": "__DATA",
+        "perms": "rw-",
+        "size": 4440064,
+        "start": "0x41c000"
+      },
+      {
+        "end": "0x96c000",
+        "name": "__LINKEDIT",
+        "perms": "r--",
+        "size": 1130496,
+        "start": "0x858000"
+      }
+    ],
+    "toolchain_hints": [],
+    "warnings": [
+      "imports: Invalid Mach-O symbol library ordinal"
+    ]
+  },
+  "summary": "Mach-O (macOS, iOS) shared-library for arm64 with 7164 functions, 106147 strings, 0 imports from 8 libraries.",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "macos-aarch64"
+  },
+  "limitations": [
+    {
+      "code": "indirect_jumps_unresolved",
+      "message": "615 indirect jumps could not be resolved; code they reach may be missing"
+    },
+    {
+      "code": "static_analysis_only",
+      "message": "functions reached only through computed pointers or at run time may be missing; absence is not proof"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 1,
+    "total": 1
+  },
+  "locations": [],
+  "links": []
+}

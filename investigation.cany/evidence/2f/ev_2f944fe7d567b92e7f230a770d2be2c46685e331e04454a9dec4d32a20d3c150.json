@@ -1,0 +1,1293 @@
+{
+  "id": "ev_2f944fe7d567b92e7f230a770d2be2c46685e331e04454a9dec4d32a20d3c150",
+  "subject": {
+    "kind": "directory",
+    "sha256": "4ae7bfbb269b0dba4fa63331a9cbcdcdf515041f8a6c752d9703315d3726520c",
+    "name": "Open-Source-PyMOL.app"
+  },
+  "operation": "core_archive_show",
+  "params": {
+    "if_tampered": true,
+    "limit": 200,
+    "max_depth": 2,
+    "max_entries": 200000,
+    "max_total_bytes": 4294967296,
+    "offset": 0,
+    "path": "/Volumes/albert_xin/Applications/Open-Source-PyMOL.app"
+  },
+  "result": {
+    "by_kind": {
+      "binary": 1989,
+      "css": 4,
+      "directory": 508,
+      "gif": 126,
+      "html": 96,
+      "json": 22,
+      "macho": 1001,
+      "macho-fat": 2,
+      "png": 18,
+      "svg": 8,
+      "text": 3641,
+      "xml-plist": 1,
+      "zip": 2
+    },
+    "containers": [
+      {
+        "declared": 192,
+        "entries": 192,
+        "kind": "zip",
+        "path": "Contents/MacOS/lib/library.zip!/",
+        "truncated": false,
+        "zip64": false
+      },
+      {
+        "declared": 192,
+        "entries": 192,
+        "kind": "zip",
+        "path": "Contents/Resources/lib/library.zip!/",
+        "truncated": false,
+        "zip64": false
+      }
+    ],
+    "content_id": "inv_4ae7bfbb269b0dba4fa63331a9cbcdcdf515041f8a6c752d9703315d3726520c",
+    "contradictions": [],
+    "entries": [
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Frameworks",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/MacOS",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/PyQt5.uic.widget-plugins",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/bin",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/share",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/share/tcl8",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/share/tcl8.6",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/share/tk8.6",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/share/tk8.6/demos",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/share/tk8.6/images",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/share/tk8.6/msgs",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/share/tk8.6/ttk",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/share/tk8.6/demos/images",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/share/tcl8.6/encoding",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/share/tcl8.6/http1.0",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/share/tcl8.6/msgs",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/share/tcl8.6/opt0.4",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/share/tcl8/8.4",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/share/tcl8/8.5",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/share/tcl8/8.6",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/share/tcl8/8.6/tdbc",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/share/tcl8/8.4/platform",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/Bio",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/BioSQL",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/Pmw",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/asyncio",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/chempy",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/collections",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/concurrent",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/ctypes",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/email",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/encodings",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/html",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/http",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/importlib",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/json",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/logging",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/msgpack",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/multiprocessing",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/numpy",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pmg_qt",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pmg_tk",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pydoc_data",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol2",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/re",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/rules",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/sqlite3",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/tkinter",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/unittest",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/urllib",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/xml",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/xmlrpc",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/xml/dom",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/xml/etree",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/xml/parsers",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/xml/sax",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/rules/contrib",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/rules/templatetags",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/Qt",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/plugins",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/stereochemistry",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/wizard",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path/data",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path/examples",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path/test",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path/test/dat",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path/examples/chempy",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path/examples/cookbook",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path/examples/devel",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path/examples/launching",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path/data/chempy",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path/data/demo",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path/data/openvr",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path/data/pmg_qt",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path/data/pmg_tk",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path/data/pymol",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path/data/shaders",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path/data/startup",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path/data/test",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path/data/tut",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path/data/startup/apbs_gui",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path/data/startup/lightingsettings_gui",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path/data/pymol/icons",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path/data/pymol/matrices",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path/data/pmg_tk/bitmaps",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path/data/pmg_tk/bitmaps/builder",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path/data/pmg_qt/icons",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path/data/pmg_qt/styles",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path/data/chempy/fragments",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path/data/chempy/sidechains",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pymol/pymol_path/data/chempy/tinker",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pmg_tk/skins",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pmg_tk/startup",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pmg_tk/skins/demo",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pmg_tk/skins/normal",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pmg_qt/forms",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/pmg_qt/syntax",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/numpy/_core",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/numpy/_typing",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/numpy/_utils",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/numpy/char",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/numpy/core",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/numpy/doc",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/numpy/fft",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/numpy/lib",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/numpy/linalg",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/numpy/ma",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/numpy/matrixlib",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/numpy/polynomial",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/numpy/random",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/numpy/rec",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/numpy/strings",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/numpy/testing",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/numpy/typing",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/numpy/testing/_private",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/numpy/random/lib",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/multiprocessing/dummy",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/importlib/resources",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/email/mime",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/ctypes/macholib",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/concurrent/futures",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/chempy/bmin",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/chempy/champ",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/chempy/fast",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/chempy/fragments",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/chempy/mmtf",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/chempy/tinker",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/Qt5",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/uic",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/uic/Compiler",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/uic/Loader",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/uic/port_v2",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/uic/port_v3",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/uic/widget-plugins",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtBluetooth",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtCore",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtDBus",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtGui",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtHelp",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtLocation",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtMacExtras",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtMultimedia",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtMultimediaWidgets",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtNetwork",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtNfc",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtOpenGL",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtPositioning",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtPrintSupport",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtQml",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtQuick",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtQuick3D",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtQuickWidgets",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtRemoteObjects",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtSensors",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtSerialPort",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtSql",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtSvg",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtTest",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtTextToSpeech",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtWebChannel",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtWebSockets",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtWidgets",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtXml",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/bindings/QtXmlPatterns",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/Qt5/plugins",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/Qt5/translations",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/Qt5/plugins/generic",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/Qt5/plugins/iconengines",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/Qt5/plugins/imageformats",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/Qt5/plugins/platforminputcontexts",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/Qt5/plugins/platforms",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/Qt5/plugins/platformthemes",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/PyQt5/Qt5/plugins/styles",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/Pmw/Pmw_2_1_1",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/Pmw/Pmw_2_1_1/bin",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/Pmw/Pmw_2_1_1/contrib",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/Pmw/Pmw_2_1_1/demos",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/Pmw/Pmw_2_1_1/doc",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/Pmw/Pmw_2_1_1/lib",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/Pmw/Pmw_2_1_1/tests",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/Bio/Affy",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/Bio/Align",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/Bio/AlignIO",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/Bio/Alphabet",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/Bio/Application",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/Bio/Blast",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/Bio/CAPS",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/Bio/Cluster",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/Bio/Compass",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/Bio/Data",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/Bio/Emboss",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/Bio/Entrez",
+        "size": 0
+      },
+      {
+        "depth": 0,
+        "kind": "directory",
+        "path": "Contents/Resources/lib/Bio/ExPASy",
+        "size": 0
+      }
+    ],
+    "entries_total": 7418,
+    "files": 6910,
+    "hashed_bytes": 1587146952,
+    "path": "/Volumes/albert_xin/Applications/Open-Source-PyMOL.app",
+    "root": "Open-Source-PyMOL.app",
+    "root_kind": "directory",
+    "truncated": false,
+    "unopened_nested": 0
+  },
+  "summary": "Open-Source-PyMOL.app (directory) holds 6910 files in 7418 entries; 1 nested container(s).",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "macos-aarch64"
+  },
+  "limitations": [
+    {
+      "code": "no_disk_images",
+      "message": "Disk images (DMG), installers (PKG/MSI) and compressed tarballs are listed as single files, not opened."
+    }
+  ],
+  "coverage": {
+    "status": "partial",
+    "examined": 200,
+    "total": 7418,
+    "next_offset": 200
+  },
+  "locations": [
+    {
+      "kind": "path",
+      "value": "/Volumes/albert_xin/Applications/Open-Source-PyMOL.app"
+    }
+  ],
+  "links": []
+}

@@ -1,0 +1,136 @@
+{
+  "id": "ev_a8525dbaac5ba305d61058bdf3e1eb389cd6dc68a6471fcf1dddec7e4bb95837",
+  "subject": {
+    "kind": "mach-o",
+    "sha256": "bbd8bc211f4649b4fad93731c69cdd9e6a8714c19fbe7284a8921813ea67a4b8",
+    "name": "_cmd.cpython-311-darwin.so"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 30,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "^(stick_quality|sphere_scale|line_width|cartoon_thickness|ss_radius|wdw_scale|sphere_radius|cull_dots|dot_transparent|ray_opaque_background|transparency|label_size|bg_gradient)$"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x3b6d7a",
+        "references": [
+          {
+            "from": "0x110678",
+            "function": "sub_10fbdc"
+          },
+          {
+            "from": "0x19b2fc",
+            "function": "___cxx_global_var_init"
+          }
+        ],
+        "section": "__cstring",
+        "text": "line_width"
+      },
+      {
+        "address": "0x3b7594",
+        "references": [
+          {
+            "from": "0x117e74",
+            "function": "__ZL23ColladaWritePhongEffectP14_xmlTextWriterPcfffff"
+          },
+          {
+            "from": "0x19bcbc",
+            "function": "___cxx_global_var_init"
+          }
+        ],
+        "section": "__cstring",
+        "text": "transparency"
+      },
+      {
+        "address": "0x3bcf98",
+        "references": [
+          {
+            "from": "0x19b334",
+            "function": "___cxx_global_var_init"
+          }
+        ],
+        "section": "__cstring",
+        "text": "stick_quality"
+      },
+      {
+        "address": "0x3bd4aa",
+        "references": [
+          {
+            "from": "0x19bca4",
+            "function": "___cxx_global_var_init"
+          }
+        ],
+        "section": "__cstring",
+        "text": "ray_opaque_background"
+      },
+      {
+        "address": "0x3bd5b2",
+        "references": [
+          {
+            "from": "0x19bea8",
+            "function": "___cxx_global_var_init"
+          },
+          {
+            "from": "0x22e830",
+            "function": "__Z29ObjectMoleculeLoadChemPyModelP12PyMOLGlobalsP14ObjectMoleculeP7_objectii"
+          },
+          {
+            "from": "0x22e844",
+            "function": "__Z29ObjectMoleculeLoadChemPyModelP12PyMOLGlobalsP14ObjectMoleculeP7_objectii"
+          }
+        ],
+        "section": "__cstring",
+        "text": "sphere_scale"
+      },
+      {
+        "address": "0x3bea24",
+        "references": [
+          {
+            "from": "0x19e054",
+            "function": "___cxx_global_var_init"
+          }
+        ],
+        "section": "__cstring",
+        "text": "label_size"
+      },
+      {
+        "address": "0x3bf8b5",
+        "references": [
+          {
+            "from": "0x19f8c0",
+            "function": "___cxx_global_var_init"
+          }
+        ],
+        "section": "__cstring",
+        "text": "bg_gradient"
+      }
+    ],
+    "total": 7
+  },
+  "summary": "7 strings match \"^(stick_quality|sphere_scale|line_width|cartoon_thickness|ss_radius|wdw_scale|sphere_radius|cull_dots|dot_transparent|ray_opaque_background|transparency|label_size|bg_gradient)$\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "macos-aarch64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 7,
+    "total": 7
+  },
+  "locations": [],
+  "links": []
+}

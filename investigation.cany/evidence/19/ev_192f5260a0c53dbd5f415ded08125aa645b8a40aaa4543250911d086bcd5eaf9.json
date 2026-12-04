@@ -1,0 +1,69 @@
+{
+  "id": "ev_192f5260a0c53dbd5f415ded08125aa645b8a40aaa4543250911d086bcd5eaf9",
+  "subject": {
+    "kind": "mach-o",
+    "sha256": "bbd8bc211f4649b4fad93731c69cdd9e6a8714c19fbe7284a8921813ea67a4b8",
+    "name": "_cmd.cpython-311-darwin.so"
+  },
+  "operation": "native_function_pseudocode",
+  "params": {
+    "function": "0x1308f0"
+  },
+  "result": {
+    "calls": [
+      "__Z10ColorResetP12PyMOLGlobals",
+      "__Znwm@stub"
+    ],
+    "engine": "clean-room lifter",
+    "entry": "0x1308f0",
+    "function": "__Z9ColorInitP12PyMOLGlobals",
+    "gotos": 0,
+    "inline_asm": 2,
+    "pseudo_code": "int32_t __Z9ColorInitP12PyMOLGlobals(int64_t x0)\n{\n    stack_20[0] = x20; stack_20[1] = x19;\n    x19 = xzr;\n    w0 = __Znwm@stub(0xb8);\n    __asm(\"movi v0.2d, #0x0\");\n    *(void*)(x0 + 0x60)[0] = 0; *(void*)(x0 + 0x60)[1] = 0;\n    *(void*)(x0 + 0x80)[0] = 0; *(void*)(x0 + 0x80)[1] = 0;\n    *(void*)(x0)[0] = 0; *(void*)(x0)[1] = 0;\n    *(void*)(x0 + 0x20)[0] = 0; *(void*)(x0 + 0x20)[1] = 0;\n    *(void*)(x0 + 0x40)[0] = 0; *(void*)(x0 + 0x40)[1] = 0;\n    *(void*)(x0 + 0xa0) = 0;\n    w8 = 0x3f800000;\n    *(void*)(x0 + 0x58) = 0;\n    *(void*)(x0 + 0x68) = 0;\n    *(void*)(x0 + 0x78) = w8;\n    *(void*)(x0 + 0x80)[0] = xzr; *(void*)(x0 + 0x80)[1] = xzr;\n    *(void*)(x0 + 0x98) = wzr;\n    *(void*)(x0 + 0x90) = xzr;\n    __asm(\"fmov v0.2s, #1.0\");\n    *(void*)(x0 + 0x9c) = 0;\n    *(void*)(x0 + 0xa4) = w8;\n    *(void*)(x0 + 0xa8)[0] = xzr; *(void*)(x0 + 0xa8)[1] = xzr;\n    *(void*)(x0 + 0xb0) = wzr;\n    *(void*)(x19 + 0x30) = x0;\n    *(void*)(x0 + 0x50)[0] = w8; *(void*)(x0 + 0x50)[1] = wzr;\n    __Z10ColorResetP12PyMOLGlobals(xzr);\n    w0 = 1;\n    x20 = stack_0[0]; x19 = stack_0[1];\n    return w0;\n}\n",
+    "signature": "int32_t __Z9ColorInitP12PyMOLGlobals(int64_t x0)",
+    "strings": [],
+    "structured": true
+  },
+  "summary": "Pseudo-C for __Z9ColorInitP12PyMOLGlobals (31 lines).",
+  "confidence": "inferred",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "macos-aarch64"
+  },
+  "limitations": [
+    {
+      "code": "register_level",
+      "message": "variables are machine registers and stack slots; types are not recovered"
+    },
+    {
+      "code": "calling_convention_assumed",
+      "message": "call arguments follow the usual arm64 convention and may be wrong for unusual functions"
+    },
+    {
+      "code": "conditions_from_flags",
+      "message": "branch conditions are rebuilt from the last compare and may be approximate"
+    },
+    {
+      "code": "inline_asm",
+      "message": "2 instructions have no C rule and are shown as __asm(...)"
+    },
+    {
+      "code": "deep_engine_unavailable",
+      "message": "Ghidra couldn't open this program (could not start Ghidra: this Ghidra has no decompiler program for this computer, which its public downloads leave out on macOS. Build it once by running `./gradlew buildNatives` in /Users/albertxin/Library/Application Support/craft-anything/engines/ghidra/ghidra_12.1.4_PUBLIC/support/gradle). So this came from the built-in decompiler, which is less exact."
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x1308f0"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}

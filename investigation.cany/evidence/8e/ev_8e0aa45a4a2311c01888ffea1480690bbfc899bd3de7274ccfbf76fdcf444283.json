@@ -1,0 +1,42 @@
+{
+  "id": "ev_8e0aa45a4a2311c01888ffea1480690bbfc899bd3de7274ccfbf76fdcf444283",
+  "subject": {
+    "kind": "mach-o",
+    "sha256": "bbd8bc211f4649b4fad93731c69cdd9e6a8714c19fbe7284a8921813ea67a4b8",
+    "name": "_cmd.cpython-311-darwin.so"
+  },
+  "operation": "native_bytes_show",
+  "params": {
+    "address": "0x3c10ac",
+    "length": 24
+  },
+  "result": {
+    "address": "0x3c10ac",
+    "ascii": "APN.CPN.GPN.TPN.IPN.%2s%",
+    "file_offset": 3936428,
+    "hex": "41504e0043504e0047504e0054504e0049504e0025327325",
+    "length": 24
+  },
+  "summary": "24 bytes at 0x3c10ac.",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "macos-aarch64"
+  },
+  "limitations": [],
+  "coverage": {
+    "status": "complete",
+    "examined": 24,
+    "total": 24
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x3c10ac"
+    }
+  ],
+  "links": []
+}

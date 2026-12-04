@@ -1,0 +1,51 @@
+{
+  "id": "ev_7ff479883a302fb0b12833bff60e793e2f064978652b02482b1c64daefb4882e",
+  "subject": {
+    "kind": "directory",
+    "sha256": "9459dbdcba96e7612656e56d74f982c8096d80ccf0682535ae59df1b363ba59a",
+    "name": "Open-Source-PyMOL.app"
+  },
+  "operation": "core_target_triage",
+  "params": {
+    "path": "/Volumes/albert_xin/Applications/Open-Source-PyMOL.app"
+  },
+  "result": {
+    "description": "A folder",
+    "kind": "directory",
+    "next_steps": [
+      {
+        "tool": "core_archive_show",
+        "why": "inventory the folder"
+      },
+      {
+        "tool": "core_target_triage",
+        "why": "triage the main executable inside it by path"
+      }
+    ],
+    "plain_english": "Open-Source-PyMOL.app is a folder (an app bundle, an unpacked app or a project).",
+    "recommended_toolsets": [
+      "core"
+    ],
+    "size": 0
+  },
+  "summary": "Open-Source-PyMOL.app is a folder (an app bundle, an unpacked app or a project).",
+  "confidence": "inferred",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "macos-aarch64"
+  },
+  "limitations": [
+    {
+      "code": "detected_by_content",
+      "message": "the kind is detected from the first bytes and, to break ties, the file name"
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [],
+  "links": []
+}

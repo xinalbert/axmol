@@ -1,0 +1,54 @@
+{
+  "id": "ev_323155595777b3aad453a457570bc4c342e6377b40fb0170ef03b103130bcd8b",
+  "subject": {
+    "kind": "text",
+    "sha256": "db9e79426d507fcd16768f00312d4628f5510cc1ebbbebfd6391fdcd65c86e04",
+    "name": "findings.md"
+  },
+  "operation": "core_text_read",
+  "params": {
+    "limit": 6,
+    "offset": 11,
+    "path": "/Volumes/albert_xin/2026/soft/axsoft/axmol/investigation.cany/investigation/findings.md"
+  },
+  "result": {
+    "cut_lines": [],
+    "encoding": "utf8",
+    "file_size": 41632,
+    "lines": 6,
+    "more": true,
+    "offset": 11,
+    "path": "/Volumes/albert_xin/2026/soft/axsoft/axmol/investigation.cany/investigation/findings.md",
+    "replaced_sequences": 0,
+    "text": "- **fnd_10** The axmol-select crate parses the whole selection grammar but evaluates only topology-only predicates: src/axmol-select/src/lib.rs:425 documents and line 480 returns StaticSelectionError::RequiresSceneContext for object, instance, named, within, around and byres. So AXMol evaluates the parsed SelectionExpr tree itself in app/src/selection.rs against the live scene, which is what makes within/around/byres/named selections work. Three grammar gaps versus PyMOL are bridged in main.rs normalize_selection(): the crate's element keyword is 'element' (lib.rs:627) not PyMOL's 'elem'; the /chain and .resi shorthand is rewritten to 'chain C' / 'resi 12'; and the crate requires a subject on a distance predicate (lib.rs:610 parses 'subject within d of target'), so a bare leading 'within' gets 'all ' prepended, while 'around' is left alone because the crate parses it postfix (lib.rs:619, 'chain A around 5'). Separately, a bare 'sel' is not built in: main.rs defines 'sel' and 'previous' from the current selection mask before evaluating each new expression, which is why 'select chain A' followed by 'select within 4 of sel' resolves. (Seen it; evidence: ev_ac5b81a9070d57c4d9b5b17b1218a958124e24aaaf02632556296e81af558ef9)\n- **fnd_11** Selection counts on assets/1tii.pdb (5684 atoms, 5575 bonds) were run headless with --run and each checked against the file's own fixed PDB columns with awk, since self-consistency alone proves nothing. Correct observed values: elem C 3405, elem N 956, elem O 1278, elem S 45 (these four sum to 5684, every atom); protein 5469 = the ATOM record count; het 215 = the HETATM count, all HOH; solvent and water 215; organic 5469; ions 0; chain C 290; resi 5-15 and elem C 331; byres elem S 336 (atoms of every residue holding an S, keyed chain+resi+residue-name); all within 4 / 5 / 10 / 100 of chain A 1641 / 1739 / 2964 / 5684; chain A around 5 = 260, and 1479 + 260 = 1739, confirming around excludes the source and within keeps it; invert after chain A 4205 = 5684-1479; within 4 of chain B 0, correct because column 22 holds only space, A, C, D-H. dist 0 1 = 1.49 angstrom, the expected peptide N-CA length. An earlier note here gave elem S 50, byres 330, het 1101, protein 4583, organic 4583 and chain C 1104; those were read from a stale build plus grep matches that picked up an echoed command line instead of the result, and the awk cross-check is what exposed them. (Seen it; evidence: ev_ac5b81a9070d57c4d9b5b17b1218a958124e24aaaf02632556296e81af558ef9)\n- **fnd_12** AXMol sizes drawn spheres from the target's own observed van der Waals radii rather than an invented display radius: scene.rs stores each atom's vdw straight from the values recovered out of _ElementTable (H 1.20, C 1.70, N 1.55, O 1.52, S 1.80) and the rasteriser multiplies by sphere_scale, whose default is the target's own 1.0. This replaced an earlier estimated formula (a display radius scaled by 2.4) that only happened to look right; the observed values were then confirmed by pixel counts on identical camera settings - the fully-scaled version paints 769,095 bright pixels against 599,322 at the previous look, and the geometry stays correct because a sampled bonded pair still measures 1.49 angstrom. (Worked it out; evidence: ev_dbfd479fed555e15b3baf5f5c9b0d4d4272716c86c7789cd96fd053d8584f546, ev_ac5b81a9070d57c4d9b5b17b1218a958124e24aaaf02632556296e81af558ef9)\n- **fnd_13** Auditing the command console against its own help text found six commands advertised but not implemented, all returning 'unknown command': demo, unselect, invert, view, centre and log. They are now implemented in main.rs run_command and verified headless: demo reloads the bundled structure; unselect clears the mask; invert complements it (after 'select chain A' it reports 4205 atoms, exactly 5684-1479, which is the arithmetic check that the mask is inverted over the whole atom list); view front/rear/left/right/top/bottom sets yaw/pitch and refits (view top -> yaw 0 pitch 90); centre zeroes the pan; log prints every buffered line to stderr so a headless run can be inspected after the fact. Lesson kept for later rounds: read the help string as a checklist and run each command, rather than trusting that a command list written earlier matches the match arms. (Seen it; evidence: ev_ac5b81a9070d57c4d9b5b17b1218a958124e24aaaf02632556296e81af558ef9)\n- **fnd_14** The target's selection keyword list is present as literal strings in __data of _cmd.cpython-311-darwin.so, around file offset 8653136 (vm 0x840950), found by searching for 'polymer.nucleic' which occurs exactly once: fixed, fxd., restrained, rst., polymer, pol., polymer.protein, polymer.nucleic, organic, org., inorganic, ino., solvent, sol., resname, resn, guide, present, pr. Each keyword also has a trailing-dot short form. Separately, data/setting_help.csv row 38 (auto_classify_atoms, boolean, default on) says the target classifies atoms as 'polymer, organic, solvent, or inorganic' - four separate classes. That wording is what fixed AXMol's organic predicate: reading it as 'element is C/H/O/N/S/P' selected all 5684 atoms of 1tii because every water carries an oxygen, and reading inorganic as 'not organic' (215 atoms) swallowed the solvent class, which the four-class statement forbids. AXMol now treats them as a partition - organic = a non-water residue containing carbon, solvent = a water residue, inorganic = neither - and proves it on a 9-atom fixture (1 alanine + 1 HOH + NA + CL + MG) where the split comes out 5 + 1 + 3 = 9. The keyword names are observed; which residues the target files into each class is still estimated, since only names and that one sentence were read, never the code that fills them. (Seen it; evidence: ev_2618cca1c9b7017249157fe466c28db6f1e4bcaa16af5266535a7d80a38d4354, ev_45e62e2a046238efeb810a10f3ecb0022370dd7987e7e2414369c979dacde344)\n- **fnd_15** Automatic bond detection is ObjectMoleculeConnect @0x24bfb8 (16,745,904-byte target, mangled __Z21ObjectMoleculeConnectP14ObjectMoleculeRiRN5pymol3vlaI8BondTypeEEP8CoordSetiib, 3788 bytes). It reads five settings at 0x24c01c-0x24c0a0: _SettingGetIi(0x1df), _SettingGetIb(0x1e7), _SettingGetIi(0x1e0), _SettingGetIf(0xb6)=connect_cutoff into s8, and _SettingGetIi(0xb3)=connect_mode (only when the caller passes mode<0; compared against 4 and 2 at 0x24c060-0x24c0ac). The distance is computed in double precision (0x24c414-0x24c460: ldp s,s / fcvt d / fsub / fmadd / fsqrt, zero-guarded by fcmp d0,#0.0 + fcsel) then converted back to f32, and any pair closer than 0.04 A (fmov s1,#0xb71738d1 = 0.0001f compared at 0x24c470) is skipped. The bond test at 0x24c484-0x24c494 is: s1 = (vdw[i]+vdw[j]) * s13, s0 = dist + s1, where s13 = -0.5 - so the rule is d <= (vdw_i + vdw_j)/2 + connect_cutoff, using the van der Waals radii from ElementTable. The lifter's pseudocode rendered the constant as -0.4; the raw instruction __asm(\"fmov s13, #-0.5\") at 0x24c150 shows -0.5, so -0.5 is the observed value. Expected valence is capped at 6 and comes from AtomInfoGetExpectedValence @0x1aee24, which indexes int32 tables in __const by the element index stored at AtomInfoType+0x6d. (Seen it; evidence: ev_7ddc1386b41a9c2d1275ca0b1d551915e240976e0bee6091ba8c45b883421aac, ev_687532ee4ade11cd10dbefc19f6f5a6f392feb601c91759fabe76bb3fe663a80)\n",
+    "total_lines": 29
+  },
+  "summary": "findings.md: lines 12–17 of 29 (UTF-8).",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "macos-aarch64"
+  },
+  "limitations": [
+    {
+      "code": "text_as_stored",
+      "message": "The file is read as text as it is stored: nothing is run, rendered or formatted, and text a program builds or downloads while it runs isn't here."
+    }
+  ],
+  "coverage": {
+    "status": "partial",
+    "examined": 6,
+    "total": 29,
+    "next_offset": 17
+  },
+  "locations": [
+    {
+      "kind": "path",
+      "value": "/Volumes/albert_xin/2026/soft/axsoft/axmol/investigation.cany/investigation/findings.md"
+    }
+  ],
+  "links": []
+}

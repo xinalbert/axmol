@@ -1,0 +1,112 @@
+{
+  "id": "ev_f5be8e845a78ceaded9ad2de6a294653279756fe8d9370af9cf40056a523529a",
+  "subject": {
+    "kind": "directory",
+    "sha256": "81dd2caad0c8c1c84e43b5a4d57aa0126d27900f378b8abe7a53e87cd8cdbbc0",
+    "name": "src"
+  },
+  "operation": "core_archive_show",
+  "params": {
+    "if_tampered": true,
+    "limit": 500,
+    "max_depth": 2,
+    "max_entries": 200000,
+    "max_total_bytes": 4294967296,
+    "offset": 0,
+    "path": "/Volumes/albert_xin/2026/soft/axsoft/axmol/app/src"
+  },
+  "result": {
+    "by_kind": {
+      "text": 7
+    },
+    "containers": [],
+    "content_id": "inv_81dd2caad0c8c1c84e43b5a4d57aa0126d27900f378b8abe7a53e87cd8cdbbc0",
+    "contradictions": [],
+    "entries": [
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "elements.rs",
+        "sha256": "38b6a61f2ec1909ada0f4e4291a8ec3bc9efc4b7d68156cd9f89d6d8b6bc7bbd",
+        "size": 20866
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "main.rs",
+        "sha256": "f80ee927bdc52e5b3ed1f94db1382e41bdbda5a4a8a75689d1fd5616fb5636b8",
+        "size": 52437
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "raster.rs",
+        "sha256": "1f96729bd6cb02b280387c1ac4b40ecfafd1293c149ccb8f0a67fa0d11d94582",
+        "size": 12146
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "scene.rs",
+        "sha256": "d8a312e4df6f75a2b57e79b84903536af960f4af6ebe8ca35cdc12be96465ef8",
+        "size": 18215
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "selection.rs",
+        "sha256": "14264e22486a7c749f9b39e9a3aff415d88597452f92db729e51fde9e69cb44c",
+        "size": 13118
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "selftest.rs",
+        "sha256": "f1ccd54316fccf72a3be6919da801e9ea8424b239bacbc6c9353d2996a60410d",
+        "size": 40768
+      },
+      {
+        "depth": 0,
+        "kind": "text",
+        "path": "sheet.rs",
+        "sha256": "6898486024e15b74398fc868fce78d037e330b6dd1c282250b788742d933bf9c",
+        "size": 15138
+      }
+    ],
+    "entries_total": 7,
+    "files": 7,
+    "hashed_bytes": 172688,
+    "path": "/Volumes/albert_xin/2026/soft/axsoft/axmol/app/src",
+    "root": "src",
+    "root_kind": "directory",
+    "truncated": false,
+    "unopened_nested": 0
+  },
+  "summary": "src (directory) holds 7 files in 7 entries; 0 nested container(s).",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "macos-aarch64"
+  },
+  "limitations": [
+    {
+      "code": "no_disk_images",
+      "message": "Disk images (DMG), installers (PKG/MSI) and compressed tarballs are listed as single files, not opened."
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 7,
+    "total": 7
+  },
+  "locations": [
+    {
+      "kind": "path",
+      "value": "/Volumes/albert_xin/2026/soft/axsoft/axmol/app/src"
+    }
+  ],
+  "links": []
+}

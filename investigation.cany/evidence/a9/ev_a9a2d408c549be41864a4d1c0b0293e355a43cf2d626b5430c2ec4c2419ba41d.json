@@ -1,0 +1,62 @@
+{
+  "id": "ev_a9a2d408c549be41864a4d1c0b0293e355a43cf2d626b5430c2ec4c2419ba41d",
+  "subject": {
+    "kind": "mach-o",
+    "sha256": "bbd8bc211f4649b4fad93731c69cdd9e6a8714c19fbe7284a8921813ea67a4b8",
+    "name": "_cmd.cpython-311-darwin.so"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 40,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "^stick_radius$"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x3bce77",
+        "references": [
+          {
+            "from": "0x19b084",
+            "function": "___cxx_global_var_init"
+          },
+          {
+            "from": "0x22f15c",
+            "function": "__Z29ObjectMoleculeLoadChemPyModelP12PyMOLGlobalsP14ObjectMoleculeP7_objectii"
+          },
+          {
+            "from": "0x22f170",
+            "function": "__Z29ObjectMoleculeLoadChemPyModelP12PyMOLGlobalsP14ObjectMoleculeP7_objectii"
+          }
+        ],
+        "section": "__cstring",
+        "text": "stick_radius"
+      }
+    ],
+    "total": 1
+  },
+  "summary": "1 strings match \"^stick_radius$\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "macos-aarch64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 1,
+    "total": 1
+  },
+  "locations": [],
+  "links": []
+}

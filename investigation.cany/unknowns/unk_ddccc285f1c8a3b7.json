@@ -1,0 +1,15 @@
+{
+  "id": "unk_ddccc285f1c8a3b7",
+  "revision": 2,
+  "question": "What are PyMOL's default CPK element colours (the auto-colour RGB for C/N/O/S/H)? Exact float triples (e.g. N=0.19/0.31/0.97) had 0 hits in the mapped sections of _cmd.so, and no colour field was found at ElementTable+0x10..0x18.",
+  "severity": "low",
+  "domain": "colour",
+  "status": "resolved",
+  "probes": [
+    "Decompile __elmInitialize / NameElement in _cmd.so to read inline colour constants",
+    "Search __const for float triples of known CPK colours at various encodings"
+  ],
+  "evidence_for": [],
+  "evidence_against": [],
+  "resolution": "RESOLVED - the palette is not a table but straight-line code. ColorReset @0x11be04 builds a hash map of 176 named colours; 149 RGB triples decoded from the name-plus-stack-store pattern into tools/named_colors.tsv, cross-checked by a second independent decoder (131/133 agreement). Element colours as named: carbon (0.2,1.0,0.2) green, nitrogen (0,0,1), oxygen (1.0,0.3,0.3), hydrogen (0.9,0.9,0.9), sulfur (0.9,0.775,0.25), phosphorus (1.0,0.502,0). The earlier 'no hits' result was correct but answered the wrong question: canonical CPK triples like N=.20/.20/.85 occur zero times because the target does not use them, and no contiguous element-indexed array exists because the palette is assembled at run time. Still unknown, now a separate question: which colour NAME the target assigns to each element (that choice lives on the Python side and was not decompiled)."
+}

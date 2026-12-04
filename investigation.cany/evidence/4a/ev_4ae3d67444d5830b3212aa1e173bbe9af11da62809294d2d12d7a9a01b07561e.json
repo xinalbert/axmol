@@ -1,0 +1,70 @@
+{
+  "id": "ev_4ae3d67444d5830b3212aa1e173bbe9af11da62809294d2d12d7a9a01b07561e",
+  "subject": {
+    "kind": "mach-o",
+    "sha256": "bbd8bc211f4649b4fad93731c69cdd9e6a8714c19fbe7284a8921813ea67a4b8",
+    "name": "_cmd.cpython-311-darwin.so"
+  },
+  "operation": "native_function_pseudocode",
+  "params": {
+    "function": "__Z25AtomInfoKnownWaterResNameP12PyMOLGlobalsPKc"
+  },
+  "result": {
+    "calls": [],
+    "engine": "clean-room lifter",
+    "entry": "0x1ab420",
+    "function": "__Z25AtomInfoKnownWaterResNameP12PyMOLGlobalsPKc",
+    "gotos": 2,
+    "inline_asm": 2,
+    "pseudo_code": "int32_t __Z25AtomInfoKnownWaterResNameP12PyMOLGlobalsPKc(int64_t x1)\n{\n    w8 = *(void*)(x1);\n    if (w8 <= 0x52) {\n        if (w8 == 0x44) {\n            w8 = *(void*)(x1 + 1);\nlabel_1ab500:\n            if (w8 != 0x4f) {\n                w0 = 0;\n                return w0;\n            } else {\nlabel_1ab508:\n                w8 = *(void*)(x1 + 2);\n                if (w8 != 0x44) {\n                    w0 = 0;\n                    return w0;\n                } else {\n                    w0 = 1;\n                    return w0;\n                }\n            }\n        } else {\n            if (w8 != 0x48) {\n                w0 = 0;\n                return w0;\n            } else {\n                w8 = *(void*)(x1 + 1);\n                if (w8 == 0x32) {\n                    w8 = *(void*)(x1 + 2);\n                    if (w8 != 0x4f) {\n                        w0 = 0;\n                        return w0;\n                    } else {\n                        w0 = 1;\n                        return w0;\n                    }\n                } else {\n                    if (w8 != 0x4f) {\n                        goto label_1ab500;\n                    } else {\n                        w8 = *(void*)(x1 + 2);\n                        if (w8 != 0x48) {\n                            goto label_1ab508;\n                        } else {\n                            w0 = 1;\n                            return w0;\n                        }\n                    }\n                }\n            }\n        }\n    } else {\n        if (w8 == 0x53) {\n            w8 = *(void*)(x1 + 1);\n            if (w8 == 0x50) {\n                w8 = *(void*)(x1 + 2);\n                if (w8 != 0x43) {\n                    w0 = 0;\n                    return w0;\n                } else {\n                    w0 = 1;\n                    return w0;\n                }\n            } else {\n                if (w8 != 0x4f) {\n                    w0 = 0;\n                    return w0;\n                } else {\n                    w8 = *(void*)(x1 + 2);\n                    if (w8 != 0x4c) {\n                        w0 = 0;\n                        return w0;\n                    } else {\n                        w0 = 1;\n                        return w0;\n                    }\n                }\n            }\n        } else {\n            if (w8 == 0x54) {\n                w8 = *(void*)(x1 + 1);\n                w8 -= 0x33;\n                w9 = 1;\n                __asm(\"lsl w8, w9, w8\");\n                w8 &= 0x7fffff;\n                w8 &= 0xffc00003;\n                __asm(\"ccmp w8, #0x0, #0x4, ls\");\n                if (w8 == 0) {\n                    w0 = 0;\n                    return w0;\n                } else {\n                    w8 = *(void*)(x1 + 2);\n                    if (w8 != 0x50) {\n                        w0 = 0;\n                        return w0;\n                    } else {\n                        w0 = 1;\n                        return w0;\n                    }\n                }\n            } else {\n                if (w8 != 0x57) {\n                    w0 = 0;\n                    return w0;\n                } else {\n                    w8 = *(void*)(x1 + 1);\n                    if (w8 != 0x41) {\n                        w0 = 0;\n                        return w0;\n                    } else {\n                        w8 = *(void*)(x1 + 2);\n                        if (w8 != 0x54) {\n                            w0 = 0;\n                            return w0;\n                        } else {\n                            w0 = 1;\n                            return w0;\n                        }\n                    }\n                }\n            }\n        }\n    }\n}\n",
+    "signature": "int32_t __Z25AtomInfoKnownWaterResNameP12PyMOLGlobalsPKc(int64_t x1)",
+    "strings": [],
+    "structured": false
+  },
+  "summary": "Pseudo-C for __Z25AtomInfoKnownWaterResNameP12PyMOLGlobalsPKc (124 lines, partly unstructured).",
+  "confidence": "inferred",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "macos-aarch64"
+  },
+  "limitations": [
+    {
+      "code": "register_level",
+      "message": "variables are machine registers and stack slots; types are not recovered"
+    },
+    {
+      "code": "calling_convention_assumed",
+      "message": "call arguments follow the usual arm64 convention and may be wrong for unusual functions"
+    },
+    {
+      "code": "conditions_from_flags",
+      "message": "branch conditions are rebuilt from the last compare and may be approximate"
+    },
+    {
+      "code": "unstructured_flow",
+      "message": "2 gotos remain where the control flow isn't a simple if/loop"
+    },
+    {
+      "code": "inline_asm",
+      "message": "2 instructions have no C rule and are shown as __asm(...)"
+    },
+    {
+      "code": "deep_engine_unavailable",
+      "message": "Ghidra couldn't open this program (could not start Ghidra: this Ghidra has no decompiler program for this computer, which its public downloads leave out on macOS. Build it once by running `./gradlew buildNatives` in /Users/albertxin/Library/Application Support/craft-anything/engines/ghidra/ghidra_12.1.4_PUBLIC/support/gradle). So this came from the built-in decompiler, which is less exact."
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x1ab420"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}

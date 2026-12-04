@@ -1,0 +1,69 @@
+{
+  "id": "ev_0d2fabd89e0e3dd4f6e5f5a8e48ff25043170c20bbb2682e17dbcf9795cadd1b",
+  "subject": {
+    "kind": "mach-o",
+    "sha256": "bbd8bc211f4649b4fad93731c69cdd9e6a8714c19fbe7284a8921813ea67a4b8",
+    "name": "_cmd.cpython-311-darwin.so"
+  },
+  "operation": "native_function_pseudocode",
+  "params": {
+    "function": "__Z27AtomInfoKnownPolymerResNamePKc"
+  },
+  "result": {
+    "calls": [
+      "__Z23AtomInfoKnownPNAResNamePKc",
+      "__Z27AtomInfoKnownProteinResNamePKc"
+    ],
+    "engine": "clean-room lifter",
+    "entry": "0x1ab54c",
+    "function": "__Z27AtomInfoKnownPolymerResNamePKc",
+    "gotos": 0,
+    "inline_asm": 3,
+    "pseudo_code": "int32_t __Z27AtomInfoKnownPolymerResNamePKc(int64_t x0)\n{\n    stack_20[0] = x20; stack_20[1] = x19;\n    x19 = xzr;\n    w0 = __Z27AtomInfoKnownProteinResNamePKc();\n    if (w0 == 0) {\n        w0 = __Z23AtomInfoKnownPNAResNamePKc(xzr);\n        x8 = xzr;\n        w0 = 1;\n        if (w8 != 0) {\n            x20 = stack_0[0]; x19 = stack_0[1];\n            return w0;\n        } else {\n            x8 = xzr;\n            w9 = *(void*)(x8);\n            __asm(\"csel x8, x19, x8, ne\");\n            w9 = *(void*)(x8);\n            w9 -= 0x41;\n            __asm(\"lsl w9, w0, w9\");\n            w10 = 0x145;\n            w10 = 0x180000;\n            w9 &= w10;\n            __asm(\"ccmp w9, #0x0, #0x4, ls\");\n            if (w9 == 0) {\n                w0 = 0;\n                x20 = stack_0[0]; x19 = stack_0[1];\n                return w0;\n            } else {\n                w8 = *(void*)(x8 + 1);\n                if (w8 == 0) {\n                    x20 = stack_0[0]; x19 = stack_0[1];\n                    return w0;\n                } else {\n                    w0 = 0;\n                    x20 = stack_0[0]; x19 = stack_0[1];\n                    return w0;\n                }\n            }\n        }\n    } else {\n        w0 = 1;\n        x20 = stack_0[0]; x19 = stack_0[1];\n        return w0;\n    }\n}\n",
+    "signature": "int32_t __Z27AtomInfoKnownPolymerResNamePKc(int64_t x0)",
+    "strings": [],
+    "structured": true
+  },
+  "summary": "Pseudo-C for __Z27AtomInfoKnownPolymerResNamePKc (45 lines).",
+  "confidence": "inferred",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "macos-aarch64"
+  },
+  "limitations": [
+    {
+      "code": "register_level",
+      "message": "variables are machine registers and stack slots; types are not recovered"
+    },
+    {
+      "code": "calling_convention_assumed",
+      "message": "call arguments follow the usual arm64 convention and may be wrong for unusual functions"
+    },
+    {
+      "code": "conditions_from_flags",
+      "message": "branch conditions are rebuilt from the last compare and may be approximate"
+    },
+    {
+      "code": "inline_asm",
+      "message": "3 instructions have no C rule and are shown as __asm(...)"
+    },
+    {
+      "code": "deep_engine_unavailable",
+      "message": "Ghidra couldn't open this program (could not start Ghidra: this Ghidra has no decompiler program for this computer, which its public downloads leave out on macOS. Build it once by running `./gradlew buildNatives` in /Users/albertxin/Library/Application Support/craft-anything/engines/ghidra/ghidra_12.1.4_PUBLIC/support/gradle). So this came from the built-in decompiler, which is less exact."
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x1ab54c"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}

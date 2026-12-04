@@ -1,0 +1,58 @@
+{
+  "id": "ev_da7ef4b4d99ee3a4dbeca237214b59db4fe8d92f9242955dc9f3e96b1b510f9d",
+  "subject": {
+    "kind": "mach-o",
+    "sha256": "bbd8bc211f4649b4fad93731c69cdd9e6a8714c19fbe7284a8921813ea67a4b8",
+    "name": "_cmd.cpython-311-darwin.so"
+  },
+  "operation": "native_function_show",
+  "params": {
+    "function": "___cxx_global_var_init"
+  },
+  "result": {
+    "basic_blocks": 1,
+    "body_ranges": [
+      [
+        "0x19adac",
+        "0x1a0a00"
+      ]
+    ],
+    "callers": 1,
+    "calls_out": 0,
+    "default_name": "___cxx_global_var_init",
+    "discovered_by": "symbol",
+    "end": "0x1a0a00",
+    "entry": "0x19adac",
+    "instructions": 5909,
+    "jump_tables": [],
+    "name": "___cxx_global_var_init",
+    "name_source": "symbol",
+    "returns": true,
+    "signature": "int32_t ___cxx_global_var_init()",
+    "size": 23636,
+    "tail_calls": 0,
+    "thunk_of": null,
+    "truncated": false,
+    "unresolved_indirect_jumps": 0
+  },
+  "summary": "___cxx_global_var_init at 0x19adac: 23636 bytes in 1 blocks.",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "macos-aarch64"
+  },
+  "limitations": [],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x19adac"
+    }
+  ],
+  "links": []
+}

@@ -1,0 +1,53 @@
+{
+  "id": "ev_44feba8682f27b19dc647675feb058c0cb80883397a280daf9384756b7674ced",
+  "subject": {
+    "kind": "text",
+    "sha256": "a94d2ccc35641872aa8b462ac545f00326623d328f276c4745459991bf856f75",
+    "name": "hypotheses.md"
+  },
+  "operation": "core_text_read",
+  "params": {
+    "limit": 200,
+    "offset": 0,
+    "path": "/Volumes/albert_xin/2026/soft/axsoft/axmol/investigation.cany/investigation/hypotheses.md"
+  },
+  "result": {
+    "cut_lines": [],
+    "encoding": "utf8",
+    "file_size": 26,
+    "lines": 3,
+    "more": false,
+    "offset": 0,
+    "path": "/Volumes/albert_xin/2026/soft/axsoft/axmol/investigation.cany/investigation/hypotheses.md",
+    "replaced_sequences": 0,
+    "text": "# Hypotheses\n\n_None yet._\n",
+    "total_lines": 3
+  },
+  "summary": "hypotheses.md: lines 1–3 of 3 (UTF-8).",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "macos-aarch64"
+  },
+  "limitations": [
+    {
+      "code": "text_as_stored",
+      "message": "The file is read as text as it is stored: nothing is run, rendered or formatted, and text a program builds or downloads while it runs isn't here."
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 3,
+    "total": 3
+  },
+  "locations": [
+    {
+      "kind": "path",
+      "value": "/Volumes/albert_xin/2026/soft/axsoft/axmol/investigation.cany/investigation/hypotheses.md"
+    }
+  ],
+  "links": []
+}

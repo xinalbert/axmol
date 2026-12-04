@@ -1,0 +1,79 @@
+{
+  "id": "ev_3e5c3e5311f24ae20a3ff95c94aea984fc9589d3483c72d0917713ea856bcce7",
+  "subject": {
+    "kind": "mach-o",
+    "sha256": "bbd8bc211f4649b4fad93731c69cdd9e6a8714c19fbe7284a8921813ea67a4b8",
+    "name": "_cmd.cpython-311-darwin.so"
+  },
+  "operation": "native_function_pseudocode",
+  "params": {
+    "function": "0x3268f8"
+  },
+  "result": {
+    "calls": [
+      "__Unwind_Resume@stub",
+      "__ZNKSt3__112__hash_tableINS_17__hash_value_typeINS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEEiEENS_22__unordered_map_hasherIS7_S8_NS_4hashIS7_EENS_8equal_toIS7_EELb1EEENS_21__unordered_map_equalIS7_S8_SD_SB_Lb1EEENS5_IS8_EEE4findIS7_EENS_21__hash_const_iteratorIPNS_11__hash_nodeIS8_PvEEEERKT_",
+      "__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE20__throw_length_errorB8ne190107Ev",
+      "__ZdlPvm@stub",
+      "__Znwm@stub",
+      "___tolower@stub",
+      "_memcpy@stub",
+      "_strlen@stub"
+    ],
+    "engine": "clean-room lifter",
+    "entry": "0x3268f8",
+    "function": "__Z21SelectorNameIsKeywordP12PyMOLGlobalsPKc",
+    "gotos": 1,
+    "inline_asm": 4,
+    "pseudo_code": "int64_t __Z21SelectorNameIsKeywordP12PyMOLGlobalsPKc(int64_t x0, int64_t x1)\n{\n    stack_20[0] = x24; stack_20[1] = x23;\n    stack_30[0] = x22; stack_30[1] = x21;\n    stack_40[0] = x20; stack_40[1] = x19;\n    x20 = xzr;\n    x23 = *(void*)(x0 + 0xf0);\n    x0 = _strlen@stub(xzr);\n    x8 = xzr;\n    if (x0 >= x8 /* unsigned */) {\n        __ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE20__throw_length_errorB8ne190107Ev(sp + 8);\n        x19 = xzr;\n        w8 = stack_1f;\n        if (((w8 >> 31) & 1) != 0) {\n            x8 = stack_18;\n            __ZdlPvm@stub(stack_8, x8 & 0x7fffffffffffffff);\n        }\n        __Unwind_Resume@stub(xzr);\n    } else {\n        x19 = xzr;\n        if (x0 >= 0x17 /* unsigned */) {\n            x8 = x19 | 7;\n            w9 = 0x19;\n            __asm(\"csinc x22, x9, x8, eq\");\n            x0 = __Znwm@stub(xzr);\n            x21 = xzr;\n            x8 = x22 | -0x8000000000000000;\n            stack_10[0] = x19; stack_10[1] = x8;\n            stack_8 = x0;\nlabel_326970:\n            _memcpy@stub(xzr, xzr, xzr);\n        } else {\n            stack_1f = w19;\n            x21 = sp + 8;\n            if (x19 != 0) {\n                goto label_326970;\n            } else {\n            }\n        }\n        *(void*)(x21 + x19) = wzr;\n        x8 = stack_1f;\n        x9 = sp + 8;\n        x10 = stack_8[0]; x11 = stack_8[1];\n        __asm(\"csel x19, x10, x9, lt\");\n        __asm(\"csel x20, x11, x8, lt\");\n        if (x20 != 0) {\n            while (true) {\n                x0 = ___tolower@stub(*(void*)(x19));\n                *(void*)(x19) = w0;\n                x20 -= 1;\n                if (x20 == 0) break;\n            }\n        }\n        __ZNKSt3__112__hash_tableINS_17__hash_value_typeINS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEEiEENS_22__unordered_map_hasherIS7_S8_NS_4hashIS7_EENS_8equal_toIS7_EELb1EEENS_21__unordered_map_equalIS7_S8_SD_SB_Lb1EEENS5_IS8_EEE4findIS7_EENS_21__hash_const_iteratorIPNS_11__hash_nodeIS8_PvEEEERKT_(x23 + 0x40, sp + 8);\n        w8 = stack_1f;\n        if (((w8 >> 31) & 1) != 0) {\n            x8 = stack_8;\n            x9 = stack_18;\n            x19 = xzr;\n            __ZdlPvm@stub(xzr, x9 & 0x7fffffffffffffff);\n            x0 = xzr;\n        }\n        __asm(\"cset w0, ne\");\n        x20 = stack_40[0]; x19 = stack_40[1];\n        x22 = stack_30[0]; x21 = stack_30[1];\n        x24 = stack_20[0]; x23 = stack_20[1];\n        return x0;\n    }\n}\n",
+    "signature": "int64_t __Z21SelectorNameIsKeywordP12PyMOLGlobalsPKc(int64_t x0, int64_t x1)",
+    "strings": [],
+    "structured": false
+  },
+  "summary": "Pseudo-C for __Z21SelectorNameIsKeywordP12PyMOLGlobalsPKc (69 lines, partly unstructured).",
+  "confidence": "inferred",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "macos-aarch64"
+  },
+  "limitations": [
+    {
+      "code": "register_level",
+      "message": "variables are machine registers and stack slots; types are not recovered"
+    },
+    {
+      "code": "calling_convention_assumed",
+      "message": "call arguments follow the usual arm64 convention and may be wrong for unusual functions"
+    },
+    {
+      "code": "conditions_from_flags",
+      "message": "branch conditions are rebuilt from the last compare and may be approximate"
+    },
+    {
+      "code": "unstructured_flow",
+      "message": "1 gotos remain where the control flow isn't a simple if/loop"
+    },
+    {
+      "code": "inline_asm",
+      "message": "4 instructions have no C rule and are shown as __asm(...)"
+    },
+    {
+      "code": "deep_engine_unavailable",
+      "message": "Ghidra couldn't open this program (could not start Ghidra: this Ghidra has no decompiler program for this computer, which its public downloads leave out on macOS. Build it once by running `./gradlew buildNatives` in /Users/albertxin/Library/Application Support/craft-anything/engines/ghidra/ghidra_12.1.4_PUBLIC/support/gradle). So this came from the built-in decompiler, which is less exact."
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x3268f8"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}
