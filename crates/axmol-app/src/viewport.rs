@@ -1,0 +1,343 @@
+//! Composes the GPU viewport with egui and keeps pick requests tied to its frame.
+
+use std::collections::VecDeque;
+
+use eframe::{egui_wgpu::RenderState, wgpu};
+use egui::{Color32, Pos2, Rect, TextureHandle, TextureId, TextureOptions};
+
+use crate::{
+    gpu, raster,
+    render_data::{self, Overlay},
+    scene::{Camera, Molecule, Style},
+};
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Layout {
+    bounds: Rect,
+    scale: f32,
+    pub size: [u32; 2],
+}
+
+impl Layout {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "bounds are rounded physical pixels"
+    )]
+    pub fn new(bounds: Rect, scale: f32) -> Self {
+        Self {
+            bounds,
+            scale,
+            size: [
+                bounds.width().max(0.0) as u32,
+                bounds.height().max(0.0) as u32,
+            ],
+        }
+    }
+
+    pub fn rect(self) -> Rect {
+        Rect::from_min_max(self.bounds.min / self.scale, self.bounds.max / self.scale)
+    }
+
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "point is checked against pixel bounds"
+    )]
+    pub fn pixel(self, pos: Pos2) -> Option<[u32; 2]> {
+        let pos = pos * self.scale;
+        (pos.x >= self.bounds.min.x
+            && pos.y >= self.bounds.min.y
+            && pos.x < self.bounds.max.x
+            && pos.y < self.bounds.max.y)
+            .then_some({
+                [
+                    (pos.x - self.bounds.min.x) as u32,
+                    (pos.y - self.bounds.min.y) as u32,
+                ]
+            })
+    }
+}
+
+#[derive(Default)]
+pub struct Viewport {
+    gpu: Option<GpuViewport>,
+    cpu_texture: Option<TextureHandle>,
+    cpu_picks: Vec<i64>,
+    layout: Option<Layout>,
+    picks: PickQueue,
+}
+
+struct GpuViewport {
+    state: RenderState,
+    renderer: gpu::Renderer,
+    targets: Option<gpu::Targets>,
+    texture: Option<TextureId>,
+}
+
+impl GpuViewport {
+    fn clear(&mut self) {
+        if let Some(id) = self.texture.take() {
+            self.state.renderer.write().free_texture(&id);
+        }
+        self.targets = None;
+        self.renderer.clear_scene();
+    }
+
+    fn render(&mut self, frame: &Frame<'_>, geometry_changed: bool) -> Result<(), String> {
+        let device = &self.state.device;
+        let queue = &self.state.queue;
+        if geometry_changed || self.texture.is_none() {
+            let primitives = render_data::primitives(frame.molecule, frame.style);
+            self.renderer.upload(device, queue, &primitives)?;
+        }
+        if self
+            .targets
+            .as_ref()
+            .is_none_or(|targets| targets.size != frame.size)
+        {
+            let targets = gpu::Targets::new(device, frame.size)?;
+            let mut egui_renderer = self.state.renderer.write();
+            let filter = wgpu::FilterMode::Linear;
+            if let Some(id) = self.texture {
+                egui_renderer.update_egui_texture_from_wgpu_texture(
+                    device,
+                    &targets.color_view,
+                    filter,
+                    id,
+                );
+            } else {
+                self.texture = Some(egui_renderer.register_native_texture(
+                    device,
+                    &targets.color_view,
+                    filter,
+                ));
+            }
+            self.targets = Some(targets);
+        }
+        let targets = self.targets.as_ref().expect("viewport targets allocated");
+        self.renderer.prepare_frame(
+            queue,
+            targets,
+            frame.camera,
+            frame.molecule.center,
+            frame.style,
+            frame.overlay.map(Overlay::line),
+        )?;
+        // The host submits egui's composition on this same queue after UI.
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        self.renderer
+            .encode(&mut encoder, targets, frame.style, None);
+        queue.submit([encoder.finish()]);
+        Ok(())
+    }
+}
+
+impl Drop for GpuViewport {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
+pub struct Frame<'a> {
+    pub molecule: &'a Molecule,
+    pub camera: &'a Camera,
+    pub style: &'a Style,
+    pub size: [u32; 2],
+    pub overlay: Option<&'a Overlay>,
+}
+
+#[derive(Default)]
+struct PickQueue {
+    requests: VecDeque<([u32; 2], gpu::PickReadback)>,
+}
+
+impl PickQueue {
+    // The ID attachment and its coordinate mapping describe only one frame.
+    // Dropping the receivers cancels delivery while wgpu finishes the copies.
+    fn invalidate(&mut self) {
+        self.requests.clear();
+    }
+
+    fn try_get(&mut self) -> Option<Pick> {
+        let (pixel, request) = self.requests.front()?;
+        let result = request.try_get()?;
+        let pixel = *pixel;
+        self.requests.pop_front();
+        Some(Pick { pixel, result })
+    }
+}
+
+pub struct Pick {
+    pub pixel: [u32; 2],
+    pub result: Result<Option<usize>, String>,
+}
+
+impl Viewport {
+    pub fn with_gpu(state: RenderState) -> Result<Self, String> {
+        let renderer = gpu::Renderer::new(&state.adapter, &state.device)?;
+        Ok(Self {
+            gpu: Some(GpuViewport {
+                state,
+                renderer,
+                targets: None,
+                texture: None,
+            }),
+            ..Default::default()
+        })
+    }
+
+    pub fn set_layout(&mut self, layout: Layout) -> bool {
+        let changed = self.layout != Some(layout);
+        if changed {
+            self.picks.invalidate();
+            self.layout = Some(layout);
+        }
+        changed
+    }
+
+    pub fn clear(&mut self) {
+        self.picks.invalidate();
+        self.cpu_texture = None;
+        self.cpu_picks = Vec::new();
+        if let Some(gpu) = &mut self.gpu {
+            gpu.clear();
+        }
+    }
+
+    pub fn render(
+        &mut self,
+        ctx: &egui::Context,
+        frame: &Frame<'_>,
+        geometry_changed: bool,
+    ) -> Option<String> {
+        self.picks.invalidate();
+        let error = if let Some(gpu) = &mut self.gpu {
+            match gpu.render(frame, geometry_changed) {
+                Ok(()) => {
+                    self.cpu_texture = None;
+                    self.cpu_picks = Vec::new();
+                    return None;
+                }
+                Err(error) => {
+                    gpu.clear();
+                    Some(error)
+                }
+            }
+        } else {
+            None
+        };
+        let mut cpu = raster::render(
+            frame.molecule,
+            frame.camera,
+            frame.style,
+            frame.size[0],
+            frame.size[1],
+            frame.overlay.map_or(&[], std::slice::from_ref),
+        );
+        self.cpu_picks = std::mem::take(&mut cpu.pick_id);
+        let image = cpu.to_color_image();
+        if let Some(texture) = &mut self.cpu_texture {
+            texture.set(image, TextureOptions::LINEAR);
+        } else {
+            self.cpu_texture =
+                Some(ctx.load_texture("AXMol CPU viewport", image, TextureOptions::LINEAR));
+        }
+        error
+    }
+
+    pub fn paint(&self, painter: &egui::Painter, rect: Rect) {
+        let id = self
+            .gpu
+            .as_ref()
+            .and_then(|gpu| gpu.texture)
+            .or_else(|| self.cpu_texture.as_ref().map(TextureHandle::id));
+        if let Some(id) = id {
+            let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+            painter.image(id, rect, uv, Color32::WHITE);
+        } else {
+            painter.rect_filled(rect, 0.0, Color32::from_rgb(6, 8, 14));
+        }
+    }
+
+    pub fn click(&mut self, layout: Layout, pos: Pos2) -> Option<Pick> {
+        let pixel = layout.pixel(pos)?;
+        if let Some(gpu) = &self.gpu
+            && let Some(targets) = &gpu.targets
+        {
+            self.picks.requests.push_back((
+                pixel,
+                targets.request_pick(&gpu.state.device, &gpu.state.queue, pixel),
+            ));
+            return None;
+        }
+        let index = pixel[1] as usize * layout.size[0] as usize + pixel[0] as usize;
+        let hit = self
+            .cpu_picks
+            .get(index)
+            .and_then(|&slot| usize::try_from(slot).ok());
+        Some(Pick {
+            pixel,
+            result: Ok(hit),
+        })
+    }
+
+    pub fn poll_pick(&mut self, ctx: &egui::Context) -> Option<Pick> {
+        if self.picks.requests.is_empty() {
+            return None;
+        }
+        if let Some(gpu) = &self.gpu
+            && let Err(error) = gpu.state.device.poll(wgpu::PollType::Poll)
+        {
+            let (pixel, _) = self.picks.requests.pop_front()?;
+            return Some(Pick {
+                pixel,
+                result: Err(error.to_string()),
+            });
+        }
+        if let Some(pick) = self.picks.try_get() {
+            return Some(pick);
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(8));
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::pos2;
+
+    #[test]
+    fn physical_pixel_mapping_uses_rounded_bounds_and_excludes_far_edges() {
+        let logical = Rect::from_min_max(pos2(1.3, 0.8), pos2(3.6, 2.6));
+        let scale = 1.5;
+        let layout = Layout::new(crate::capture::pixel_bounds(logical, scale), scale);
+        assert_eq!(layout.size, [3, 3]);
+        assert_eq!(layout.pixel(pos2(2.1 / scale, 1.1 / scale)), Some([0, 0]));
+        assert_eq!(layout.pixel(pos2(4.9 / scale, 3.9 / scale)), Some([2, 2]));
+        assert_eq!(layout.pixel(pos2(5.0 / scale, 3.0 / scale)), None);
+        assert_eq!(layout.pixel(pos2(2.5 / scale, 4.0 / scale)), None);
+        let empty = Layout::new(Rect::from_min_max(Pos2::ZERO, pos2(0.0, 1.0)), scale);
+        assert_eq!(empty.pixel(Pos2::ZERO), None);
+    }
+
+    #[test]
+    #[ignore = "requires a native wgpu adapter"]
+    fn layout_changes_discard_in_flight_picks() {
+        let (_, device, queue) = gpu::tests::device();
+        let targets = gpu::Targets::new(&device, [4, 4]).unwrap();
+        let mut view = Viewport::default();
+        let bounds = Rect::from_min_max(Pos2::ZERO, pos2(4.0, 4.0));
+        let layout = Layout::new(bounds, 1.0);
+        assert!(view.set_layout(layout));
+        let pick = targets.request_pick(&device, &queue, [1, 1]);
+        view.picks.requests.push_back(([1, 1], pick));
+        assert!(!view.set_layout(layout));
+        assert_eq!(view.picks.requests.len(), 1);
+        assert!(view.set_layout(Layout::new(bounds, 2.0)));
+        gpu::tests::wait(&device);
+        assert!(view.picks.try_get().is_none());
+        assert!(view.picks.requests.is_empty());
+    }
+}

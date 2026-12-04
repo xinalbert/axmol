@@ -1,19 +1,13 @@
 //! Draws the molecular layer into RGBA8 with depth and per-pixel picking IDs.
 //! egui composes this texture with measurement labels for display and PNG export.
 
-use crate::scene::{Camera, Molecule, Style};
+mod solids;
 
-/// A line drawn over the scene (distance measures); the label is shown by the
-/// egui overlay text, not by the rasterizer, so it is kept unrendered here.
-#[derive(Clone, Debug)]
-#[allow(dead_code)]
-pub struct Overlay {
-    pub a: [f32; 3],
-    pub b: [f32; 3],
-    pub color: [f32; 3],
-    pub width: f32,
-    pub label: String,
-}
+use crate::{
+    render_data::{self, Overlay, Primitive},
+    scene::{Camera, Molecule, Style},
+};
+use solids::Projection;
 
 /// An RGBA8 framebuffer with a depth buffer and a pick id per pixel.
 pub struct Frame {
@@ -90,119 +84,50 @@ pub fn render(
     let h = height as f32;
     let light = normalize([0.4, 0.6, 0.7]);
 
-    if style.lines {
-        for b in &mol.bonds {
-            if !in_range(b.a, mol) || !in_range(b.b, mol) {
-                continue;
+    let projection = Projection::new(cam, w, h);
+    let view = cam.view_transform(mol.center);
+    for primitive in render_data::primitives(mol, style)
+        .into_iter()
+        .chain(overlays.iter().map(Overlay::line))
+    {
+        match primitive {
+            Primitive::Line { ends, width, color } => {
+                draw_line(&mut fr, cam, mol, ends[0], ends[1], width, color);
             }
-            if !mol.visible[b.a] || !mol.visible[b.b] {
-                continue;
+            Primitive::Cylinder {
+                ends,
+                radius,
+                materials,
+            } => {
+                projection.cylinder(
+                    &mut fr,
+                    ends.map(|p| view.position(p)),
+                    radius,
+                    materials,
+                    &light,
+                    style,
+                );
             }
-            let sel = mol.selected[b.a] && mol.selected[b.b];
-            let col = if sel {
-                style.selection_color
-            } else {
-                mol.color[b.a]
-            };
-            draw_line(
-                &mut fr,
-                cam,
-                mol,
-                mol.atoms[b.a].pos,
-                mol.atoms[b.b].pos,
-                style.line_width,
-                col,
-            );
+            Primitive::Sphere {
+                center,
+                radius,
+                material,
+            } => {
+                projection.sphere(
+                    &mut fr,
+                    view.position(center),
+                    radius,
+                    material,
+                    &light,
+                    style,
+                );
+            }
         }
-    }
-
-    if style.sticks {
-        let rad = style.stick_radius.max(0.02);
-        for b in &mol.bonds {
-            if !in_range(b.a, mol) || !in_range(b.b, mol) {
-                continue;
-            }
-            if !mol.visible[b.a] || !mol.visible[b.b] {
-                continue;
-            }
-            let sel = mol.selected[b.a] || mol.selected[b.b];
-            let ca = if sel {
-                style.selection_color
-            } else {
-                mol.color[b.a]
-            };
-            let cb = if sel {
-                style.selection_color
-            } else {
-                mol.color[b.b]
-            };
-            draw_stick(
-                &mut fr,
-                cam,
-                mol,
-                mol.atoms[b.a].pos,
-                mol.atoms[b.b].pos,
-                rad,
-                ca,
-                cb,
-                &light,
-                style,
-                b.a as i64,
-            );
-        }
-    }
-
-    if style.spheres {
-        for (i, a) in mol.atoms.iter().enumerate() {
-            if !mol.visible[i] {
-                continue;
-            }
-            let sel = mol.selected[i];
-            let col = if sel {
-                style.selection_color
-            } else {
-                mol.color[i]
-            };
-            let r = a.vdw * style.sphere_scale.max(0.02);
-            draw_sphere(
-                &mut fr, cam, mol.center, a.pos, r, col, &light, style, i as i64, w, h,
-            );
-        }
-    }
-    // When spheres are off, still mark selection with a small ball so picks show.
-    if !style.spheres {
-        for (i, a) in mol.atoms.iter().enumerate() {
-            if !mol.visible[i] || !mol.selected[i] {
-                continue;
-            }
-            let r = style.stick_radius.max(0.25) * 1.2;
-            draw_sphere(
-                &mut fr,
-                cam,
-                mol.center,
-                a.pos,
-                r,
-                style.selection_color,
-                &light,
-                style,
-                i as i64,
-                w,
-                h,
-            );
-        }
-    }
-
-    for ov in overlays {
-        draw_line(&mut fr, cam, mol, ov.a, ov.b, ov.width.max(1.0), ov.color);
     }
     fr
 }
 
-fn in_range(i: usize, mol: &Molecule) -> bool {
-    i < mol.atoms.len()
-}
-
-fn to_u8(c: [f32; 3]) -> [u8; 3] {
+pub(crate) fn to_u8(c: [f32; 3]) -> [u8; 3] {
     [
         (c[0].clamp(0.0, 1.0) * 255.0) as u8,
         (c[1].clamp(0.0, 1.0) * 255.0) as u8,
@@ -235,105 +160,6 @@ fn shade(base: [f32; 3], n: [f32; 3], light: &[f32; 3], style: &Style) -> [u8; 3
         (base[1] * v * 255.0 + spec * style.reflect * 255.0).clamp(0.0, 255.0) as u8,
         (base[2] * v * 255.0 + spec * style.reflect * 255.0).clamp(0.0, 255.0) as u8,
     ]
-}
-
-/// Shaded tube between two atoms (a "stick").
-fn draw_stick(
-    fr: &mut Frame,
-    cam: &Camera,
-    mol: &Molecule,
-    pa: [f32; 3],
-    pb: [f32; 3],
-    radius: f32,
-    ca: [f32; 3],
-    cb: [f32; 3],
-    light: &[f32; 3],
-    style: &Style,
-    pick: i64,
-) {
-    let Some(s0) = cam.project(pa, mol.center, fr.width as f32, fr.height as f32) else {
-        return;
-    };
-    let Some(s1) = cam.project(pb, mol.center, fr.width as f32, fr.height as f32) else {
-        return;
-    };
-    let dx = s1.x - s0.x;
-    let dy = s1.y - s0.y;
-    let len = (dx * dx + dy * dy).max(1e-3).sqrt();
-    let steps = (len as usize).clamp(1, 4000);
-    let ux = dx / len;
-    let uy = dy / len;
-    let nx = -uy;
-    let ny = ux;
-    let axis = normalize(sub(pb, pa));
-    for s in 0..=steps {
-        let t = s as f32 / steps as f32;
-        let cx = s0.x + dx * t;
-        let cy = s0.y + dy * t;
-        let base = [
-            ca[0] * (1.0 - t) + cb[0] * t,
-            ca[1] * (1.0 - t) + cb[1] * t,
-            ca[2] * (1.0 - t) + cb[2] * t,
-        ];
-        let depth_center = s0.depth + (s1.depth - s0.depth) * t;
-        let rpx = (radius * (s0.scale + (s1.scale - s0.scale) * t)).max(1.0);
-        let hi = rpx as i64;
-        for o in -hi..=hi {
-            let f = (o as f32 / rpx).clamp(-1.0, 1.0);
-            let bulge = (1.0 - f * f).max(0.0).sqrt();
-            // Surface normal = radial component (screen perp * bulge) blended with
-            // the world cylinder normal perpendicular to the bond axis.
-            let n = normalize([
-                nx * f + axis[0] * bulge * 0.6,
-                -ny * f + axis[1] * bulge * 0.6,
-                axis[2] * bulge + bulge * 0.4,
-            ]);
-            let rgb = shade(base, n, light, style);
-            let px = (cx + nx * o as f32) as i64;
-            let py = (cy + ny * o as f32) as i64;
-            let depth = depth_center - bulge * 0.02;
-            fr.write(px, py, depth, rgb, pick);
-        }
-    }
-}
-
-/// Shaded sphere (a CPK ball).
-fn draw_sphere(
-    fr: &mut Frame,
-    cam: &Camera,
-    center: [f32; 3],
-    p: [f32; 3],
-    radius: f32,
-    col: [f32; 3],
-    light: &[f32; 3],
-    style: &Style,
-    pick: i64,
-    w: f32,
-    h: f32,
-) {
-    let Some(s) = cam.project(p, center, w, h) else {
-        return;
-    };
-    let r = (radius * s.scale).max(1.0);
-    let ri = r as i64 + 1;
-    let cx = s.x as i64;
-    let cy = s.y as i64;
-    let rsq = r * r;
-    for py in (cy - ri)..=(cy + ri) {
-        for px in (cx - ri)..=(cx + ri) {
-            let ddx = px as f32 - s.x;
-            let ddy = py as f32 - s.y;
-            let d2 = ddx * ddx + ddy * ddy;
-            if d2 > rsq {
-                continue;
-            }
-            let nz = (rsq - d2).sqrt() / r;
-            let n = normalize([ddx / r, -ddy / r, nz]);
-            let rgb = shade(col, n, light, style);
-            let depth = s.depth - nz * radius * 0.5;
-            fr.write(px, py, depth, rgb, pick);
-        }
-    }
 }
 
 /// Unlit constant-width line (representation lines, measurements).
@@ -426,3 +252,6 @@ pub fn describe_atom(mol: &Molecule, i: usize) -> String {
     };
     format!("/{}/{}/{}/{}", a.chain, a.residue_name, a.residue, a.name)
 }
+
+#[cfg(test)]
+mod tests;

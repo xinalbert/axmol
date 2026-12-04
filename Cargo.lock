@@ -424,9 +424,11 @@ dependencies = [
  "axmol-core",
  "axmol-io",
  "axmol-select",
+ "bytemuck",
  "eframe",
  "egui",
  "png 0.17.16",
+ "pollster",
  "tempfile",
  "winit",
 ]

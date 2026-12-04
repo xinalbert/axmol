@@ -1,0 +1,202 @@
+// Camera and solid geometry use angstroms. Screen coordinates are physical pixels.
+struct View {
+    eye: vec3f,
+    right: vec3f,
+    up: vec3f,
+    forward: vec3f,
+    // Width, height, focal length, unused.
+    viewport: vec4f,
+    // Screen origin in pixels, ambient, direct.
+    projection: vec4f,
+    // Specular, reflect, shininess, unused.
+    lighting: vec4f,
+}
+
+@group(0) @binding(0) var<uniform> view: View;
+
+const NEAR: f32 = 1e-3;
+const SPHERE: u32 = 0u;
+const CYLINDER: u32 = 1u;
+const LINE: u32 = 2u;
+
+struct Primitive {
+    @location(0) start: vec4f,
+    @location(1) end: vec4f,
+    @location(2) color_a: vec4f,
+    @location(3) color_b: vec4f,
+    // Primitive kind, start pick ID, end pick ID.
+    @location(4) ids: vec4u,
+}
+
+struct Fragment {
+    @builtin(position) pixel: vec4f,
+    @location(0) @interpolate(flat) start: vec4f,
+    @location(1) @interpolate(flat) end: vec4f,
+    @location(2) @interpolate(flat) color_a: vec3f,
+    @location(3) @interpolate(flat) color_b: vec3f,
+    @location(4) @interpolate(flat) ids: vec3u,
+}
+
+fn to_view(world: vec3f) -> vec3f {
+    let offset = world - view.eye;
+    return vec3f(dot(offset, view.right), dot(offset, view.up), dot(offset, view.forward));
+}
+
+fn slope(p: vec3f) -> vec2f {
+    return vec2f(p.x, -p.y) / p.z;
+}
+
+fn screen(p: vec3f) -> vec2f {
+    return view.projection.xy + view.viewport.z * slope(p);
+}
+
+fn bounds(p: vec3f, radius: f32) -> vec4f {
+    if p.z <= radius + NEAR {
+        return vec4f(vec2f(0.0), view.viewport.xy);
+    }
+    let center = screen(p);
+    let expansion = view.viewport.z * radius / (p.z - radius) * (1.0 + abs(slope(p)));
+    return vec4f(center - expansion, center + expansion);
+}
+
+@vertex
+fn vs_main(primitive: Primitive, @builtin(vertex_index) vertex: u32) -> Fragment {
+    let corners = array(vec2f(0, 0), vec2f(1, 0), vec2f(0, 1), vec2f(1, 1));
+    var a = to_view(primitive.start.xyz);
+    var b = a;
+    var radius = primitive.start.w;
+    let kind = primitive.ids.x;
+    if kind != SPHERE {
+        b = to_view(primitive.end.xyz);
+    }
+    var box = vec4f(0.0);
+
+    if kind == LINE {
+        if min(a.z, b.z) > NEAR {
+            radius = max(floor(radius * 0.5), 0.0) + 0.5;
+            a = vec3f(screen(a), a.z);
+            b = vec3f(screen(b), b.z);
+            box = vec4f(min(a.xy, b.xy) - radius, max(a.xy, b.xy) + radius);
+        }
+    } else if max(a.z, b.z) + radius > NEAR {
+        // The convex hull of the endpoint spheres bounds the cylinder.
+        let left = bounds(a, radius);
+        let right = bounds(b, radius);
+        box = vec4f(min(left.xy, right.xy), max(left.zw, right.zw));
+    }
+
+    // Sample the same integer pixel coordinates as the CPU path. The
+    // fragment position supplied by wgpu is at the center of each pixel.
+    let low = clamp(ceil(box.xy), vec2f(0.0), view.viewport.xy);
+    let high = clamp(floor(box.zw) + 1.0, vec2f(0.0), view.viewport.xy);
+    let pixel = mix(low, high, corners[vertex]);
+    let ndc = pixel / view.viewport.xy * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0);
+    return Fragment(
+        vec4f(ndc, 0.0, 1.0), vec4f(a, radius), vec4f(b, 0.0),
+        primitive.color_a.xyz, primitive.color_b.xyz, primitive.ids.xyz,
+    );
+}
+
+// Solve |point + t * direction| = radius near the endpoint's depth plane.
+fn roots(point: vec3f, direction: vec3f, radius: f32) -> vec3f {
+    let direction_squared = dot(direction, direction);
+    if direction_squared <= 1.17549435e-38 {
+        return vec3f(0.0);
+    }
+    let closest = -dot(point, direction) / direction_squared;
+    let normal = point + direction * closest;
+    let chord = radius * radius - dot(normal, normal);
+    if chord < 0.0 {
+        return vec3f(0.0);
+    }
+    let half_chord = sqrt(chord / direction_squared);
+    return vec3f(closest - half_chord, closest + half_chord, 1.0);
+}
+
+fn shade(color: vec3f, normal: vec3f) -> vec3f {
+    let n = normal * vec3f(1.0, 1.0, -1.0);
+    let light = normalize(vec3f(0.4, 0.6, 0.7));
+    let halfway = normalize(light + vec3f(0.0, 0.0, 1.0));
+    let lambert = max(dot(n, light), 0.0);
+    var spec = view.lighting.x;
+    if view.lighting.z > 0.0 {
+        spec *= pow(max(dot(n, halfway), 0.0), view.lighting.z);
+    }
+    return color * (view.projection.z + view.projection.w * lambert) + spec * view.lighting.y;
+}
+
+struct Output {
+    @location(0) rgba: vec4f,
+    @location(1) id: u32,
+    @builtin(frag_depth) depth: f32,
+}
+
+fn output(color: vec3f, id: u32, depth: f32) -> Output {
+    let rgba = vec4f(floor(clamp(color, vec3f(0.0), vec3f(1.0)) * 255.0) / 255.0, 1.0);
+    // Reversed floating-point depth: near maps to 1, infinity to 0.
+    return Output(rgba, id, min(NEAR / depth, 1.0));
+}
+
+@fragment
+fn fs_main(fragment: Fragment) -> Output {
+    let pixel = fragment.pixel.xy - 0.5;
+    let a = fragment.start.xyz;
+    let b = fragment.end.xyz;
+    let radius = fragment.start.w;
+    let kind = fragment.ids.x;
+
+    if kind == LINE {
+        if min(a.z, b.z) <= NEAR {
+            discard;
+        }
+        let delta = b.xy - a.xy;
+        let t = clamp(dot(pixel - a.xy, delta) / max(dot(delta, delta), 1e-6), 0.0, 1.0);
+        let offset = pixel - (a.xy + delta * t);
+        if dot(offset, offset) > radius * radius {
+            discard;
+        }
+        return output(fragment.color_a, 0u, mix(a.z, b.z, t) - NEAR);
+    }
+
+    let ray = vec3f((pixel - view.projection.xy) / view.viewport.z * vec2f(1.0, -1.0), 1.0);
+    let offset = vec3f(ray.xy * a.z - a.xy, 0.0);
+
+    if kind == SPHERE {
+        let hits = roots(offset, ray, radius);
+        let distance = select(hits.y, hits.x, a.z + hits.x > NEAR);
+        let depth = a.z + distance;
+        if hits.z == 0.0 || depth <= NEAR {
+            discard;
+        }
+        let normal = (offset + ray * distance) / radius;
+        return output(shade(fragment.color_a, normal), fragment.ids.y, depth);
+    }
+
+    let axis = b - a;
+    let length = length(axis);
+    if length <= 1.19209290e-7 {
+        discard;
+    }
+    let unit = axis / length;
+    let axial_origin = dot(offset, unit);
+    let axial_direction = dot(ray, unit);
+    let radial = offset - unit * axial_origin;
+    let direction = ray - unit * axial_direction;
+    let hits = roots(radial, direction, radius);
+    if hits.z == 0.0 {
+        discard;
+    }
+    for (var root = 0u; root < 2u; root++) {
+        let distance = hits[root];
+        let axial = axial_origin + distance * axial_direction;
+        let depth = a.z + distance;
+        if depth > NEAR && axial >= 0.0 && axial <= length {
+            let near_b = axial >= length * 0.5;
+            let color = select(fragment.color_a, fragment.color_b, near_b);
+            let id = select(fragment.ids.y, fragment.ids.z, near_b);
+            let normal = (radial + direction * distance) / radius;
+            return output(shade(color, normal), id, depth);
+        }
+    }
+    discard;
+}

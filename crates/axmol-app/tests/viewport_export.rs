@@ -36,10 +36,21 @@ impl Image {
 #[test]
 #[ignore = "opens a native desktop window"]
 fn viewport_matches_the_displayed_frame() {
+    check_viewport(&[], true);
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn cpu_viewport_matches_the_displayed_frame() {
+    check_viewport(&["--cpu-viewport"], false);
+}
+
+fn check_viewport(viewport_args: &[&str], gpu: bool) {
     let dir = tempfile::tempdir().unwrap();
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/classify_fixture.pdb");
     let output = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"))
         .current_dir(dir.path())
+        .args(viewport_args)
         .arg("--open")
         .arg(fixture)
         .args([
@@ -69,6 +80,10 @@ fn viewport_matches_the_displayed_frame() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(log.contains("molecular viewport: wgpu"), gpu, "{log}");
+    assert!(!log.contains("using CPU viewport:"), "{log}");
 
     let viewport = Image::read(&dir.path().join("viewport.png"));
     let window = Image::read(&dir.path().join("window.png"));

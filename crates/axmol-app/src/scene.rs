@@ -474,22 +474,26 @@ impl Camera {
     }
 
     /// Focal length in physical pixels for this view height.
-    fn focal_px(&self, h: f32) -> f32 {
+    pub(crate) fn focal_px(&self, h: f32) -> f32 {
         (h * 0.5) / (self.fov_deg.to_radians() * 0.5).tan().max(1e-3) / self.zoom
     }
 
-    /// Projects a model point to a screen position (physical pixels, y down)
-    /// plus view-space depth. Returns None if the point is behind the camera.
-    pub fn project(&self, p: [f32; 3], center: [f32; 3], w: f32, h: f32) -> Option<Screen> {
+    pub(crate) fn view_transform(&self, center: [f32; 3]) -> ViewTransform {
         let eye = self.eye_at(center);
         let fwd = normalize([center[0] - eye[0], center[1] - eye[1], center[2] - eye[2]]);
         let up_hint = [0.0f32, 1.0, 0.0];
         let right = normalize(cross(fwd, up_hint));
         let up = cross(right, fwd);
-        let rel = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
-        let vx = dot(rel, right);
-        let vy = dot(rel, up);
-        let vz = dot(rel, fwd);
+        ViewTransform {
+            eye,
+            basis: [right, up, fwd],
+        }
+    }
+
+    /// Projects a model point to a screen position (physical pixels, y down)
+    /// plus view-space depth. Returns None if the point is behind the camera.
+    pub fn project(&self, p: [f32; 3], center: [f32; 3], w: f32, h: f32) -> Option<Screen> {
+        let [vx, vy, vz] = self.view_transform(center).position(p);
         if vz <= 1e-3 {
             return None;
         }
@@ -498,19 +502,29 @@ impl Camera {
             x: w * 0.5 + focal * vx / vz + self.pan[0],
             y: h * 0.5 - focal * vy / vz + self.pan[1],
             depth: vz,
-            scale: focal / vz,
         })
     }
 }
 
-/// A projected vertex: physical-pixel position, view-space depth (Angstrom), and
-/// pixels-per-world-unit at this depth (for sphere/tube radii).
+/// The camera basis has positive Z pointing into the scene.
+pub(crate) struct ViewTransform {
+    pub eye: [f32; 3],
+    pub basis: [[f32; 3]; 3],
+}
+
+impl ViewTransform {
+    pub fn position(&self, p: [f32; 3]) -> [f32; 3] {
+        let rel = [p[0] - self.eye[0], p[1] - self.eye[1], p[2] - self.eye[2]];
+        self.basis.map(|axis| dot(rel, axis))
+    }
+}
+
+/// A projected vertex in physical pixels with view-space depth in angstroms.
 #[derive(Clone, Copy, Debug)]
 pub struct Screen {
     pub x: f32,
     pub y: f32,
     pub depth: f32,
-    pub scale: f32,
 }
 
 fn normalize(v: [f32; 3]) -> [f32; 3] {

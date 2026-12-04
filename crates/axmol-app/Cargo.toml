@@ -12,15 +12,20 @@ required-features = ["desktop"]
 
 [features]
 default = ["desktop"]
-desktop = ["dep:axmol-io", "dep:eframe", "dep:egui", "dep:png", "dep:winit"]
+desktop = [
+    "dep:axmol-io", "dep:bytemuck", "dep:eframe", "dep:egui", "dep:png",
+    "dep:pollster", "dep:winit",
+]
 
 [dependencies]
 axmol-core = { path = "../axmol-core" }
 axmol-select = { path = "../axmol-select" }
 axmol-io = { path = "../axmol-io", optional = true }
+bytemuck = { version = "1", features = ["derive"], optional = true }
 eframe = { version = "0.36.2", optional = true }
 egui = { version = "0.36", optional = true }
 png = { version = "0.17", optional = true }
+pollster = { version = "1", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 winit = { version = "0.30", default-features = false, optional = true }

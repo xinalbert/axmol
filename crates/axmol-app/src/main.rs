@@ -1,7 +1,6 @@
-//! AXMol desktop app — an `egui` shell around a software-rendered molecular
-//! viewport. Real molecule data (atoms, bonds, coordinates) comes from the
-//! existing `axmol-core` / `axmol-io` crates; selection grammar from
-//! `axmol-select`. The CPU draws the molecular layer (see `raster.rs`).
+//! `AXMol` desktop app with an egui shell and a wgpu molecular viewport.
+//! Molecule data comes from axmol-core and axmol-io, and selection grammar
+//! comes from axmol-select. The CPU rasterizer is available as a fallback.
 //! Viewport PNGs include the measurement labels from the composed desktop frame.
 //!
 //! Modes:
@@ -18,15 +17,18 @@
 
 mod capture;
 mod elements;
+mod gpu;
 mod raster;
+mod render_data;
 mod scene;
 mod selection;
 mod selftest;
 mod sheet;
+mod viewport;
 
 use std::{collections::VecDeque, path::PathBuf, sync::mpsc, time::Instant};
 
-use egui::{Color32, Pos2, Rect, TextureOptions, ViewportCommand};
+use egui::{Color32, ViewportCommand};
 
 use axmol_io::ImportFormat;
 use axmol_select::parse_selection;
@@ -51,11 +53,7 @@ struct AxmolApp {
     input_text: String,
     input_name: String,
     measure: Measure,
-    frame_tex: Option<egui::TextureHandle>,
-    /// Per-pixel atom ids of the last rendered frame (exact click picking).
-    pick_id: Vec<i64>,
-    pick_w: u32,
-    pick_h: u32,
+    viewport: viewport::Viewport,
     shot: Option<PathBuf>,
     commands: VecDeque<String>,
     viewport_exports: Vec<PathBuf>,
@@ -66,6 +64,7 @@ struct AxmolApp {
     /// Selections the user saved by name (`create sel1, ...`).
     sel_store: selection::SelStore,
     dirty: bool,
+    geometry_dirty: bool,
 }
 
 impl AxmolApp {
@@ -84,10 +83,7 @@ impl AxmolApp {
             input_text: String::new(),
             input_name: String::new(),
             measure: Measure::default(),
-            frame_tex: None,
-            pick_id: Vec::new(),
-            pick_w: 0,
-            pick_h: 0,
+            viewport: viewport::Viewport::default(),
             deadline: None,
             shot,
             commands: commands.into(),
@@ -97,6 +93,7 @@ impl AxmolApp {
             save_name: "axmol_view.png".to_string(),
             sel_store: selection::SelStore::default(),
             dirty: true,
+            geometry_dirty: true,
         };
         app.load_text(DEMO_PDB, ImportFormat::Pdb, "1tii.pdb");
         app
@@ -124,8 +121,7 @@ impl AxmolApp {
                     self.topo = Some(topo);
                     self.mol = Some(mol);
                     self.measure = Measure::default();
-                    self.frame_tex = None;
-                    self.dirty = true;
+                    self.invalidate_geometry();
                     self.say(format!("loaded {name}: {report}"));
                 } else {
                     self.say(format!("{name}: no structures found"));
@@ -184,7 +180,7 @@ impl AxmolApp {
                     mol.set_selection(mask);
                 }
                 self.say(format!("selected {n} atoms  ({})", text.trim()));
-                self.dirty = true;
+                self.invalidate_geometry();
             }
             Err(e) => {
                 // Last resort: treat the line as a list of keyword atoms.
@@ -261,7 +257,7 @@ impl AxmolApp {
             mol.set_selection(mask);
         }
         self.say(format!("selected {n} atoms"));
-        self.dirty = true;
+        self.invalidate_geometry();
     }
 
     /// Parses one simple atom mask starting at `*cursor`, advancing it.
@@ -385,7 +381,7 @@ impl AxmolApp {
                         }
                     }
                 }
-                self.dirty = true;
+                self.invalidate_geometry();
             }
             "color" => {
                 let Some(mol) = self.mol.as_mut() else {
@@ -457,7 +453,7 @@ impl AxmolApp {
                         }
                     }
                 }
-                self.dirty = true;
+                self.invalidate_geometry();
             }
             "dist" | "distance" => {
                 let (Some(a), Some(b)) = (
@@ -559,7 +555,7 @@ impl AxmolApp {
                     let n = mol.atoms.len();
                     mol.set_selection(vec![false; n]);
                 }
-                self.dirty = true;
+                self.invalidate_geometry();
                 self.say("selection cleared");
             }
             "invert" => {
@@ -572,7 +568,7 @@ impl AxmolApp {
                     mol.set_selection(m);
                     self.say(format!("inverted: {n} atoms selected"));
                 }
-                self.dirty = true;
+                self.invalidate_geometry();
             }
             "demo" => self.load_text(DEMO_PDB, ImportFormat::Pdb, "1tii.pdb"),
             "centre" | "center" | "view" => {
@@ -647,12 +643,10 @@ impl AxmolApp {
             "clear" => self.log.clear(),
             "delete" | "remove" => {
                 if args.is_empty() {
-                    self.frame_tex = None;
-                    self.pick_id.clear();
                     self.mol = None;
                     self.topo = None;
                     self.measure = Measure::default();
-                    self.dirty = true;
+                    self.invalidate_geometry();
                 }
             }
             "values" => {
@@ -713,8 +707,8 @@ impl AxmolApp {
             self.say("usage: set <name> <value>");
             return;
         };
-        let Some(v) = value.parse::<f32>().ok() else {
-            self.say(format!("set {name}: not a number"));
+        let Some(v) = value.parse::<f32>().ok().filter(|v| v.is_finite()) else {
+            self.say(format!("set {name}: expected a finite number"));
             return;
         };
         let known = match *name {
@@ -762,97 +756,49 @@ impl AxmolApp {
         };
         if known {
             self.say(format!("set {name} = {v}"));
-            self.dirty = true;
+            if matches!(*name, "stick_radius" | "sphere_scale" | "line_width") {
+                self.invalidate_geometry();
+            } else {
+                self.dirty = true;
+            }
         } else {
             self.say(format!("unknown setting: {name}"));
         }
     }
 
-    fn overlays(&self) -> Vec<raster::Overlay> {
-        let Some(mol) = self.mol.as_ref() else {
-            return Vec::new();
-        };
-        let mut out = Vec::new();
-        if let (Some(a), Some(b)) = (self.measure.a, self.measure.b) {
-            if let (Some(pa), Some(pb)) = (mol.atoms.get(a), mol.atoms.get(b)) {
-                let d = raster::atom_distance(mol, a, b).unwrap_or(0.0);
-                out.push(raster::Overlay {
-                    a: pa.pos,
-                    b: pb.pos,
-                    color: [0.95, 0.9, 0.25],
-                    width: 1.0,
-                    label: format!("{d:.2}"),
-                });
-            }
-        }
-        out
+    fn invalidate_geometry(&mut self) {
+        self.dirty = true;
+        self.geometry_dirty = true;
     }
 
+    fn overlay(&self) -> Option<render_data::Overlay> {
+        let mol = self.mol.as_ref()?;
+        let (a, b) = (self.measure.a?, self.measure.b?);
+        let d = raster::atom_distance(mol, a, b)?;
+        Some(render_data::Overlay {
+            a: mol.atoms[a].pos,
+            b: mol.atoms[b].pos,
+            color: [0.95, 0.9, 0.25],
+            width: 1.0,
+            label: format!("{d:.2}"),
+        })
+    }
+
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "viewport extents fit exactly in f32 pixels"
+    )]
     fn draw_viewport(&mut self, ui: &mut egui::Ui) {
-        let avail = ui.available_size();
         let scale = ui.pixels_per_point();
-        let resp = ui.allocate_response(avail, egui::Sense::click_and_drag());
-        let rect = resp.rect;
-        let bounds = capture::pixel_bounds(rect, scale);
-        let w = bounds.width().max(1.0) as u32;
-        let h = bounds.height().max(1.0) as u32;
-        let resized = self
-            .frame_tex
-            .as_ref()
-            .is_none_or(|tex| tex.size() != [w as usize, h as usize]);
-
-        if self.dirty || resized {
-            if let Some(mol) = self.mol.as_ref() {
-                let mut frame = raster::render(mol, &self.cam, &self.style, w, h, &self.overlays());
-                self.pick_id = std::mem::take(&mut frame.pick_id);
-                self.pick_w = w;
-                self.pick_h = h;
-                let img = frame.to_color_image();
-                match self.frame_tex.as_mut() {
-                    Some(tex) => tex.set(img, TextureOptions::LINEAR),
-                    None => {
-                        self.frame_tex = Some(ui.ctx().load_texture(
-                            "axmol_vp",
-                            img,
-                            TextureOptions::LINEAR,
-                        ));
-                    }
-                }
-            }
-            self.dirty = false;
+        let resp = ui.allocate_response(ui.available_size(), egui::Sense::click_and_drag());
+        let bounds = capture::pixel_bounds(resp.rect, scale);
+        let layout = viewport::Layout::new(bounds, scale);
+        let changed = self.viewport.set_layout(layout);
+        if layout.size.contains(&0) {
+            return;
         }
-
-        if let Some(tex) = self.frame_tex.as_ref() {
-            let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-            ui.painter().image(tex.id(), rect, uv, Color32::WHITE);
-        } else {
-            ui.painter()
-                .rect_filled(rect, 0.0, Color32::from_rgb(6, 8, 14));
-        }
-
-        // Overlay labels (distance measures) drawn on top of the image.
-        if self.mol.is_some() {
-            let pps = ui.ctx().pixels_per_point();
-            for ov in self.overlays() {
-                let mid = [
-                    (ov.a[0] + ov.b[0]) * 0.5,
-                    (ov.a[1] + ov.b[1]) * 0.5,
-                    (ov.a[2] + ov.b[2]) * 0.5,
-                ];
-                if let Some(m) = self.mol.as_ref() {
-                    if let Some(s) = self.cam.project(mid, m.center, w as f32, h as f32) {
-                        let pt = rect.min + egui::vec2(s.x / pps, s.y / pps);
-                        ui.painter().text(
-                            pt,
-                            egui::Align2::CENTER_BOTTOM,
-                            ov.label.clone(),
-                            egui::FontId::proportional(13.0),
-                            Color32::from_rgb(240, 230, 120),
-                        );
-                    }
-                }
-            }
-        }
+        let rect = layout.rect();
+        let [w, h] = layout.size.map(|dim| dim as f32);
 
         if resp.dragged() {
             let d = resp.drag_delta();
@@ -869,13 +815,49 @@ impl AxmolApp {
             self.dirty = true;
             self.say("cleared measurement");
         }
-        let clicked = resp.clicked();
-        if let (Some(pos), true) = (ui.input(|i| i.pointer.hover_pos()), clicked) {
-            if rect.contains(pos) {
-                let lx = (pos.x - rect.min.x) * scale;
-                let ly = (pos.y - rect.min.y) * scale;
-                self.on_click(lx, ly, w as f32, h as f32);
+
+        let overlay = self.overlay();
+        if self.dirty || changed {
+            if let Some(molecule) = &self.mol {
+                let frame = viewport::Frame {
+                    molecule,
+                    camera: &self.cam,
+                    style: &self.style,
+                    size: layout.size,
+                    overlay: overlay.as_ref(),
+                };
+                if let Some(error) = self.viewport.render(ui.ctx(), &frame, self.geometry_dirty) {
+                    self.say(format!("using CPU viewport: {error}"));
+                }
+            } else {
+                self.viewport.clear();
             }
+            self.dirty = false;
+            self.geometry_dirty = false;
+        }
+
+        self.viewport.paint(ui.painter(), rect);
+        if let (Some(ov), Some(mol)) = (&overlay, &self.mol) {
+            let mid = std::array::from_fn(|axis| ov.a[axis].midpoint(ov.b[axis]));
+            if let Some(s) = self.cam.project(mid, mol.center, w, h) {
+                ui.painter().text(
+                    rect.min + egui::vec2(s.x / scale, s.y / scale),
+                    egui::Align2::CENTER_BOTTOM,
+                    &ov.label,
+                    egui::FontId::proportional(13.0),
+                    Color32::from_rgb(240, 230, 120),
+                );
+            }
+        }
+
+        if resp.clicked()
+            && let Some(pos) = resp.interact_pointer_pos()
+            && let Some(pick) = self.viewport.click(layout, pos)
+        {
+            self.on_pick(pick, w, h);
+        }
+        while let Some(pick) = self.viewport.poll_pick(ui.ctx()) {
+            self.on_pick(pick, w, h);
         }
         let visible = capture::pixel_bounds(rect.intersect(ui.clip_rect()), scale);
         if let Some(request) = &mut self.capture {
@@ -896,40 +878,47 @@ impl AxmolApp {
             ));
             self.deadline = Some(Instant::now() + capture::TIMEOUT);
         }
-        ui.ctx().request_repaint();
+        if self.dirty {
+            ui.ctx().request_repaint();
+        } else if self.capture.is_some() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(30));
+        }
     }
 
-    fn on_click(&mut self, x: f32, y: f32, w: f32, h: f32) {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "viewport pixels fit exactly in f32"
+    )]
+    fn on_pick(&mut self, pick: viewport::Pick, w: f32, h: f32) {
+        let exact = match pick.result {
+            Ok(hit) => hit,
+            Err(error) => {
+                self.say(format!("GPU pick readback failed: {error}"));
+                None
+            }
+        };
         let Some(mol) = self.mol.as_ref() else {
             return;
         };
-        // Exact pick first: read the atom id stored for this framebuffer pixel.
-        let exact = if self.pick_w == w as u32 && self.pick_h == h as u32 {
-            let px = x.floor() as i64;
-            let py = y.floor() as i64;
-            if px >= 0 && py >= 0 && px < self.pick_w as i64 && py < self.pick_h as i64 {
-                let id = self.pick_id[(py * self.pick_w as i64 + px) as usize];
-                (id >= 0 && (id as usize) < mol.atoms.len()).then(|| id as usize)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-        let Some(slot) = exact.or_else(|| raster::nearest_atom(mol, &self.cam, x, y, w, h, 12.0))
+        let [x, y] = pick.pixel.map(|coord| coord as f32);
+        let Some(slot) = exact
+            .filter(|&slot| slot < mol.atoms.len())
+            .or_else(|| raster::nearest_atom(mol, &self.cam, x, y, w, h, 12.0))
         else {
             return;
         };
         let label = raster::describe_atom(mol, slot);
+        let had_overlay = self.measure.a.is_some() && self.measure.b.is_some();
         if self.measure.a.is_none() {
             self.measure.a = Some(slot);
             self.say(format!("pick 1: {label}"));
         } else if self.measure.b.is_none() {
             self.measure.b = Some(slot);
-            if let (Some(a), Some(b)) = (self.measure.a, self.measure.b) {
-                if let Some(d) = raster::atom_distance(mol, a, b) {
-                    self.say(format!("distance = {d:.2} A"));
-                }
+            if let (Some(a), Some(b)) = (self.measure.a, self.measure.b)
+                && let Some(d) = raster::atom_distance(mol, a, b)
+            {
+                self.say(format!("distance = {d:.2} A"));
             }
         } else {
             self.measure = Measure {
@@ -938,7 +927,9 @@ impl AxmolApp {
             };
             self.say(format!("pick 1: {label}"));
         }
-        self.dirty = true;
+        if had_overlay || self.measure.b.is_some() {
+            self.dirty = true;
+        }
     }
 
     fn save_viewport_png(&mut self, path: &str) {
@@ -1099,33 +1090,52 @@ impl eframe::App for AxmolApp {
                     .show(ui, |ui| {
                         ui.collapsing("Representation", |ui| {
                             let s = &mut self.style;
-                            ui.checkbox(&mut s.sticks, "sticks");
-                            ui.checkbox(&mut s.spheres, "spheres");
-                            ui.checkbox(&mut s.lines, "lines");
-                            ui.add(
-                                egui::Slider::new(&mut s.stick_radius, 0.01..=1.5)
-                                    .text("stick_radius"),
-                            );
-                            ui.add(
-                                egui::Slider::new(&mut s.sphere_scale, 0.05..=3.0)
-                                    .text("sphere_scale"),
-                            );
-                            ui.add(
-                                egui::Slider::new(&mut s.line_width, 0.5..=8.0).text("line_width"),
-                            );
-                            self.dirty = true;
+                            let changed = ui.checkbox(&mut s.sticks, "sticks").changed()
+                                | ui.checkbox(&mut s.spheres, "spheres").changed()
+                                | ui.checkbox(&mut s.lines, "lines").changed()
+                                | ui.add(
+                                    egui::Slider::new(&mut s.stick_radius, 0.01..=1.5)
+                                        .text("stick_radius"),
+                                )
+                                .changed()
+                                | ui.add(
+                                    egui::Slider::new(&mut s.sphere_scale, 0.05..=3.0)
+                                        .text("sphere_scale"),
+                                )
+                                .changed()
+                                | ui.add(
+                                    egui::Slider::new(&mut s.line_width, 0.5..=8.0)
+                                        .text("line_width"),
+                                )
+                                .changed();
+                            if changed {
+                                self.invalidate_geometry();
+                            }
                         });
                         ui.collapsing("Lighting", |ui| {
                             let s = &mut self.style;
-                            ui.add(egui::Slider::new(&mut s.ambient, 0.0..=1.0).text("ambient"));
-                            ui.add(egui::Slider::new(&mut s.direct, 0.0..=1.5).text("direct"));
-                            ui.add(egui::Slider::new(&mut s.reflect, 0.0..=1.5).text("reflect"));
-                            ui.add(egui::Slider::new(&mut s.power, 0.1..=6.0).text("power"));
-                            ui.add(egui::Slider::new(&mut s.specular, 0.0..=1.0).text("specular"));
-                            ui.add(
-                                egui::Slider::new(&mut s.shininess, 1.0..=200.0).text("shininess"),
-                            );
-                            self.dirty = true;
+                            self.dirty |= ui
+                                .add(egui::Slider::new(&mut s.ambient, 0.0..=1.0).text("ambient"))
+                                .changed()
+                                | ui.add(
+                                    egui::Slider::new(&mut s.direct, 0.0..=1.5).text("direct"),
+                                )
+                                .changed()
+                                | ui.add(
+                                    egui::Slider::new(&mut s.reflect, 0.0..=1.5).text("reflect"),
+                                )
+                                .changed()
+                                | ui.add(egui::Slider::new(&mut s.power, 0.1..=6.0).text("power"))
+                                    .changed()
+                                | ui.add(
+                                    egui::Slider::new(&mut s.specular, 0.0..=1.0).text("specular"),
+                                )
+                                .changed()
+                                | ui.add(
+                                    egui::Slider::new(&mut s.shininess, 1.0..=200.0)
+                                        .text("shininess"),
+                                )
+                                .changed();
                         });
                         ui.collapsing("Load", |ui| {
                             ui.text_edit_singleline(&mut self.input_name);
@@ -1179,6 +1189,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut shot: Option<PathBuf> = None;
     let mut open: Option<String> = None;
     let mut run: Vec<String> = Vec::new();
+    let mut cpu_viewport = false;
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -1193,6 +1204,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--run" if i + 1 < args.len() => {
                 run.push(args[i + 1].clone());
                 i += 2;
+            }
+            "--cpu-viewport" => {
+                cpu_viewport = true;
+                i += 1;
             }
             "--selftest" => {
                 // Compare the mechanics sheet against this binary's own
@@ -1240,8 +1255,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     eframe::run_native(
         "AXMol",
         opts,
-        Box::new(move |_cc| {
+        Box::new(move |cc| {
             let mut app = AxmolApp::new(shot, run, capture_window.then_some(sender));
+            if !cpu_viewport {
+                let viewport = cc
+                    .wgpu_render_state
+                    .clone()
+                    .ok_or_else(|| "eframe did not provide a wgpu render state".to_owned())
+                    .and_then(viewport::Viewport::with_gpu);
+                match viewport {
+                    Ok(viewport) => {
+                        app.viewport = viewport;
+                        app.say("molecular viewport: wgpu");
+                    }
+                    Err(error) => app.say(format!("using CPU viewport: {error}")),
+                }
+            }
             if let Some(p) = open {
                 app.load_path(&p);
             }

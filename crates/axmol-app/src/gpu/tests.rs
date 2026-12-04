@@ -1,0 +1,397 @@
+use super::*;
+use crate::{
+    render_data::{self, Material},
+    scene::Molecule,
+};
+use std::time::{Duration, Instant};
+
+const JUNCTION: &str = include_str!("../../tests/fixtures/stick_junction.pdb");
+const CRAMBIN: &str = include_str!("../../../axmol-io/tests/fixtures/rcsb/1crn.pdb");
+
+fn molecule(input: &str) -> Molecule {
+    let data = axmol_io::import_text(axmol_io::ImportFormat::Pdb, input).unwrap();
+    let structure = &data.structures()[0];
+    Molecule::from_imported(structure.topology(), structure.frames().first(), "fixture")
+}
+
+pub(crate) fn device() -> (wgpu::Adapter, wgpu::Device, wgpu::Queue) {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let adapter =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+            .unwrap();
+    let desc = wgpu::DeviceDescriptor {
+        required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
+        ..Default::default()
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(&desc)).unwrap();
+    (adapter, device, queue)
+}
+
+pub(crate) fn wait(device: &wgpu::Device) {
+    device
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(Duration::from_secs(30)),
+        })
+        .unwrap();
+}
+
+fn mapped(device: &wgpu::Device, buffer: &wgpu::Buffer) -> Vec<u8> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    buffer.map_async(wgpu::MapMode::Read, .., move |result| {
+        sender.send(result).unwrap();
+    });
+    wait(device);
+    receiver.try_recv().unwrap().unwrap();
+    let bytes = buffer.get_mapped_range(..).unwrap().to_vec();
+    buffer.unmap();
+    bytes
+}
+
+fn pixels(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    size: [u32; 2],
+) -> Vec<u8> {
+    let row = size[0] * 4;
+    let stride = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: u64::from(stride) * u64::from(size[1]),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(stride),
+                rows_per_image: None,
+            },
+        },
+        extent(size),
+    );
+    queue.submit([encoder.finish()]);
+    mapped(device, &buffer)
+        .chunks_exact(stride as usize)
+        .flat_map(|line| line[..row as usize].iter().copied())
+        .collect()
+}
+
+#[test]
+#[ignore = "requires a native wgpu adapter"]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "full pixel and single-pixel checks share the same cases"
+)]
+fn molecular_pixels_and_async_pick_match_cpu() {
+    let (adapter, device, queue) = device();
+    eprintln!("{:?}", adapter.get_info());
+    let mut renderer = Renderer::new(&adapter, &device).unwrap();
+    let mut mol = molecule(JUNCTION);
+    mol.color[0] = [1., 0., 0.];
+    mol.color[1] = [0., 0., 1.];
+    let mut cam = Camera {
+        pitch: 0.0,
+        distance: 12.0,
+        ..Camera::default()
+    };
+    let mut style = Style {
+        ambient: 1.,
+        direct: 0.,
+        specular: 0.,
+        ..Style::default()
+    };
+
+    for (case, size) in [[320, 320], [489, 213], [199, 243], [320, 320]]
+        .into_iter()
+        .enumerate()
+    {
+        match case {
+            1 => {
+                cam.yaw = 0.5;
+                cam.pan = [24.0, -16.0];
+                style.spheres = true;
+                style.sphere_scale = 0.55;
+                style.ambient = 0.14;
+                style.direct = 0.45;
+                style.specular = 1.0;
+                mol.selected[0] = true;
+                mol.visible[4] = false;
+            }
+            2 => {
+                mol.center = [0.; 3];
+                mol.atoms[0].pos = [0., 0., -1.];
+                mol.atoms[1].pos = [0., 0., 1.];
+                mol.bonds.retain(|b| b.a == 0 && b.b == 1);
+                cam.yaw = 0.0;
+                cam.pan = [0.0; 2];
+                style.spheres = false;
+                mol.selected[0] = false;
+            }
+            3 => {
+                style.sticks = false;
+                style.lines = true;
+                mol.atoms[1].pos[0] = 1.0;
+            }
+            _ => {}
+        }
+        let [w, h] = size;
+        let targets = Targets::new(&device, size).unwrap();
+        let primitives = render_data::primitives(&mol, &style);
+        renderer.upload(&device, &queue, &primitives).unwrap();
+        renderer
+            .prepare_frame(&queue, &targets, &cam, mol.center, &style, None)
+            .unwrap();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer.encode(&mut encoder, &targets, &style, None);
+        queue.submit([encoder.finish()]);
+        let color = pixels(&device, &queue, targets.color(), size);
+        let id = pixels(&device, &queue, &targets.id, size);
+        let cpu = raster::render(&mol, &cam, &style, w, h, &[]);
+        let mut mismatches = 0;
+        for (i, bytes) in id.as_chunks::<4>().0.iter().enumerate() {
+            let actual = i64::from(u32::from_le_bytes(*bytes)) - 1;
+            if case == 3 {
+                assert_eq!(actual, -1, "line fragments must use the background ID");
+            } else {
+                let error = color[i * 4..i * 4 + 4]
+                    .iter()
+                    .zip(&cpu.rgba[i * 4..i * 4 + 4])
+                    .any(|(a, b)| a.abs_diff(*b) > 2);
+                mismatches += usize::from(actual != cpu.pick_id[i] || error);
+            }
+        }
+        if case == 3 {
+            assert!(
+                color
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|p| *p != [0, 0, 0, 255])
+            );
+            continue;
+        }
+        let covered = cpu.pick_id.iter().filter(|&&slot| slot >= 0).count();
+        assert!(covered > 50);
+        assert!(
+            mismatches <= covered / 100 + 2,
+            "{mismatches} mismatches among {covered} covered pixels, case {case}"
+        );
+        eprintln!("case {case}: {mismatches} color/ID mismatches, {covered} covered pixels");
+        let mut checks = vec![([0, 0], None)];
+        if case == 0 {
+            let [a, b] = [0, 1].map(|slot| {
+                cam.project(mol.atoms[slot].pos, mol.center, w as f32, h as f32)
+                    .unwrap()
+            });
+            for (t, slot, rgb) in [(0.4, 0, [255, 0, 0]), (0.6, 1, [0, 0, 255])] {
+                let pixel = [
+                    (a.x + (b.x - a.x) * t).round() as u32,
+                    (a.y + (b.y - a.y) * t).round() as u32,
+                ];
+                let index = (pixel[1] * w + pixel[0]) as usize * 4;
+                assert_eq!(&color[index..index + 3], &rgb);
+                checks.push((pixel, Some(slot)));
+            }
+        }
+        if case == 2 {
+            checks.push(([w / 2, h / 2], Some(1)));
+        }
+        let readbacks = checks
+            .into_iter()
+            .map(|(pixel, expected)| (targets.request_pick(&device, &queue, pixel), expected))
+            .collect::<Vec<_>>();
+        wait(&device);
+        for (pick, expected) in readbacks {
+            assert_eq!(pick.try_get().unwrap().unwrap(), expected);
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a native wgpu adapter"]
+fn sphere_crossing_the_near_plane_occludes_farther_geometry() {
+    let (adapter, device, queue) = device();
+    let mut renderer = Renderer::new(&adapter, &device).unwrap();
+    // A sphere intersecting the near plane must still draw its back surface,
+    // and depth must select the nearer of the two collinear spheres.
+    let targets = Targets::new(&device, [160, 160]).unwrap();
+    let center = [0.; 3];
+    let cam = Camera {
+        pitch: 0.,
+        distance: 1.,
+        ..Camera::default()
+    };
+    let solids = [
+        Primitive::Sphere {
+            center: [0., 0., 0.],
+            radius: 0.2,
+            material: Material {
+                slot: 1,
+                color: [0., 0., 1.],
+            },
+        },
+        Primitive::Sphere {
+            center: [0., 0., 1.],
+            radius: 0.1,
+            material: Material {
+                slot: 0,
+                color: [1., 0., 0.],
+            },
+        },
+    ];
+    renderer.upload(&device, &queue, &solids).unwrap();
+    renderer
+        .prepare_frame(&queue, &targets, &cam, center, &Style::default(), None)
+        .unwrap();
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    renderer.encode(&mut encoder, &targets, &Style::default(), None);
+    queue.submit([encoder.finish()]);
+    let pick = targets.request_pick(&device, &queue, [80, 80]);
+    wait(&device);
+    assert_eq!(pick.try_get().unwrap().unwrap(), Some(0));
+}
+
+#[test]
+#[ignore = "release benchmark requiring a native wgpu adapter"]
+#[allow(clippy::cast_precision_loss)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the benchmark keeps setup and timing boundaries together"
+)]
+fn viewport_benchmark() {
+    let (adapter, device, queue) = device();
+    eprintln!("{:?}", adapter.get_info());
+    let mut renderer = Renderer::new(&adapter, &device).unwrap();
+    let style = Style::default();
+    let timestamp = device
+        .features()
+        .contains(wgpu::Features::TIMESTAMP_QUERY)
+        .then(|| {
+            let queries = device.create_query_set(&wgpu::QuerySetDescriptor {
+                label: None,
+                ty: wgpu::QueryType::Timestamp,
+                count: 2,
+            });
+            let buffer = |usage| {
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: None,
+                    size: 16,
+                    usage,
+                    mapped_at_creation: false,
+                })
+            };
+            (
+                queries,
+                buffer(wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC),
+                buffer(wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ),
+            )
+        });
+    for (name, input, size) in [
+        ("1crn", CRAMBIN, [1920, 1080]),
+        ("1tii", crate::DEMO_PDB, [1280, 720]),
+        ("1tii", crate::DEMO_PDB, [1920, 1080]),
+    ] {
+        let mol = molecule(input);
+        let mut camera = Camera::default();
+        camera.fit(mol.radius);
+        let start = Instant::now();
+        let primitives = render_data::primitives(&mol, &style);
+        let build = start.elapsed().as_secs_f64() * 1000.0;
+        let start = Instant::now();
+        renderer.upload(&device, &queue, &primitives).unwrap();
+        queue.submit([]);
+        wait(&device);
+        let upload = start.elapsed().as_secs_f64() * 1000.0;
+        let targets = Targets::new(&device, size).unwrap();
+        let mut cpu = Vec::new();
+        let mut submit = Vec::new();
+        let mut completion = Vec::new();
+        let mut pass = Vec::new();
+        for i in 0..100 {
+            camera.yaw = (i % 20) as f32 * 0.015;
+            let start = Instant::now();
+            std::hint::black_box(raster::render(&mol, &camera, &style, size[0], size[1], &[]));
+            let cpu_ms = start.elapsed().as_secs_f64() * 1000.0;
+
+            let start = Instant::now();
+            renderer
+                .prepare_frame(&queue, &targets, &camera, mol.center, &style, None)
+                .unwrap();
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            renderer.encode(
+                &mut encoder,
+                &targets,
+                &style,
+                timestamp
+                    .as_ref()
+                    .map(|(queries, _, _)| wgpu::RenderPassTimestampWrites {
+                        query_set: queries,
+                        beginning_of_pass_write_index: Some(0),
+                        end_of_pass_write_index: Some(1),
+                    }),
+            );
+            queue.submit([encoder.finish()]);
+            let submit_ms = start.elapsed().as_secs_f64() * 1000.0;
+            wait(&device);
+            let completion_ms = start.elapsed().as_secs_f64() * 1000.0;
+            let pass_ms = timestamp.as_ref().map(|(queries, resolve, read)| {
+                let mut encoder =
+                    device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                encoder.resolve_query_set(queries, 0..2, resolve, 0);
+                encoder.copy_buffer_to_buffer(resolve, 0, read, 0, 16);
+                queue.submit([encoder.finish()]);
+                let data = mapped(&device, read);
+                let begin = u64::from_le_bytes(data[..8].try_into().unwrap());
+                let end = u64::from_le_bytes(data[8..].try_into().unwrap());
+                (end - begin) as f64 * f64::from(queue.get_timestamp_period()) / 1_000_000.0
+            });
+            if i >= 20 {
+                cpu.push(cpu_ms);
+                submit.push(submit_ms);
+                completion.push(completion_ms);
+                pass.extend(pass_ms);
+            }
+        }
+        let coverage = pixels(&device, &queue, &targets.id, size)
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|&&p| p != [0; 4])
+            .count() as f64
+            / (f64::from(size[0]) * f64::from(size[1]));
+        let percentiles = |times: &mut Vec<f64>| {
+            times.sort_by(f64::total_cmp);
+            let percentile = |percent: usize| {
+                times
+                    .get((times.len() * percent).div_ceil(100).saturating_sub(1))
+                    .copied()
+            };
+            (percentile(50), percentile(95))
+        };
+        let attachment_bytes = u64::from(size[0]) * u64::from(size[1]) * 12;
+        let instance_bytes = renderer.scene.as_ref().unwrap().size();
+        eprintln!(
+            "{name} {size:?}: {} atoms, {} bonds, {} instances, {:.2}% coverage at last sample, build {build:.3} ms, upload {upload:.3} ms, {attachment_bytes} attachment bytes, {instance_bytes} vertex bytes\n  CPU raster {:?}, GPU encode+submit {:?}, GPU submit+wait {:?}, GPU pass {:?} ms p50/p95",
+            mol.atoms.len(),
+            mol.bonds.len(),
+            primitives.len(),
+            coverage * 100.0,
+            percentiles(&mut cpu),
+            percentiles(&mut submit),
+            percentiles(&mut completion),
+            percentiles(&mut pass),
+        );
+    }
+}
