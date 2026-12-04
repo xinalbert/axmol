@@ -1,6 +1,6 @@
 # 源码布局
 
-所有应用和库源码置于本目录。根 virtual workspace、`axmol-core`、`axmol-io` 和 `axmol-select` 已建立；其余条目仍是后续阶段的目录约定，按实际功能需要创建。
+所有应用和库源码位于本目录，共用根 virtual workspace 和 `Cargo.lock`。`axmol-app` 同时生成 `axmol_app` 库和 `axmol-desktop-app` 可执行文件。默认启用 `desktop` feature，关闭后只构建依赖 core/select 的领域库。
 
 ```text
 axmol/
@@ -10,23 +10,23 @@ axmol/
     axmol-core/                  # 已实现：身份、拓扑、坐标帧
       Cargo.toml
       src/lib.rs
-    axmol-io/                    # 已实现：PDB 与基础 mmCIF 导入、归一化与诊断
+    axmol-io/                    # 已实现：PDB 与基础 mmCIF 导入、归一化、诊断与 1CRN 回归 fixture
       Cargo.toml
       src/lib.rs
-    axmol-select/                # 已实现：静态 topology 选择 AST、parser 与 evaluator
+    axmol-select/                # 已实现：选择 AST、parser 与静态 topology evaluator
       Cargo.toml
       src/lib.rs
-    axmol-app/                   # 计划
+    axmol-app/                   # 应用领域库与桌面程序
       Cargo.toml
-      src/lib.rs
-      src/representation/
-    axmol-render/                # 计划
+      src/lib.rs                # Document、对象/实例、空间与命名选择
+      src/main.rs               # egui 宿主、CPU 分子视口、命令与截图
+      assets/                   # 内置演示分子与自检输入
+      mechanics.json            # 自检编译时读取的参数表
+      tools/                    # 截图和验证工具
+    axmol-render/                # 已实现 M0：独立 wgpu sphere/depth pass 与 camera
       Cargo.toml
       src/lib.rs
       src/shaders/              # WGSL
-    axmol-desktop/               # 计划
-      Cargo.toml
-      src/main.rs
   docs/
   .agents/skills/
 ```

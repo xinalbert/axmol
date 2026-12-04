@@ -2,7 +2,7 @@
 
 使用 Rust 构建的分子三维可视化桌面项目，逐步实现 PyMOL 风格的分子显示、选择、命令和科研交互。
 
-当前已建立架构、实施路线和开发规范，并完成零依赖 Rust workspace、`axmol-core` 数据模型、`axmol-io` 的 PDB/基础 mmCIF 导入，以及 `axmol-select` 的静态 topology 选择。mmCIF adapter 当前覆盖 `_atom_site`、`_cell` 与 `_struct_conn`，不等同于完整 CIF 语义或无损写出；选择当前不含空间、对象或命名语义，桌面应用、命令和渲染器尚未实现。源码统一放在 `crates/`。
+Cargo workspace 的五个包位于 `crates/`，每个包的 Rust 源码位于各自的 `src/`。`axmol-app` 同时提供领域库和桌面程序 `axmol-desktop-app`。桌面程序通过 `axmol-io` 导入 PDB/基础 mmCIF，通过 `axmol-select` 解析选择表达式，在 CPU 上绘制分子并支持拾取、测距和 PNG 导出。领域库提供文档与场景选择模型，`axmol-render` 保留 M0 的 wgpu 离屏球体原型。mmCIF 导入覆盖 `_atom_site`、`_cell` 和 `_struct_conn`，公开回归样本为 RCSB 1CRN。
 
 - [开发与 agent 规则](AGENTS.md)
 - [源码布局](crates/README.md)
@@ -12,4 +12,11 @@
 - [文献与参考源码](docs/benchmark-grounded-method-research/rust-molecular-viewer/references.md)
 - [当前进度](docs/project-implementation-tracker/current.md)
 
-拟采用 egui + 独立 wgpu renderer，先验证 eframe 宿主。依赖版本、解析器与性能在 M0 的后续原型中核实。
+从仓库根目录启动桌面或运行桌面自检。
+
+```sh
+cargo run --locked -p axmol-app
+cargo run --locked -p axmol-app -- --selftest
+```
+
+单独测试领域库可运行 `cargo test --locked -p axmol-app --no-default-features --lib`。其他包只使用库时，可在依赖声明中设置 `default-features = false`。

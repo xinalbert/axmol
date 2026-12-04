@@ -44,3 +44,41 @@
 - 命令与验证：执行 `cargo fmt --all -- --check`、`cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo doc --workspace --no-deps`。
 - 结果：在本机 Rust 1.97.1 下，三个零第三方依赖 crate 通过 25 个单元测试、Clippy 与 Rustdoc；选择覆盖 topology-bound `AtomSet`、author/label 编号、布尔 AST 和静态 predicate evaluator。
 - 剩余风险：空间、对象、命名选择与 PBC 尚未实现；真实公开结构 fixture、跨平台和 GUI/GPU 仍未验证。
+
+## Scene selection 实施完成
+
+- 时间：2026-09-16 09:31 +0800
+- 原因：用户要求实现 `within/around/byres`、对象/实例、命名选择与 PBC。
+- 影响文件：`Cargo.toml`、`Cargo.lock`、`src/axmol-app/`、`src/axmol-select/` 和项目状态文档。
+- 命令与验证：执行 `cargo fmt --all -- --check`、`cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo doc --workspace --no-deps`。
+- 结果：在本机 Rust 1.97.1 下，四个零第三方依赖 crate 通过 29 个单元测试、Clippy 与 Rustdoc；scene selection 覆盖 object/instance identity、frozen/live named selection、`within/around/byres` 与 explicit minimum-image PBC。
+- 剩余风险：空间检索仍为 CPU 朴素搜索；PBC 不跨 instance 或 translation；任意矩阵 transform、GUI/GPU 和真实公开结构 fixture 尚未验证。
+
+## 公开结构 fixture 实施完成
+
+- 时间：2026-09-16
+- 原因：scene selection 完成后的下一项是验证 PDB/mmCIF adapter 当前明确支持的范围。
+- 结果：新增固定 RCSB 1CRN PDB/mmCIF snapshot、来源/校验和记录与 `axmol-io` 集成测试；验证 327 atoms、46 residues、unit cell、首原子 source metadata/position 和 3 条 explicit disulfide connections。PDB 的双向 `CONECT` 保留为 3 条 `DuplicateConnection` diagnostics，mmCIF fixture 无 diagnostics。
+- 剩余风险：fixture 仅覆盖 1CRN 与 adapter 已支持范围；完整 mmCIF category、跨平台窗口/GPU 和 renderer 行为仍未验证。
+
+## M0 离屏视口原型实施完成
+
+- 时间：2026-09-16
+- 原因：用户要求继续下一个模块，按实施计划建立最小 eframe/wgpu 宿主与独立 renderer。
+- 影响文件：`Cargo.toml`、`Cargo.lock`、`src/axmol-render/`、`src/axmol-desktop/`、根和项目状态文档。
+- 环境变化：workspace 新增 `axmol-render` 与 `axmol-desktop`；锁定 `eframe`/`egui`/`egui-wgpu` `0.36.2`、`wgpu` `30.0.1`，本机 Rust `1.97.1`。
+- 命令与验证：执行 `cargo fmt --all -- --check`、`cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo doc --workspace --no-deps`；另执行 `cargo run -p axmol-desktop` 12 秒启动烟测。
+- 结果：34 个 workspace 测试通过；严格 Clippy、Rustdoc 和桌面启动路径通过；M0 视口具备两个演示球、独立 color/depth target、透视/正交相机、DPI 物理像素尺寸与零尺寸处理。
+- 剩余风险：尚未接入真实分子表示或导入 GUI；无 GPU readback、视觉 golden、picking、跨平台窗口验证和性能基准。
+
+## 桌面应用合并到根 workspace
+
+- 时间：2026-12-04
+- 环境变化：独立应用迁入 `src/axmol-desktop/`，共用根清单和锁文件。此次验证使用 macOS arm64、Rust/Cargo 1.99.0。
+- 命令与验证：`cargo fmt --all -- --check`、`cargo test --workspace --locked`、release 构建、桌面自检和截图通过。严格 Clippy 在 core 弃用 API 和桌面既有代码处报告告警，见 [当前环境](current.md)。
+
+## 应用库与桌面二进制共包
+
+- 时间：2026-12-04
+- 环境变化：workspace 共五个包，`axmol-app` 默认带桌面目标，关闭默认 feature 可单独构建库。锁文件中的第三方依赖版本与合并前一致。
+- 验证：无窗口库测试、workspace 测试、桌面自检和窗口截图通过。严格 Clippy 结果见[当前实施记录](../project-implementation-tracker/current.md)。

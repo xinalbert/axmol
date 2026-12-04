@@ -6,12 +6,12 @@
 
 先读 [项目地图](docs/project-implementation-tracker/project-map.md) 与 [当前进度](docs/project-implementation-tracker/current.md)，再定位任务文件与适用 skill。小改动只读取相关章节，不每次扫描完整 PyMOL 工作树或全部文档。
 
-当前已完成 workspace、`axmol-core`、`axmol-io` 的 PDB/基础 mmCIF 导入和 `axmol-select` 的静态 topology 选择；M0 的 GUI、交互与渲染验证，以及 M1-M5 尚未实施。mmCIF 仅支持当前 adapter 明列的 `_atom_site`、`_cell` 和 `_struct_conn` 范围；选择尚不支持空间、对象或命名语义，不要报告不存在的完整格式兼容、界面或性能结果。
+当前根 workspace 包含五个 Cargo 包。`axmol-app` 的库目标提供 Document 和 scene selection，桌面目标 `axmol-desktop-app` 使用 eframe 和 CPU 分子视口。`desktop` feature 默认启用，纯领域构建使用 `--no-default-features`。`axmol-render` 保留 M0 的 wgpu 离屏原型。typed Command 与 GPU picking 仍属规划。mmCIF 限于 adapter 明列的 `_atom_site`、`_cell` 和 `_struct_conn`。显式 PBC 属于 `axmol-app`，仅适用于同一未平移实例和相容 unit cell。
 
 ## 源码与模块边界
 
-- 应用 Rust 代码、库、WGSL、crate 内测试与示例统一放在 `crates/`；根目录 `Cargo.toml` 是 virtual workspace。路径以 [源码布局](crates/README.md) 为准。
-- `core` 不依赖其他项目 crate；`io/select` 依赖 `core`；`app` 依赖 `core/io/select`；`render` 使用 core 基础类型和自身渲染协议；`desktop` 组装 app 与 render。不得产生循环依赖。
+- workspace 成员位于 `crates/`，各包的 Rust 源码和 WGSL 放在包内 `src/`，集成测试和示例分别放在包内 `tests/` 和 `examples/`；根目录 `Cargo.toml` 是 virtual workspace。路径以 [源码布局](crates/README.md) 为准。
+- 目标依赖边界中，`core` 不依赖其他项目 crate；`io/select` 依赖 `core`；`app` 依赖 `core/io/select`；`render` 使用 core 基础类型和自身渲染协议；`axmol-app` 的桌面目标负责组装领域库与 renderer。不得产生循环依赖。
 - GUI 不解析分子文件，不直接修改领域状态；业务修改进入 typed Command。Renderer 不推断化学语义、不查询或修改 Document。
 - 拓扑、坐标帧、显示配置、派生缓存分开；稳定身份、数组索引、GPU pick ID 分开。
 - CPU 表示计算先放 `axmol-app` 的 representation 模块，不依赖 egui/wgpu；需要独立复用时再拆 crate。

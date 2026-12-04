@@ -1,6 +1,6 @@
 # AXMol：Rust 分子可视化软件评估与架构建议
 
-日期：2026-09-16。状态：已建立 Rust workspace、`axmol-core` 基础数据模型、`axmol-io` 的 PDB/基础 mmCIF adapter，以及 `axmol-select` 的静态 topology 选择；mmCIF 当前只归一化 `_atom_site`、`_cell` 和 `_struct_conn`，选择尚未含空间、对象或命名语义，尚未建立 GUI 或 renderer，也未运行渲染基准。
+当前实现（2026-12-04）：五个包共用根 workspace。`axmol-app` 的桌面二进制通过 `axmol-io` 导入、`axmol-select` 解析表达式，在本地 scene 上求值并用 CPU 光栅器绘制。`axmol-app` 提供独立的 Document/scene selection，`axmol-render` 提供 M0 的 wgpu 球体 pass。两者与桌面的目标接入关系见第 4 节。基础 mmCIF adapter 覆盖 `_atom_site`、`_cell` 和 `_struct_conn`，显式 PBC 限同一未平移实例和相容 cell。
 
 本文以项目初始空仓库为起点，以用户提供的本地 PyMOL 源码为主要行为参考。原始证据、文件位置和版本见 [来源记录](source-tracking.md)，任务顺序和完成条件见 [实施计划](implementation-plan.md)。标为“建议”的内容是本项目的设计决策，不代表已有实现或实测结论。项目规则见 [AGENTS.md](../../../AGENTS.md)，源码位置以 [源码布局](../../../crates/README.md) 为准。
 
@@ -53,23 +53,23 @@
 
 ## 4. 推荐架构与 crate 边界
 
-建议首期建立六个 crate。command、scene、jobs、session 先作为模块存在，出现独立复用需求后再拆 crate。
+workspace 内有五个 Cargo 包，应用领域库与桌面二进制是同一包的两个目标。command、scene、jobs、session 先作为模块存在，出现独立复用需求后再拆 crate。
 
 ```text
 axmol/
   Cargo.toml                         # virtual workspace
-  crates/axmol-desktop/                 # eframe 或自有 winit 宿主；egui 界面
   crates/axmol-core/                    # ID、拓扑、坐标、属性、科学基础运算
   crates/axmol-io/                      # 格式适配、导入诊断、帧源
   crates/axmol-select/                  # AST、求值、属性索引和空间查询
-  crates/axmol-app/                     # Document、Command、Scene、jobs、session
+  crates/axmol-app/src/lib.rs           # Document 与 scene selection
+  crates/axmol-app/src/main.rs          # eframe/egui 宿主（desktop feature）
   crates/axmol-render/                  # wgpu 资源、pass、shader、readback
   docs/
 ```
 
 `axmol-app` 内部先安排 `representation/`，其中几何计算不能依赖 egui/wgpu。到 cartoon 阶段，若需要独立基准与离线复用，再抽出 `axmol-repr`。暂不为 sphere、stick、cartoon 各建 crate。
 
-静态依赖要求：`core` 不依赖其他项目 crate；`io/select` 依赖 `core`；`app` 依赖 `core/io/select`；`render` 只依赖 `core` 中的基础类型和自身渲染输入协议；`desktop` 负责把 `app` 的输出转成 renderer 输入并协调两者。`app` 不依赖 renderer 或桌面宿主。
+静态依赖要求：`core` 不依赖其他项目 crate；`io/select` 依赖 `core`；`app` 依赖 `core/io/select`；`render` 只依赖 `core` 中的基础类型和自身渲染输入协议；应用包内的桌面目标负责把领域数据转成 renderer 输入。关闭 `desktop` feature 后，应用包的依赖树只有 core 和 select。
 
 ```mermaid
 flowchart TD
@@ -192,7 +192,7 @@ PDB/mmCIF 先做解析器评估。pdbtbx 可作为纯 Rust 候选，但其 READM
 
 建议采用 `tokens -> AST -> query plan -> AtomSet`，先用递归下降或现成 parser 库处理明确的小语法。`AtomSet` 按对象存位图，附 topology revision，不能跨不同原子顺序直接做位运算。
 
-当前 `axmol-select` 已实现 topology-bound `AtomSet`、递归下降 parser 和静态 evaluator。已支持 `all`、`none`、`chain`、`resi`、`label_resi`、`name`、`element`、括号和 `not/and/or`，优先级为 `not > and > or`；`chain` 与 `resi` 默认匹配 author 字段，`label_resi` 显式匹配 label 编号。空间谓词、named query、对象/实例 scope、构象策略和 PBC 尚未实现。
+当前 `axmol-select` 已实现 topology-bound `AtomSet`、递归下降 parser 和静态 evaluator；`axmol-app` 实现 document-owned object/instance scene、冻结或显式 live 的 named query、`within`/`around`/`byres` 与 PBC evaluator。已支持 `all`、`none`、`chain`、`resi`、`label_resi`、`name`、`element`、`object`、`instance`、bare named reference、括号和 `not/and/or`，优先级为 `not > and > or`；`chain` 与 `resi` 默认匹配 author 字段，`label_resi` 显式匹配 label 编号。空间计算使用 scene coordinate 和 angstrom；`around` 排除 source，`within` 包含临界值。PBC 必须显式选用，当前仅允许相同、未平移 instance 与相等 unit cell；缺失坐标不参与。没有空间索引、任意矩阵变换或 active-altloc 策略。
 
 最小语义契约：
 
@@ -259,6 +259,8 @@ SES 作为独立里程碑，先用单球、相交双球、狭缝和空腔等解�
 首个原型优先采用独立离屏颜色/深度纹理：分子 pass 在 egui 主 pass 之前执行，UI 再显示同设备上的纹理。这样 depth、MSAA、picking 和导出更易独立；代价是纹理内存和一次合成。不得在显示路径中 GPU -> CPU -> GPU 来回复制图像。
 
 egui 的 `paint` 位于其主 render pass 内，不适合作为任意额外 pass 的唯一入口；需利用 prepare 阶段或宿主预渲染安排自己的 pass。[E1] 原型必须验证命令提交顺序、资源生命周期、resize、DPI、最小化零尺寸、菜单覆盖和异步 readback。只有发现无法合理解决的宿主限制，再换自有 winit 循环。
+
+此前的 M0 两球宿主采用该路径：`axmol-render` 在 `prepare` 阶段向独立 RGBA8Unorm/depth target 绘制两个实例化球，演示宿主再通过 native texture 显示到 egui；相机支持透视/正交、拖拽 orbit 和滚轮缩放。该宿主已由分子桌面程序取代。当前的分子视口使用 CPU 深度与 atom ID 缓冲，并将颜色缓冲作为 egui 纹理显示。
 
 ### 10.2 渲染路径
 

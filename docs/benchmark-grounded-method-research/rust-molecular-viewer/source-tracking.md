@@ -37,6 +37,9 @@
 | E9 | 原项目树 | `https://api.github.com/repos/Tyxop/Rust-mol-viewer/git/trees/master?recursive=1` | 2026-09-15 | 已检索，返回 truncated=false | 确认模块和 shader 文件存在；不以存在文件代替运行验证 |
 | E10 | 官方示例目录 | `https://api.github.com/repos/slint-ui/slint/contents/examples` | 2026-09-15 | 已检索 | 定位实际路径 wgpu_texture |
 | E11 | 原项目元数据 | `https://api.github.com/repos/Tyxop/Rust-mol-viewer` | 2026-09-15 | 已核实 | 默认分支 master；用于修正初次 raw main 路径 |
+| F1 | RCSB PDB 数据库 | `https://www.rcsb.org/structure/1CRN`；PDB/mmCIF 下载 `https://files.rcsb.org/download/1CRN.pdb`、`https://files.rcsb.org/download/1CRN.cif` | 2026-09-16 | 已下载并固定 SHA-256 | `axmol-io` 的公开 PDB/mmCIF importer regression；只核对已支持的 atom metadata/coordinates、cell 和 explicit connections |
+
+本轮的本地实施记录：Rust `1.97.1`；`eframe`/`egui`/`egui-wgpu` `0.36.2`；`wgpu` `30.0.1`。版本来自本机 Cargo registry metadata、`Cargo.lock` 和依赖树，不据此声称其他平台或未来版本行为相同。
 
 本轮取得的文件 blob SHA：E1 `d5130d5c089737d43596ac032641293797942aaf`；E2 `2b03bb172a5064b9a32018c3073883c26de494ac`；E3 `4cecf0f1a655d8f211fcb619082a116b68715ae9`；E4 `4fd54ef139ae02d79cc9b2c22ad5ffba788c68a3`；E5 `5ebc43f59dbbb5e29c6db79325f315fd8425953f`；E6 清单 `d223e07edb08202449ffe807dc2387537615a866`；E7 `e084b36aa1a4730e1ff688752f137181393e3dd0`；E8 `c0bccb97ff2db8e66856afbaa3488b46b2f6941e`。这些是 blob ID，不是 commit ID。
 
@@ -88,4 +91,4 @@
 
 三组查询同时返回 bishtref、PubRank、Wikidata、ScienceOpen、Metascience Observatory、个人引文站、Wikipedia、论文/学位论文中的转引，以及其他表面/二级结构研究。除上述 R1-R3 外均未作为本次文献条目或实施证据纳入，原因是已有更直接来源或超出三篇基础方法的索引范围；未进一步打开。
 
-本次新增来源用于建立阅读与验证任务，不调整已规划的算法选型。M0-M5 的实施与基准状态仍为未开始。
+本次新增来源用于建立阅读与验证任务，不调整已规划的算法选型。M0 的最小视口原型已按本机锁定版本实现并完成启动烟测；完整 M0 验收、M1-M5 及性能基准仍未完成。
