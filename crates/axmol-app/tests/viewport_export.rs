@@ -357,3 +357,139 @@ fn desktop_composes_cartoon_ribbon_and_scoped_ligand_sticks() {
     assert!(cartoon_pixels > ligand_pixels);
     assert_viewport_crop(&mixed, &read("window.png"));
 }
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_renders_and_exports_sas_and_ses_surfaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../axmol-io/tests/fixtures/rcsb/1crn.pdb");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command
+        .current_dir(dir.path())
+        .arg("--open")
+        .arg(fixture)
+        .args([
+            "--run",
+            "hide everything",
+            "--run",
+            "surface_mode sas",
+            "--run",
+            "show surface, chain A",
+            "--run",
+            "save sas.png",
+            "--run",
+            "surface_display dots",
+            "--run",
+            "surface_mode ses",
+            "--run",
+            "save ses.png",
+            "--run",
+            "surface_display wireframe",
+            "--run",
+            "set surface_opacity 0.6",
+            "--run",
+            "save ses_wireframe.png",
+            "--screenshot",
+            "window.png",
+        ]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    assert!(!log.contains("using CPU viewport:"), "{log}");
+
+    assert!(log.contains("surface display: solid (SES)"), "{log}");
+    let sas = Image::read(&dir.path().join("sas.png"));
+    let ses = Image::read(&dir.path().join("ses.png"));
+    let ses_wireframe = Image::read(&dir.path().join("ses_wireframe.png"));
+    let window = Image::read(&dir.path().join("window.png"));
+    let black = [0, 0, 0, 255];
+    let coverage = |image: &Image| {
+        image
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|&&pixel| pixel != black)
+            .count()
+    };
+    assert!(coverage(&sas) > coverage(&ses), "{log}");
+    assert!(coverage(&ses) > 0, "{log}");
+    assert!(coverage(&ses_wireframe) > 0, "{log}");
+    assert_ne!(ses.rgba, ses_wireframe.rgba);
+    assert_viewport_crop(&ses_wireframe, &window);
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_exports_scoped_surface_styles_and_transparency() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../axmol-io/tests/fixtures/rcsb/1crn.pdb");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command
+        .current_dir(dir.path())
+        .arg("--open")
+        .arg(fixture)
+        .args([
+            "--run",
+            "hide everything",
+            "--run",
+            "surface_mode sas",
+            "--run",
+            "show surface, chain A",
+            "--run",
+            "surface_display dots",
+            "--run",
+            "set surface_dot_spacing 0.75",
+            "--run",
+            "save dots_dense.png",
+            "--run",
+            "set surface_dot_spacing 2.5",
+            "--run",
+            "save dots_sparse.png",
+            "--run",
+            "surface_display wireframe",
+            "--run",
+            "save wireframe.png",
+            "--run",
+            "surface_display solid",
+            "--run",
+            "save solid.png",
+            "--run",
+            "set surface_opacity 0.5",
+            "--run",
+            "save transparent.png",
+        ])
+        .args(["--screenshot", "window.png"]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    assert!(!log.contains("using CPU viewport:"), "{log}");
+
+    let read = |name| Image::read(&dir.path().join(name));
+    let solid = read("solid.png");
+    let wireframe = read("wireframe.png");
+    let dots_dense = read("dots_dense.png");
+    let dots_sparse = read("dots_sparse.png");
+    let transparent = read("transparent.png");
+    let black = [0, 0, 0, 255];
+    let coverage = |image: &Image| {
+        image
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|&&pixel| pixel != black)
+            .count()
+    };
+    assert!(coverage(&solid) > coverage(&wireframe));
+    assert!(coverage(&wireframe) > 0);
+    assert!(coverage(&dots_dense) > coverage(&dots_sparse));
+    assert_ne!(wireframe.rgba, dots_dense.rgba);
+    assert!(coverage(&transparent) > 0);
+    assert_ne!(solid.rgba, transparent.rgba);
+    assert_viewport_crop(&transparent, &read("window.png"));
+}

@@ -8,7 +8,10 @@
 use axmol_core::{BondOrder, ResidueKey};
 use axmol_io::ImportedStructure;
 
-use crate::elements;
+use crate::{
+    elements,
+    surface::{SurfaceDrawMode, SurfaceKind},
+};
 
 /// The target's `connect_cutoff` default, read out of the CSettingInfo table
 /// built by `___cxx_global_var_init` (row 182 = setting index 0xb6, `w0_f32`
@@ -54,15 +57,17 @@ pub enum Representation {
     Lines,
     Cartoon,
     Ribbon,
+    Surface,
 }
 
 impl Representation {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Sticks,
         Self::Spheres,
         Self::Lines,
         Self::Cartoon,
         Self::Ribbon,
+        Self::Surface,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -72,6 +77,7 @@ impl Representation {
             Self::Lines => "lines",
             Self::Cartoon => "cartoon",
             Self::Ribbon => "ribbon",
+            Self::Surface => "surface",
         }
     }
 
@@ -424,12 +430,22 @@ pub(crate) fn bond_margin(zi: u8, zj: u8, cutoff: f32) -> f32 {
 /// addresses. Values labelled "estimated" in MECHANICS.md are the ones whose
 /// float field could not be confidently decoded (e.g. `ray_trace_frames`).
 #[derive(Clone, Debug)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "representation visibility settings are independent toggles"
+)]
 pub struct Style {
     pub sticks: bool,
     pub spheres: bool,
     pub lines: bool,
     pub cartoon: bool,
     pub ribbon: bool,
+    pub surface: bool,
+    pub surface_kind: SurfaceKind,
+    pub surface_draw_mode: SurfaceDrawMode,
+    pub surface_spacing: f32,
+    pub surface_dot_spacing: f32,
+    pub surface_opacity: f32,
     pub stick_radius: f32,
     pub sphere_scale: f32,
     pub line_width: f32,
@@ -458,6 +474,7 @@ impl Style {
             Representation::Lines => self.lines,
             Representation::Cartoon => self.cartoon,
             Representation::Ribbon => self.ribbon,
+            Representation::Surface => self.surface,
         }
     }
 
@@ -468,6 +485,7 @@ impl Style {
             Representation::Lines => self.lines = visible,
             Representation::Cartoon => self.cartoon = visible,
             Representation::Ribbon => self.ribbon = visible,
+            Representation::Surface => self.surface = visible,
         }
     }
 }
@@ -487,6 +505,12 @@ impl Default for Style {
             lines: false,
             cartoon: false,
             ribbon: false,
+            surface: false,
+            surface_kind: SurfaceKind::Vdw,
+            surface_draw_mode: SurfaceDrawMode::Solid,
+            surface_spacing: 0.5,
+            surface_dot_spacing: 1.0,
+            surface_opacity: 1.0,
             stick_radius: 0.25,
             sphere_scale: 1.0,
             line_width: 1.49,

@@ -25,6 +25,7 @@ mod scene;
 mod selection;
 mod selftest;
 mod sheet;
+mod surface;
 mod viewport;
 
 use std::{
@@ -45,6 +46,7 @@ use axmol_select::parse_selection;
 use crate::{
     representation::Backbone,
     scene::{Camera, Molecule, Representation, Style},
+    surface::{SurfaceDrawMode, SurfaceKind},
 };
 
 const DEMO_PDB: &str = include_str!("../assets/1tii.pdb");
@@ -517,7 +519,10 @@ impl AxmolApp {
                 mol.representation_masks[kind as usize] = None;
             }
         }
-        if show && kind.is_backbone() && !self.viewport.gpu_enabled() {
+        if show
+            && (kind.is_backbone() || kind == Representation::Surface)
+            && !self.viewport.gpu_enabled()
+        {
             self.say(format!("{} needs the wgpu viewport", kind.name()));
         }
         self.invalidate_geometry();
@@ -613,6 +618,45 @@ impl AxmolApp {
                 {
                     self.say(error);
                 }
+            }
+            "surface_mode" => {
+                let Some(mode) = args.first().copied() else {
+                    self.say("usage: surface_mode vdw|sas|ses");
+                    return;
+                };
+                let kind = match mode.to_ascii_lowercase().as_str() {
+                    "vdw" => SurfaceKind::Vdw,
+                    "sas" => SurfaceKind::Sas,
+                    "ses" => SurfaceKind::Ses,
+                    _ => {
+                        self.say("usage: surface_mode vdw|sas|ses");
+                        return;
+                    }
+                };
+                self.set_surface_kind(kind);
+                self.say(format!("surface mode: {}", self.style.surface_kind.name()));
+            }
+            "surface_display" => {
+                let Some(mode) = args.first().copied() else {
+                    self.say("usage: surface_display solid|wireframe|dots");
+                    return;
+                };
+                let mode = match mode.to_ascii_lowercase().as_str() {
+                    "solid" => SurfaceDrawMode::Solid,
+                    "wireframe" => SurfaceDrawMode::Wireframe,
+                    "dots" => SurfaceDrawMode::Dots,
+                    _ => {
+                        self.say("usage: surface_display solid|wireframe|dots");
+                        return;
+                    }
+                };
+                if mode == SurfaceDrawMode::Dots && self.style.surface_kind == SurfaceKind::Ses {
+                    self.say("SES supports solid and wireframe surface display");
+                    return;
+                }
+                self.style.surface_draw_mode = mode;
+                self.invalidate_geometry();
+                self.say(format!("surface display: {}", mode.name()));
             }
             "color" => {
                 let Some(mol) = self.mol.as_mut() else {
@@ -959,13 +1003,17 @@ impl AxmolApp {
                     "                 within 4 of sel / chain A around 5 / byres name CA",
                     "create N,EXPR    save a selection under a name; select N",
                     "unselect|invert  selection",
-                    "show|hide X      sticks / spheres / lines / cartoon / ribbon",
+                    "show|hide X      sticks / spheres / lines / cartoon / ribbon / surface",
                     "show X, expr     display on a selection (e.g. chain A or ligand)",
                     "hide everything  disable the display representations",
                     "color MODE       cpk / chain / sel / red / blue ... ",
                     "color r g b      numbers 0..1, applied to selection",
                     "set NAME VALUE   stick_radius sphere_scale line_width",
+                    "                 surface_spacing (0.25–1.0 Å)",
+                    "                 surface_opacity (0.05–1.0), surface_dot_spacing (0.5–4.0 Å)",
                     "                 ambient direct reflect power specular shininess fov",
+                    "surface_mode     vdw / sas / ses (SAS and SES probe radius 1.4 Å)",
+                    "surface_display  solid / wireframe / dots",
                     "open FILE        load PDB/mmCIF, SDF/MOL, MOL2; .gz is supported",
                     "record N        choose a molecular record; frame N chooses a model",
                     "properties      show SDF data fields; atoms lists source atom fields",
@@ -1032,11 +1080,46 @@ impl AxmolApp {
                 self.cam.fov_deg = v.clamp(1.0, 120.0);
                 true
             }
+            "surface_spacing" => {
+                if !(0.25..=1.0).contains(&v) {
+                    self.say("set surface_spacing: expected 0.25..=1.0 Å");
+                    return;
+                }
+                self.style.surface_spacing = v;
+                true
+            }
+            "surface_dot_spacing" => {
+                if !(0.5..=4.0).contains(&v) {
+                    self.say("set surface_dot_spacing: expected 0.5..=4.0 Å");
+                    return;
+                }
+                self.style.surface_dot_spacing = v;
+                true
+            }
+            "surface_opacity" => {
+                if !(0.05..=1.0).contains(&v) {
+                    self.say("set surface_opacity: expected 0.05..=1.0");
+                    return;
+                }
+                if v < 1.0 && self.viewport.supports_surface_transparency() == Some(false) {
+                    self.say("surface transparency is unavailable on the active GPU adapter");
+                    return;
+                }
+                self.style.surface_opacity = v;
+                true
+            }
             _ => false,
         };
         if known {
             self.say(format!("set {name} = {v}"));
-            if matches!(*name, "stick_radius" | "sphere_scale" | "line_width") {
+            if matches!(
+                *name,
+                "stick_radius"
+                    | "sphere_scale"
+                    | "line_width"
+                    | "surface_spacing"
+                    | "surface_dot_spacing"
+            ) {
                 self.invalidate_geometry();
             } else {
                 self.dirty = true;
@@ -1064,9 +1147,127 @@ impl AxmolApp {
         })
     }
 
+    fn set_surface_kind(&mut self, kind: SurfaceKind) {
+        self.style.surface_kind = kind;
+        if kind == SurfaceKind::Ses && self.style.surface_draw_mode == SurfaceDrawMode::Dots {
+            self.style.surface_draw_mode = SurfaceDrawMode::Solid;
+            self.say("surface display: solid (SES)");
+        }
+        self.invalidate_geometry();
+    }
+
+    fn surface_type_control(&mut self, ui: &mut egui::Ui) {
+        let mut surface_kind = self.style.surface_kind;
+        egui::ComboBox::from_label("Surface type")
+            .selected_text(surface_kind.name())
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut surface_kind, SurfaceKind::Vdw, "vdw");
+                ui.selectable_value(&mut surface_kind, SurfaceKind::Sas, "sas");
+                ui.selectable_value(&mut surface_kind, SurfaceKind::Ses, "ses");
+            });
+        if surface_kind != self.style.surface_kind {
+            self.set_surface_kind(surface_kind);
+        }
+        let mut spacing = self.style.surface_spacing;
+        if ui
+            .add(egui::Slider::new(&mut spacing, 0.25..=1.0).text("surface_spacing (Å)"))
+            .changed()
+        {
+            self.style.surface_spacing = spacing;
+            self.invalidate_geometry();
+        }
+        let mut draw_mode = self.style.surface_draw_mode;
+        egui::ComboBox::from_label("Surface display")
+            .selected_text(draw_mode.name())
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut draw_mode, SurfaceDrawMode::Solid, "solid");
+                ui.selectable_value(&mut draw_mode, SurfaceDrawMode::Wireframe, "wireframe");
+                if self.style.surface_kind != SurfaceKind::Ses {
+                    ui.selectable_value(&mut draw_mode, SurfaceDrawMode::Dots, "dots");
+                }
+            });
+        if draw_mode != self.style.surface_draw_mode {
+            self.style.surface_draw_mode = draw_mode;
+            self.invalidate_geometry();
+        }
+        let mut opacity = self.style.surface_opacity;
+        let transparency_supported = self.viewport.supports_surface_transparency();
+        if ui
+            .add_enabled(
+                transparency_supported.unwrap_or(true),
+                egui::Slider::new(&mut opacity, 0.05..=1.0).text("surface_opacity"),
+            )
+            .changed()
+        {
+            self.style.surface_opacity = opacity;
+            self.dirty = true;
+        }
+        if transparency_supported == Some(false) {
+            ui.label("Surface transparency is unavailable on this adapter");
+        }
+        if self.style.surface_draw_mode == SurfaceDrawMode::Dots {
+            let mut dot_spacing = self.style.surface_dot_spacing;
+            if ui
+                .add(egui::Slider::new(&mut dot_spacing, 0.5..=4.0).text("dot spacing (Å)"))
+                .changed()
+            {
+                self.style.surface_dot_spacing = dot_spacing;
+                self.invalidate_geometry();
+            }
+        }
+    }
+
+    fn display_controls(&mut self, ui: &mut egui::Ui) {
+        ui.collapsing("Representation", |ui| {
+            for kind in Representation::ALL {
+                let mut visible = self.mol.as_ref().map_or_else(
+                    || self.style.representation(kind),
+                    |mol| mol.has_representation(&self.style, kind),
+                );
+                if ui.checkbox(&mut visible, kind.name()).changed() {
+                    self.set_representation(kind, visible, None);
+                }
+            }
+            self.surface_type_control(ui);
+            let style = &mut self.style;
+            let changed = ui
+                .add(egui::Slider::new(&mut style.stick_radius, 0.01..=1.5).text("stick_radius"))
+                .changed()
+                | ui.add(
+                    egui::Slider::new(&mut style.sphere_scale, 0.05..=3.0).text("sphere_scale"),
+                )
+                .changed()
+                | ui.add(egui::Slider::new(&mut style.line_width, 0.5..=8.0).text("line_width"))
+                    .changed();
+            if changed {
+                self.invalidate_geometry();
+            }
+        });
+        ui.collapsing("Lighting", |ui| {
+            let style = &mut self.style;
+            self.dirty |= ui
+                .add(egui::Slider::new(&mut style.ambient, 0.0..=1.0).text("ambient"))
+                .changed()
+                | ui.add(egui::Slider::new(&mut style.direct, 0.0..=1.5).text("direct"))
+                    .changed()
+                | ui.add(egui::Slider::new(&mut style.reflect, 0.0..=1.5).text("reflect"))
+                    .changed()
+                | ui.add(egui::Slider::new(&mut style.power, 0.1..=6.0).text("power"))
+                    .changed()
+                | ui.add(egui::Slider::new(&mut style.specular, 0.0..=1.0).text("specular"))
+                    .changed()
+                | ui.add(egui::Slider::new(&mut style.shininess, 1.0..=200.0).text("shininess"))
+                    .changed();
+        });
+    }
+
     #[expect(
         clippy::cast_precision_loss,
         reason = "viewport extents fit exactly in f32 pixels"
+    )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "viewport pointer, layout, capture and picking lifecycle share frame-local state"
     )]
     fn draw_viewport(&mut self, ui: &mut egui::Ui) {
         let scale = ui.pixels_per_point();
@@ -1127,6 +1328,10 @@ impl AxmolApp {
             }
             self.dirty = false;
             self.geometry_dirty = false;
+        }
+
+        if let Some(issue) = self.viewport.poll_surface_issue(ui.ctx()) {
+            self.say(issue);
         }
 
         self.viewport.paint(ui.painter(), rect);
@@ -1412,62 +1617,7 @@ impl eframe::App for AxmolApp {
                     .id_salt("panels")
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
-                        ui.collapsing("Representation", |ui| {
-                            for kind in Representation::ALL {
-                                let mut visible = self.mol.as_ref().map_or_else(
-                                    || self.style.representation(kind),
-                                    |mol| mol.has_representation(&self.style, kind),
-                                );
-                                if ui.checkbox(&mut visible, kind.name()).changed() {
-                                    self.set_representation(kind, visible, None);
-                                }
-                            }
-                            let s = &mut self.style;
-                            let changed = ui
-                                .add(
-                                    egui::Slider::new(&mut s.stick_radius, 0.01..=1.5)
-                                        .text("stick_radius"),
-                                )
-                                .changed()
-                                | ui.add(
-                                    egui::Slider::new(&mut s.sphere_scale, 0.05..=3.0)
-                                        .text("sphere_scale"),
-                                )
-                                .changed()
-                                | ui.add(
-                                    egui::Slider::new(&mut s.line_width, 0.5..=8.0)
-                                        .text("line_width"),
-                                )
-                                .changed();
-                            if changed {
-                                self.invalidate_geometry();
-                            }
-                        });
-                        ui.collapsing("Lighting", |ui| {
-                            let s = &mut self.style;
-                            self.dirty |= ui
-                                .add(egui::Slider::new(&mut s.ambient, 0.0..=1.0).text("ambient"))
-                                .changed()
-                                | ui.add(
-                                    egui::Slider::new(&mut s.direct, 0.0..=1.5).text("direct"),
-                                )
-                                .changed()
-                                | ui.add(
-                                    egui::Slider::new(&mut s.reflect, 0.0..=1.5).text("reflect"),
-                                )
-                                .changed()
-                                | ui.add(egui::Slider::new(&mut s.power, 0.1..=6.0).text("power"))
-                                    .changed()
-                                | ui.add(
-                                    egui::Slider::new(&mut s.specular, 0.0..=1.0).text("specular"),
-                                )
-                                .changed()
-                                | ui.add(
-                                    egui::Slider::new(&mut s.shininess, 1.0..=200.0)
-                                        .text("shininess"),
-                                )
-                                .changed();
-                        });
+                        self.display_controls(ui);
                         ui.collapsing("Load", |ui| {
                             ui.horizontal(|ui| {
                                 ui.add(

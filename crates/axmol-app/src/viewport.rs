@@ -10,6 +10,7 @@ use crate::{
     render_data::{self, Overlay},
     representation::Backbone,
     scene::{Camera, Molecule, Style},
+    surface::{PreparedSurface, PreparedSurfaceDots, SurfaceDrawMode},
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -74,6 +75,9 @@ struct GpuViewport {
     renderer: gpu::Renderer,
     targets: Option<gpu::Targets>,
     texture: Option<TextureId>,
+    surface_key: Option<u64>,
+    surface_dots_key: Option<u64>,
+    surface_issue: Option<String>,
 }
 
 impl GpuViewport {
@@ -83,47 +87,46 @@ impl GpuViewport {
         }
         self.targets = None;
         self.renderer.clear_scene();
+        self.surface_key = None;
+        self.surface_dots_key = None;
+        self.surface_issue = None;
     }
 
     fn render(&mut self, frame: &Frame<'_>, geometry_changed: bool) -> Result<(), String> {
-        let device = &self.state.device;
-        let queue = &self.state.queue;
+        let device = self.state.device.clone();
+        let queue = self.state.queue.clone();
         if geometry_changed || self.texture.is_none() {
-            let primitives = render_data::primitives(frame.molecule, frame.style);
-            self.renderer.upload(device, queue, &primitives)?;
-            let sweeps = frame.backbone.map_or_else(
-                || Ok(Vec::new()),
-                |backbone| render_data::sweeps(backbone, frame.molecule, frame.style),
-            )?;
-            self.renderer.upload_sweeps(device, queue, &sweeps)?;
+            self.upload_geometry(&device, &queue, frame)?;
+            self.upload_surface_geometry(&device, &queue, frame)?;
+            self.upload_surface_materials(&device, &queue, frame)?;
         }
         if self
             .targets
             .as_ref()
             .is_none_or(|targets| targets.size != frame.size)
         {
-            let targets = gpu::Targets::new(device, frame.size)?;
+            let targets = gpu::Targets::new(&device, frame.size)?;
             let mut egui_renderer = self.state.renderer.write();
             let filter = wgpu::FilterMode::Linear;
             if let Some(id) = self.texture {
                 egui_renderer.update_egui_texture_from_wgpu_texture(
-                    device,
+                    &device,
                     &targets.color_view,
                     filter,
                     id,
                 );
             } else {
                 self.texture = Some(egui_renderer.register_native_texture(
-                    device,
+                    &device,
                     &targets.color_view,
                     filter,
                 ));
             }
             self.targets = Some(targets);
         }
-        let targets = self.targets.as_ref().expect("viewport targets allocated");
+        let targets = self.targets.as_mut().expect("viewport targets allocated");
         self.renderer.prepare_frame(
-            queue,
+            &queue,
             targets,
             frame.camera,
             frame.molecule.center,
@@ -133,9 +136,121 @@ impl GpuViewport {
         // The host submits egui's composition on this same queue after UI.
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         self.renderer
-            .encode(&mut encoder, targets, frame.style, None);
+            .encode(&device, &mut encoder, targets, frame.style, None);
         queue.submit([encoder.finish()]);
         Ok(())
+    }
+
+    fn upload_geometry(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &Frame<'_>,
+    ) -> Result<(), String> {
+        let primitives = render_data::primitives(frame.molecule, frame.style);
+        self.renderer.upload(device, queue, &primitives)?;
+        let sweeps = frame.backbone.map_or_else(
+            || Ok(Vec::new()),
+            |backbone| render_data::sweeps(backbone, frame.molecule, frame.style),
+        )?;
+        self.renderer.upload_sweeps(device, queue, &sweeps)
+    }
+
+    fn upload_surface_geometry(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &Frame<'_>,
+    ) -> Result<(), String> {
+        if frame.style.surface_draw_mode == SurfaceDrawMode::Dots {
+            let dots_key = PreparedSurfaceDots::cache_key(frame.molecule, frame.style);
+            let dots_changed = self.surface_dots_key != Some(dots_key);
+            if self.surface_key.is_some() || dots_changed {
+                self.renderer.upload_surface(device, queue, None)?;
+                self.surface_key = None;
+            }
+            if dots_changed {
+                match PreparedSurfaceDots::build(frame.molecule, frame.style) {
+                    Ok(prepared) => {
+                        match self.renderer.upload_surface_dots(device, prepared.as_ref()) {
+                            Ok(()) => self.surface_issue = None,
+                            Err(error) => {
+                                self.renderer.upload_surface_dots(device, None)?;
+                                self.surface_issue = Some(error);
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        self.renderer.upload_surface_dots(device, None)?;
+                        self.surface_issue = Some(error);
+                    }
+                }
+                self.surface_dots_key = Some(dots_key);
+            }
+            return Ok(());
+        }
+
+        self.renderer.upload_surface_dots(device, None)?;
+        self.surface_dots_key = None;
+        let surface_key = PreparedSurface::cache_key(frame.molecule, frame.style);
+        if self.surface_key != Some(surface_key) {
+            match PreparedSurface::build(frame.molecule, frame.style) {
+                Ok(prepared) => match self
+                    .renderer
+                    .upload_surface(device, queue, prepared.as_ref())
+                {
+                    Ok(()) => self.surface_issue = None,
+                    Err(error) => {
+                        self.renderer.upload_surface(device, queue, None)?;
+                        self.surface_issue = Some(error);
+                    }
+                },
+                Err(error) => {
+                    self.renderer.upload_surface(device, queue, None)?;
+                    self.surface_issue = Some(error);
+                }
+            }
+            self.surface_key = Some(surface_key);
+        }
+        Ok(())
+    }
+
+    fn upload_surface_materials(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &Frame<'_>,
+    ) -> Result<(), String> {
+        let materials: Vec<_> = frame
+            .molecule
+            .color
+            .iter()
+            .enumerate()
+            .map(|(slot, color)| {
+                let color = if frame.molecule.selected[slot] {
+                    frame.style.selection_color
+                } else {
+                    *color
+                };
+                [color[0], color[1], color[2], 1.0]
+            })
+            .collect();
+        self.renderer
+            .upload_surface_materials(device, queue, &materials)
+    }
+
+    fn take_surface_issue(&mut self) -> Option<String> {
+        self.surface_issue
+            .take()
+            .or_else(|| self.renderer.take_surface_issue(&self.state.device))
+    }
+
+    fn surface_status_pending(&self) -> bool {
+        self.renderer.surface_status_pending()
+    }
+
+    fn supports_surface_transparency(&self) -> bool {
+        self.renderer.supports_surface_transparency()
     }
 }
 
@@ -185,6 +300,12 @@ impl Viewport {
         self.gpu.is_some()
     }
 
+    pub fn supports_surface_transparency(&self) -> Option<bool> {
+        self.gpu
+            .as_ref()
+            .map(GpuViewport::supports_surface_transparency)
+    }
+
     pub fn with_gpu(state: RenderState) -> Result<Self, String> {
         let renderer = gpu::Renderer::new(&state.adapter, &state.device)?;
         Ok(Self {
@@ -193,6 +314,9 @@ impl Viewport {
                 renderer,
                 targets: None,
                 texture: None,
+                surface_key: None,
+                surface_dots_key: None,
+                surface_issue: None,
             }),
             ..Default::default()
         })
@@ -228,6 +352,9 @@ impl Viewport {
                 Ok(()) => {
                     self.cpu_texture = None;
                     self.cpu_picks = Vec::new();
+                    if gpu.surface_status_pending() {
+                        ctx.request_repaint();
+                    }
                     return None;
                 }
                 Err(error) => {
@@ -255,6 +382,15 @@ impl Viewport {
                 Some(ctx.load_texture("AXMol CPU viewport", image, TextureOptions::LINEAR));
         }
         error
+    }
+
+    pub fn poll_surface_issue(&mut self, ctx: &egui::Context) -> Option<String> {
+        let gpu = self.gpu.as_mut()?;
+        let issue = gpu.take_surface_issue();
+        if gpu.surface_status_pending() {
+            ctx.request_repaint();
+        }
+        issue
     }
 
     pub fn paint(&self, painter: &egui::Painter, rect: Rect) {

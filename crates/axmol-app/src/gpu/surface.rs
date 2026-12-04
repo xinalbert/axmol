@@ -1,0 +1,1390 @@
+//! GPU field sampling and bounded tetrahedral isosurface extraction.
+
+use std::{mem::size_of, sync::mpsc};
+
+use bytemuck::{Pod, Zeroable};
+use eframe::wgpu::{self, util::DeviceExt as _};
+
+use crate::surface::{BIN_CELLS, PreparedSurface, PreparedSurfaceDots};
+
+const WORKGROUP_SIZE: u32 = 64;
+const MAX_GPU_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_OUTPUT_VERTICES: u64 = 1_000_000;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct SurfaceVertex {
+    position: [f32; 4],
+    normal: [f32; 4],
+    barycentric: [f32; 4],
+    owner: u32,
+    padding: [u32; 3],
+}
+
+impl SurfaceVertex {
+    pub const ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
+        0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Uint32
+    ];
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct SurfaceDotVertex {
+    center: [f32; 4],
+    owner: u32,
+    padding: [u32; 3],
+}
+
+impl SurfaceDotVertex {
+    pub const ATTRIBUTES: [wgpu::VertexAttribute; 2] =
+        wgpu::vertex_attr_array![0 => Float32x4, 1 => Uint32];
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct GpuParams {
+    origin_spacing: [f32; 4],
+    cells: [u32; 4],
+    bins: [u32; 4],
+    ses: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct GpuAtom {
+    center_radius: [f32; 4],
+    owner_and_padding: [u32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct MeshControlInit {
+    words: [u32; 8],
+}
+
+struct GpuSurface {
+    field: wgpu::Buffer,
+    vertices: wgpu::Buffer,
+    control: wgpu::Buffer,
+    status_readback: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+    ses_group: Option<wgpu::BindGroup>,
+    capacity_vertices: u32,
+    cells: u32,
+    pending_compute: bool,
+    spacing: f32,
+    allocation_bytes: u64,
+}
+
+struct PendingStatus {
+    ready: mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
+    capacity_vertices: u32,
+    spacing: f32,
+}
+
+pub struct SurfaceRenderer {
+    field_pipeline: wgpu::ComputePipeline,
+    surface_pipeline: wgpu::ComputePipeline,
+    finalize_pipeline: wgpu::ComputePipeline,
+    bind_group_layout: wgpu::BindGroupLayout,
+    ses_pipeline: wgpu::ComputePipeline,
+    surface: Option<GpuSurface>,
+    dots: Option<wgpu::Buffer>,
+    dot_count: u32,
+    pending_status: Option<PendingStatus>,
+}
+
+impl SurfaceRenderer {
+    pub fn new(device: &wgpu::Device) -> Self {
+        let shader = device.create_shader_module(wgpu::include_wgsl!("surface_compute.wgsl"));
+        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("AXMol surface compute inputs"),
+            entries: &[
+                uniform_entry(0),
+                storage_entry(1, true),
+                storage_entry(2, true),
+                storage_entry(3, true),
+                storage_entry(4, false),
+                storage_entry(5, false),
+                storage_entry(6, false),
+            ],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("AXMol surface compute layout"),
+            bind_group_layouts: &[Some(&bind_group_layout)],
+            immediate_size: 0,
+        });
+        let pipeline = |entry_point| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry_point),
+                layout: Some(&layout),
+                module: &shader,
+                entry_point: Some(entry_point),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                cache: None,
+            })
+        };
+        let field_pipeline = pipeline("main_field");
+        let surface_pipeline = pipeline("main_surface");
+        let finalize_pipeline = pipeline("main_finalize");
+        let ses_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("AXMol SES distance field"),
+            layout: None,
+            module: &shader,
+            entry_point: Some("main_ses"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+        Self {
+            field_pipeline,
+            surface_pipeline,
+            finalize_pipeline,
+            bind_group_layout,
+            ses_pipeline,
+            surface: None,
+            dots: None,
+            dot_count: 0,
+            pending_status: None,
+        }
+    }
+
+    pub fn upload_dots(
+        &mut self,
+        device: &wgpu::Device,
+        prepared: Option<&PreparedSurfaceDots>,
+    ) -> Result<(), String> {
+        let Some(prepared) = prepared else {
+            self.clear_dots();
+            return Ok(());
+        };
+        if prepared.dots.is_empty() {
+            self.clear_dots();
+            return Ok(());
+        }
+        let vertices: Vec<_> = prepared
+            .dots
+            .iter()
+            .map(|dot| SurfaceDotVertex {
+                center: [dot.center[0], dot.center[1], dot.center[2], 1.0],
+                owner: dot.atom_slot,
+                padding: [0; 3],
+            })
+            .collect();
+        let bytes = bytemuck::cast_slice(&vertices);
+        let size = u64::try_from(bytes.len()).map_err(|error| error.to_string())?;
+        let current_dot_bytes = self.dots.as_ref().map_or(0, wgpu::Buffer::size);
+        let allocated_bytes = self
+            .surface
+            .as_ref()
+            .map_or(0, |surface| surface.allocation_bytes);
+        let non_dot_surface_bytes = allocated_bytes
+            .checked_sub(current_dot_bytes)
+            .ok_or_else(|| "surface dot allocation accounting underflow".to_owned())?;
+        let Some(total_bytes) = non_dot_surface_bytes.checked_add(size) else {
+            return Err(format!(
+                "surface dot buffer needs {size} bytes in addition to {non_dot_surface_bytes} surface bytes; the GPU surface budget is {MAX_GPU_BYTES} bytes"
+            ));
+        };
+        if total_bytes > MAX_GPU_BYTES || size > device.limits().max_buffer_size {
+            return Err(format!(
+                "surface dot buffer needs {size} bytes in addition to {non_dot_surface_bytes} surface bytes; the GPU surface budget is {MAX_GPU_BYTES} bytes"
+            ));
+        }
+        let count = u32::try_from(vertices.len()).map_err(|error| error.to_string())?;
+        self.dots = Some(
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("AXMol visible surface sample points"),
+                contents: bytes,
+                usage: wgpu::BufferUsages::VERTEX,
+            }),
+        );
+        self.dot_count = count;
+        if let Some(surface) = self.surface.as_mut() {
+            surface.allocation_bytes = total_bytes;
+        }
+        Ok(())
+    }
+
+    fn clear_dots(&mut self) {
+        if let Some(buffer) = self.dots.take()
+            && let Some(surface) = self.surface.as_mut()
+        {
+            surface.allocation_bytes = surface.allocation_bytes.saturating_sub(buffer.size());
+        }
+        self.dot_count = 0;
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "validate the complete grid and adapter budget before allocating or replacing surface buffers"
+    )]
+    pub fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        prepared: &PreparedSurface,
+    ) -> Result<(), String> {
+        let point_count =
+            u64::try_from(prepared.point_count()).map_err(|error| error.to_string())?;
+        let cell_count = u64::try_from(prepared.cell_count()).map_err(|error| error.to_string())?;
+        let atom_bytes = u64::try_from(prepared.atoms.len())
+            .map_err(|error| error.to_string())?
+            .checked_mul(size_of::<GpuAtom>() as u64)
+            .ok_or_else(|| "surface atom buffer size overflow".to_owned())?;
+        let field_bytes = point_count
+            .checked_mul(8)
+            .ok_or_else(|| "surface field buffer size overflow".to_owned())?;
+        let offset_bytes = u64::try_from(prepared.bin_offsets.len())
+            .map_err(|error| error.to_string())?
+            .checked_mul(size_of::<u32>() as u64)
+            .ok_or_else(|| "surface bin buffer size overflow".to_owned())?;
+        let candidate_bytes = u64::try_from(prepared.bin_atom_indices.len())
+            .map_err(|error| error.to_string())?
+            .checked_mul(size_of::<u32>() as u64)
+            .ok_or_else(|| "surface candidate buffer size overflow".to_owned())?;
+        let dot_bytes = self.dots.as_ref().map_or(0, wgpu::Buffer::size);
+        let (ses_grid_bytes, ses_seed_bytes) = prepared.ses.as_ref().map_or((0, 0), |ses| {
+            (
+                size_of_val(ses.grid.as_slice()) as u64,
+                size_of_val(ses.positions.as_slice()) as u64,
+            )
+        });
+        let input_bytes = atom_bytes
+            .checked_add(field_bytes)
+            .and_then(|size| size.checked_add(offset_bytes))
+            .and_then(|size| size.checked_add(candidate_bytes))
+            .and_then(|size| size.checked_add(dot_bytes))
+            .and_then(|size| size.checked_add(ses_grid_bytes))
+            .and_then(|size| size.checked_add(ses_seed_bytes))
+            .and_then(|size| size.checked_add(size_of::<GpuParams>() as u64))
+            .and_then(|size| size.checked_add(size_of::<MeshControlInit>() as u64))
+            .ok_or_else(|| "surface GPU memory estimate overflow".to_owned())?;
+        if input_bytes >= MAX_GPU_BYTES {
+            return Err(format!(
+                "surface inputs require {input_bytes} GPU bytes; the surface budget is {MAX_GPU_BYTES} bytes"
+            ));
+        }
+
+        let limits = device.limits();
+        let storage_limit = limits
+            .max_storage_buffer_binding_size
+            .min(limits.max_buffer_size);
+        for (name, bytes) in [
+            ("atom", atom_bytes),
+            ("field", field_bytes),
+            ("bin offset", offset_bytes),
+            ("bin candidate", candidate_bytes),
+            ("SES grid", ses_grid_bytes),
+            ("SES boundary seeds", ses_seed_bytes),
+        ] {
+            if bytes > storage_limit {
+                return Err(format!(
+                    "surface {name} buffer needs {bytes} bytes; adapter limit is {storage_limit}"
+                ));
+            }
+        }
+
+        let remaining_bytes = MAX_GPU_BYTES - input_bytes;
+        let output_bytes = storage_limit.min(remaining_bytes);
+        let capacity_vertices = MAX_OUTPUT_VERTICES
+            .min(output_bytes / size_of::<SurfaceVertex>() as u64)
+            .min(u64::from(u32::MAX - 3));
+        if capacity_vertices < 3 {
+            return Err("adapter memory limits leave no capacity for a surface triangle".into());
+        }
+        let capacity_vertices =
+            u32::try_from(capacity_vertices).map_err(|error| error.to_string())? / 3 * 3;
+
+        let gpu_atoms: Vec<_> = prepared
+            .atoms
+            .iter()
+            .map(|atom| GpuAtom {
+                center_radius: [atom.center[0], atom.center[1], atom.center[2], atom.radius],
+                owner_and_padding: [atom.atom_slot, 0, 0, 0],
+            })
+            .collect();
+        let bins = prepared.grid.bins;
+        let params = GpuParams {
+            origin_spacing: [
+                prepared.grid.origin[0],
+                prepared.grid.origin[1],
+                prepared.grid.origin[2],
+                prepared.grid.spacing,
+            ],
+            cells: [
+                prepared.grid.cells[0],
+                prepared.grid.cells[1],
+                prepared.grid.cells[2],
+                capacity_vertices,
+            ],
+            bins: [bins[0], bins[1], bins[2], BIN_CELLS],
+            ses: [
+                prepared.ses.as_ref().map_or(0.0, |ses| ses.probe),
+                0.0,
+                0.0,
+                0.0,
+            ],
+        };
+        let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("AXMol surface grid parameters"),
+            contents: bytemuck::bytes_of(&params),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let atoms = storage_buffer(
+            device,
+            "AXMol surface atoms",
+            bytemuck::cast_slice(&gpu_atoms),
+        );
+        let bin_offsets = storage_buffer(
+            device,
+            "AXMol surface spatial-bin offsets",
+            bytemuck::cast_slice(&prepared.bin_offsets),
+        );
+        let bin_atoms = storage_buffer(
+            device,
+            "AXMol surface spatial-bin candidates",
+            bytemuck::cast_slice(&prepared.bin_atom_indices),
+        );
+        let field = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("AXMol surface signed-distance field"),
+            size: field_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let vertices = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("AXMol surface mesh vertices"),
+            size: u64::from(capacity_vertices) * size_of::<SurfaceVertex>() as u64,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::VERTEX
+                | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let control = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("AXMol surface indirect draw and status"),
+            contents: bytemuck::bytes_of(&MeshControlInit {
+                words: [0, 1, 0, 0, 0, 0, 0, 0],
+            }),
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::INDIRECT
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+        });
+        let status_readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("AXMol surface status readback"),
+            size: 8,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("AXMol surface compute resources"),
+            layout: &self.bind_group_layout,
+            entries: &[
+                buffer_entry(0, &params),
+                buffer_entry(1, &atoms),
+                buffer_entry(2, &bin_offsets),
+                buffer_entry(3, &bin_atoms),
+                buffer_entry(4, &field),
+                buffer_entry(5, &control),
+                buffer_entry(6, &vertices),
+            ],
+        });
+        let ses_group = prepared.ses.as_ref().map(|ses| {
+            let grid = storage_buffer(
+                device,
+                "AXMol SES exterior and seed bins",
+                bytemuck::cast_slice(&ses.grid),
+            );
+            let seeds = storage_buffer(
+                device,
+                "AXMol SES boundary samples",
+                bytemuck::cast_slice(&ses.positions),
+            );
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("AXMol SES field inputs"),
+                layout: &self.ses_pipeline.get_bind_group_layout(0),
+                entries: &[
+                    buffer_entry(0, &params),
+                    buffer_entry(1, &atoms),
+                    buffer_entry(2, &bin_offsets),
+                    buffer_entry(3, &bin_atoms),
+                    buffer_entry(4, &field),
+                    buffer_entry(7, &grid),
+                    buffer_entry(8, &seeds),
+                ],
+            })
+        });
+        queue.write_buffer(
+            &control,
+            0,
+            bytemuck::bytes_of(&MeshControlInit {
+                words: [0, 1, 0, 0, 0, 0, 0, 0],
+            }),
+        );
+        self.surface = Some(GpuSurface {
+            field,
+            vertices,
+            control,
+            status_readback,
+            bind_group,
+            ses_group,
+            capacity_vertices,
+            cells: u32::try_from(cell_count).map_err(|error| error.to_string())?,
+            pending_compute: true,
+            spacing: prepared.grid.spacing,
+            allocation_bytes: input_bytes
+                .checked_add(u64::from(capacity_vertices) * size_of::<SurfaceVertex>() as u64)
+                .ok_or_else(|| "surface GPU allocation estimate overflow".to_owned())?,
+        });
+        self.pending_status = None;
+        Ok(())
+    }
+
+    pub fn clear(&mut self) {
+        self.surface = None;
+        self.dots = None;
+        self.dot_count = 0;
+        self.pending_status = None;
+    }
+
+    pub fn dot_buffer(&self) -> Option<(&wgpu::Buffer, u32)> {
+        self.dots.as_ref().map(|buffer| (buffer, self.dot_count))
+    }
+
+    pub fn status_pending(&self) -> bool {
+        self.pending_status.is_some()
+            || self
+                .surface
+                .as_ref()
+                .is_some_and(|surface| surface.pending_compute)
+    }
+
+    pub fn encode_compute(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        let Some(surface) = self.surface.as_mut() else {
+            return;
+        };
+        if !surface.pending_compute {
+            return;
+        }
+
+        let points = surface.point_count();
+        let cells = surface.cell_count();
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("AXMol surface field sampling"),
+                timestamp_writes: None,
+            });
+            if let Some(group) = &surface.ses_group {
+                pass.set_pipeline(&self.ses_pipeline);
+                pass.set_bind_group(0, group, &[]);
+            } else {
+                pass.set_pipeline(&self.field_pipeline);
+                pass.set_bind_group(0, &surface.bind_group, &[]);
+            }
+            pass.dispatch_workgroups(points.div_ceil(WORKGROUP_SIZE), 1, 1);
+        }
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("AXMol marching-cubes extraction"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.surface_pipeline);
+            pass.set_bind_group(0, &surface.bind_group, &[]);
+            pass.dispatch_workgroups(cells.div_ceil(WORKGROUP_SIZE), 1, 1);
+        }
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("AXMol surface mesh finalization"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.finalize_pipeline);
+            pass.set_bind_group(0, &surface.bind_group, &[]);
+            pass.dispatch_workgroups(1, 1, 1);
+        }
+        encoder.copy_buffer_to_buffer(&surface.control, 16, &surface.status_readback, 0, 8);
+        let (sender, ready) = mpsc::channel();
+        encoder.map_buffer_on_submit(
+            &surface.status_readback,
+            wgpu::MapMode::Read,
+            ..,
+            move |result| {
+                let _ = sender.send(result);
+            },
+        );
+        self.pending_status = Some(PendingStatus {
+            ready,
+            capacity_vertices: surface.capacity_vertices,
+            spacing: surface.spacing,
+        });
+        surface.pending_compute = false;
+    }
+
+    pub fn draw_buffers(&self) -> Option<(&wgpu::Buffer, &wgpu::Buffer)> {
+        let surface = self.surface.as_ref()?;
+        Some((&surface.vertices, &surface.control))
+    }
+
+    pub fn poll_issue(&mut self, device: &wgpu::Device) -> Option<String> {
+        let pending = self.pending_status.as_ref()?;
+        if let Err(error) = device.poll(wgpu::PollType::Poll) {
+            self.pending_status = None;
+            return Some(format!("surface status polling failed: {error}"));
+        }
+        match pending.ready.try_recv() {
+            Ok(Ok(())) => {
+                let capacity_vertices = pending.capacity_vertices;
+                let spacing = pending.spacing;
+                let status_buffer = &self.surface.as_ref()?.status_readback;
+                let bytes = match status_buffer.get_mapped_range(..) {
+                    Ok(bytes) => bytes.to_vec(),
+                    Err(error) => {
+                        status_buffer.unmap();
+                        self.pending_status = None;
+                        return Some(format!("surface status mapping failed: {error}"));
+                    }
+                };
+                status_buffer.unmap();
+                self.pending_status = None;
+                let vertex_count = u32::from_le_bytes(bytes[0..4].try_into().ok()?);
+                let overflow = u32::from_le_bytes(bytes[4..8].try_into().ok()?);
+                (overflow != 0 || vertex_count > capacity_vertices).then(|| {
+                    format!("surface output exceeds its {capacity_vertices}-vertex budget at {spacing:.2} Å spacing; increase spacing or narrow the selection")
+                })
+            }
+            Ok(Err(error)) => {
+                self.pending_status = None;
+                Some(format!("surface status readback failed: {error}"))
+            }
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.pending_status = None;
+                Some("surface status readback disconnected".into())
+            }
+        }
+    }
+}
+
+impl GpuSurface {
+    fn point_count(&self) -> u32 {
+        // Parameters are validated to at most four million samples on the CPU.
+        let storage_len = self.field.size() / 8;
+        u32::try_from(storage_len).expect("bounded surface field fits u32")
+    }
+
+    fn cell_count(&self) -> u32 {
+        self.cells
+    }
+}
+
+fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
+fn storage_entry(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
+fn buffer_entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
+    wgpu::BindGroupEntry {
+        binding,
+        resource: buffer.as_entire_binding(),
+    }
+}
+
+fn storage_buffer(device: &wgpu::Device, label: &str, contents: &[u8]) -> wgpu::Buffer {
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some(label),
+        contents,
+        usage: wgpu::BufferUsages::STORAGE,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{mem::size_of, time::Duration};
+
+    use crate::{
+        gpu::{Renderer, Targets},
+        render_data::Primitive,
+        scene::{Camera, Molecule, Style},
+        surface::{PreparedSurface, PreparedSurfaceDots, SurfaceDrawMode, SurfaceKind},
+    };
+    use axmol_io::{ImportFormat, import_text};
+    use eframe::wgpu;
+
+    use super::SurfaceRenderer;
+
+    const CRAMBIN: &str = include_str!("../../../axmol-io/tests/fixtures/rcsb/1crn.pdb");
+    const VERTEX_STRIDE: usize = size_of::<super::SurfaceVertex>();
+
+    fn one_atom_molecule() -> Molecule {
+        let imported = import_text(ImportFormat::Pdb, CRAMBIN).unwrap();
+        let mut molecule = Molecule::from_structure(&imported.structures()[0], 0, "one atom");
+        molecule.visible.fill(false);
+        molecule.visible[0] = true;
+        molecule
+    }
+
+    fn wait(device: &wgpu::Device) {
+        device
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(Duration::from_secs(30)),
+            })
+            .unwrap();
+    }
+
+    fn read_buffer(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        source: &wgpu::Buffer,
+        size: u64,
+    ) -> Vec<u8> {
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("AXMol surface test readback"),
+            size,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        encoder.copy_buffer_to_buffer(source, 0, &staging, 0, size);
+        queue.submit([encoder.finish()]);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        staging.map_async(wgpu::MapMode::Read, .., move |result| {
+            let _ = sender.send(result);
+        });
+        wait(device);
+        receiver.recv().unwrap().unwrap();
+        let bytes = staging.get_mapped_range(..).unwrap().to_vec();
+        staging.unmap();
+        bytes
+    }
+
+    fn read_ids(device: &wgpu::Device, queue: &wgpu::Queue, targets: &Targets) -> Vec<u32> {
+        let row_bytes = targets.size[0] * 4;
+        let buffer_size = u64::from(row_bytes) * u64::from(targets.size[1]);
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("AXMol surface style ID readback"),
+            size: buffer_size,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &targets.id,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row_bytes),
+                    rows_per_image: Some(targets.size[1]),
+                },
+            },
+            wgpu::Extent3d {
+                width: targets.size[0],
+                height: targets.size[1],
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit([encoder.finish()]);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        staging.map_async(wgpu::MapMode::Read, .., move |result| {
+            let _ = sender.send(result);
+        });
+        wait(device);
+        receiver.recv().unwrap().unwrap();
+        let bytes = staging.get_mapped_range(..).unwrap();
+        let ids = bytes
+            .chunks_exact(size_of::<u32>())
+            .map(|pixel| u32::from_le_bytes(pixel.try_into().unwrap()))
+            .collect();
+        drop(bytes);
+        staging.unmap();
+        ids
+    }
+
+    fn read_color_pixel(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        targets: &Targets,
+        pixel: [u32; 2],
+    ) -> [u8; 4] {
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("AXMol surface color pixel readback"),
+            size: 4,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: targets.color(),
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: pixel[0],
+                    y: pixel[1],
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout::default(),
+            },
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit([encoder.finish()]);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        staging.map_async(wgpu::MapMode::Read, .., move |result| {
+            let _ = sender.send(result);
+        });
+        wait(device);
+        receiver.recv().unwrap().unwrap();
+        let bytes = staging.get_mapped_range(..).unwrap().to_vec();
+        staging.unmap();
+        bytes.try_into().unwrap()
+    }
+
+    fn mesh_metrics(vertices: &[u8], center: [f32; 3]) -> (f64, f64) {
+        let mut area = 0.0_f64;
+        let mut signed_volume = 0.0_f64;
+        for triangle in vertices.chunks_exact(VERTEX_STRIDE * 3) {
+            let positions: [[f64; 3]; 3] = std::array::from_fn(|vertex| {
+                let start = vertex * VERTEX_STRIDE;
+                std::array::from_fn(|axis| {
+                    let offset = start + axis * size_of::<f32>();
+                    let value = f32::from_le_bytes(
+                        triangle[offset..offset + size_of::<f32>()]
+                            .try_into()
+                            .unwrap(),
+                    );
+                    f64::from(value - center[axis])
+                })
+            });
+            let edge_a = subtract(positions[1], positions[0]);
+            let edge_b = subtract(positions[2], positions[0]);
+            let face = cross(edge_a, edge_b);
+            area += dot(face, face).sqrt() * 0.5;
+            signed_volume += dot(positions[0], cross(positions[1], positions[2])) / 6.0;
+        }
+        (area, signed_volume.abs())
+    }
+
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the test quantizes finite surface vertices to a fixed integer grid"
+    )]
+    fn quantized_vertex(bytes: &[u8], center: [f32; 3]) -> [i64; 3] {
+        std::array::from_fn(|axis| {
+            let value = f32::from_le_bytes(
+                bytes[axis * size_of::<f32>()..(axis + 1) * size_of::<f32>()]
+                    .try_into()
+                    .unwrap(),
+            );
+            (f64::from(value - center[axis]) * 100_000.0).round() as i64
+        })
+    }
+
+    fn assert_closed_mesh(vertices: &[u8], center: [f32; 3]) {
+        let mut edge_counts = std::collections::HashMap::<([i64; 3], [i64; 3]), u32>::new();
+        for triangle in vertices.chunks_exact(VERTEX_STRIDE * 3) {
+            let points: [[i64; 3]; 3] = std::array::from_fn(|vertex| {
+                quantized_vertex(
+                    &triangle[vertex * VERTEX_STRIDE..vertex * VERTEX_STRIDE + 12],
+                    center,
+                )
+            });
+            for (first, second) in [(0, 1), (1, 2), (2, 0)] {
+                if points[first] == points[second] {
+                    continue;
+                }
+                let edge = if points[first] < points[second] {
+                    (points[first], points[second])
+                } else {
+                    (points[second], points[first])
+                };
+                *edge_counts.entry(edge).or_default() += 1;
+            }
+        }
+        assert!(!edge_counts.is_empty());
+        let boundary_edges = edge_counts.values().filter(|&&uses| uses == 1).count();
+        let multiply_used_edges = edge_counts.values().filter(|&&uses| uses > 2).count();
+        let maximum_uses = edge_counts.values().copied().max().unwrap_or_default();
+        let first_boundary_edges: Vec<_> = edge_counts
+            .iter()
+            .filter_map(|(edge, &uses)| (uses == 1).then_some(*edge))
+            .take(8)
+            .collect();
+        assert_eq!(
+            (boundary_edges, multiply_used_edges),
+            (0, 0),
+            "surface edge use counts were not manifold (max {maximum_uses}, sample {first_boundary_edges:?})"
+        );
+    }
+
+    fn subtract(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+        [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+    }
+
+    fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    }
+
+    fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+        a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    }
+
+    fn render_surface(
+        renderer: &mut SurfaceRenderer,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        prepared: &PreparedSurface,
+    ) -> Vec<u8> {
+        renderer.prepare(device, queue, prepared).unwrap();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer.encode_compute(&mut encoder);
+        queue.submit([encoder.finish()]);
+        wait(device);
+        assert_eq!(renderer.poll_issue(device), None);
+        let (vertices, control) = renderer.draw_buffers().unwrap();
+        let state = read_buffer(device, queue, control, 24);
+        let vertex_count = u32::from_le_bytes(state[16..20].try_into().unwrap());
+        let overflow = u32::from_le_bytes(state[20..24].try_into().unwrap());
+        assert_eq!(overflow, 0);
+        assert!(vertex_count > 0);
+        read_buffer(
+            device,
+            queue,
+            vertices,
+            u64::from(vertex_count) * VERTEX_STRIDE as u64,
+        )
+    }
+
+    #[test]
+    #[ignore = "requires a native wgpu adapter"]
+    fn single_and_overlapping_spheres_match_analytic_surface_metrics() {
+        let (adapter, device, queue) = crate::gpu::tests::device();
+        eprintln!("{:?}", adapter.get_info());
+        let mut renderer = SurfaceRenderer::new(&device);
+        let mut molecule = one_atom_molecule();
+        let center = molecule.atoms[0].pos;
+        let base_radius = molecule.atoms[0].vdw;
+        let mut style = Style {
+            surface: true,
+            surface_spacing: 0.5,
+            ..Style::default()
+        };
+
+        for (kind, probe) in [
+            (SurfaceKind::Vdw, 0.0_f64),
+            (SurfaceKind::Sas, 1.4),
+            (SurfaceKind::Ses, 0.0),
+        ] {
+            style.surface_kind = kind;
+            let radius = f64::from(base_radius) + probe;
+            let expected_area = 4.0 * std::f64::consts::PI * radius * radius;
+            let expected_volume = 4.0 * std::f64::consts::PI * radius.powi(3) / 3.0;
+            let mut relative_errors = Vec::new();
+            for (resolution_index, spacing) in [0.5, 0.25].into_iter().enumerate() {
+                style.surface_spacing = spacing;
+                let prepared = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
+                let vertices = render_surface(&mut renderer, &device, &queue, &prepared);
+                let (area, volume) = mesh_metrics(&vertices, center);
+                assert_closed_mesh(&vertices, center);
+                let area_error = (area / expected_area - 1.0).abs();
+                let volume_error = (volume / expected_volume - 1.0).abs();
+                eprintln!(
+                    "{kind:?}, {spacing} Å: area error {area_error:.5}, volume error {volume_error:.5}"
+                );
+                relative_errors.push((area_error, volume_error));
+                if resolution_index == 1 {
+                    assert!(
+                        area_error <= 0.02,
+                        "{kind:?} area {area}, expected {expected_area}"
+                    );
+                    assert!(
+                        volume_error <= 0.02,
+                        "{kind:?} volume {volume}, expected {expected_volume}"
+                    );
+                }
+            }
+            assert!(relative_errors[1].0 < relative_errors[0].0);
+            assert!(relative_errors[1].1 < relative_errors[0].1);
+        }
+
+        molecule.atoms[1].pos = [center[0] + 2.0, center[1], center[2]];
+        molecule.atoms[1].vdw = base_radius;
+        molecule.visible[1] = true;
+        style.surface_kind = SurfaceKind::Vdw;
+        let prepared = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
+        let vertices = render_surface(&mut renderer, &device, &queue, &prepared);
+        let (area, _) = mesh_metrics(&vertices, center);
+        assert_closed_mesh(&vertices, center);
+        let radius = f64::from(base_radius);
+        let distance = 2.0_f64;
+        let expected_area = 4.0 * std::f64::consts::PI * radius.powi(2)
+            + 2.0 * std::f64::consts::PI * radius * distance;
+        assert!(
+            (area / expected_area - 1.0).abs() <= 0.03,
+            "overlapping-sphere area {area}, expected {expected_area}"
+        );
+    }
+
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "the test indexes a small SES grid"
+    )]
+    fn compare_ses_field(prepared: &PreparedSurface, field: &[u8]) -> f32 {
+        let grid = prepared.grid;
+        let dims = grid.cells.map(|cells| cells as usize + 1);
+        let field_value =
+            |index| f32::from_le_bytes(field[index * 8..index * 8 + 4].try_into().unwrap());
+        let ses = prepared.ses.as_ref().unwrap();
+        let spacing = grid.spacing;
+        for index in (0..prepared.point_count()).step_by(29) {
+            let point = [
+                (index % dims[0]) as f32,
+                (index / dims[0] % dims[1]) as f32,
+                (index / dims[0] / dims[1]) as f32,
+            ];
+            let world: [f32; 3] =
+                std::array::from_fn(|axis| grid.origin[axis] + point[axis] * spacing);
+            let expanded = prepared
+                .atoms
+                .iter()
+                .map(|atom| {
+                    let delta = std::array::from_fn(|axis| world[axis] - atom.center[axis]);
+                    let delta: [f32; 3] = delta;
+                    delta.into_iter().map(|v| v * v).sum::<f32>().sqrt() - atom.radius
+                })
+                .fold(2.0 * spacing, f32::min);
+            let vdw = expanded + ses.probe;
+            let exterior = ses.grid[index / 32] & (1 << (index % 32)) != 0;
+            let expected = if exterior || vdw < -2.0 * spacing {
+                vdw
+            } else {
+                let closest = ses
+                    .positions
+                    .iter()
+                    .map(|seed| {
+                        (0..3)
+                            .map(|axis| (point[axis] - seed[axis]).powi(2))
+                            .sum::<f32>()
+                    })
+                    .fold((ses.probe / spacing + 2.0).powi(2), f32::min);
+                vdw.min(ses.probe - closest.sqrt() * spacing)
+            };
+            // The atom bins preserve the near field. Far positive values can
+            // be clipped differently without changing the surface or normals.
+            let relevance_limit = ses.probe + spacing;
+            let actual = field_value(index);
+            if expected < relevance_limit || actual < relevance_limit {
+                assert!(
+                    (actual - expected).abs() < 2e-4,
+                    "{point:?}: {actual} != {expected}"
+                );
+            }
+        }
+
+        let origin_index = |axis: usize| {
+            (0..dims[axis])
+                .find(|&i| (grid.origin[axis] + i as f32 * spacing).abs() < 1e-5)
+                .unwrap()
+        };
+        let xy = origin_index(0) + dims[0] * origin_index(1);
+        let plane_stride = dims[0] * dims[1];
+        for z in origin_index(2)..dims[2] - 1 {
+            let lower = field_value(xy + plane_stride * z);
+            let upper = field_value(xy + plane_stride * (z + 1));
+            if lower < 0.0 && upper >= 0.0 {
+                return grid.origin[2] + (z as f32 + lower / (lower - upper)) * spacing;
+            }
+        }
+        panic!("SES has no reentrant crossing along the symmetry axis");
+    }
+
+    #[test]
+    #[ignore = "requires a native wgpu adapter"]
+    fn ses_reentrant_mesh_matches_cpu_distance_and_continuous_reference() {
+        let (_, device, queue) = crate::gpu::tests::device();
+        let mut renderer = SurfaceRenderer::new(&device);
+        let mut molecule = one_atom_molecule();
+        let mut style = Style {
+            surface: true,
+            surface_kind: SurfaceKind::Ses,
+            ..Style::default()
+        };
+        let radius = 1.7_f32;
+        let probe = 1.4_f32;
+        let half = 2.0_f32;
+        let triangle_radius = 2.0 * half / 3.0_f32.sqrt();
+        let pair = [[-half, 0.0, 0.0], [half, 0.0, 0.0]];
+        let triangle = [
+            [-half, -triangle_radius / 2.0, 0.0],
+            [half, -triangle_radius / 2.0, 0.0],
+            [0.0, triangle_radius, 0.0],
+        ];
+        for (positions, offset) in [
+            (pair.as_slice(), half),
+            (triangle.as_slice(), triangle_radius),
+        ] {
+            for (atom_index, &position) in positions.iter().enumerate() {
+                molecule.visible[atom_index] = true;
+                molecule.atoms[atom_index].pos = position;
+                molecule.atoms[atom_index].vdw = radius;
+            }
+            let expected = ((radius + probe).powi(2) - offset.powi(2)).sqrt() - probe;
+            for (spacing, tolerance) in [(0.5, 0.16), (0.25, 0.08)] {
+                style.surface_spacing = spacing;
+                let prepared = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
+                let vertices = render_surface(&mut renderer, &device, &queue, &prepared);
+                assert_closed_mesh(&vertices, [0.0; 3]);
+                let field = &renderer.surface.as_ref().unwrap().field;
+                let bytes = read_buffer(&device, &queue, field, field.size());
+                let actual = compare_ses_field(&prepared, &bytes);
+                let error = (actual - expected).abs();
+                eprintln!(
+                    "{} atoms, {spacing} Å: reentrant depth {actual:.5} Å, error {error:.5} Å",
+                    positions.len()
+                );
+                assert!(error < tolerance);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a native wgpu adapter"]
+    fn rendered_surface_writes_the_nearest_atom_pick_id() {
+        let (adapter, device, queue) = crate::gpu::tests::device();
+        let mut renderer = Renderer::new(&adapter, &device).unwrap();
+        let mut molecule = one_atom_molecule();
+        let center = molecule.atoms[0].pos;
+        molecule.center = center;
+        let mut style = Style {
+            sticks: false,
+            spheres: false,
+            lines: false,
+            surface: true,
+            ambient: 1.0,
+            direct: 0.0,
+            specular: 0.0,
+            ..Style::default()
+        };
+        style.surface_spacing = 0.5;
+        let prepared = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
+        renderer.upload(&device, &queue, &[]).unwrap();
+        renderer
+            .upload_surface(&device, &queue, Some(&prepared))
+            .unwrap();
+        let materials: Vec<_> = molecule
+            .color
+            .iter()
+            .map(|color| [color[0], color[1], color[2], 1.0])
+            .collect();
+        renderer
+            .upload_surface_materials(&device, &queue, &materials)
+            .unwrap();
+        let mut camera = Camera::default();
+        camera.distance = 8.0;
+        let mut targets = Targets::new(&device, [64, 64]).unwrap();
+        renderer
+            .prepare_frame(&queue, &targets, &camera, center, &style, None)
+            .unwrap();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer.encode(&device, &mut encoder, &mut targets, &style, None);
+        queue.submit([encoder.finish()]);
+        wait(&device);
+        assert_eq!(renderer.take_surface_issue(&device), None);
+
+        let pick = targets.request_pick(&device, &queue, [32, 32]);
+        wait(&device);
+        assert_eq!(pick.try_get().unwrap().unwrap(), Some(0));
+    }
+
+    #[test]
+    #[ignore = "requires a native wgpu adapter"]
+    fn surface_solid_wireframe_and_dots_render_pickable_atoms() {
+        let (adapter, device, queue) = crate::gpu::tests::device();
+        let mut renderer = Renderer::new(&adapter, &device).unwrap();
+        let molecule = one_atom_molecule();
+        let center = molecule.atoms[0].pos;
+        let mut style = Style {
+            sticks: false,
+            spheres: false,
+            lines: false,
+            surface: true,
+            ambient: 1.0,
+            direct: 0.0,
+            specular: 0.0,
+            ..Style::default()
+        };
+        let mut targets = Targets::new(&device, [64, 64]).unwrap();
+        let mut camera = Camera::default();
+        camera.distance = 8.0;
+        renderer.upload(&device, &queue, &[]).unwrap();
+        let materials: Vec<_> = molecule
+            .color
+            .iter()
+            .map(|color| [color[0], color[1], color[2], 1.0])
+            .collect();
+
+        for mode in [
+            SurfaceDrawMode::Solid,
+            SurfaceDrawMode::Wireframe,
+            SurfaceDrawMode::Dots,
+        ] {
+            style.surface_draw_mode = mode;
+            if mode == SurfaceDrawMode::Dots {
+                renderer.upload_surface(&device, &queue, None).unwrap();
+                let dots = PreparedSurfaceDots::build(&molecule, &style)
+                    .unwrap()
+                    .unwrap();
+                renderer.upload_surface_dots(&device, Some(&dots)).unwrap();
+            } else {
+                renderer.upload_surface_dots(&device, None).unwrap();
+                let prepared = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
+                renderer
+                    .upload_surface(&device, &queue, Some(&prepared))
+                    .unwrap();
+            }
+            renderer
+                .upload_surface_materials(&device, &queue, &materials)
+                .unwrap();
+            renderer
+                .prepare_frame(&queue, &targets, &camera, center, &style, None)
+                .unwrap();
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            renderer.encode(&device, &mut encoder, &mut targets, &style, None);
+            queue.submit([encoder.finish()]);
+            wait(&device);
+            assert_eq!(renderer.take_surface_issue(&device), None);
+            assert!(
+                read_ids(&device, &queue, &targets).contains(&1),
+                "{mode:?} did not write a surface atom ID"
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a native wgpu adapter"]
+    fn crambin_surface_gpu_render_completes_without_overflow() {
+        let (adapter, device, queue) = crate::gpu::tests::device();
+        let imported = import_text(ImportFormat::Pdb, CRAMBIN).unwrap();
+        let molecule = Molecule::from_structure(&imported.structures()[0], 0, "crambin");
+        let center = molecule.center;
+        let mut style = Style {
+            surface: true,
+            surface_spacing: 0.5,
+            ..Style::default()
+        };
+        let mut renderer = Renderer::new(&adapter, &device).unwrap();
+        renderer.upload(&device, &queue, &[]).unwrap();
+        let materials: Vec<_> = molecule
+            .color
+            .iter()
+            .map(|color| [color[0], color[1], color[2], 1.0])
+            .collect();
+        let mut camera = Camera::default();
+        camera.distance = molecule.radius * 3.0;
+        let mut targets = Targets::new(&device, [128, 128]).unwrap();
+        let samples = [
+            (SurfaceKind::Sas, SurfaceDrawMode::Solid, 1.0),
+            (SurfaceKind::Ses, SurfaceDrawMode::Solid, 1.0),
+            (SurfaceKind::Ses, SurfaceDrawMode::Wireframe, 0.6),
+        ]
+        .map(|(kind, mode, opacity)| {
+            style.surface_kind = kind;
+            style.surface_draw_mode = mode;
+            style.surface_opacity = opacity;
+            let prepared = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
+            renderer
+                .upload_surface(&device, &queue, Some(&prepared))
+                .unwrap();
+            renderer
+                .upload_surface_materials(&device, &queue, &materials)
+                .unwrap();
+            renderer
+                .prepare_frame(&queue, &targets, &camera, center, &style, None)
+                .unwrap();
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            renderer.encode(&device, &mut encoder, &mut targets, &style, None);
+            queue.submit([encoder.finish()]);
+            wait(&device);
+            assert_eq!(renderer.take_surface_issue(&device), None);
+            let ids = read_ids(&device, &queue, &targets);
+            let count = ids.iter().filter(|&&id| id != 0).count();
+            assert!(count > 0);
+            assert!(ids.iter().all(|&id| id as usize <= molecule.atoms.len()));
+            eprintln!(
+                "1CRN {kind:?} {mode:?}: {} field samples, {count} pixels with atom IDs",
+                prepared.point_count()
+            );
+            (count, read_color_pixel(&device, &queue, &targets, [64, 64]))
+        });
+        assert!(samples[1].0 < samples[0].0);
+        assert_ne!(samples[1].1, samples[2].1);
+        assert_ne!(samples[2].1, [0, 0, 0, 255]);
+    }
+
+    fn assert_opaque_sphere_occludes_transparent_surface(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        renderer: &mut Renderer,
+        center: [f32; 3],
+        style: &Style,
+    ) {
+        let mut camera = Camera::default();
+        camera.distance = 8.0;
+        camera.set_angles(0.0, 0.0);
+        renderer
+            .upload(
+                device,
+                queue,
+                &[Primitive::Sphere {
+                    center: [center[0], center[1], center[2] + 2.0],
+                    radius: 0.5,
+                    material: crate::render_data::Material {
+                        slot: 1,
+                        color: [0.0, 1.0, 0.0],
+                    },
+                }],
+            )
+            .unwrap();
+        let mut targets = Targets::new(device, [64, 64]).unwrap();
+        renderer
+            .prepare_frame(queue, &targets, &camera, center, style, None)
+            .unwrap();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer.encode(device, &mut encoder, &mut targets, style, None);
+        queue.submit([encoder.finish()]);
+        wait(device);
+        assert_eq!(
+            read_color_pixel(device, queue, &targets, [32, 32]),
+            [0, 255, 0, 255],
+            "the nearer opaque sphere must occlude every transparent surface layer"
+        );
+        let pick = targets.request_pick(device, queue, [32, 32]);
+        wait(device);
+        assert_eq!(pick.try_get().unwrap().unwrap(), Some(1));
+    }
+
+    #[test]
+    #[ignore = "requires a native wgpu adapter with float blending"]
+    fn transparent_surface_composites_and_remains_pickable() {
+        let (adapter, device, queue) = crate::gpu::tests::device();
+        let mut renderer = Renderer::new(&adapter, &device).unwrap();
+        assert!(renderer.supports_surface_transparency());
+        let molecule = one_atom_molecule();
+        let center = molecule.atoms[0].pos;
+        let style = Style {
+            sticks: false,
+            spheres: false,
+            lines: false,
+            surface: true,
+            ambient: 1.0,
+            direct: 0.0,
+            specular: 0.0,
+            ..Style::default()
+        };
+        let prepared = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
+        renderer.upload(&device, &queue, &[]).unwrap();
+        renderer
+            .upload_surface(&device, &queue, Some(&prepared))
+            .unwrap();
+        let materials: Vec<_> = molecule
+            .color
+            .iter()
+            .map(|color| [color[0], color[1], color[2], 1.0])
+            .collect();
+        renderer
+            .upload_surface_materials(&device, &queue, &materials)
+            .unwrap();
+        let mut camera = Camera::default();
+        camera.distance = 8.0;
+
+        let mut opaque_targets = Targets::new(&device, [64, 64]).unwrap();
+        renderer
+            .prepare_frame(&queue, &opaque_targets, &camera, center, &style, None)
+            .unwrap();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer.encode(&device, &mut encoder, &mut opaque_targets, &style, None);
+        queue.submit([encoder.finish()]);
+        wait(&device);
+        let opaque = read_color_pixel(&device, &queue, &opaque_targets, [32, 32]);
+
+        let mut transparent_style = style.clone();
+        transparent_style.surface_opacity = 0.5;
+        let mut transparent_targets = Targets::new(&device, [64, 64]).unwrap();
+        renderer
+            .prepare_frame(
+                &queue,
+                &transparent_targets,
+                &camera,
+                center,
+                &transparent_style,
+                None,
+            )
+            .unwrap();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer.encode(
+            &device,
+            &mut encoder,
+            &mut transparent_targets,
+            &transparent_style,
+            None,
+        );
+        queue.submit([encoder.finish()]);
+        wait(&device);
+        let transparent = read_color_pixel(&device, &queue, &transparent_targets, [32, 32]);
+        assert!(transparent[0..3].iter().any(|&value| value > 0));
+        assert!(
+            transparent[0..3]
+                .iter()
+                .zip(opaque[0..3].iter())
+                .any(|(&partial, &full)| partial < full)
+        );
+        let pick = transparent_targets.request_pick(&device, &queue, [32, 32]);
+        wait(&device);
+        assert_eq!(pick.try_get().unwrap().unwrap(), Some(0));
+
+        assert_opaque_sphere_occludes_transparent_surface(
+            &device,
+            &queue,
+            &mut renderer,
+            center,
+            &transparent_style,
+        );
+    }
+}

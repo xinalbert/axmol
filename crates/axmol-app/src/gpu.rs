@@ -7,11 +7,19 @@ use crate::{
     raster,
     render_data::{Primitive, Sweep},
     scene::{Camera, Style},
+    surface::{PreparedSurface, PreparedSurfaceDots, SurfaceDrawMode},
 };
+
+mod surface;
 
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const ID: wgpu::TextureFormat = wgpu::TextureFormat::R32Uint;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+const OIT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const MAX_OIT_BYTES: u64 = 128 * 1024 * 1024;
+const COLOR_BYTES_PER_PIXEL: u64 = 4;
+const OIT_BYTES_PER_PIXEL: u64 = 8;
+const TRANSPARENCY_BYTES_PER_PIXEL: u64 = COLOR_BYTES_PER_PIXEL + 2 * OIT_BYTES_PER_PIXEL;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -95,6 +103,12 @@ struct View {
     lighting: [f32; 4],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct SurfaceMaterial {
+    color: [f32; 4],
+}
+
 impl View {
     #[expect(
         clippy::cast_precision_loss,
@@ -113,7 +127,12 @@ impl View {
                 style.ambient,
                 style.direct,
             ],
-            lighting: [style.specular, style.reflect, style.shininess, 0.0],
+            lighting: [
+                style.specular,
+                style.reflect,
+                style.shininess,
+                style.surface_opacity,
+            ],
         }
     }
 }
@@ -128,12 +147,21 @@ fn extent([width, height]: [u32; 2]) -> wgpu::Extent3d {
 
 pub struct Targets {
     pub size: [u32; 2],
-    #[cfg(test)]
     color: wgpu::Texture,
     pub color_view: wgpu::TextureView,
     id: wgpu::Texture,
     id_view: wgpu::TextureView,
     depth_view: wgpu::TextureView,
+    transparency: Option<TransparencyTargets>,
+}
+
+struct TransparencyTargets {
+    opaque: wgpu::Texture,
+    opaque_view: wgpu::TextureView,
+    _accumulation: wgpu::Texture,
+    accumulation_view: wgpu::TextureView,
+    _revealage: wgpu::Texture,
+    revealage_view: wgpu::TextureView,
 }
 
 impl Targets {
@@ -172,10 +200,69 @@ impl Targets {
             color_view: color.create_view(&wgpu::TextureViewDescriptor::default()),
             id_view: id.create_view(&wgpu::TextureViewDescriptor::default()),
             depth_view: depth.create_view(&wgpu::TextureViewDescriptor::default()),
-            #[cfg(test)]
             color,
             id,
+            transparency: None,
         })
+    }
+
+    fn ensure_transparency(&mut self, device: &wgpu::Device) -> Result<(), String> {
+        if self.transparency.is_none() {
+            let pixel_count = u64::from(self.size[0])
+                .checked_mul(u64::from(self.size[1]))
+                .ok_or_else(|| "transparency viewport size overflow".to_owned())?;
+            let bytes = pixel_count
+                .checked_mul(TRANSPARENCY_BYTES_PER_PIXEL)
+                .ok_or_else(|| "transparency attachment size overflow".to_owned())?;
+            if bytes > MAX_OIT_BYTES {
+                return Err(format!(
+                    "transparency attachments need {bytes} GPU bytes; the budget is {MAX_OIT_BYTES} bytes"
+                ));
+            }
+            let size = extent(self.size);
+            let opaque = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("AXMol opaque color copy for transparency"),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: COLOR,
+                usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let accumulation = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("AXMol transparency accumulation"),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: OIT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let revealage = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("AXMol transparency revealage"),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: OIT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            self.transparency = Some(TransparencyTargets {
+                opaque_view: opaque.create_view(&wgpu::TextureViewDescriptor::default()),
+                accumulation_view: accumulation
+                    .create_view(&wgpu::TextureViewDescriptor::default()),
+                revealage_view: revealage.create_view(&wgpu::TextureViewDescriptor::default()),
+                opaque,
+                _accumulation: accumulation,
+                _revealage: revealage,
+            });
+        }
+        Ok(())
     }
 
     #[cfg(test)]
@@ -250,6 +337,17 @@ impl PickReadback {
 pub struct Renderer {
     pipeline: wgpu::RenderPipeline,
     triangles: wgpu::RenderPipeline,
+    surface_pipeline: wgpu::RenderPipeline,
+    surface_wireframe_pipeline: wgpu::RenderPipeline,
+    surface_dots_pipeline: wgpu::RenderPipeline,
+    surface_pick_pipeline: wgpu::RenderPipeline,
+    surface_dots_pick_pipeline: wgpu::RenderPipeline,
+    surface_transparency: Option<SurfaceTransparencyPipelines>,
+    transparency_issue: Option<String>,
+    surface_material_layout: wgpu::BindGroupLayout,
+    surface_material_buffer: Option<wgpu::Buffer>,
+    surface_material_group: Option<wgpu::BindGroup>,
+    surface: surface::SurfaceRenderer,
     sweeps: Option<wgpu::Buffer>,
     sweep_count: u32,
     uniforms: wgpu::Buffer,
@@ -260,7 +358,19 @@ pub struct Renderer {
     overlay_visible: bool,
 }
 
+struct SurfaceTransparencyPipelines {
+    solid: wgpu::RenderPipeline,
+    wireframe: wgpu::RenderPipeline,
+    dots: wgpu::RenderPipeline,
+    composite_layout: wgpu::BindGroupLayout,
+    composite: wgpu::RenderPipeline,
+}
+
 impl Renderer {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "create the mutually compatible renderer pipelines and shared resources within one validation scope"
+    )]
     pub fn new(adapter: &wgpu::Adapter, device: &wgpu::Device) -> Result<Self, String> {
         let id_usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
         if !adapter
@@ -314,6 +424,30 @@ impl Renderer {
                 attributes: &SweepInstance::ATTRIBUTES,
             },
         );
+        let (
+            surface_pipeline,
+            surface_wireframe_pipeline,
+            surface_dots_pipeline,
+            surface_pick_pipeline,
+            surface_dots_pick_pipeline,
+            surface_material_layout,
+        ) = create_surface_pipelines(device, &shader, &view_layout);
+        let transparency_features = adapter.get_texture_format_features(OIT);
+        let transparency_supported = transparency_features.allowed_usages.contains(
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        ) && transparency_features
+            .flags
+            .contains(wgpu::TextureFormatFeatureFlags::BLENDABLE)
+            && device.limits().max_color_attachments >= 2
+            && device.limits().max_color_attachment_bytes_per_sample >= 16;
+        let surface_transparency = transparency_supported.then(|| {
+            create_surface_transparency_pipelines(
+                device,
+                &shader,
+                &view_layout,
+                &surface_material_layout,
+            )
+        });
         if let Some(error) = pollster::block_on(scope.pop()) {
             return Err(error.to_string());
         }
@@ -339,6 +473,17 @@ impl Renderer {
         Ok(Self {
             pipeline,
             triangles,
+            surface_pipeline,
+            surface_wireframe_pipeline,
+            surface_dots_pipeline,
+            surface_pick_pipeline,
+            surface_dots_pick_pipeline,
+            surface_transparency,
+            transparency_issue: None,
+            surface_material_layout,
+            surface_material_buffer: None,
+            surface_material_group: None,
+            surface: surface::SurfaceRenderer::new(device),
             sweeps: None,
             sweep_count: 0,
             uniforms,
@@ -414,12 +559,108 @@ impl Renderer {
         Ok(())
     }
 
+    pub fn upload_surface(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        prepared: Option<&PreparedSurface>,
+    ) -> Result<(), String> {
+        if let Some(prepared) = prepared {
+            self.surface.prepare(device, queue, prepared)?;
+        } else {
+            self.surface.clear();
+            self.surface_material_group = None;
+            self.surface_material_buffer = None;
+        }
+        Ok(())
+    }
+
+    pub fn upload_surface_dots(
+        &mut self,
+        device: &wgpu::Device,
+        prepared: Option<&PreparedSurfaceDots>,
+    ) -> Result<(), String> {
+        self.surface.upload_dots(device, prepared)
+    }
+
+    pub fn supports_surface_transparency(&self) -> bool {
+        self.surface_transparency.is_some()
+    }
+
+    pub fn upload_surface_materials(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        colors: &[[f32; 4]],
+    ) -> Result<(), String> {
+        if colors.is_empty()
+            || (self.surface.draw_buffers().is_none() && self.surface.dot_buffer().is_none())
+        {
+            return Ok(());
+        }
+        let materials: Vec<_> = colors
+            .iter()
+            .copied()
+            .map(|color| SurfaceMaterial { color })
+            .collect();
+        let bytes = bytemuck::cast_slice(&materials);
+        let size = u64::try_from(bytes.len()).map_err(|error| error.to_string())?;
+        if size > device.limits().max_storage_buffer_binding_size
+            || size > device.limits().max_buffer_size
+        {
+            return Err(format!("surface materials need {size} GPU bytes"));
+        }
+        let replace = self
+            .surface_material_buffer
+            .as_ref()
+            .is_none_or(|buffer| buffer.size() < size);
+        if replace {
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("AXMol surface atom materials"),
+                size: size.max(size_of::<SurfaceMaterial>() as u64),
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("AXMol surface atom materials"),
+                layout: &self.surface_material_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: buffer.as_entire_binding(),
+                }],
+            });
+            self.surface_material_buffer = Some(buffer);
+            self.surface_material_group = Some(group);
+        }
+        queue.write_buffer(
+            self.surface_material_buffer
+                .as_ref()
+                .expect("surface material buffer allocated"),
+            0,
+            bytes,
+        );
+        Ok(())
+    }
+
+    pub fn take_surface_issue(&mut self, device: &wgpu::Device) -> Option<String> {
+        self.transparency_issue
+            .take()
+            .or_else(|| self.surface.poll_issue(device))
+    }
+
+    pub fn surface_status_pending(&self) -> bool {
+        self.surface.status_pending()
+    }
+
     pub fn clear_scene(&mut self) {
         self.scene = None;
         self.sweeps = None;
         self.instance_count = 0;
         self.sweep_count = 0;
         self.overlay_visible = false;
+        self.surface.clear();
+        self.surface_material_group = None;
+        self.surface_material_buffer = None;
     }
 
     pub fn prepare_frame(
@@ -448,11 +689,62 @@ impl Renderer {
     }
 
     pub fn encode(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        targets: &mut Targets,
+        style: &Style,
+        timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
+    ) {
+        self.surface.encode_compute(encoder);
+        let use_transparency = self.prepare_surface_transparency(device, targets, style);
+        self.encode_opaque(encoder, targets, style, timestamps, !use_transparency);
+        if use_transparency {
+            self.encode_weighted_transparency(device, encoder, targets, style);
+        }
+    }
+
+    fn prepare_surface_transparency(
+        &mut self,
+        device: &wgpu::Device,
+        targets: &mut Targets,
+        style: &Style,
+    ) -> bool {
+        let has_geometry = match style.surface_draw_mode {
+            SurfaceDrawMode::Solid | SurfaceDrawMode::Wireframe => {
+                self.surface.draw_buffers().is_some()
+            }
+            SurfaceDrawMode::Dots => self.surface.dot_buffer().is_some(),
+        };
+        if style.surface_opacity >= 1.0 || !has_geometry || self.surface_material_group.is_none() {
+            self.transparency_issue = None;
+            return false;
+        }
+        if self.surface_transparency.is_none() {
+            self.transparency_issue.get_or_insert_with(|| {
+                "surface transparency requires blendable floating-point attachments; drawing the surface opaque".into()
+            });
+            return false;
+        }
+        match targets.ensure_transparency(device) {
+            Ok(()) => {
+                self.transparency_issue = None;
+                true
+            }
+            Err(error) => {
+                self.transparency_issue = Some(error);
+                false
+            }
+        }
+    }
+
+    fn encode_opaque(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         targets: &Targets,
         style: &Style,
         timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
+        draw_surface: bool,
     ) {
         let [r, g, b] = raster::to_u8(style.background).map(|value| f64::from(value) / 255.0);
         let color = wgpu::Color { r, g, b, a: 1.0 };
@@ -478,7 +770,11 @@ impl Renderer {
                 view: &targets.depth_view,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(0.0),
-                    store: wgpu::StoreOp::Discard,
+                    store: if draw_surface {
+                        wgpu::StoreOp::Discard
+                    } else {
+                        wgpu::StoreOp::Store
+                    },
                 }),
                 stencil_ops: None,
             }),
@@ -496,12 +792,532 @@ impl Renderer {
             pass.set_vertex_buffer(0, sweeps.slice(..));
             pass.draw(0..SweepInstance::VERTICES, 0..self.sweep_count);
         }
+        if let Some(materials) = self.surface_material_group.as_ref()
+            && draw_surface
+        {
+            pass.set_bind_group(1, materials, &[]);
+            if let Some((vertices, control)) = self.surface.draw_buffers() {
+                let pipeline = match style.surface_draw_mode {
+                    SurfaceDrawMode::Solid => Some(&self.surface_pipeline),
+                    SurfaceDrawMode::Wireframe => Some(&self.surface_wireframe_pipeline),
+                    SurfaceDrawMode::Dots => None,
+                };
+                if let Some(pipeline) = pipeline {
+                    pass.set_pipeline(pipeline);
+                    pass.set_vertex_buffer(0, vertices.slice(..));
+                    pass.draw_indirect(control, 0);
+                }
+            }
+            if style.surface_draw_mode == SurfaceDrawMode::Dots
+                && let Some((dots, count)) = self.surface.dot_buffer()
+            {
+                pass.set_pipeline(&self.surface_dots_pipeline);
+                pass.set_vertex_buffer(0, dots.slice(..));
+                pass.draw(0..6, 0..count);
+            }
+        }
         if self.overlay_visible {
             pass.set_pipeline(&self.pipeline);
             pass.set_vertex_buffer(0, self.overlay.slice(..));
             pass.draw(0..4, 0..1);
         }
     }
+
+    fn encode_weighted_transparency(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        targets: &Targets,
+        style: &Style,
+    ) {
+        let transparency = targets
+            .transparency
+            .as_ref()
+            .expect("transparency targets allocated");
+        encoder.copy_texture_to_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &targets.color,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyTextureInfo {
+                texture: &transparency.opaque,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            extent(targets.size),
+        );
+        self.encode_transparency_accumulation(encoder, targets, style);
+        self.encode_transparency_composite(device, encoder, targets);
+        self.encode_transparency_picking(encoder, targets, style);
+    }
+
+    fn encode_transparency_accumulation(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        targets: &Targets,
+        style: &Style,
+    ) {
+        let pipelines = self
+            .surface_transparency
+            .as_ref()
+            .expect("WBOIT pipelines available when transparency is active");
+        let transparency = targets
+            .transparency
+            .as_ref()
+            .expect("transparency targets allocated");
+        let oit_attachments = [
+            Some(wgpu::RenderPassColorAttachment {
+                view: &transparency.accumulation_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            }),
+            Some(wgpu::RenderPassColorAttachment {
+                view: &transparency.revealage_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                    store: wgpu::StoreOp::Store,
+                },
+            }),
+        ];
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("AXMol weighted blended surface transparency"),
+                color_attachments: &oit_attachments,
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &targets.depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                ..Default::default()
+            });
+            pass.set_bind_group(0, &self.view_group, &[]);
+            if let Some(materials) = self.surface_material_group.as_ref() {
+                pass.set_bind_group(1, materials, &[]);
+                match style.surface_draw_mode {
+                    SurfaceDrawMode::Solid => {
+                        if let Some((vertices, control)) = self.surface.draw_buffers() {
+                            pass.set_pipeline(&pipelines.solid);
+                            pass.set_vertex_buffer(0, vertices.slice(..));
+                            pass.draw_indirect(control, 0);
+                        }
+                    }
+                    SurfaceDrawMode::Wireframe => {
+                        if let Some((vertices, control)) = self.surface.draw_buffers() {
+                            pass.set_pipeline(&pipelines.wireframe);
+                            pass.set_vertex_buffer(0, vertices.slice(..));
+                            pass.draw_indirect(control, 0);
+                        }
+                    }
+                    SurfaceDrawMode::Dots => {
+                        if let Some((dots, count)) = self.surface.dot_buffer() {
+                            pass.set_pipeline(&pipelines.dots);
+                            pass.set_vertex_buffer(0, dots.slice(..));
+                            pass.draw(0..6, 0..count);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn encode_transparency_composite(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        targets: &Targets,
+    ) {
+        let pipelines = self
+            .surface_transparency
+            .as_ref()
+            .expect("WBOIT pipelines available when transparency is active");
+        let transparency = targets
+            .transparency
+            .as_ref()
+            .expect("transparency targets allocated");
+        let composite_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("AXMol WBOIT composite inputs"),
+            layout: &pipelines.composite_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&transparency.opaque_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&transparency.accumulation_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&transparency.revealage_view),
+                },
+            ],
+        });
+        {
+            let attachment = [Some(wgpu::RenderPassColorAttachment {
+                view: &targets.color_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })];
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("AXMol WBOIT surface composite"),
+                color_attachments: &attachment,
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                ..Default::default()
+            });
+            pass.set_pipeline(&pipelines.composite);
+            pass.set_bind_group(0, &composite_group, &[]);
+            pass.draw(0..3, 0..1);
+        }
+    }
+
+    fn encode_transparency_picking(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        targets: &Targets,
+        style: &Style,
+    ) {
+        if let Some(materials) = self.surface_material_group.as_ref() {
+            let id_attachment = [Some(wgpu::RenderPassColorAttachment {
+                view: &targets.id_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })];
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("AXMol transparent surface picking"),
+                color_attachments: &id_attachment,
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &targets.depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                ..Default::default()
+            });
+            pass.set_bind_group(0, &self.view_group, &[]);
+            pass.set_bind_group(1, materials, &[]);
+            match style.surface_draw_mode {
+                SurfaceDrawMode::Solid | SurfaceDrawMode::Wireframe => {
+                    if let Some((vertices, control)) = self.surface.draw_buffers() {
+                        pass.set_pipeline(&self.surface_pick_pipeline);
+                        pass.set_vertex_buffer(0, vertices.slice(..));
+                        pass.draw_indirect(control, 0);
+                    }
+                }
+                SurfaceDrawMode::Dots => {
+                    if let Some((dots, count)) = self.surface.dot_buffer() {
+                        pass.set_pipeline(&self.surface_dots_pick_pipeline);
+                        pass.set_vertex_buffer(0, dots.slice(..));
+                        pass.draw(0..6, 0..count);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn create_surface_pipelines(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    view_layout: &wgpu::BindGroupLayout,
+) -> (
+    wgpu::RenderPipeline,
+    wgpu::RenderPipeline,
+    wgpu::RenderPipeline,
+    wgpu::RenderPipeline,
+    wgpu::RenderPipeline,
+    wgpu::BindGroupLayout,
+) {
+    let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("AXMol surface material layout"),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::VERTEX,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: true },
+                has_dynamic_offset: false,
+                min_binding_size: wgpu::BufferSize::new(size_of::<SurfaceMaterial>() as u64),
+            },
+            count: None,
+        }],
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("AXMol molecular surface layout"),
+        bind_group_layouts: &[Some(view_layout), Some(&material_layout)],
+        immediate_size: 0,
+    });
+    let surface_input = wgpu::VertexBufferLayout {
+        array_stride: size_of::<surface::SurfaceVertex>() as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &surface::SurfaceVertex::ATTRIBUTES,
+    };
+    let pipeline = molecular_pipeline(
+        device,
+        &layout,
+        shader,
+        ["vs_surface", "fs_triangles"],
+        wgpu::PrimitiveTopology::TriangleList,
+        surface_input.clone(),
+    );
+    let wireframe_pipeline = molecular_pipeline(
+        device,
+        &layout,
+        shader,
+        ["vs_surface", "fs_surface_wireframe"],
+        wgpu::PrimitiveTopology::TriangleList,
+        surface_input,
+    );
+    let dots_pipeline = molecular_pipeline(
+        device,
+        &layout,
+        shader,
+        ["vs_surface_dot", "fs_surface_dot"],
+        wgpu::PrimitiveTopology::TriangleList,
+        wgpu::VertexBufferLayout {
+            array_stride: size_of::<surface::SurfaceDotVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &surface::SurfaceDotVertex::ATTRIBUTES,
+        },
+    );
+    let pick_pipeline = molecular_pipeline_with_targets(
+        device,
+        &layout,
+        shader,
+        ["vs_surface", "fs_surface_pick"],
+        wgpu::PrimitiveTopology::TriangleList,
+        wgpu::VertexBufferLayout {
+            array_stride: size_of::<surface::SurfaceVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &surface::SurfaceVertex::ATTRIBUTES,
+        },
+        &PipelineTargets {
+            colors: &[Some(target(ID))],
+            write_depth: true,
+        },
+    );
+    let dots_pick_pipeline = molecular_pipeline_with_targets(
+        device,
+        &layout,
+        shader,
+        ["vs_surface_dot", "fs_surface_dot_pick"],
+        wgpu::PrimitiveTopology::TriangleList,
+        wgpu::VertexBufferLayout {
+            array_stride: size_of::<surface::SurfaceDotVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &surface::SurfaceDotVertex::ATTRIBUTES,
+        },
+        &PipelineTargets {
+            colors: &[Some(target(ID))],
+            write_depth: true,
+        },
+    );
+    (
+        pipeline,
+        wireframe_pipeline,
+        dots_pipeline,
+        pick_pipeline,
+        dots_pick_pipeline,
+        material_layout,
+    )
+}
+
+fn target(format: wgpu::TextureFormat) -> wgpu::ColorTargetState {
+    wgpu::ColorTargetState {
+        format,
+        blend: None,
+        write_mask: wgpu::ColorWrites::ALL,
+    }
+}
+
+struct PipelineTargets<'a> {
+    colors: &'a [Option<wgpu::ColorTargetState>],
+    write_depth: bool,
+}
+
+fn create_surface_transparency_pipelines(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    view_layout: &wgpu::BindGroupLayout,
+    material_layout: &wgpu::BindGroupLayout,
+) -> SurfaceTransparencyPipelines {
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("AXMol surface transparency layout"),
+        bind_group_layouts: &[Some(view_layout), Some(material_layout)],
+        immediate_size: 0,
+    });
+    let (solid, wireframe, dots) = create_surface_oit_draw_pipelines(device, shader, &layout);
+    let (composite_layout, composite) = create_surface_oit_composite_pipeline(device, shader);
+    SurfaceTransparencyPipelines {
+        solid,
+        wireframe,
+        dots,
+        composite_layout,
+        composite,
+    }
+}
+
+fn create_surface_oit_draw_pipelines(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+) -> (
+    wgpu::RenderPipeline,
+    wgpu::RenderPipeline,
+    wgpu::RenderPipeline,
+) {
+    let additive = wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Add,
+    };
+    let reveal_color = wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Zero,
+        dst_factor: wgpu::BlendFactor::OneMinusSrc,
+        operation: wgpu::BlendOperation::Add,
+    };
+    let reveal_alpha = wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Zero,
+        dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+        operation: wgpu::BlendOperation::Add,
+    };
+    let targets = [
+        Some(wgpu::ColorTargetState {
+            format: OIT,
+            blend: Some(wgpu::BlendState {
+                color: additive,
+                alpha: additive,
+            }),
+            write_mask: wgpu::ColorWrites::ALL,
+        }),
+        Some(wgpu::ColorTargetState {
+            format: OIT,
+            blend: Some(wgpu::BlendState {
+                color: reveal_color,
+                alpha: reveal_alpha,
+            }),
+            write_mask: wgpu::ColorWrites::ALL,
+        }),
+    ];
+    let mesh_input = wgpu::VertexBufferLayout {
+        array_stride: size_of::<surface::SurfaceVertex>() as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &surface::SurfaceVertex::ATTRIBUTES,
+    };
+    let solid = molecular_pipeline_with_targets(
+        device,
+        layout,
+        shader,
+        ["vs_surface", "fs_surface_oit"],
+        wgpu::PrimitiveTopology::TriangleList,
+        mesh_input.clone(),
+        &PipelineTargets {
+            colors: &targets,
+            write_depth: false,
+        },
+    );
+    let wireframe = molecular_pipeline_with_targets(
+        device,
+        layout,
+        shader,
+        ["vs_surface", "fs_surface_wireframe_oit"],
+        wgpu::PrimitiveTopology::TriangleList,
+        mesh_input,
+        &PipelineTargets {
+            colors: &targets,
+            write_depth: false,
+        },
+    );
+    let dots = molecular_pipeline_with_targets(
+        device,
+        layout,
+        shader,
+        ["vs_surface_dot", "fs_surface_dot_oit"],
+        wgpu::PrimitiveTopology::TriangleList,
+        wgpu::VertexBufferLayout {
+            array_stride: size_of::<surface::SurfaceDotVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &surface::SurfaceDotVertex::ATTRIBUTES,
+        },
+        &PipelineTargets {
+            colors: &targets,
+            write_depth: false,
+        },
+    );
+    (solid, wireframe, dots)
+}
+
+fn create_surface_oit_composite_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+) -> (wgpu::BindGroupLayout, wgpu::RenderPipeline) {
+    let composite_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("AXMol WBOIT composite textures"),
+        entries: &[1, 2, 3].map(|binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        }),
+    });
+    let composite_pipeline_layout =
+        device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("AXMol WBOIT composite layout"),
+            bind_group_layouts: &[Some(&composite_layout)],
+            immediate_size: 0,
+        });
+    let composite = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("AXMol WBOIT composite"),
+        layout: Some(&composite_pipeline_layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_composite"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_composite"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(target(COLOR))],
+        }),
+        multiview_mask: None,
+        cache: None,
+    });
+    (composite_layout, composite)
 }
 
 fn molecular_pipeline(
@@ -512,13 +1328,30 @@ fn molecular_pipeline(
     topology: wgpu::PrimitiveTopology,
     input: wgpu::VertexBufferLayout<'_>,
 ) -> wgpu::RenderPipeline {
-    let targets = [COLOR, ID].map(|format| {
-        Some(wgpu::ColorTargetState {
-            format,
-            blend: None,
-            write_mask: wgpu::ColorWrites::ALL,
-        })
-    });
+    let targets = [Some(target(COLOR)), Some(target(ID))];
+    molecular_pipeline_with_targets(
+        device,
+        layout,
+        shader,
+        [vertex, fragment],
+        topology,
+        input,
+        &PipelineTargets {
+            colors: &targets,
+            write_depth: true,
+        },
+    )
+}
+
+fn molecular_pipeline_with_targets(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    [vertex, fragment]: [&str; 2],
+    topology: wgpu::PrimitiveTopology,
+    input: wgpu::VertexBufferLayout<'_>,
+    targets: &PipelineTargets<'_>,
+) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(vertex),
         layout: Some(layout),
@@ -534,7 +1367,7 @@ fn molecular_pipeline(
         },
         depth_stencil: Some(wgpu::DepthStencilState {
             format: DEPTH,
-            depth_write_enabled: Some(true),
+            depth_write_enabled: Some(targets.write_depth),
             depth_compare: Some(wgpu::CompareFunction::Greater),
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
@@ -544,7 +1377,7 @@ fn molecular_pipeline(
             module: shader,
             entry_point: Some(fragment),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &targets,
+            targets: targets.colors,
         }),
         multiview_mask: None,
         cache: None,

@@ -145,14 +145,14 @@ fn molecular_pixels_and_async_pick_match_cpu() {
             _ => {}
         }
         let [w, h] = size;
-        let targets = Targets::new(&device, size).unwrap();
+        let mut targets = Targets::new(&device, size).unwrap();
         let primitives = render_data::primitives(&mol, &style);
         renderer.upload(&device, &queue, &primitives).unwrap();
         renderer
             .prepare_frame(&queue, &targets, &cam, mol.center, &style, None)
             .unwrap();
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        renderer.encode(&mut encoder, &targets, &style, None);
+        renderer.encode(&device, &mut encoder, &mut targets, &style, None);
         queue.submit([encoder.finish()]);
         let color = pixels(&device, &queue, targets.color(), size);
         let id = pixels(&device, &queue, &targets.id, size);
@@ -224,7 +224,7 @@ fn sphere_crossing_the_near_plane_occludes_farther_geometry() {
     let mut renderer = Renderer::new(&adapter, &device).unwrap();
     // A sphere intersecting the near plane must still draw its back surface,
     // and depth must select the nearer of the two collinear spheres.
-    let targets = Targets::new(&device, [160, 160]).unwrap();
+    let mut targets = Targets::new(&device, [160, 160]).unwrap();
     let center = [0.; 3];
     let mut cam = Camera::default();
     cam.distance = 1.0;
@@ -252,7 +252,7 @@ fn sphere_crossing_the_near_plane_occludes_farther_geometry() {
         .prepare_frame(&queue, &targets, &cam, center, &Style::default(), None)
         .unwrap();
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    renderer.encode(&mut encoder, &targets, &Style::default(), None);
+    renderer.encode(&device, &mut encoder, &mut targets, &Style::default(), None);
     queue.submit([encoder.finish()]);
     let pick = targets.request_pick(&device, &queue, [80, 80]);
     wait(&device);
@@ -310,7 +310,7 @@ fn viewport_benchmark() {
         queue.submit([]);
         wait(&device);
         let upload = start.elapsed().as_secs_f64() * 1000.0;
-        let targets = Targets::new(&device, size).unwrap();
+        let mut targets = Targets::new(&device, size).unwrap();
         let mut cpu = Vec::new();
         let mut submit = Vec::new();
         let mut completion = Vec::new();
@@ -328,8 +328,9 @@ fn viewport_benchmark() {
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             renderer.encode(
+                &device,
                 &mut encoder,
-                &targets,
+                &mut targets,
                 &style,
                 timestamp
                     .as_ref()
@@ -400,7 +401,7 @@ fn swept_triangles_and_atom_solids_share_depth_and_pick_ids() {
 
     let (adapter, device, queue) = device();
     let mut renderer = Renderer::new(&adapter, &device).unwrap();
-    let targets = Targets::new(&device, [192, 160]).unwrap();
+    let mut targets = Targets::new(&device, [192, 160]).unwrap();
     let mut camera = Camera::default();
     camera.distance = 10.0;
     camera.set_angles(0.0, 0.0);
@@ -447,7 +448,7 @@ fn swept_triangles_and_atom_solids_share_depth_and_pick_ids() {
             .prepare_frame(&queue, &targets, &camera, [0.0; 3], &style, None)
             .unwrap();
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        renderer.encode(&mut encoder, &targets, &style, None);
+        renderer.encode(&device, &mut encoder, &mut targets, &style, None);
         queue.submit([encoder.finish()]);
         let pixel = [96, 80];
         let pick = targets.request_pick(&device, &queue, pixel);
@@ -466,7 +467,7 @@ fn crambin_cartoon_ids_cover_helix_strand_and_loop() {
 
     let (adapter, device, queue) = device();
     let mut renderer = Renderer::new(&adapter, &device).unwrap();
-    let targets = Targets::new(&device, [640, 480]).unwrap();
+    let mut targets = Targets::new(&device, [640, 480]).unwrap();
     let import = axmol_io::import_text(axmol_io::ImportFormat::Pdb, CRAMBIN).unwrap();
     let structure = &import.structures()[0];
     let mol = Molecule::from_structure(structure, 0, "1CRN");
@@ -489,7 +490,7 @@ fn crambin_cartoon_ids_cover_helix_strand_and_loop() {
         .prepare_frame(&queue, &targets, &cam, mol.center, &style, None)
         .unwrap();
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    renderer.encode(&mut encoder, &targets, &style, None);
+    renderer.encode(&device, &mut encoder, &mut targets, &style, None);
     queue.submit([encoder.finish()]);
     let ids = pixels(&device, &queue, &targets.id, targets.size);
     for residue in [3, 10, 20, 25, 34] {

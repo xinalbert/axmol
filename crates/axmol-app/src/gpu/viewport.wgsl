@@ -222,6 +222,7 @@ struct TriangleFragment {
     @location(0) normal: vec3f,
     @location(1) @interpolate(flat) color: vec3f,
     @location(2) @interpolate(flat) id: u32,
+    @location(3) barycentric: vec3f,
 }
 
 fn triangle_vertex(world: vec3f, normal: vec3f, color: vec3f, id: u32) -> TriangleFragment {
@@ -231,7 +232,7 @@ fn triangle_vertex(world: vec3f, normal: vec3f, color: vec3f, id: u32) -> Triang
         + 2.0 * view.viewport.z * vec2f(p.x, -p.y) / view.viewport.xy;
     let clip = vec4f(xy.x, -xy.y, NEAR, p.z);
     let view_normal = vec3f(dot(normal, view.right), dot(normal, view.up), dot(normal, view.forward));
-    return TriangleFragment(clip, view_normal, color, id);
+    return TriangleFragment(clip, view_normal, color, id, vec3f(0.0));
 }
 
 @vertex
@@ -254,7 +255,13 @@ fn vs_sweep(sweep: Sweep, @builtin(vertex_index) vertex: u32) -> TriangleFragmen
         corner = vertex % 3u;
         next = corner == 2u;
         if (sweep.ids.y & select(1u, 2u, end)) == 0u {
-            return TriangleFragment(vec4f(2.0, 2.0, 0.0, 1.0), vec3f(0.0), sweep.color, sweep.ids.x);
+            return TriangleFragment(
+                vec4f(2.0, 2.0, 0.0, 1.0),
+                vec3f(0.0),
+                sweep.color,
+                sweep.ids.x,
+                vec3f(0.0),
+            );
         }
     }
     let c = select(sweep.center_a, sweep.center_b, end);
@@ -271,6 +278,33 @@ fn vs_sweep(sweep: Sweep, @builtin(vertex_index) vertex: u32) -> TriangleFragmen
     return triangle_vertex(position, normal, sweep.color, sweep.ids.x);
 }
 
+struct SurfaceMaterial {
+    color: vec4f,
+}
+
+@group(1) @binding(0)
+var<storage, read> surface_materials: array<SurfaceMaterial>;
+
+struct SurfaceVertexInput {
+    @location(0) position: vec4f,
+    @location(1) normal: vec4f,
+    @location(2) barycentric: vec4f,
+    @location(3) owner: u32,
+}
+
+@vertex
+fn vs_surface(input: SurfaceVertexInput) -> TriangleFragment {
+    let material = surface_materials[input.owner];
+    var fragment = triangle_vertex(
+        input.position.xyz,
+        input.normal.xyz,
+        material.color.xyz,
+        input.owner + 1u,
+    );
+    fragment.barycentric = input.barycentric.xyz;
+    return fragment;
+}
+
 struct TriangleOutput {
     @location(0) rgba: vec4f,
     @location(1) id: u32,
@@ -280,4 +314,128 @@ struct TriangleOutput {
 @fragment
 fn fs_triangles(fragment: TriangleFragment) -> TriangleOutput {
     return TriangleOutput(quantized_rgba(shade(fragment.color, normalize(fragment.normal))), fragment.id);
+}
+
+@fragment
+fn fs_surface_wireframe(fragment: TriangleFragment) -> TriangleOutput {
+    let width = max(fwidth(fragment.barycentric), vec3f(1e-6));
+    let edge_distance = fragment.barycentric / width;
+    if min(min(edge_distance.x, edge_distance.y), edge_distance.z) > 1.25 {
+        discard;
+    }
+    return TriangleOutput(quantized_rgba(shade(fragment.color, normalize(fragment.normal))), fragment.id);
+}
+
+@fragment
+fn fs_surface_pick(fragment: TriangleFragment) -> @location(0) u32 {
+    return fragment.id;
+}
+
+struct OitOutput {
+    @location(0) accumulation: vec4f,
+    @location(1) revealage: vec4f,
+}
+
+fn oit_output(color: vec3f, reversed_depth: f32) -> OitOutput {
+    let alpha = clamp(view.lighting.w, 0.0, 1.0);
+    let linear_depth = NEAR / max(reversed_depth, 1e-6);
+    let weight = clamp(1.0 / (1.0 + 0.02 * linear_depth), 0.05, 1.0);
+    return OitOutput(vec4f(color * alpha * weight, alpha * weight), vec4f(alpha));
+}
+
+@fragment
+fn fs_surface_oit(fragment: TriangleFragment) -> OitOutput {
+    return oit_output(shade(fragment.color, normalize(fragment.normal)), fragment.position.z);
+}
+
+@fragment
+fn fs_surface_wireframe_oit(fragment: TriangleFragment) -> OitOutput {
+    let width = max(fwidth(fragment.barycentric), vec3f(1e-6));
+    let edge_distance = fragment.barycentric / width;
+    if min(min(edge_distance.x, edge_distance.y), edge_distance.z) > 1.25 {
+        discard;
+    }
+    return oit_output(shade(fragment.color, normalize(fragment.normal)), fragment.position.z);
+}
+
+struct SurfaceDotInput {
+    @location(0) center: vec4f,
+    @location(1) owner: u32,
+}
+
+struct SurfaceDotFragment {
+    @builtin(position) position: vec4f,
+    @location(0) uv: vec2f,
+    @location(1) @interpolate(flat) color: vec3f,
+    @location(2) @interpolate(flat) id: u32,
+}
+
+@vertex
+fn vs_surface_dot(input: SurfaceDotInput, @builtin(vertex_index) vertex: u32) -> SurfaceDotFragment {
+    let corners = array(
+        vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0),
+        vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0),
+    );
+    let center = to_view(input.center.xyz);
+    let material = surface_materials[input.owner];
+    let base = triangle_vertex(input.center.xyz, vec3f(0.0, 0.0, -1.0), material.color.xyz, input.owner + 1u);
+    if center.z <= NEAR {
+        return SurfaceDotFragment(vec4f(2.0, 2.0, 0.0, 1.0), corners[vertex % 6u], material.color.xyz, input.owner + 1u);
+    }
+    let corner = corners[vertex % 6u];
+    let offset = vec2f(
+        corner.x * 1.75 * 2.0 * center.z / view.viewport.x,
+        -corner.y * 1.75 * 2.0 * center.z / view.viewport.y,
+    );
+    return SurfaceDotFragment(base.position + vec4f(offset, 0.0, 0.0), corner, material.color.xyz, input.owner + 1u);
+}
+
+struct SurfaceDotOutput {
+    @location(0) rgba: vec4f,
+    @location(1) id: u32,
+}
+
+@fragment
+fn fs_surface_dot(fragment: SurfaceDotFragment) -> SurfaceDotOutput {
+    if dot(fragment.uv, fragment.uv) > 1.0 {
+        discard;
+    }
+    return SurfaceDotOutput(quantized_rgba(shade(fragment.color, vec3f(0.0, 0.0, -1.0))), fragment.id);
+}
+
+@fragment
+fn fs_surface_dot_pick(fragment: SurfaceDotFragment) -> @location(0) u32 {
+    if dot(fragment.uv, fragment.uv) > 1.0 {
+        discard;
+    }
+    return fragment.id;
+}
+
+@fragment
+fn fs_surface_dot_oit(fragment: SurfaceDotFragment) -> OitOutput {
+    if dot(fragment.uv, fragment.uv) > 1.0 {
+        discard;
+    }
+    return oit_output(shade(fragment.color, vec3f(0.0, 0.0, -1.0)), fragment.position.z);
+}
+
+@group(0) @binding(1) var opaque_color: texture_2d<f32>;
+@group(0) @binding(2) var accumulation: texture_2d<f32>;
+@group(0) @binding(3) var revealage: texture_2d<f32>;
+
+@vertex
+fn vs_composite(@builtin(vertex_index) vertex: u32) -> @builtin(position) vec4f {
+    let positions = array(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+    return vec4f(positions[vertex], 0.0, 1.0);
+}
+
+@fragment
+fn fs_composite(@builtin(position) position: vec4f) -> @location(0) vec4f {
+    let pixel = vec2i(position.xy);
+    let background = textureLoad(opaque_color, pixel, 0).rgb;
+    let accumulated = textureLoad(accumulation, pixel, 0);
+    let remaining = clamp(textureLoad(revealage, pixel, 0).r, 0.0, 1.0);
+    let alpha = 1.0 - remaining;
+    let surface_color = accumulated.rgb / max(accumulated.a, 1e-6);
+    return vec4f(mix(background, surface_color, alpha), 1.0);
 }
