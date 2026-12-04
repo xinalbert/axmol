@@ -1,6 +1,6 @@
 # AXMol 实施计划
 
-截至 2026-12-04，M0 双球原型已从 workspace 移除，桌面 wgpu 后端由 eframe 管理。根 workspace 的桌面入口使用 wgpu 绘制分子，并在 macOS Metal 上验证球棒、异步原子拾取和原生 PNG 输出。后续新增表示、视口效果与分子出图默认由 GPU 绘制和验收。CPU 光栅器仅作为回退，也可显式启用以对照。基础 mmCIF 和 PBC 的边界见[当前进度](../../project-implementation-tracker/current.md)，源码入口见[源码布局](../../../crates/README.md)。
+截至 2026-12-04，M0 双球原型已从 workspace 移除，桌面 wgpu 后端由 eframe 管理。根 workspace 的桌面入口使用 wgpu 绘制分子，并在 macOS Metal 上验证球棒、蛋白 cartoon、ribbon、异步原子与残基拾取和原生 PNG 输出。后续新增表示、视口效果与分子出图默认由 GPU 绘制和验收。CPU 光栅器仅作为回退，也可显式启用以对照。基础 mmCIF 和 PBC 的边界见[当前进度](../../project-implementation-tracker/current.md)，源码入口见[源码布局](../../../crates/README.md)。
 
 架构依据见 [架构评估](architecture.md)，参考代码和来源见 [来源记录](source-tracking.md)。本计划以一名熟悉 Rust、具备基础 GPU 开发经验的开发者全职投入为估算假设；工期是规划判断，非 benchmark 或交付承诺。
 
@@ -17,11 +17,69 @@
 
 M0-M2 合计约 6-10 人周，达到有边界的可用 viewer；M0-M4 约 13-23 人周，尚不等于替代完整 PyMOL。若需要从头学习图形管线、重写完整 mmCIF parser 或实现 SES，应重新估算。已完成的 core 基础不替代 M0 的端到端原型验收，后续仍以 M0 的实际产出校准时间。
 
+<a id="pymol-display"></a>
+
+### PyMOL 显示能力对照与分项实施计划
+
+2026-12-04 对照本地 PyMOL 3.2.0a（`46530027e68d`）与 AXMol 桌面源码。下表按用户可调用的功能计数，分母列出实际检查的项目。各行有重叠，分别用于验收。核查方式为源码走读与样本统计，双端画面和性能尚待实测。[PyMOL 符号与测试入口](source-tracking.md#pymol-display-sources)
+
+| 检查范围 | 当前 AXMol | 具体差距 |
+| --- | --- | --- |
+| 原子显示表示 | 5/12 有桌面入口，即 `lines`、`sticks`、`spheres`、`cartoon`、`ribbon` | 按 PyMOL 的 `cRepsAtomMask` 计，其余包含 `surface`、`mesh`、`dots`、`labels`、`nonbonded`、`nb_spheres`、`ellipsoids`。这里的 `labels` 指原子标签，测距文字另计。 |
+| 化学键线框 | 2/7 项已接入，即基本连线、全局线宽 | 另外五项为端点分色、单端可见时的半键、双/三键、芳香键线型、键拾取。AXMol 对两端均可见的键取首端颜色，两端均选中时取高亮色。线像素使用背景拾取 ID，点击会尝试查找附近原子。 |
+| 蛋白 cartoon | 4 个环节已接入首版单结构桌面 | 文件二级结构输入、主链分段、GPU 截面挤出、按选区显示和残基拾取。 |
+| 结构文件 | 原核查的 PDB、mmCIF、SDF、MOL2 四种格式现均可读取各自的已支持字段 | 结构写出仍待实现。桌面 `save` 导出 PNG，支持范围见[第 11 项](#file-format-expansion)。 |
+| 几何测量 | 距离、夹角、二面角三类中支持 1/3 | 已有两原子测距和屏幕标签。夹角、二面角和多条测量的独立管理待实现。 |
+| 对象与帧 | 加载后可在文件的结构记录和模型间切换 | 导入层保留多模型，领域库已有 Document 和实例。桌面当前显示一个结构及其所选帧，多文件对象同时显示仍待接入。 |
+
+**PyMOL 怎样生成画面**
+
+- **Lines。** `CoordSet::update` 按状态调用 `RepWireBondNew`。它遍历对象已有的键，用当前坐标集查两端原子，再检查各端的表示掩码。普通异色键可在中点分色，打开 `half_bonds` 可显示可见一侧。启用 `valence` 时按键级生成平行线或芳香键线型。生成的绘制数据带端点原子及键的拾取信息。AXMol 的对应入口是 `Molecule::from_imported` 和共享绘制数据中的线段分支。[成键与桌面分子](../../../crates/axmol-app/src/scene.rs) · [绘制数据](../../../crates/axmol-app/src/render_data.rs)
+- **Cartoon。** PyMOL 可从 PDB/mmCIF 读取二级结构，也可用 `dss` 根据主链几何和氢键模式赋值。`RepCartoonNew` 使用已有赋值。蛋白路径以 Cα 为锚点，完整主链用相邻 Cα 之间的三键连接检查连续性，trace 模式用序列连续性规则。遇到间隙可分段，符合设置的小间隙可用虚线。主链 N、C、O 提供截面朝向，随后采样曲线、计算切线并修正法向。螺旋可用椭圆截面或圆柱，β 链可用扁带或箭头，loop 用圆管。截面沿各段生成带拾取信息的几何。[核查过的源码函数](source-tracking.md#pymol-display-sources)
+
+**1CRN 的验收基准。** 仓库内的 PDB 和 mmCIF 各记录 2 段螺旋（A 链 7–19、23–30，共 21 个残基）和同一张 β 折叠的 2 条链段（1–4、32–35，共 8 个残基），合计覆盖 46 个残基中的 29 个。两种 adapter 均向桌面提供 327 个原子、3 条显式二硫键及这 4 个区间。其余 17 个残基只按“文件无上述注释”验收，计算赋值另行比较。[PDB 样本](../../../crates/axmol-io/tests/fixtures/rcsb/1crn.pdb) · [mmCIF 样本](../../../crates/axmol-io/tests/fixtures/rcsb/1crn.cif) · [已有导入断言](../../../crates/axmol-io/tests/public_fixtures.rs)
+
+**分项任务与验收。** 以下 12 项列出交付范围。第 1–4 项覆盖数据、命令与线框，第 5–7 项的文件标注与蛋白丝带已接入单结构桌面。第 8–12 项按各自的验收条件推进。
+
+| 项 | 阶段与涉及模块 | 要做的工作 | 可核对的验收结果 |
+| --- | --- | --- | --- |
+| 1 | M1 · core → app 桌面分子 | 从当前帧保留下标与稳定原子、残基身份的映射，传递缺失坐标掩码、完整链名、插入码和活动 altloc。桌面已有完整链名和残基身份用于主链与选区显示，细化通用选区的插入码及 active altloc 语义。 | 缺坐标的原子不在原点出现，也不参与连线和包围盒。链 A 与 AA、残基 10 与 10A 可分别选中，不跨互斥构象连线。 |
+| 2 | M1 · io、core、app 成键 | 保留显式键、组件模板键和距离推断键的来源与键级。当前桌面在连接缺失或稀疏时遍历原子对补键，推断结果键级为单键，芳香键转为显示值 1。 | 1CRN 的 3 条显式二硫键各保留一次。用独立配体样本验证单、双、三、芳香和未知键级。给出显式与推断边的明细及端点。 |
+| 3 | M2 · app 命令、Document、选择 | 让 GUI 与控制台共用按对象、选择保存的表示掩码。对未知表示名报错，沿用有效的显示或隐藏选区操作。 | A 链显示 lines 时配体仍可单独显示 sticks。无效表示命令返回诊断，执行前后可见集合相同。 |
+| 4 | M2 · app 表示、光栅器、拾取 | 实现线框缺少的五项，区分整键、半键和重叠的 sticks。线段携带键及两端的身份。 | 用 C–O、仅一端可见、双/三键和芳香环逐项验证线段位置、颜色、键 ID。点击键中部能报告该键，屏幕与视口 PNG 线宽一致。 |
+| 5 | M1/M3 · core、io | 以残基身份保存 PDB `HELIX/SHEET`、mmCIF `_struct_conf/_struct_sheet_range` 的范围、类型和出处。后续计算赋值单独记录方法、版本及适用帧。 | 两种 1CRN 输入返回同一组 4 段、29 个残基。用含插入码的区间和无注释样本验证端点与未知状态。 |
+| 6 | M3 · app 蛋白主链几何 | 按链、构象、坐标和肽键连续性切分主链。以 Cα 采样，主链原子提供朝向。为仅含 Cα 的模型提供 trace，区分文件注释与几何推断。 | 断链两侧形成独立段。单残基、近直线和缺主链原子样本均有定义的输出，采样点和法向有限，连续截面不突然翻转。 |
+| 7 | M3 · app 表示、视口、选择 | 沿主链生成 helix、strand、loop 几何，保留三角形到残基的映射，接入显示、着色、拾取、PNG。 | 在 1CRN 标注的两段螺旋和两条 β 链上各拾取一个已知残基。验证 β 箭头朝链的前进方向，蛋白 cartoon 与配体 sticks 可同时显示。 |
+| 8 | M2/M4 · app Document、帧源 | 桌面使用对象/实例身份和当前帧，接入多对象载入、切帧与后续轨迹播放。 | 两个对象都有相同 serial 时仍能分开拾取。切换行序不同的第二个 model 后，相同身份显示该帧坐标，缺失点随帧更新。 |
+| 9 | M2 · app 命令、测量、会话 | 增加夹角、二面角和命名测量，按[保存与写出计划](#structure-and-session-save)持久化对象、表示目标、颜色、测量及相机，并接入基础撤销。 | 已知坐标给出预期 Å 距离、90° 夹角和有符号二面角。撤销一次表示切换、保存并重开，逐项核对身份和画面状态。 |
+| 10 | M3/M5 · app 表面及其他表示 | 先按既有路线实现 VdW/SAS。核酸 cartoon、SES 和体数据各按自身输入与算法单列。 | VdW/SAS 按单球半径及探针半径与解析表面积比对，记录网格收敛。核酸另用有骨架间断的样本，体数据另用有单位和等值面的标量场。 |
+| 11 | 格式扩展 · io、core、app 文件命令 | 按[文件格式扩展计划](#file-format-expansion)增加压缩结构、配体、对接和 MD 数据入口，分别记录读取、显示和写出范围。 | 逐格式核对原子身份、坐标、键和源属性，并通过桌面打开、选择记录或切帧。 |
+| 12 | M2–M4 · app 表示缓存、渲染、测试 | 分别记录拓扑、坐标、表示参数、颜色、相机变化引起的重算。通过默认 GPU 路径验收每种新表示及其 picking，显式启用 CPU 回退可验证已有回退能力。 | 旋转时几何重建次数为零，换帧时更新对应几何。固定分子、键数、硬件、分辨率与画质，分别报告构建时间、p95 帧时和拾取结果。复用现有视口 PNG 对照，并增加线框与 cartoon 的语义断言。 |
+
+#### 后续 GPU 表示
+
+主链、蛋白 cartoon、ribbon 已接入共用 GPU 深度与拾取路径。下一阶段接入通用表面网格绘制并实现第 10a 项的 VdW/SAS。网格线、采样点、透明和 SES 按各自的科学含义与显存成本分期验收。 [实现分工、依赖与验收](gpu-representation-plan.md)
+
+<a id="dssp-assignment"></a>
+
+#### 第 5 项补充：用 DSSP 从坐标识别蛋白二级结构
+
+目标是让没有二级结构注释的蛋白也能按当前帧显示 helix、strand 和 loop。DSSP 的输出是逐残基赋值，第 6–7 项使用这些赋值生成 cartoon。建议先接入固定版本 `mkdssp` 的结果，建立对照，再按是否需要纯 Rust 运行决定是否移植规则。[DSSP v4.6.1 源码与样本依据](source-tracking.md#dssp-rules)
+
+| 子项 | 实施内容 | 验收 |
+| --- | --- | --- |
+| 5a 文件注释与计算结果 | 保存文件原有区间，另存 DSSP 版本、帧、构象和逐残基原码。按链、编号及插入码对齐残基。 | 1CRN 可分别查看作者给出的区间和 DSSP 算出的区间。未知、缺主链原子与 DSSP 有效计算后的空白状态可区分。 |
+| 5b 氢键与螺旋 | 输入主链 N、Cα、C、O，估算酰胺 H，以供体与受体之间的静电能量筛选氢键。在连续肽链上寻找连续起点的 3、4、5 残基跨度，分别识别 3₁₀、α、π 螺旋，按上游优先级处理重叠。 | 单个 4-turn 与连续 4-turn 有不同结果。覆盖链断点、脯氨酸供体和只有 Cα 的模型。只有 Cα 时可显示 trace，计算状态记为不可赋值。 |
+| 5c β 桥与 β 折叠 | 在两段主链之间搜索平行或反平行的氢键配对，允许跨链。保留孤立 β 桥 B，将相邻的桥组合成梯形配对，再归并为 sheet，连续 β 链段记 E。 | 样本覆盖平行、反平行、跨链及孤立桥。逐残基核对 E/B，对提供配对信息的基准再核对伙伴残基和方向。 |
+| 5d 接入与差分验证 | 先导入上游逐残基输出，保留 H/G/I、E/B、T/S、P 和空白的含义，由表示层映射为样式。若移植算法，在同一输入、帧、构象和参数下对比固定版本的 `mkdssp`。 | 先逐一核对 1CRN A 链 46 个残基，再扩展到上述边界样本，记录不一致的残基身份和原码。切帧更新计算来源与结果。 |
+
+上游 1CRN 公开结果的文件头报告 DSSP 4.6.1。A 链 H 为 7–17、23–30（19 个残基），E 为 2–3、33–34（4 个），G 为 42–44（3 个）。余下为 T 3 个、S 6 个、空白 11 个。文件注释的 29 个残基用于验收导入，上述 46 个原码用于验收坐标赋值。此处统计取自公开结果，本地输入的同版本复算留在 5d。[上游 1CRN 逐残基记录](https://pdb-redo.eu/dssp/db/pdb_00001crn/legacy)
+
 <a id="file-format-expansion"></a>
 
 #### 第 11 项补充：文件格式扩展
 
-11a–11c 已接入 `axmol-io::import_file`、桌面 **Load**、`open` 和 `--open`。含多个记录或坐标帧时，桌面从首项开始显示，可通过侧栏或 `record N`、`frame N` 切换。PDBx/mmCIF 支持 `_atom_site`、`_cell`、`_struct_conn`。后缀用于选择解析器，可识别的内容签名用于检查冲突。分子类别由解析后的链、残基、元素和连接等内容确定。[导入入口](../../../crates/axmol-io/src/lib.rs) · [桌面打开路径](../../../crates/axmol-app/src/main.rs) · [格式依据](source-tracking.md#file-format-sources)
+11a–11c 已接入 `axmol-io::import_file`、桌面 **Load**、`open` 和 `--open`。含多个记录或坐标帧时，桌面从首项开始显示，可通过侧栏或 `record N`、`frame N` 切换。PDBx/mmCIF 支持 `_atom_site`、`_cell`、`_struct_conn`、`_struct_conf` 的蛋白螺旋和 `_struct_sheet_range`。后缀用于选择解析器，可识别的内容签名用于检查冲突。分子类别由解析后的链、残基、元素和连接等内容确定。[导入入口](../../../crates/axmol-io/src/lib.rs) · [桌面打开路径](../../../crates/axmol-app/src/main.rs) · [格式依据](source-tracking.md#file-format-sources)
 
 | 子项 | 格式 | 首次支持范围与验收 |
 | --- | --- | --- |
@@ -70,7 +128,7 @@ M0 曾用双球原型验证 color/depth pass。当前桌面 GPU 视口已绘制�
 
 3. 实现最小 OrbitCamera，支持透视和正交；覆盖右手系、深度约定、zoom、clip、DPI 和窗口坐标到 viewport 坐标变换。
 4. 创建最小 `Command::Load`、`Command::Select`、`Command::Color` 与 Document。相同操作从按钮和测试入口得到同样的领域状态。
-5. PDB adapter 已覆盖作者编号、插入码、altloc、occupancy、B-factor、CRYST1、CONECT 及按身份匹配的多 model；基础 mmCIF adapter 已覆盖 `_atom_site`、`_cell`、`_struct_conn` 与同一 identity 的多 model 对齐。固定的 RCSB 1CRN PDB/mmCIF snapshot 已验证这些当前范围；其余 mmCIF category 或第三方 parser 的适配成本尚未评估。
+5. PDB adapter 已覆盖作者编号、插入码、altloc、occupancy、B-factor、CRYST1、CONECT、TER 与按身份匹配的多 model。基础 mmCIF adapter 已覆盖 `_atom_site`、`_cell`、`_struct_conn` 和同一身份的多 model 对齐。二者都保留蛋白螺旋与 β 链文件区间。固定的 RCSB 1CRN PDB/mmCIF snapshot 已验证这些当前范围；其余 mmCIF category 或第三方 parser 的适配成本尚未评估。
 6. 用 GPU 绘制球实例并验证整数 ID 附件和异步读回。
 7. 运行固定 10k/100k 合成球场景，测首帧、p95 帧时、近景覆盖影响；记录结果，不提前接受“百万原子”宣传指标。
 8. 决策记录：宿主保留 eframe 或切到 winit，说明具体证据；解析器采用/补充/更换，列未覆盖语义。

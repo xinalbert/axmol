@@ -15,6 +15,7 @@ axmol/
       src/lib.rs
       src/file.rs                # 路径分派、gzip 解压与文件错误
       src/ligand/                # MDL 和 Tripos 适配器
+      src/secondary_structure.rs # PDB/mmCIF 注释映射到残基身份
     axmol-select/                # 已实现：选择 AST、parser 与静态 topology evaluator
       Cargo.toml
       src/lib.rs
@@ -22,9 +23,10 @@ axmol/
       Cargo.toml
       src/lib.rs                # Document、对象/实例、空间与命名选择
       src/main.rs               # egui 宿主、视口控件和命令
-      src/render_data.rs        # GPU 与 CPU 共用的球棒、线段与材料数据
+      src/representation.rs     # 蛋白主链分段、曲线和截面数据
+      src/render_data.rs        # 球棒、线段与主链绘制数据
       src/gpu.rs                # wgpu 离屏颜色、深度和整数拾取附件
-      src/gpu/viewport.wgsl     # 实例化球体、圆柱与线段
+      src/gpu/viewport.wgsl     # 实例化球棒、线段和主链挤出
       src/viewport.rs           # egui 纹理合成、视口像素映射和拾取调度
       src/raster.rs             # CPU 光栅参考与回退
       src/capture.rs            # 已合成画面的整窗保存与视口裁剪

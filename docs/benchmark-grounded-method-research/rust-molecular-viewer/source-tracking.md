@@ -4,7 +4,7 @@
 
 ## 1. 本地 PyMOL 参考
 
-根路径：`/Volumes/albert_xin/2026/soft/axsoft/ax_pymol/vendor/pymol-open-source`。
+初始评估根路径：`/Volumes/albert_xin/2026/soft/axsoft/ax_pymol/vendor/pymol-open-source`。后续表示工作以用户指定的新工作树为准，路径和版本见[第 9 节](#pymol-gpu-representation-sources)。
 
 本地 HEAD：`46530027e68dcda561c2126c8e65be8e3102ccc5`。本轮读取工作树文件，未对整个参考工作树做 clean 状态验证，因此 HEAD 只标记其基础版本。本轮未修改参考项目，也未编译或运行 PyMOL。
 
@@ -93,6 +93,33 @@
 
 本次新增来源用于建立阅读与验证任务，不调整已规划的算法选型。M0 的最小视口原型已按本机锁定版本实现并完成启动烟测；完整 M0 验收、M1-M5 及性能基准仍未完成。
 
+<a id="pymol-display-sources"></a>
+
+## 6. PyMOL 线框与蛋白 cartoon 源码核查
+
+2026-12-04 读取第 1 节的本地 PyMOL 工作树。版本来自 `layer0/Version.h`（3.2.0a），HEAD 为 `46530027e68dcda561c2126c8e65be8e3102ccc5`。以下路径均相对于该工作树。核查覆盖常规表示路径，测试文件用于定位已有用例。本次未运行 PyMOL 或做图像、性能对测。[AXMol 差距统计与任务](implementation-plan.md#pymol-display)
+
+| 核查对象 | 文件、行号或符号 | 用于判断的行为 |
+| --- | --- | --- |
+| 表示与选择 | `layer1/Rep.h:116`、`modules/pymol/constants.py:155`、`layer3/Executive.cpp:13865`、`layer2/CoordSet.cpp:1293` | 原子表示掩码含 12 项。选择控制表示掩码，各状态的 CoordSet 独立更新 lines、cartoon 等表示。 |
+| 成键 | `layer2/ObjectMolecule2.cpp` 的 `is_distance_bonded`、`ObjectMoleculeConnect`，`layer2/CifMoleculeReader.cpp:359` | 距离补键使用空间邻域枚举，排除互不相容的 altloc。mmCIF 有组件键字典读取路径。 |
+| 线框 | `layer2/RepWireBond.cpp` 的 `RepLine`、`RepWireBondNew`、`RepValence`、`RepAromatic` | 端点颜色与各端可见性、半键、多重键/芳香键、端点与键拾取身份。另有 `line_stick_helper` 及 cartoon 侧链过滤。 |
+| 二级结构输入 | `layer2/ObjectMolecule2.cpp:2060`、`layer2/CifMoleculeReader.cpp:1547`、`modules/pymol/editing.py:1638`、`layer3/Selector.cpp:1597` | PDB HELIX/SHEET、mmCIF 结构区间与 dss 计算是独立来源。PyMOL 自述 dss 结果可与 DSSP 在过渡区有差异。 |
+| 主链与几何 | `layer2/RepCartoon.cpp` 的 `RepCartoonGeneratePASS1`（altloc、Cα、间隙、ssType、N/C/O 朝向）、`RepCartoonNew`、`CartoonGenerateSample`、`CartoonExtrudeOval`、`CartoonExtrudeArrow` | 主链/trace 分段、截面类型、路径采样、法向修正和挤出。核酸另有主链与环处理。 |
+| 拾取与视觉用例 | `layer2/RepCartoon.cpp:245`、`testing/tests/api/viewing.py:396`、`testing/tests/api/editing.py:233` | cartoon 绘制和 picking 使用表示数据。测试含按残基切换 cartoon 样式、参考图及 dss 入口。 |
+| 项目外围能力 | `modules/pymol/importing.py` 的 `load`、`load_traj`，`exporting.py` 的 `save`，`querying.py` 的 `distance`、`angle`、`dihedral`，`layer3/Executive.cpp:5525` | 对照桌面文件格式、帧、测量与会话，范围限于实施计划列出的入口。 |
+
+<a id="dssp-rules"></a>
+
+## 7. DSSP v4.6.1 二级结构赋值
+
+2026-12-04 核查 PDB-REDO/dssp 的 v4.6.1 标签。经典方法见 Kabsch 与 Sander（1983）。该版源码使用 BSD-2-Clause；移植上游代码时，按许可证在源码或二进制随附材料中保留版权、条件和免责声明。[原始论文](https://doi.org/10.1002/bip.360221211) · [版本许可证](https://github.com/PDB-REDO/dssp/blob/v4.6.1/LICENSE)
+
+- **输入与氢键。** 残基完整性检查要求 N、Cα、C、O。对适用供体，程序由前一残基的羰基方向估算 H。供体 N–H 与受体 C=O 的四个原子间距用于计算能量，单位为 kcal/mol。供体保留的两个最佳受体中，能量严格小于 −0.5 的配对通过氢键判定。脯氨酸不作为主链酰胺氢供体。[主链完整性与 H 构造](https://github.com/PDB-REDO/dssp/blob/v4.6.1/libdssp/src/dssp.cpp#L368-L403) · [能量与受体筛选](https://github.com/PDB-REDO/dssp/blob/v4.6.1/libdssp/src/dssp.cpp#L726-L827)
+- **α 螺旋。** 残基 i 的 C=O 接受 i+4 的 N–H 可形成一个 4-turn。若 i 和 i+1 连续作为 4-turn 起点，源码将 i+1 至 i+4 赋为 H，连续命中可延长螺旋。3₁₀ 和 π 螺旋使用跨度 3 和 5，并有各自的覆盖条件。[螺旋赋值](https://github.com/PDB-REDO/dssp/blob/v4.6.1/libdssp/src/dssp.cpp#L1133-L1208)
+- **β 折叠。** 两个候选残基及其各自前后邻居形成两个局部三肽窗口。上游检查四种双氢键模式，分别对应平行、反平行 β 桥。孤立桥标 B，相邻桥可组成 ladder，并进一步归并至 sheet。E 表示参与延伸 β 链段的残基。[桥配对](https://github.com/PDB-REDO/dssp/blob/v4.6.1/libdssp/src/dssp.cpp#L836-L858) · [梯形配对与赋值](https://github.com/PDB-REDO/dssp/blob/v4.6.1/libdssp/src/dssp.cpp#L872-L1107)
+- **输出与样本。** CLI 支持带注释的 mmCIF 与传统逐残基格式。核查的 1CRN 公开结果文件头为 DSSP 4.6.1、2026-04-21。读取 A 链的全部 46 行，按 STRUCTURE 列汇总并与仓库 PDB 的 HELIX/SHEET 区间对照。尚未对仓库样本运行本地 mkdssp。[命令说明](https://github.com/PDB-REDO/dssp/blob/v4.6.1/doc/mkdssp.md) · [1CRN 公开计算结果](https://pdb-redo.eu/dssp/db/pdb_00001crn/legacy) · [实施与验收](implementation-plan.md#dssp-assignment)
+
 <a id="file-format-sources"></a>
 
 ## 8. 文件格式扩展依据
@@ -103,6 +130,55 @@
 - **配体和对接。** Open Babel 的文档涉及 V2000/V3000、SDF 属性、MOL 的立体标注、Sybyl MOL2 和 PDBQT 扭转树处理，可用于定位对照工具及各格式的测试点。[MDL MOL/SDF](https://openbabel.org/docs/FileFormats/MDL_MOL_format.html) · [Tripos MOL2](https://openbabel.org/docs/FileFormats/Sybyl_Mol2_format.html) · [PDBQT](https://openbabel.org/docs/FileFormats/AutoDock_PDBQT_format.html)
 - **带单位的坐标和 MD 输入。** APBS 文档列出 PQR 的电荷、半径和可选链字段。GROMACS 文档列出 GRO 坐标单位 nm、盒向量及可选速度，也区分 TOP/ITP、TPR 和 XTC/TRR 的内容。[APBS PQR 说明](https://apbs.readthedocs.io/en/latest/formats/pqr.html) · [GROMACS 文件格式](https://manual.gromacs.org/2026.4/reference-manual/file-formats.html)
 - **小分子晶体 CIF。** IUCr coreCIF 字典中分数坐标以及晶体对称性字段是独立解析和验证的依据。[分数坐标定义](https://www.iucr.org/__data/iucr/cifdic_html/1/cif_core.dic/Iatom_site_fract_.html) · [对称位置定义](https://www.iucr.org/__data/iucr/cifdic_html/1/cif_core.dic/Igeom_bond_site_symmetry_.html)
+
+<a id="pymol-gpu-representation-sources"></a>
+
+## 9. PyMOL 表示与 GPU 实施依据
+
+2026-12-04 核查用户指定的 `/Volumes/albert_xin/2026/soft/github/pymol-open-source`。HEAD 为 `580fce6523f51860661a26d502c1883d53c20535`，`layer0/Version.h` 为 3.2.0a，所读的表示与设置文件无未提交改动。与第 1 节的旧参考树比较，cartoon、ribbon、mesh、dots 和设置文件相同。新树的 `RepSurface.cpp` 在 CGO 和渲染入口补了空向量判断，以下源码行号以新树为准。
+
+| 一手本地来源 | 核查范围 | 证据用途 |
+| --- | --- | --- |
+| `layer2/RepCartoon.cpp` | `RepCartoonGeneratePASS1`（2998）、`CartoonGenerateSample`（2159）、`CartoonExtrudeOval`（2383）、`CartoonExtrudeArrow`（2398）、`RepCartoonNew`（4103） | 主链分段、采样与截面挤出。CGO 的 VBO 转换入口可查 165、213 行 |
+| `layer2/RepCartoon.cpp` | `GenerateRepCartoonDrawRings`（1928）、`CartoonExtrudePutty`（2307）、`RepCartoonComputePuttyValues`（3317） | 核酸碱基环和可变管径使用独立数据或标量 |
+| `layer2/RepSurface.cpp` | `SurfaceJobRun`（3793）、采样与探针分支（3837–3875）、清理与三角化（3985–4051）、`RepSurfaceNew`（4357）、`SolventDotNew`（5027） | 默认 SES 有探针及再入相关分支，表面受原子模式与空腔设置影响。点集三角化是 PyMOL 的实现路径 |
+| `layer2/RepRibbon.cpp`、`RepMesh.cpp`、`RepDot.cpp` | 分别核对 184、236、451、597 行，713、1060 行，以及 247、288 行附近 | 区分路径轨迹、等值网格线和球面采样点 |
+| `layer1/SettingInfo.h` | `solvent_radius`（88）、`surface_quality`（122）、`mesh_solvent`（290）、`dot_solvent`（291）、`surface_solvent`（433） | 默认探针 1.4 Å、默认 SES，分别核查 mesh 与 dots 的模式开关 |
+
+本地视觉对照使用 `pymol -cq` 和已安装的 PyMOL 3.1.0。加载 [1CRN PDB](../../../crates/axmol-io/tests/fixtures/rcsb/1crn.pdb)，SHA-256 为 `42199a30a0701864a2a5cc76cd7f35cc544cd0e65fbcf63e03c166543249b811`。沿用文件的二级结构。对同一对象执行 `orient`、`turn y, 30`、`zoom crambin, 3`，螺旋用 salmon，β 链用 marine，其余用 slate。依次清除显示形态并输出 cartoon、ribbon、SES、SAS、mesh、dots，每张 560×400，使用 `png ..., ray=1`。SES/SAS 使用相同的 1.4 Å 探针，通过 `surface_solvent` 切换。全部六张已目视检查。该实验的计时范围与 AXMol 的 GPU 视口不同。
+
+| 网络来源 | 类型与检索方式 | 2026-12-04 核查状态与用途 |
+| --- | --- | --- |
+| [PyMOL Wiki Surface solvent](https://pymolwiki.org/Surface_solvent) | 项目文档。搜索 `PyMOL surface_solvent solvent excluded accessible` | 已读参数语义，和本地默认设置交叉核验。Surface、Dots、Mesh 和模式说明作为定位线索，具体渲染行为采用上表源码 |
+| [Yuksel、Schaefer、Keyser，2011](https://www.cemyuksel.com/research/catmullrom_param/) | 原作者与论文摘要。搜索 `centripetal Catmull-Rom` | 题录与段内性质已核对。用于控制主链采样候选的局部行为 |
+| [Wang 等，2008](https://hub.hku.hk/handle/10722/152386) | 作者机构题录与摘要。搜索 `computation of rotation minimizing frames double reflection` | 核查低旋转标架用途。未针对 AXMol 实现或复算 |
+| [Lewiner 等，2003](https://thomas.lewiner.org/pub/marching_cubes_jgt.html) | 作者论文入口。搜索 `Marching Cubes topological guarantees MC33` | 摘要说明普通查表的裂缝与拓扑歧义。DOI 页不可读，采用作者入口。用于选取解歧策略 |
+| [Xu 与 Zhang，2009，EDTSurf](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0008140) | 原论文。搜索 `EDTSurf Euclidean distance transform molecular surface` | 核查 VdW/SAS/SES 定义、EDT 流程和 MSMS 对照入口。PMC 被验证页拦截。用 PLOS 正文作为依据 |
+| [Krone 等，2012，QuickSurf](https://tcbg.illinois.edu/Publications/Papers/paper.cgi?tbcode=KRON2012) | 作者机构论文摘要与 [VMD 手册](https://www.ks.uiuc.edu/Research/vmd/current/ug/node73.html)。搜索 `GPU QuickSurf Gaussian density marching cubes` | 核查邻域、密度场及 GPU 等值面流程。DOI 入口不可读。此例用于计算组织，场定义为 Gaussian density |
+| [McGuire 与 Bavoil，2013](https://jcgt.org/published/0002/02/09/paper.pdf) | JCGT 原论文。搜索 `weighted blended order independent transparency` | 可核查论文及与排序合成的示例。HTML 入口无正文。作为透明近似路线候选 |
+| [RCSB 1BNA](https://www.rcsb.org/structure/1BNA) | 归档结构条目 | 核查为 B-DNA 十二聚体，列为核酸阶段的候选样本 |
+| Wiki 派生说明、论文聚合站和发布说明中的性能数字 | 同组检索返回的其余结果 | 作为定位线索。当前没有在同机同数据同画质条件下验证 PyMOL、EDTSurf、QuickSurf 与 AXMol 的性能排序 |
+
+[GPU 实施计划](gpu-representation-plan.md) 按当前 wgpu 视口的资源复用、测试可观测性和科学定义安排顺序。
+
+<a id="molstar-gpu-representation-sources"></a>
+
+## 10. Mol* 的 cartoon、分子表面与 WebGPU 网格
+
+2026-12-04 核查用户指定的 `/Volumes/albert_xin/2026/soft/github/molstar`。HEAD 为 `5ecef87055d2248b52ec850dfed248d492afef44`，`git describe` 为 `v5.13.0-359-g5ecef8705`。源码工作树干净，根 `LICENSE` 为 MIT。以下路径相对于 Mol* 根目录。核查范围是表示、计算、状态与透明合成入口，证据来自静态读码和已有测试定义。
+
+| 来源 | 核查范围 | 用途 |
+| --- | --- | --- |
+| `packages/graphics/src/repr/structure/representation/cartoon.ts`、`visual/polymer-trace-mesh.ts` | `CartoonVisuals`、`createCartoonParams`、`createPolymerTraceMesh`、`setUpdateState` | 区分主链、缺口、核酸等 visual。记录 CPU 网格、截面、端帽、β 箭头和拾取 group |
+| `packages/graphics/src/repr/structure/visual/util/polymer/` 的 `trace-iterator.ts`、`curve-segment.ts` | `PolymerTraceIterator`、`interpolateCurveSegment`、`interpolateNormals` | 主链拓扑与采样控制数据分层。校准链端、二级结构切换与法向连续性 |
+| `packages/model/src/props/computed/secondary-structure.ts`、`packages/graphics/src/repr/structure/units-visual.ts` | 二级结构的 model/DSSP/auto 分支、`setUnitsUpdateState`、`updateUnitsValues` | 科学属性有独立来源。变换、几何、颜色和尺寸有各自更新标志 |
+| `packages/graphics/src/repr/structure/visual/molecular-surface-mesh.ts`、`visual/util/molecular-surface.ts`、`packages/core/src/math/geometry/molecular-surface.ts` | `computeUnitMolecularSurface`、`computeStructureMolecularSurface`、`calcMolecularSurface` 的 `projectPoints`、`projectTorii`，随后可选 floodfill 和 CPU Marching Cubes | CPU 分子表面参考。网格场、原子归属场和对象范围独立保存，探针圆采样密度影响结果 |
+| `packages/graphics/src/repr/structure/visual/gaussian-surface-mesh.ts`、`packages/graphics/src/gl/compute/gaussian-density.ts` | `getPropsGpuFallbackReason`、`unsuitableForCompute`、`createComputeGaussianSurface`、`computeGaussianDensity` | 核查 3D 密度纹理、设备限额与 GPU 路径。父结构纳入和已开启 floodfill 的组合进入 CPU 路径 |
+| `packages/graphics/src/gl/compute/marching-cubes/` 的 `compute.ts`、`chunks.ts` | `getShared` 三角形表、`computeChunkedIsosurface` 的 count/allocate/emit、`drawIndirect` 与异步读回 | GPU 提取及显存不足处理。复用缓冲和让绘制早于计数读回的做法可参考。AXMol 的拓扑验收仍用专项计划中的解歧条件 |
+| `packages/graphics/src/geo/geometry/texture-mesh/` 的 `compute-isosurface.ts`、`_test/compute-isosurface.test.ts` | `computeTextureMeshIsosurface` 的现期提取判定、容量恢复及异步总数更新。已读间接绘制、过期结果、扩容和空表面用例 | 用于设计 AXMol 的资源生命周期及回归。未执行 Mol* 测试 |
+| `packages/graphics/src/canvas3d/passes/` 的 `wboit.ts` 和 `dpoit.ts` | 两条 GPU 透明路径各自的能力判断、附件与合成阶段 | 参考设备特性检查、透明附件和显存预算 |
+
+同日查询了 Mol* 官方 [v6 架构文档](https://molstar.org/docs/v6/)、[表示选择文档](https://molstar.org/viewer-docs/faqs-scenarios/) 及 [Mol* Viewer 论文](https://doi.org/10.1093/nar/gkab314)。文档用于核对分包与两种表面在产品中的命名，论文用于背景。具体 WebGPU 和 CPU 路径以本地提交源码为准。其余教程和发布页的性能数字未用于 AXMol 的排序。当前未编译 Mol* 或在 AXMol 机器做同条件性能对测。 [GPU 实施计划](gpu-representation-plan.md#mol-源码参考)
 
 <a id="session-format-sources"></a>
 
@@ -117,3 +193,18 @@
 | [Mol* 查看器文档](https://molstar.org/viewer-docs/common-actions/) 与 [Mol* 会话文件格式](https://molstar.org/me-docs/fileformat/) | 官方查看器说明和文件格式文档 | 纳入。用于核对快照与包含资源的会话归档。 |
 | [PyMOL `exporting.py`](https://github.com/schrodinger/pymol-open-source/blob/46530027e68dcda561c2126c8e65be8e3102ccc5/modules/pymol/exporting.py#L261) | 用户指定的本地 PyMOL 工作树，提交 `46530027e68dcda561c2126c8e65be8e3102ccc5` 的 `_session_convert_legacy` 与 `get_session` | 纳入。用于核对旧版写出选项及原生会话转换入口。 |
 | [ChimeraX 1.14 会话 API](https://chimerax.readthedocs.io/en/latest/modules/core/session.html) | 项目开发文档的 `SESSION_SUFFIX`、`snapshot_methods` | 纳入。确认 `.cxs` 和对象快照接口，用于参考应用状态的保存与恢复边界。跨版恢复范围待核查。 |
+
+<a id="chimerax-representation-sources"></a>
+
+## 11. ChimeraX 的 ribbon、残基拾取与表面
+
+2026-12-04 核查用户指定的 `/Volumes/albert_xin/2026/soft/github/ChimeraX`，提交为 `1d862c609de6a7de8779e75046783bd896e034f6`。这次核查聚焦相关函数的输入、输出和调用关系。
+
+| 入口 | 核查范围 | 对 AXMol 的参考 |
+| --- | --- | --- |
+| `src/bundles/std_commands/src/cartoon.py`、`src/bundles/atomic/src/ribbon.py` | `cartoon`、`_ribbon_ranges`、`_ribbon_crosssections`、`Ribbon.__init__`、`RibbonsDrawing.first_intercept` | 残基显示掩码与原子主链显示可独立切换。区分二级结构段 ID、开头与末尾。三角面范围返回命中残基。 |
+| `src/bundles/atomic/ribbon_cpp/spline.cpp`、`normals.cpp`、`xsection.cpp` | `spline_path`、`parallel_transport`、`RibbonXSection` 构造 | 样条上运输法向，并按段调整符号和扭转。箭头只在一部分截面间缩窄，降低 strand 末端扭曲。可作为 AXMol 发夹、边缘视角和短 β 链的形态对照。 |
+| `src/bundles/surface/src/surfacecmds.py`、`src/bundles/atomic/src/molsurf.py` | `surface`、`calculate_surface_geometry`、`vertex_to_atom_map`、`_atom_triangle_mask` | 参与计算的 `enclose` 与控制显示的原子集合独立。SES、Gaussian 有各自生成入口。可通过顶点归属映射只更新三角面掩码。 |
+| `src/bundles/surface/src/gridsurf.py`、`sasa.py` | `ses_surface_geometry`、`surface_area_of_spheres` | 膨胀球距离网格先生成 SAS，SAS 网格顶点再作为探针球心，通过第二次等值面提取近似 SES，随后过滤远离原子球的连通片。另有球并集面积参考，可用相同半径与探针核对 10a。 |
+
+核查到的 ChimeraX 路径在 CPU 准备 ribbon 网格和表面。AXMol 用其几何语义与操作模式做参考，继续用 WGSL 挤出和绘制，VdW/SAS 场和网格优先以 GPU 实现。ChimeraX 的 SES 探针顶点采样和连通片过滤属于离散近似。比较前需对齐采样间距、原子集合、半径、探针及空腔定义。本轮完成静态源码核查，尚未执行 ChimeraX 或生成同条件基准。 [专项计划](gpu-representation-plan.md#chimerax-源码参考)

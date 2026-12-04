@@ -1,6 +1,6 @@
 # AXMol：Rust 分子可视化软件评估与架构建议
 
-当前实现（2026-12-04）：四个包共用根 workspace。`axmol-app` 的桌面二进制通过 `axmol-io` 导入、`axmol-select` 解析表达式，在本地 scene 上求值，并由 wgpu 默认绘制分子。同包的库目标提供 Document/scene selection。eframe 管理桌面 wgpu 后端，截图和视口保存共用最终画面。基础 mmCIF adapter 覆盖 `_atom_site`、`_cell` 和 `_struct_conn`，显式 PBC 限同一未平移实例和相容 cell。
+当前实现（2026-12-04）：四个包共用根 workspace。`axmol-app` 的桌面二进制通过 `axmol-io` 导入、`axmol-select` 解析表达式，在本地 scene 上求值，并由 wgpu 默认绘制分子。同包的库目标提供 Document/scene selection。eframe 管理桌面 wgpu 后端，截图和视口保存共用最终画面。基础 mmCIF adapter 覆盖 `_atom_site`、`_cell`、`_struct_conn` 和蛋白二级结构注释，显式 PBC 限同一未平移实例和相容 cell。
 
 本文以项目初始空仓库为起点，以用户提供的本地 PyMOL 源码为主要行为参考。原始证据、文件位置和版本见 [来源记录](source-tracking.md)，任务顺序和完成条件见 [实施计划](implementation-plan.md)。标为“建议”的内容是本项目的设计决策，不代表已有实现或实测结论。项目规则见 [AGENTS.md](../../../AGENTS.md)，源码位置以 [源码布局](../../../crates/README.md) 为准。
 
@@ -237,7 +237,7 @@ RepresentationSpec
 
 ### 9.1 Cartoon
 
-流程建议：识别聚合物与主链 -> 按缺失和断链切分 -> 读取/计算二级结构 -> 曲线采样 -> 稳定截面标架 -> 挤出网格 -> 残基归属。
+CPU 识别聚合物、读取或计算二级结构，按缺失和断链切分主链并准备路径标架及残基归属。GPU 使用共享截面模板挤出、绘制并写入残基拾取 ID。 [Cartoon 分期与验收](gpu-representation-plan.md#cartoon-几何与归属)
 
 不能只靠连续的 CA 列表跨缺失残基拉线；也不能从 C 原子名推断一切。采用 parallel-transport 等稳定标架的目的，是减少直线段和拐点处截面突然翻转；该选择仍需曲线 fixture 验证。缺失二级结构时先显示明确的 trace/coil，独立计算二级结构要单列算法和验证工作。核酸使用自己的主链/碱基表示规则。
 
@@ -251,9 +251,9 @@ RepresentationSpec
 
 一个可验证的 VdW 隐式场为 `f(x) = min_i(||x - c_i|| - r_i)`，取零等值面。把半径换成 `r_i + probe` 得到膨胀球并集的零等值面；Marching Cubes 负责提取等值面，不能替代科学定义本身。不要把这个 min 场在所有区域都当成精确欧氏 signed distance。
 
-首期使用 CPU 可取消任务、空间裁剪和网格预算，并选择经过验证的等值面库/实现。缓存键包含坐标、半径集合、probe、网格间距、target、空腔规则和算法版本。平滑会改变几何，默认关闭或明确记录；视觉平滑的网格不能无验证地用于面积和体积报告。
+首期由 CPU 准备原子候选、分块预算和任务 revision。VdW/SAS 场采样与网格提取优先用 GPU compute，生成的缓冲直接用于 GPU 绘制。缓存键包含坐标、半径集合、probe、网格间距、target、空腔规则及算法版本。平滑改变几何，默认关闭或明确记录。面积和体积使用独立数值验收。
 
-SES 作为独立里程碑，先用单球、相交双球、狭缝和空腔等解析/参考案例确定精度，再考虑 GPU compute。PyMOL 的表面源码包含独立探针、溶剂点和裁剪处理；Rust Mol Viewer README 则明确称其表面为 SAS。[P8, E4]
+SES 作为独立阶段，先用单球、相交双球、狭缝和空腔建立解析与参考结果，再验证 GPU 距离变换。 [表面实现与验收](gpu-representation-plan.md#表面类型预算与透明)
 
 ## 10. 渲染与交互边界
 
@@ -263,13 +263,15 @@ egui 和分子视口共享 eframe 提供的 Device 与 Queue。分子 renderer �
 
 桌面宿主在提交 egui 主 pass 之前提交独立的分子 pass。它把离屏 `Rgba8Unorm` 纹理注册给 egui，交由同一设备直接采样。窗口大小变化时重新分配附件并更新纹理绑定。视口按物理像素对齐，空范围跳过绘制。
 
-egui 在分子颜色纹理上叠加测量文字。PNG 保存读取 eframe 最终合成的整窗画面，按实际设备像素裁剪视口。CPU 回退使用同一套世界坐标绘制数据。
+egui 在分子颜色纹理上叠加测量文字。PNG 保存读取 eframe 最终合成的整窗画面，按实际设备像素裁剪视口。CPU 回退使用与 GPU 共用的球棒和线段绘制数据。
 
 ### 10.2 渲染路径
 
 新增分子表示、视口效果和分子出图以 GPU 路径为默认入口，包括 cartoon、surface 和透明绘制。GPU 分子路径不可用时才使用 CPU 光栅回退，`--cpu-viewport` 可用于显式复现。文件解析、选择求值、科学几何生成和绘制数据准备可以在 CPU 上运行，生成的数据交给 GPU 绘制。
 
 球体和圆柱各用一个实例化屏幕四边形，WGSL 在每个覆盖像素上解析求交和着色。圆柱两端按轴向中点分色，连接处使用共享球形接头。分子 pass 单采样，采用 `Depth32Float` 反向深度和 0.001 Å 近裁剪。线框与测量线使用屏幕恒宽片元覆盖。只有表示、坐标、颜色或选择变化时重传分子实例，相机、光照和视口改变时更新 uniform。
+
+蛋白 cartoon 和 ribbon 缓存活动帧的主链曲线与标架，WGSL 实例化相邻截面之间的三角面，同一个分子 pass 让其与球棒互相遮挡。
 
 后续按可见场景和性能测量安排透明、LOD、裁剪与间接绘制。透明表面需要验证近似算法与不透明深度的关系。
 
@@ -286,7 +288,7 @@ PickHit = object + instance + state + target + request_revision
 target  = Atom | Bond | Residue | SurfacePrimitive | Measurement
 ```
 
-当前分子 pass 同时写颜色和单采样 `R32Uint` 整数附件，共享同一次深度测试。ID 0 表示背景或线段，其余值映射为当前单分子帧的原子下标加一。
+当前分子 pass 同时写颜色和单采样 `R32Uint` 整数附件，共享同一次深度测试。ID 0 表示背景或线段。球棒 ID 为活动帧的原子下标加一，主链三角面的 ID 为原子数量加拓扑残基的单基编号。主链命中返回残基，测距以同一构象的 Cα 为代表。
 
 点击时异步复制一个 ID 像素。重绘或 viewport/DPI 映射变化时清除旧请求。无精确命中时沿用邻近可见原子查询。后续多对象 Document 接入时使用上面的完整拾取标识。
 

@@ -6,7 +6,7 @@
 
 先读 [项目地图](docs/project-implementation-tracker/project-map.md) 与 [当前进度](docs/project-implementation-tracker/current.md)，再定位任务文件与适用 skill。小改动只读取相关章节，不每次扫描完整 PyMOL 工作树或全部文档。
 
-当前根 workspace 包含四个 Cargo 包。`axmol-app` 的库目标提供 Document 和 scene selection，桌面目标 `axmol-desktop-app` 使用 eframe 和 wgpu 分子视口，附有 CPU 回退。`desktop` feature 默认启用，纯领域构建使用 `--no-default-features`。eframe 管理 wgpu 后端，视口保存与整窗截图读取同一合成画面。桌面球棒使用整数 ID 异步拾取。typed Command 仍属规划。mmCIF 限于 adapter 明列的 `_atom_site`、`_cell` 和 `_struct_conn`。显式 PBC 属于 `axmol-app`，仅适用于同一未平移实例和相容 unit cell。
+当前根 workspace 包含四个 Cargo 包。`axmol-app` 的库目标提供 Document 和 scene selection，桌面目标 `axmol-desktop-app` 使用 eframe 和 wgpu 分子视口，附有 CPU 回退。`desktop` feature 默认启用，纯领域构建使用 `--no-default-features`。eframe 管理 wgpu 后端，视口保存与整窗截图读取同一合成画面。桌面球棒、蛋白 cartoon 和 ribbon 使用整数 ID 异步拾取。typed Command 仍属规划。mmCIF 支持 adapter 明列的 `_atom_site`、`_cell`、`_struct_conn`、`_struct_conf` 蛋白螺旋与 `_struct_sheet_range`。显式 PBC 属于 `axmol-app`，仅适用于同一未平移实例和相容 unit cell。
 
 ## 源码与模块边界
 
@@ -40,7 +40,7 @@ Skills 位于 `.agents/skills/`，只约束本项目。若当前环境没有自�
 
 ## 科学证据与参考代码
 
-使用 [文献索引](docs/benchmark-grounded-method-research/rust-molecular-viewer/references.md) 和 [来源记录](docs/benchmark-grounded-method-research/rust-molecular-viewer/source-tracking.md) 定位原始证据。PyMOL 是行为与算法参考，不按 layer0-layer5 机械翻译，也不因提供了参考路径而修改外部项目。
+使用 [文献索引](docs/benchmark-grounded-method-research/rust-molecular-viewer/references.md) 和 [来源记录](docs/benchmark-grounded-method-research/rust-molecular-viewer/source-tracking.md) 定位原始证据。PyMOL、Mol* 和 ChimeraX 用于对照表示行为与算法，外部源码以只读方式核查。
 
 涉及选择、成键、二级结构、SAS/SES 等变化，写清输入、单位、适用范围及误差/兼容验证。引用标明版本或 DOI 与核查范围；性能声明带测量条件。仅有 README 宣传或摘要不能证明算法已经验证。
 
