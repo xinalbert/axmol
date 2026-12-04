@@ -100,25 +100,19 @@ as polymer, organic, solvent, or inorganic". Four separate classes. That wording
 
 ## 2. How AXMol is put together — `observed`
 
-Six files, 4,161 lines under `crates/axmol-app/src`, and `cargo build` plus `cargo build --release` produce zero
-warnings of our own; the only warning the workspace emits is a pre-existing deprecated
-`fetch_update` in the out-of-bounds crate `axmol-core/src/identity.rs`.
+| Desktop source | Responsibility |
+| --- | --- |
+| `main.rs` | eframe app, camera, command console and panels |
+| `scene.rs` | atom/bond flattening, `CONNECT_CUTOFF`, `bond_margin()` and `Style` |
+| `raster.rs` | CPU sphere/stick/line rasteriser, RGBA8 and pick IDs |
+| `capture.rs` | readback, viewport cropping and PNG encoding |
+| `selftest.rs` | one measured check per sheet row, `--selftest` (§11) |
+| `selection.rs` | scene-aware evaluator and keyword registry |
+| `elements.rs` | element table, palette, valence and masses |
 
-| file | lines | what it owns |
-| --- | --- | --- |
-| `main.rs` | 1261 | eframe app, camera, command console, panels, screenshot mode |
-| `scene.rs` | 526 | atom/bond flattening, `CONNECT_CUTOFF`, `bond_margin()`, `Style` |
-| `raster.rs` | 396 | CPU sphere/stick/line rasteriser → RGBA8 + pick ids |
-| `selftest.rs` | 1198 | one measured check per sheet row, `--selftest` (§11) |
-| `selection.rs` | 346 | scene-aware evaluator, the single keyword registry |
-| `elements.rs` | 434 | the element table, 151 palette rows, valence, masses |
-
-AXMol draws on the **CPU**, not the GPU: `scene.rs` flattens topology plus coordinates into atom and
-bond view data, `raster.rs` writes spheres, sticks and lines into an RGBA8 image with a float depth
-buffer and a per-pixel atom-id buffer, that image becomes one egui texture, a click reads the id
-buffer at the clicked pixel so picking is exact, and PNG export re-encodes the same buffer so the
-interactive `save` and the headless `--screenshot` agree pixel for pixel. That is a choice about
-*AXMol*, not a claim about the target, whose own `ray_trace_frames` setting shows it ray-traces.
+The CPU rasteriser writes the molecular layer, depth and a per-pixel atom ID.
+A click reads the ID buffer. eframe displays the colour texture with egui
+measurement labels. Both full-window and viewport PNGs read this composition.
 
 Spheres are sized from the target's radii rather than an invented display radius: each atom carries
 the vdw read from `_ElementTable` (H 1.20, C 1.70, N 1.55, O 1.52, S 1.80) and the rasteriser
@@ -307,30 +301,30 @@ Adam7-interlaced output (colour type 6, interlace flag 1) and reported 0 bright 
 made from that — "a lower exponent pushes more pixels to white" — was wrong; no pixel in any of the
 three renders exceeds 200 on all three channels.
 
-## 7. Capturing a frame without the compositor — `observed`
+## 7. Capturing the displayed frame
 
-The recipe that works with eframe 0.36.2 on this machine, where the window system often never answers
-an eframe `Screenshot` request: in `--screenshot` mode only, install `opts.event_loop_builder` with a
-`cfg(target_os = "macos")` winit hook calling `with_activate_ignoring_other_apps(false)` and
-`with_activation_policy(ActivationPolicy::Accessory)`; count ticks in `logic()`; at tick ≥ 120 with the
-texture uploaded send `ViewportCommand::Screenshot`; on `Event::Screenshot` write the PNG and send
-`ViewportCommand::Close`.
+The **Save PNG** button and the `save` and `png` commands export the visible
+molecular viewport. `--screenshot` exports the full application window,
+including its panels, then exits. A final scripted viewport save and the window
+screenshot share one eframe readback. Earlier saves complete before later
+script commands can change the view.
 
-Two fixes were needed. The wait for a grab is now wall-clock (`shot_deadline = Instant::now() + 2 s`,
-`main.rs:1022`) instead of a tick count, because an idle window repaints thousands of times a second,
-so a 1200-tick guard elapses in about 0.2 s and fires before any grab could arrive. And when the
-deadline passes with no image the app no longer fails: it logs `grab unavailable, rendering frame
-instead` and calls `write_viewport_png`, which re-renders the same scene through the same rasteriser the
-viewport uses and needs no compositor round-trip. Verified: `--screenshot` on `assets/1tii.pdb` printed
-the fallback line and wrote 909,587 bytes at 1500×1100 with 248,703 bright byte samples.
+After layout, `capture.rs` requests a tagged `ViewportCommand::Screenshot`.
+The viewport crop rounds both edges to physical pixels using the display scale.
+A resize requests a new frame with updated bounds. An unavailable frame or a
+write error is reported to the console and fails a screenshot batch. On macOS
+screenshot mode uses winit's accessory activation policy to preserve focus.
 
-Two traps recorded. eframe 0.36.2 never reads `ViewportBuilder.active`, so `viewport.active = Some(false)`
-alone does nothing — the winit hook is the part that works (Accessory also hides the Dock icon while
-capturing). And the honest limit: a self-rendered image is AXMol's own rasterisation, not a grab of what
-the compositor showed. `tools/test_screenshot.py` checks the first: System Events never reported
-`axmol-desktop-app` as frontmost during a capture while TextEdit was frontmost, exit code 0, and
-`shots/focus_test.png` came out 1,641,553 bytes, 2400×1560, bitdepth 8, colour type 6, 1,496,089 bright
-pixels.
+Run the native regression with a drawable desktop window:
+
+```sh
+cargo test --locked -p axmol-app --test viewport_export -- --ignored
+```
+
+The test selects solvent, rotates and zooms, and saves before and after adding a
+measurement. It locates the viewport borders in the full-window PNG and compares
+every RGBA pixel, including the egui text. `tools/test_screenshot.py` separately
+exercises macOS focus handling.
 
 ## 8. What the app measures about itself — `observed`
 
@@ -457,10 +451,10 @@ program really reads the sheet.
   1e-4 minimum-separation row is bracketed — coincident atoms give 0 bonds, while the smallest gap
   the columns can express (0.001 Å) does bond. The claim tested is that the guard sits at or below
   what the format can express, which is all the fixture can prove.
-* **The background row reads pixels.** A frame rendered on black has corner bytes `[0,0,0]` and one
-  on white `[255,255,255]`, so the exported PNG is this program's own render, not a grab of whatever
-  sat behind the window. Four rows stay labelled `estimated` and are checked as claims about the
-  build (that the app ships those defaults), not as copies of the target.
+* **The capture row checks the crop.** A synthetic window has a side panel and a
+  two-by-two viewport with four distinct colours. The self-test checks all four
+  pixels and the output dimensions. The native regression in §7 checks the
+  eframe readback and PNG files.
 * **The suite was tested against deliberately wrong code**, because a green suite that measures
   nothing is the failure mode here. Setting the cutoff to 0.45 broke 1 row; using the *full* van der
   Waals sum instead of the half broke **5**; deleting the hydrogen–hydrogen guard broke its row with
@@ -530,7 +524,7 @@ ok   selection/organic / solvent / inorganic split [estimated]: 5 organic + 1 so
 ok   app behaviour/bond inference when a file is sparse: 12 declared connections, 5684 atoms: 4*12 < 5684 fired, giving 5575 bonds
 ok   app behaviour/CPU rasteriser: 76800 bytes of RGBA8 for a 160x120 frame, 238 pixels drawn, pick ids present
 ok   app behaviour/mechanics sheet consumed at run time: the app's own values command printed 8 group lines over 53 rows, the bonding line carries cutoff 0.35 from scene.rs
-ok   app behaviour/background capture method: 238 pixels lift off a black background and 238 off a white one, and the frame's corner reads [0, 0, 0] then [255, 255, 255] - the style's own colours, so the saved PNG is this render
+ok   app behaviour/background capture method: viewport crop preserves all four source pixels and omits the side panel
 ok   sheet/row count matches this module: 53 rows in the sheet, 53 bound by selftest.rs
 selftest: 54 of 54 checks pass, 0 fail
 ```

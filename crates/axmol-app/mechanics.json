@@ -352,8 +352,8 @@
   {
    "name": "background capture method",
    "group": "app behaviour",
-   "value": "self-rendered frame",
-   "source": "AXMol implementation choice: the windowing system here never answers the grab request, so after a 2 s wall-clock deadline the same scene is re-rendered through the rasteriser; verified by a screenshot run in which AXMol was frontmost 0 times; evidence ev_ac5b81a9070d57c4d9b5b17b1218a958124e24aaaf02632556296e81af558ef9"
+   "value": "composited desktop frame",
+   "source": "AXMol crops the viewport from eframe's composited window frame, including egui measurement labels. Verified by the native viewport_export regression."
   }
  ],
  "doc_revision": 2,
@@ -1795,7 +1795,7 @@
    "crates/axmol-app/src/scene.rs flattens that into atoms and bonds for drawing and keeps per-atom visible / selected / colour state",
    "crates/axmol-app/src/raster.rs draws spheres, sticks and lines on the CPU into RGBA8 with a float depth buffer and a per-pixel atom-id buffer",
    "the RGBA8 buffer becomes one egui texture; a click reads the atom-id buffer, so picking is pixel-exact",
-   "PNG export re-encodes that same buffer, so an interactive save and a headless --screenshot give identical pixels"
+   "eframe composites the texture and egui labels. A viewport PNG crops the visible viewport at native pixel size; --screenshot saves the entire window frame."
   ],
   "why_cpu": "GPU read-back proved fragile here, and a few thousand spheres rasterise comfortably on the CPU at window size. This says nothing about how the target renders - its own ray_trace_frames setting shows it ray-traces, which AXMol does not attempt in M1."
  },
@@ -1939,7 +1939,7 @@
   "source": "observed",
   "observed_on": "this build",
   "usage": "axmol-desktop-app [--open FILE] [--run \"cmd\"]... --screenshot out.png",
-  "behaviour": "Opens the window, renders at least 120 frames, asks egui for a screenshot, writes the PNG and closes. A guard gives up after 1200 ticks and logs 'screenshot timed out'.",
+  "behaviour": "Runs startup commands in order and saves the composed window returned by eframe. A final viewport save uses the same frame. A missing frame after 10 seconds or a PNG write error fails the batch.",
   "focus": "In this mode only, the app asks winit for ActivationPolicy::Accessory and activate_ignoring_other_apps(false). Checked with System Events: with TextEdit frontmost, the frontmost process stayed TextEdit for the whole capture, and the PNG was still written (1.6 MB, 2400x1560 RGBA8 on a 2x display). Interactive mode sets neither flag and does come front, as a normal app should.",
   "limits": "eframe 0.36.2 never reads ViewportBuilder.active, so setting it alone would do nothing - the winit hook is what works. The Accessory policy also hides the Dock icon while capturing."
  },

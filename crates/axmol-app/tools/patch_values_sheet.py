@@ -180,8 +180,8 @@ add("mechanics sheet consumed at run time", "app behaviour",
     "previously reachable only through the --selftest flag). Verified headless on this build: "
     "--run values printed 8 groups over 53 rows; --run selftest printed 54 of 54 checks pass, "
     "0 fail; evidence " + E_APP))
-add("background capture method", "app behaviour", "self-rendered frame",
-    source=f"AXMol implementation choice: the windowing system here never answers the grab request, so after a 2 s wall-clock deadline the same scene is re-rendered through the rasteriser; verified by a screenshot run in which AXMol was frontmost 0 times; evidence {E_APP}")
+add("background capture method", "app behaviour", "composited desktop frame",
+    source="AXMol crops the viewport from eframe's composited window frame, including egui measurement labels. Verified by the native viewport_export regression.")
 
 # ----------------------------------------------------------------- rewrite
 out = collections.OrderedDict()

@@ -25,5 +25,8 @@ png = { version = "0.17", optional = true }
 [target.'cfg(target_os = "macos")'.dependencies]
 winit = { version = "0.30", default-features = false, optional = true }
 
+[dev-dependencies]
+tempfile = "3"
+
 [lints]
 workspace = true

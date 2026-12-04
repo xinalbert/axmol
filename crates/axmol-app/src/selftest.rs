@@ -865,42 +865,37 @@ fn check_row(row: &Row, style: &Style) -> Check {
             }
         }
         "background capture method" => {
-            // The claim is that a captured PNG is a frame this program drew
-            // itself, so the style's background colour must decide what the
-            // pixels show.
-            let claims = row
-                .value
-                .as_text()
-                .is_some_and(|t| t.contains("self-rendered") || t.contains("PNG"));
-            let Some(mol) = load(FIX_SUL) else {
-                return Check::fail(row, "sul.pdb did not load".to_string());
-            };
-            let mut dark = style.clone();
-            dark.background = [0.0, 0.0, 0.0];
-            let mut light = style.clone();
-            light.background = [1.0, 1.0, 1.0];
-            let d = lit_pixels(&mol, &dark, 160, 120);
-            let l = lit_pixels(&mol, &light, 160, 120);
-            // The decisive part: a corner pixel of the frame this program drew
-            // carries the style's own background bytes, so an exported image is
-            // this render rather than a grab of whatever sat behind the window.
-            let corner = |st: &Style| {
-                let f = raster::render(&mol, &Camera::default(), st, 160, 120, &[]);
-                [f.rgba[0], f.rgba[1], f.rgba[2]]
-            };
-            let cd = corner(&dark);
-            let cl = corner(&light);
-            if claims && d > 100 && cd == [0, 0, 0] && cl == [255, 255, 255] {
+            let frame = egui::ColorImage::new(
+                [3, 2],
+                vec![
+                    egui::Color32::GRAY,
+                    egui::Color32::BLACK,
+                    egui::Color32::BLUE,
+                    egui::Color32::GRAY,
+                    egui::Color32::YELLOW,
+                    egui::Color32::WHITE,
+                ],
+            );
+            let bounds = egui::Rect::from_min_max(egui::pos2(1.0, 0.0), egui::pos2(3.0, 2.0));
+            let expected = [
+                egui::Color32::BLACK,
+                egui::Color32::BLUE,
+                egui::Color32::YELLOW,
+                egui::Color32::WHITE,
+            ];
+            let cropped = crate::capture::viewport_image(&frame, bounds);
+            if row.value.as_text() == Some("composited desktop frame")
+                && cropped.is_ok_and(|image| image.size == [2, 2] && image.pixels == expected)
+            {
                 Check::pass(
                     row,
-                    format!(
-                        "{d} pixels lift off a black background and {l} off a white one, and the frame's corner reads {cd:?} then {cl:?} - the style's own colours, so the saved PNG is this render"
-                    ),
+                    "viewport crop preserves all four source pixels and omits the side panel"
+                        .into(),
                 )
             } else {
                 Check::fail(
                     row,
-                    format!("claims {claims}, dark {d} vs light {l}, corners {cd:?} {cl:?}"),
+                    "capture method or viewport crop disagrees with the sheet".into(),
                 )
             }
         }

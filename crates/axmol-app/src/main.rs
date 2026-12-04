@@ -1,8 +1,8 @@
 //! AXMol desktop app — an `egui` shell around a software-rendered molecular
 //! viewport. Real molecule data (atoms, bonds, coordinates) comes from the
 //! existing `axmol-core` / `axmol-io` crates; selection grammar from
-//! `axmol-select`. The viewport is drawn on the CPU (see `raster.rs`), so a
-//! saved PNG is a pixel-exact copy of what the window shows.
+//! `axmol-select`. The CPU draws the molecular layer (see `raster.rs`).
+//! Viewport PNGs include the measurement labels from the composed desktop frame.
 //!
 //! Modes:
 //! * `axmol-desktop-app`                       → interactive desktop window.
@@ -11,12 +11,12 @@
 //! * `axmol-desktop-app --open file.pdb`       → start with a given file.
 //!
 //! In screenshot mode the window is created non-activating (and on macOS the
-//! winit event loop is told to ignore other apps) so a headless capture never
-//! steals the user's keyboard focus.
+//! winit event loop is told to ignore other apps) to preserve keyboard focus.
 
 #![forbid(unsafe_code)]
 #![deny(rust_2018_idioms)]
 
+mod capture;
 mod elements;
 mod raster;
 mod scene;
@@ -24,7 +24,7 @@ mod selection;
 mod selftest;
 mod sheet;
 
-use std::path::PathBuf;
+use std::{collections::VecDeque, path::PathBuf, sync::mpsc, time::Instant};
 
 use egui::{Color32, Pos2, Rect, TextureOptions, ViewportCommand};
 
@@ -33,26 +33,12 @@ use axmol_select::parse_selection;
 
 use crate::scene::{Camera, Molecule, Style};
 
-/// Size of the CPU-rendered molecule viewport in physical pixels.
-const VIEWPORT_LONG: u32 = 700;
-/// Fixed dimensions for the headless `--screenshot` fallback, so a captured
-/// image does not depend on how big the window happened to be.
-const SCREENSHOT_W: u32 = 1500;
-const SCREENSHOT_H: u32 = 1100;
-
 const DEMO_PDB: &str = include_str!("../assets/1tii.pdb");
 
 #[derive(Default)]
 struct Measure {
     a: Option<usize>,
     b: Option<usize>,
-}
-
-#[derive(PartialEq, Clone, Copy)]
-enum ShotState {
-    Idle,
-    WaitFrames,
-    Requested,
 }
 
 struct AxmolApp {
@@ -71,23 +57,23 @@ struct AxmolApp {
     pick_w: u32,
     pick_h: u32,
     shot: Option<PathBuf>,
-    shot_state: ShotState,
-    /// Wall-clock deadline for a pending screenshot request.
-    ///
-    /// A frame counter cannot be the deadline here: this build can draw a few
-    /// thousand frames per second, so 1200 ticks pass in about 0.2 s -- faster
-    /// than the windowing system answers a screenshot request, and a
-    /// tick-based timeout aborted before the pixels arrived.
-    shot_deadline: Option<std::time::Instant>,
+    commands: VecDeque<String>,
+    viewport_exports: Vec<PathBuf>,
+    capture: Option<capture::Capture>,
+    deadline: Option<Instant>,
+    batch_result: Option<mpsc::Sender<Result<(), String>>>,
     save_name: String,
     /// Selections the user saved by name (`create sel1, ...`).
     sel_store: selection::SelStore,
-    tick: u32,
     dirty: bool,
 }
 
 impl AxmolApp {
-    fn new(shot: Option<PathBuf>) -> Self {
+    fn new(
+        shot: Option<PathBuf>,
+        commands: Vec<String>,
+        batch_result: Option<mpsc::Sender<Result<(), String>>>,
+    ) -> Self {
         let mut app = AxmolApp {
             mol: None,
             topo: None,
@@ -102,16 +88,14 @@ impl AxmolApp {
             pick_id: Vec::new(),
             pick_w: 0,
             pick_h: 0,
-            shot: shot.clone(),
-            shot_state: if shot.is_some() {
-                ShotState::WaitFrames
-            } else {
-                ShotState::Idle
-            },
-            shot_deadline: None,
+            deadline: None,
+            shot,
+            commands: commands.into(),
+            viewport_exports: Vec::new(),
+            capture: None,
+            batch_result,
             save_name: "axmol_view.png".to_string(),
             sel_store: selection::SelStore::default(),
-            tick: 0,
             dirty: true,
         };
         app.load_text(DEMO_PDB, ImportFormat::Pdb, "1tii.pdb");
@@ -663,6 +647,8 @@ impl AxmolApp {
             "clear" => self.log.clear(),
             "delete" | "remove" => {
                 if args.is_empty() {
+                    self.frame_tex = None;
+                    self.pick_id.clear();
                     self.mol = None;
                     self.topo = None;
                     self.measure = Measure::default();
@@ -804,16 +790,16 @@ impl AxmolApp {
 
     fn draw_viewport(&mut self, ui: &mut egui::Ui) {
         let avail = ui.available_size();
-        let scale = ui.ctx().pixels_per_point();
-        let w = (avail.x * scale).round().max(1.0) as u32;
-        let h = (avail.y * scale).round().max(1.0) as u32;
-
+        let scale = ui.pixels_per_point();
         let resp = ui.allocate_response(avail, egui::Sense::click_and_drag());
         let rect = resp.rect;
-
-        let resized = self.frame_tex.as_ref().is_none_or(|t| {
-            (t.size_vec2().x - w as f32).abs() > 1.0 || (t.size_vec2().y - h as f32).abs() > 1.0
-        });
+        let bounds = capture::pixel_bounds(rect, scale);
+        let w = bounds.width().max(1.0) as u32;
+        let h = bounds.height().max(1.0) as u32;
+        let resized = self
+            .frame_tex
+            .as_ref()
+            .is_none_or(|tex| tex.size() != [w as usize, h as usize]);
 
         if self.dirty || resized {
             if let Some(mol) = self.mol.as_ref() {
@@ -891,6 +877,25 @@ impl AxmolApp {
                 self.on_click(lx, ly, w as f32, h as f32);
             }
         }
+        let visible = capture::pixel_bounds(rect.intersect(ui.clip_rect()), scale);
+        if let Some(request) = &mut self.capture {
+            request.update(ui.ctx(), visible);
+        } else if !self.viewport_exports.is_empty()
+            || (self.shot.is_some() && self.commands.is_empty())
+        {
+            let window = if self.commands.is_empty() {
+                self.shot.take()
+            } else {
+                None
+            };
+            self.capture = Some(capture::Capture::request(
+                ui.ctx(),
+                visible,
+                std::mem::take(&mut self.viewport_exports),
+                window,
+            ));
+            self.deadline = Some(Instant::now() + capture::TIMEOUT);
+        }
         ui.ctx().request_repaint();
     }
 
@@ -936,69 +941,31 @@ impl AxmolApp {
         self.dirty = true;
     }
 
-    /// Encodes the current viewport (the CPU framebuffer) straight to a PNG.
-    /// Pixel-identical to what the window shows — no GPU read-back involved.
     fn save_viewport_png(&mut self, path: &str) {
-        self.write_viewport_png(path, None);
+        self.viewport_exports.push(PathBuf::from(path));
+        self.deadline
+            .get_or_insert_with(|| Instant::now() + capture::TIMEOUT);
     }
 
-    /// `size` overrides the window-derived dimensions (used by the headless
-    /// `--screenshot` fallback, which should not depend on window size).
-    fn write_viewport_png(&mut self, path: &str, size: Option<(u32, u32)>) {
-        let Some(mol) = self.mol.as_ref() else {
-            self.say("nothing to save");
-            return;
-        };
-        let (w, h) = size.unwrap_or_else(|| {
-            if self.pick_w > 0 && self.pick_h > 0 {
-                (self.pick_w, self.pick_h)
-            } else {
-                (VIEWPORT_LONG, VIEWPORT_LONG)
-            }
-        });
-        let frame = raster::render(mol, &self.cam, &self.style, w, h, &self.overlays());
-        let mut out = Vec::new();
+    fn finish_capture(
+        &mut self,
+        ctx: &egui::Context,
+        result: Result<(), String>,
+        final_window: bool,
+    ) {
+        if let Err(error) = &result {
+            self.say(format!("PNG export failed: {error}"));
+        }
+        if (final_window || result.is_err())
+            && let Some(sender) = self.batch_result.take()
         {
-            let mut enc = png::Encoder::new(std::io::Cursor::new(&mut out), w, h);
-            enc.set_color(png::ColorType::Rgba);
-            enc.set_depth(png::BitDepth::Eight);
-            match enc.write_header() {
-                Ok(mut wr) => {
-                    let _ = wr.write_image_data(&frame.rgba);
-                    let _ = wr.finish();
-                }
-                Err(e) => {
-                    self.say(format!("png header failed: {e}"));
-                    return;
-                }
-            }
+            let _ = sender.send(result);
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            self.commands.clear();
+            self.viewport_exports.clear();
+            self.shot = None;
         }
-        match std::fs::write(path, &out) {
-            Ok(()) => self.say(format!("saved PNG → {path}")),
-            Err(e) => self.say(format!("write failed: {e}")),
-        }
-    }
-
-    fn export_png(&mut self, image: &egui::ColorImage, path: &PathBuf) {
-        let rgba = color32_to_rgba(&image.pixels);
-        let mut out = Vec::new();
-        {
-            let mut enc = png::Encoder::new(
-                std::io::Cursor::new(&mut out),
-                image.size[0] as u32,
-                image.size[1] as u32,
-            );
-            enc.set_color(png::ColorType::Rgba);
-            enc.set_depth(png::BitDepth::Eight);
-            if let Ok(mut w) = enc.write_header() {
-                let _ = w.write_image_data(&rgba);
-                let _ = w.finish();
-            }
-        }
-        match std::fs::write(path, &out) {
-            Ok(()) => self.say(format!("wrote {}", path.display())),
-            Err(e) => self.say(format!("screenshot write failed: {e}")),
-        }
+        self.deadline = None;
     }
 }
 
@@ -1052,66 +1019,45 @@ fn normalize_selection(expr: &str) -> String {
     out
 }
 
-fn color32_to_rgba(px: &[Color32]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(px.len() * 4);
-    for p in px {
-        let [r, g, b, a] = p.to_array();
-        out.extend_from_slice(&[r, g, b, a]);
-    }
-    out
-}
-
 impl eframe::App for AxmolApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.tick = self.tick.wrapping_add(1);
-        let events = ctx.input(|i| i.events.clone());
-        let mut got: Option<egui::ColorImage> = None;
-        for ev in events {
-            if let egui::Event::Screenshot { image, .. } = ev {
-                got = Some((*image).clone());
+        if let Some(request) = &self.capture
+            && let Some(frame) = request.image(ctx)
+        {
+            let result = request.save(&frame).map_err(|e| e.to_string());
+            let final_window = request.window_path.is_some();
+            if result.is_ok() {
+                for path in request.viewport_paths.iter().chain(&request.window_path) {
+                    eprintln!("wrote {}", path.display());
+                }
+                if let Some(path) = request.viewport_paths.last() {
+                    self.say(format!("saved PNG → {}", path.display()));
+                }
             }
+            self.capture = None;
+            self.finish_capture(ctx, result, final_window);
+        } else if self.deadline.is_some_and(|t| Instant::now() >= t) {
+            self.capture = None;
+            self.viewport_exports.clear();
+            self.finish_capture(
+                ctx,
+                Err("timed out waiting for the desktop frame".into()),
+                false,
+            );
         }
-        match self.shot_state {
-            ShotState::WaitFrames => {
-                if self.tick >= 120 && self.frame_tex.is_some() {
-                    self.shot_state = ShotState::Requested;
-                    self.shot_deadline =
-                        Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
-                    ctx.send_viewport_cmd(ViewportCommand::Screenshot(egui::UserData::default()));
-                }
-                ctx.request_repaint();
-            }
-            ShotState::Requested => {
-                if let (Some(img), Some(path)) = (got, self.shot.clone()) {
-                    self.export_png(&img, &path);
-                    self.shot_state = ShotState::Idle;
-                    self.shot_deadline = None;
-                    ctx.send_viewport_cmd(ViewportCommand::Close);
-                } else if self
-                    .shot_deadline
-                    .map(|d| std::time::Instant::now() > d)
-                    .unwrap_or(false)
-                {
-                    // The windowing system has not answered the grab. Rather
-                    // than fail, fall back to re-rendering the molecule with
-                    // the same rasteriser the viewport uses: this needs no
-                    // compositor round-trip, so a background capture still
-                    // produces a real image.
-                    if let Some(path) = self.shot.clone() {
-                        self.say("grab unavailable, rendering frame instead");
-                        let p = path.to_string_lossy().to_string();
-                        self.write_viewport_png(&p, Some((SCREENSHOT_W, SCREENSHOT_H)));
-                    }
-                    self.shot_state = ShotState::Idle;
-                    self.shot_deadline = None;
-                    ctx.send_viewport_cmd(ViewportCommand::Close);
-                } else if self.tick % 20 == 0 {
-                    ctx.send_viewport_cmd(ViewportCommand::Screenshot(egui::UserData::default()));
-                    ctx.request_repaint_after(std::time::Duration::from_millis(5));
-                }
-                ctx.request_repaint();
-            }
-            ShotState::Idle => {}
+
+        // Run scripts in order. Present each saved state before applying the
+        // next command, including saves requested before the first layout.
+        while self.capture.is_none() && self.viewport_exports.is_empty() {
+            let Some(command) = self.commands.pop_front() else {
+                break;
+            };
+            self.run_command(&command);
+        }
+        if self.deadline.is_some() || self.shot.is_some() {
+            self.deadline
+                .get_or_insert_with(|| Instant::now() + capture::TIMEOUT);
+            ctx.request_repaint_after(std::time::Duration::from_millis(30));
         }
     }
 
@@ -1228,7 +1174,7 @@ impl eframe::App for AxmolApp {
     }
 }
 
-fn main() -> eframe::Result {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
     let mut shot: Option<PathBuf> = None;
     let mut open: Option<String> = None;
@@ -1289,20 +1235,23 @@ fn main() -> eframe::Result {
         }
     }
 
-    let start_open = open.clone();
-    let start_run = run.clone();
+    let (sender, receiver) = mpsc::channel();
+    let capture_window = shot.is_some();
     eframe::run_native(
         "AXMol",
         opts,
         Box::new(move |_cc| {
-            let mut app = AxmolApp::new(shot.clone());
-            if let Some(p) = start_open {
+            let mut app = AxmolApp::new(shot, run, capture_window.then_some(sender));
+            if let Some(p) = open {
                 app.load_path(&p);
-            }
-            for line in start_run {
-                app.run_command(&line);
             }
             Ok(Box::new(app))
         }),
-    )
+    )?;
+    if capture_window {
+        receiver
+            .try_recv()
+            .map_err(|_| "window closed before screenshot completed")??;
+    }
+    Ok(())
 }

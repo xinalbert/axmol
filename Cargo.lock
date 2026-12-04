@@ -427,6 +427,7 @@ dependencies = [
  "eframe",
  "egui",
  "png 0.17.16",
+ "tempfile",
  "winit",
 ]
 

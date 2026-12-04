@@ -1,6 +1,5 @@
-//! Software rasterizer: draws a `Molecule` into an RGBA8 buffer with depth and a
-//! per-pixel pick id. No GPU, so a saved PNG is pixel-identical to what the
-//! viewport shows, and click-to-pick reads the winning atom id.
+//! Draws the molecular layer into RGBA8 with depth and per-pixel picking IDs.
+//! egui composes this texture with measurement labels for display and PNG export.
 
 use crate::scene::{Camera, Molecule, Style};
 
