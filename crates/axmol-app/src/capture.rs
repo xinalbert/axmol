@@ -3,12 +3,57 @@
 use std::{
     io,
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 use egui::{ColorImage, Context, Rect, UserData, ViewportCommand};
 
-pub const TIMEOUT: Duration = Duration::from_secs(10);
+const TIMEOUT: Duration = Duration::from_secs(10);
+
+pub(super) fn observe_occlusion(options: &mut eframe::WgpuConfiguration) -> Arc<AtomicUsize> {
+    let occluded_frames = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&occluded_frames);
+    let handle_status = Arc::clone(&options.on_surface_status);
+    options.on_surface_status = Arc::new(move |status| {
+        if matches!(status, eframe::wgpu::CurrentSurfaceTexture::Occluded) {
+            counter.fetch_add(1, Ordering::Relaxed);
+        }
+        handle_status(status)
+    });
+    occluded_frames
+}
+
+pub(super) struct Deadline {
+    expires: Instant,
+    occluded_frames: usize,
+}
+
+impl Deadline {
+    pub(super) fn new(occluded_frames: usize) -> Self {
+        Self {
+            expires: Instant::now() + TIMEOUT,
+            occluded_frames,
+        }
+    }
+
+    pub(super) fn expired(&self) -> bool {
+        Instant::now() >= self.expires
+    }
+
+    pub(super) fn error(&self, occluded_frames: usize, capture_requested: bool) -> &'static str {
+        if occluded_frames != self.occluded_frames {
+            "timed out waiting for the desktop frame (wgpu reported window occlusion). Unlock the desktop and make the AXMol window visible"
+        } else if capture_requested {
+            "timed out waiting for the desktop screenshot event"
+        } else {
+            "timed out waiting for desktop layout before requesting a screenshot"
+        }
+    }
+}
 
 /// Half-open bounds in physical window pixels. Round both edges independently
 /// so a fractional panel origin or display scale does not shift the crop.
@@ -125,6 +170,14 @@ fn write_png(image: &ColorImage, path: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
     use egui::pos2;
+
+    #[test]
+    fn timeout_diagnostic_uses_occlusion_during_the_current_capture() {
+        let deadline = Deadline::new(3);
+        assert!(deadline.error(4, true).contains("window occlusion"));
+        assert!(deadline.error(3, true).contains("screenshot event"));
+        assert!(deadline.error(3, false).contains("desktop layout"));
+    }
 
     #[test]
     fn fractional_scale_rounds_each_edge_before_cropping() {

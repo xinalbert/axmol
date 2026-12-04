@@ -1,6 +1,45 @@
 #![cfg(feature = "desktop")]
 
-use std::{fs::File, path::Path, process::Command};
+use std::{
+    fs::File,
+    path::Path,
+    process::{Command, Output},
+    thread,
+    time::{Duration, Instant},
+};
+
+fn run_desktop(mut command: Command, dir: &Path) -> Output {
+    let stdout_path = dir.join("desktop.stdout.log");
+    let stderr_path = dir.join("desktop.stderr.log");
+    command
+        .stdout(File::create(&stdout_path).unwrap())
+        .stderr(File::create(&stderr_path).unwrap());
+    let mut child = command.spawn().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let (status, timed_out) = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break (status, false);
+        }
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            break (child.wait().unwrap(), true);
+        }
+        thread::sleep(Duration::from_millis(50));
+    };
+
+    let stdout = std::fs::read(stdout_path).unwrap();
+    let mut stderr = std::fs::read(stderr_path).unwrap();
+    if timed_out {
+        stderr.extend_from_slice(
+            b"\nDesktop subprocess exceeded the 20 second test deadline and was terminated.\n",
+        );
+    }
+    Output {
+        status,
+        stdout,
+        stderr,
+    }
+}
 
 struct Image {
     width: usize,
@@ -75,7 +114,8 @@ fn desktop_opens_and_switches_molecular_records() {
         ),
     )
     .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command
         .current_dir(dir.path())
         .arg("--open")
         .arg(sdf)
@@ -104,9 +144,8 @@ fn desktop_opens_and_switches_molecular_records() {
             "dist 0 1",
             "--screenshot",
             "window.png",
-        ])
-        .output()
-        .unwrap();
+        ]);
+    let output = run_desktop(command, dir.path());
     let log = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{log}");
     assert!(log.contains("molecular viewport: wgpu"), "{log}");
@@ -142,7 +181,8 @@ fn desktop_opens_and_switches_molecular_records() {
 fn check_viewport(viewport_args: &[&str], gpu: bool) {
     let dir = tempfile::tempdir().unwrap();
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/classify_fixture.pdb");
-    let output = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command
         .current_dir(dir.path())
         .args(viewport_args)
         .arg("--open")
@@ -166,9 +206,8 @@ fn check_viewport(viewport_args: &[&str], gpu: bool) {
             "save viewport.png",
             "--screenshot",
             "window.png",
-        ])
-        .output()
-        .unwrap();
+        ]);
+    let output = run_desktop(command, dir.path());
     assert!(
         output.status.success(),
         "{}",
@@ -276,10 +315,8 @@ fn desktop_composes_cartoon_ribbon_and_scoped_ligand_sticks() {
     ] {
         command.args(["--run", action]);
     }
-    let output = command
-        .args(["--screenshot", "window.png"])
-        .output()
-        .unwrap();
+    command.args(["--screenshot", "window.png"]);
+    let output = run_desktop(command, dir.path());
     let log = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{log}");
     assert!(log.contains("molecular viewport: wgpu"), "{log}");

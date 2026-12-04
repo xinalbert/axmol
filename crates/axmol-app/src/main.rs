@@ -27,7 +27,15 @@ mod selftest;
 mod sheet;
 mod viewport;
 
-use std::{collections::VecDeque, path::PathBuf, sync::mpsc, time::Instant};
+use std::{
+    collections::VecDeque,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
+};
 
 use egui::{Color32, ViewportCommand};
 
@@ -70,7 +78,8 @@ struct AxmolApp {
     commands: VecDeque<String>,
     viewport_exports: Vec<PathBuf>,
     capture: Option<capture::Capture>,
-    deadline: Option<Instant>,
+    deadline: Option<capture::Deadline>,
+    occluded_frames: Arc<AtomicUsize>,
     batch_result: Option<mpsc::Sender<Result<(), String>>>,
     save_name: String,
     /// Selections the user saved by name (`create sel1, ...`).
@@ -84,6 +93,7 @@ impl AxmolApp {
         shot: Option<PathBuf>,
         commands: Vec<String>,
         batch_result: Option<mpsc::Sender<Result<(), String>>>,
+        occluded_frames: Arc<AtomicUsize>,
     ) -> Self {
         let mut app = AxmolApp {
             mol: None,
@@ -99,6 +109,7 @@ impl AxmolApp {
             measure: Measure::default(),
             viewport: viewport::Viewport::default(),
             deadline: None,
+            occluded_frames,
             shot,
             commands: commands.into(),
             viewport_exports: Vec::new(),
@@ -1158,7 +1169,9 @@ impl AxmolApp {
                 std::mem::take(&mut self.viewport_exports),
                 window,
             ));
-            self.deadline = Some(Instant::now() + capture::TIMEOUT);
+            self.deadline = Some(capture::Deadline::new(
+                self.occluded_frames.load(Ordering::Relaxed),
+            ));
         }
         if self.dirty {
             ui.ctx().request_repaint();
@@ -1239,8 +1252,13 @@ impl AxmolApp {
 
     fn save_viewport_png(&mut self, path: &str) {
         self.viewport_exports.push(PathBuf::from(path));
-        self.deadline
-            .get_or_insert_with(|| Instant::now() + capture::TIMEOUT);
+        self.start_capture_deadline();
+    }
+
+    fn start_capture_deadline(&mut self) {
+        self.deadline.get_or_insert_with(|| {
+            capture::Deadline::new(self.occluded_frames.load(Ordering::Relaxed))
+        });
     }
 
     fn finish_capture(
@@ -1332,14 +1350,16 @@ impl eframe::App for AxmolApp {
             }
             self.capture = None;
             self.finish_capture(ctx, result, final_window);
-        } else if self.deadline.is_some_and(|t| Instant::now() >= t) {
+        } else if let Some(deadline) = &self.deadline
+            && deadline.expired()
+        {
+            let error = deadline.error(
+                self.occluded_frames.load(Ordering::Relaxed),
+                self.capture.is_some(),
+            );
             self.capture = None;
             self.viewport_exports.clear();
-            self.finish_capture(
-                ctx,
-                Err("timed out waiting for the desktop frame".into()),
-                false,
-            );
+            self.finish_capture(ctx, Err(error.into()), false);
         }
 
         // Run scripts in order. Present each saved state before applying the
@@ -1351,8 +1371,7 @@ impl eframe::App for AxmolApp {
             self.run_command(&command);
         }
         if self.deadline.is_some() || self.shot.is_some() {
-            self.deadline
-                .get_or_insert_with(|| Instant::now() + capture::TIMEOUT);
+            self.start_capture_deadline();
             ctx.request_repaint_after(std::time::Duration::from_millis(30));
         }
     }
@@ -1557,6 +1576,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
+    let occluded_frames = capture::observe_occlusion(&mut opts.wgpu_options);
     if shot.is_some() {
         // Capture mode: create the window without stealing focus.
         opts.viewport.active = Some(false);
@@ -1579,7 +1599,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "AXMol",
         opts,
         Box::new(move |cc| {
-            let mut app = AxmolApp::new(shot, run, capture_window.then_some(sender));
+            let mut app =
+                AxmolApp::new(shot, run, capture_window.then_some(sender), occluded_frames);
             if !cpu_viewport {
                 let viewport = cc
                     .wgpu_render_state
@@ -1614,7 +1635,7 @@ mod viewport_input_tests {
 
     #[test]
     fn pointer_drag_rotates_the_viewport_in_the_drag_direction() {
-        let mut app = AxmolApp::new(None, Vec::new(), None);
+        let mut app = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
         app.mol = None;
         app.cam.set_angles(0.0, 0.0);
         let context = egui::Context::default();
