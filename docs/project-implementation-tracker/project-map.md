@@ -44,15 +44,17 @@
 | `crates/axmol-io/src/gromacs.rs` | GRO/XTC/TRR 共享转换 | `unit_cell_nm`、`ANGSTROM_PER_NM` | 统一晶胞校验和坐标单位 |
 | `crates/axmol-io/src/export.rs`、`src/export/` | 结构、帧和独立记录写出 | `export_structure_frames`、`export_sdf_records` | 模型编号、源身份、选区、gzip 和目标替换 |
 | `crates/axmol-io/src/export/mdl.rs` | SDF/MOL 写出 | V2000、V3000 和 SDF 数据项 | 源版本、手性标志、显式立体标记与零键记录 |
-| `crates/axmol-io/src/ligand/` | 配体读取 | MDL V2000/V3000、Tripos MOL2 | 显式键表、逐记录属性及源字段 |
+| `crates/axmol-io/src/ligand/` | 小分子与普通 XYZ 读取 | MDL V2000/V3000、Tripos MOL2、XYZ | 显式键表、逐记录属性、独立 XYZ 数据块 |
 | `crates/axmol-io/src/mmcif.rs` | 基础 mmCIF adapter | tokenizer、loop、`atom_site`、`cell`、`struct_conn`、蛋白二级结构 | 保留 author/label identity；不解析任意 CIF category |
 | `crates/axmol-io/src/dx.rs` | OpenDX 标量网格 | `DxGrid`、原点、轴间距、样本和源场名 | 规则体数据导入与预算 |
 | `crates/axmol-io/tests/fixtures/rcsb/` | 公开导入 fixture | 1CRN PDB/mmCIF snapshot 和来源说明 | 读取 adapter 兼容边界或更新导入回归时 |
 | `crates/axmol-select/src/lib.rs` | static selection crate | `AtomSet`、AST、parser、evaluator | author/label 编号语义与 topology compatibility |
 | `crates/axmol-app/src/lib.rs` | scene selection crate | `Document`、object/instance、named selection、PBC | scene revision 与空间求值边界 |
-| `crates/axmol-app/src/main.rs` | 桌面入口 | egui、控制台、拾取与截图 | 桌面程序和无窗口自检 |
+| `crates/axmol-app/src/main.rs` | 桌面入口 | egui、文件拖放、控制台、拾取与截图 | 桌面程序和无窗口自检 |
+| `crates/axmol-app/src/native_menu.rs` | macOS 与 Windows 原生菜单 | 文件对话框、选择、投影、表示开关和面板入口 | eframe 主线程执行菜单命令，菜单状态从活动视图同步 |
 | `crates/axmol-app/src/desktop_scene.rs` | 桌面对象管理 | Document 对象和实例、追加、焦点、拾取归属 | 每个源文件的当前 record、帧和视图状态 |
 | `crates/axmol-app/src/playback.rs` | 轨迹播放与预读 | `Playback`、`play`、`pause`、单个在途读帧 | 播放速率、暂停和切换后的结果失效 |
+| `crates/axmol-app/src/dssp_job.rs` | 桌面 DSSP 计算调度 | 自动判定、`dssp auto\|on\|file\|list`、帧匹配和取消 | 当前帧结果和文件来源切换 |
 | `crates/axmol-app/src/export_structure.rs` | 桌面结构导出命令 | `export_structure`、`--selected`、`--frame`、`--all-frames` | 活动记录、原子选择和用户帧号 |
 | `crates/axmol-app/src/measurement.rs` | 距离、夹角和二面角 | 活动帧双精度坐标、顺序拾取、视口标注 | 原子槽位与测量端点 |
 | `crates/axmol-app/src/view_edit.rs` | 桌面视图编辑与撤销 | 全局表示、局部掩码、命名测量 | GUI 与控制台共用有界历史 |
@@ -60,9 +62,12 @@
 | `crates/axmol-app/src/session/trajectory.rs` | 会话外部 XTC 引用 | 相对路径、帧数和 SHA-256 验证 | 复用已索引文件和源原子顺序 |
 | `crates/axmol-io/src/session.rs` | 会话结构快照 | 持久 ID、拓扑、帧与导入注释 | `session` feature，归一化结构重建 |
 | `crates/axmol-app/src/representation.rs` | 主链表示数据 | `Backbone`、分段、采样、截面及 B-factor 半径 | 蛋白 cartoon、ribbon 和 Putty |
+| `crates/axmol-app/src/representation/dssp.rs` | DSSP 输入输出适配 | `Assignment`、主链构象、外部 `mkdssp` | 残基身份映射、缺失主链和样式映射 |
+| `crates/axmol-app/tests/fixtures/dssp/` | 独立 DSSP 边界样本 | 1UBQ、1TTA、1FHA 主链坐标与公开 4.6.1 参考表 | 螺旋起止、孤立和跨链 β 配对、断链首残基 |
 | `crates/axmol-app/src/representation/nucleic.rs` | 核酸表示几何 | C4′/P 锚点、链断点、支杆与碱基底板 | 核酸 cartoon 和残基归属 |
 | `crates/axmol-app/src/surface.rs` | 表面场前置数据 | 半径、探针、Gaussian 参数、网格预算、空间分桶、缓存键 | VdW/SAS/SES/Gaussian 网格输入或科学边界变化 |
 | `crates/axmol-app/src/surface/ses.rs` | SES 探针中心 | 外部连通、边界样本与 CPU 几何对照 | 探针可达性、空腔或距离场输入变化 |
+| `crates/axmol-app/src/command.rs` | 桌面类型化命令入口 | `Command`、`Selection`、`Color` | GUI、脚本和控制台加载、选择与着色 |
 | `crates/axmol-app/src/render_data.rs` | 桌面绘制数据 | 球体、圆柱、线段、截面和材料 | 显示掩码、着色和拾取归属 |
 | `crates/axmol-app/src/scalar_color.rs` | 原子标量到颜色的映射 | `ScalarField`、选区极值、缺值和色阶 | B-factor、占有率与部分电荷着色 |
 | `crates/axmol-app/src/volume.rs` | 独立体数据状态 | `Volume`、地图范围、名称、单位、等值与面板输入回归 | OpenDX 地图及桌面交互 |
@@ -74,6 +79,7 @@
 | `crates/README.md` | 源码布局 | crate 目录、测试、shader | 创建 Cargo 成员 |
 | `docs/benchmark-grounded-method-research/rust-molecular-viewer/architecture.md` | 完整设计 | 数据、表示、命令、任务 | 模块边界 |
 | `docs/benchmark-grounded-method-research/rust-molecular-viewer/implementation-plan.md` | 长期路线 | M0-M5 | 安排实现与验收 |
+| `docs/user-guide/desktop-commands.md` | 当前桌面使用指南 | `help`、`--run`、使用示例 | 查找已交付的命令及入口 |
 | `docs/benchmark-grounded-method-research/rust-molecular-viewer/session-format.md` | AXMol 会话规格 | 文件头、持久身份、版本迁移 | 会话读写及新旧版兼容验收 |
 | `docs/benchmark-grounded-method-research/rust-molecular-viewer/references.md` | 文献阅读索引 | 论文、源码、阅读顺序 | 科学算法实施前 |
 | `docs/project-implementation-tracker/current.md` | 本轮任务状态 | 活动计划、验证、下一步 | 判断真实完成范围 |
@@ -91,8 +97,8 @@
 ## 刷新规则
 
 - 刷新触发：源码入口、crate 路径、skill 路由或文档位置发生变化。
-- 最近依据：20 项原生窗口回归与 81 项桌面二进制测试通过，覆盖表面扩容、采样间距回退、PNG 导出、既有渲染和轨迹工作流。macOS 原生鼠标验收待完成。 [当前进度](current.md) · [GPU 表示计划](../benchmark-grounded-method-research/rust-molecular-viewer/gpu-representation-plan.md)
+- 最近依据：macOS AppKit 菜单、按需侧栏及 22 项原生窗口回归通过。Windows x64 MSVC 严格 Clippy 通过。 [当前进度](current.md)
 
 ## 最后更新时间
 
-- 2026-12-05 15:37 +0800
+- 2026-12-05 20:50 +0800

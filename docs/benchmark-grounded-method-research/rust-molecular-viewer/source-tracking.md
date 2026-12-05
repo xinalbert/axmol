@@ -118,7 +118,8 @@
 - **输入与氢键。** 残基完整性检查要求 N、Cα、C、O。对适用供体，程序由前一残基的羰基方向估算 H。供体 N–H 与受体 C=O 的四个原子间距用于计算能量，单位为 kcal/mol。供体保留的两个最佳受体中，能量严格小于 −0.5 的配对通过氢键判定。脯氨酸不作为主链酰胺氢供体。[主链完整性与 H 构造](https://github.com/PDB-REDO/dssp/blob/v4.6.1/libdssp/src/dssp.cpp#L368-L403) · [能量与受体筛选](https://github.com/PDB-REDO/dssp/blob/v4.6.1/libdssp/src/dssp.cpp#L726-L827)
 - **α 螺旋。** 残基 i 的 C=O 接受 i+4 的 N–H 可形成一个 4-turn。若 i 和 i+1 连续作为 4-turn 起点，源码将 i+1 至 i+4 赋为 H，连续命中可延长螺旋。3₁₀ 和 π 螺旋使用跨度 3 和 5，并有各自的覆盖条件。[螺旋赋值](https://github.com/PDB-REDO/dssp/blob/v4.6.1/libdssp/src/dssp.cpp#L1133-L1208)
 - **β 折叠。** 两个候选残基及其各自前后邻居形成两个局部三肽窗口。上游检查四种双氢键模式，分别对应平行、反平行 β 桥。孤立桥标 B，相邻桥可组成 ladder，并进一步归并至 sheet。E 表示参与延伸 β 链段的残基。[桥配对](https://github.com/PDB-REDO/dssp/blob/v4.6.1/libdssp/src/dssp.cpp#L836-L858) · [梯形配对与赋值](https://github.com/PDB-REDO/dssp/blob/v4.6.1/libdssp/src/dssp.cpp#L872-L1107)
-- **输出与样本。** CLI 支持带注释的 mmCIF 与传统逐残基格式。核查的 1CRN 公开结果文件头为 DSSP 4.6.1、2026-04-21。读取 A 链的全部 46 行，按 STRUCTURE 列汇总并与仓库 PDB 的 HELIX/SHEET 区间对照。尚未对仓库样本运行本地 mkdssp。[命令说明](https://github.com/PDB-REDO/dssp/blob/v4.6.1/doc/mkdssp.md) · [1CRN 公开计算结果](https://pdb-redo.eu/dssp/db/pdb_00001crn/legacy) · [实施与验收](implementation-plan.md#dssp-assignment)
+- **输出与样本。** CLI 支持带注释的 mmCIF 与传统逐残基格式。核查的 1CRN 公开结果文件头为 DSSP 4.6.1、2026-04-21。读取 A 链的全部 46 行，按 STRUCTURE 列汇总并与仓库 PDB 的 HELIX/SHEET 区间对照。用 conda-forge 的 `mkdssp 4.6.1` 从仓库 1CRN 的主链坐标复算，按残基对齐的全部 46 个原码与公开输出吻合。 [命令说明](https://github.com/PDB-REDO/dssp/blob/v4.6.1/doc/mkdssp.md) · [1CRN 公开计算结果](https://pdb-redo.eu/dssp/db/pdb_00001crn/legacy) · [实施与验收](implementation-plan.md#dssp-assignment)
+- **边界回归。** 2026-12-05 下载 1UBQ、1TTA 和 1FHA 坐标及 PDB-REDO 的 4.6.1 参考表。核查 `ResidueToDSSPLine` 的 3/4/5-turn、BP1/BP2 和桥标签列，将内部行号映射回作者链、编号和插入码。通过 1TTA A/B 链复现简写 `TER` 导致下一段首个残基丢失，写为 PDB 3.3 完整记录后通过复验。 [样本与摘要](../../../crates/axmol-app/tests/fixtures/dssp/README.md) · [传统格式源码](https://github.com/PDB-REDO/dssp/blob/v4.6.1/libdssp/src/dssp-io.cpp) · [PDB TER 定义](https://www.wwpdb.org/documentation/file-format-content/format33/sect9.html#TER)
 
 <a id="file-format-sources"></a>
 
@@ -128,6 +129,7 @@
 
 - **PDB 归档。** wwPDB 说明 PDBx/mmCIF 是标准归档格式。RCSB 提供 gzip 包装的 PDBx/mmCIF 和 BinaryCIF，并自 2024-07-02 停止提供 MMTF 下载，作为优先 BCIF、保留 MMTF 存量兼容候选的依据。[wwPDB 格式说明](https://www.wwpdb.org/documentation/file-formats-and-the-pdb) · [RCSB 下载服务](https://www.rcsb.org/docs/programmatic-access/file-download-services) · [RCSB MMTF 公告](https://www.rcsb.org/news/feature/663129f765d8a8cacaf76f9f)
 - **配体和对接。** Open Babel 的文档涉及 V2000/V3000、SDF 属性、MOL 的立体标注、Sybyl MOL2 和 PDBQT 扭转树处理，可用于定位对照工具及各格式的测试点。[MDL MOL/SDF](https://openbabel.org/docs/FileFormats/MDL_MOL_format.html) · [Tripos MOL2](https://openbabel.org/docs/FileFormats/Sybyl_Mol2_format.html) · [PDBQT](https://openbabel.org/docs/FileFormats/AutoDock_PDBQT_format.html)
+- **普通 XYZ。** 2026-12-05 核对 Open Babel 3.2.0 文档中的原子数、标题、元素符号、Å 坐标与多块输入。仓库回归覆盖异构记录、空标题、gzip、错误行定位和桌面会话回读。 [Open Babel 格式说明](https://openbabel.org/docs/FileFormats/XYZ_cartesian_coordinates_format.html)
 - **带单位的坐标和 MD 输入。** APBS 文档列出 PQR 的电荷、半径和可选链字段。GROMACS 文档列出 GRO 坐标单位 nm、盒向量及可选速度，也区分 TOP/ITP、TPR 和 XTC/TRR 的内容。[APBS PQR 说明](https://apbs.readthedocs.io/en/latest/formats/pqr.html) · [GROMACS 文件格式](https://manual.gromacs.org/2026.4/reference-manual/file-formats.html)
 - **小分子晶体 CIF。** IUCr coreCIF 字典中分数坐标以及晶体对称性字段是独立解析和验证的依据。[分数坐标定义](https://www.iucr.org/__data/iucr/cifdic_html/1/cif_core.dic/Iatom_site_fract_.html) · [对称位置定义](https://www.iucr.org/__data/iucr/cifdic_html/1/cif_core.dic/Igeom_bond_site_symmetry_.html)
 
@@ -166,6 +168,8 @@
 
 ## 10. Mol* 的 cartoon、分子表面与 WebGPU 网格
 
+2026-12-05 核对 Mol* 5.13.0 的 CPU Marching Cubes 法线插值和分子表面等值设置。Mol* 在网格边的两端作有限差分，再按交点位置插值法线。AXMol 将已有的场梯度插值复用于 VdW 和 SAS，结合自己的六四面体网格和 SES 场。 [Mol* 网格法线](https://github.com/molstar/molstar/blob/v5.13.0/src/mol-geo/util/marching-cubes/algorithm.ts#L172-L187) · [Mol* 分子表面](https://github.com/molstar/molstar/blob/v5.13.0/src/mol-repr/structure/visual/molecular-surface-mesh.ts#L40-L51)
+
 2026-12-05 的核酸专项使用本地 Mol* `508f1e90a5adbe8c6c34c8c9d91d6b1e823bca15`，读取 `packages/graphics/src/repr/structure/visual/nucleotide-block-mesh.ts` 的 `createNucleotideBlockMesh` 碱基分支（99–150 行），核对 P/C4′ 主链示意、N9/N1 连接与基于坐标的底板方向。另查 ChimeraX `1d862c609de6a7de8779e75046783bd896e034f6` 的 `src/bundles/nucleotides/src/_data.py` 所列环原子和糖苷连接。AXMol 采用自己的分段、环平面和八边形截面规则。[RCSB 1BNA 验收数据](https://www.rcsb.org/structure/1BNA)
 
 2026-12-04 核查用户指定的 `/Volumes/albert_xin/2026/soft/github/molstar`。HEAD 为 `5ecef87055d2248b52ec850dfed248d492afef44`，`git describe` 为 `v5.13.0-359-g5ecef8705`。源码工作树干净，根 `LICENSE` 为 MIT。以下路径相对于 Mol* 根目录。核查范围是表示、计算、状态与透明合成入口，证据来自静态读码和已有测试定义。
@@ -199,9 +203,13 @@
 
 <a id="chimerax-representation-sources"></a>
 
+2026-12-05 核查 Mol* 提交 `508f1e90a5adbe8c6c34c8c9d91d6b1e823bca15` 中分子表面的 `processValues`，该入口可按颜色主题应用网格颜色平滑。AXMol 在三角形内插值顶点附属原子的颜色。 [Mol* 分子表面源码](https://github.com/molstar/molstar/blob/508f1e90a5adbe8c6c34c8c9d91d6b1e823bca15/packages/graphics/src/repr/structure/visual/molecular-surface-mesh.ts#L123-L136)
+
 ## 11. ChimeraX 的 ribbon、残基拾取与表面
 
 2026-12-04 核查用户指定的 `/Volumes/albert_xin/2026/soft/github/ChimeraX`，提交为 `1d862c609de6a7de8779e75046783bd896e034f6`。这次核查聚焦相关函数的输入、输出和调用关系。
+
+2026-12-05 核查同一提交的 `lighting`。AXMol 借鉴 ChimeraX 的主光与补光配置，为分子表面降低高光并提高暗面亮度。 [ChimeraX 灯光源码](https://github.com/RBVI/ChimeraX/blob/1d862c609de6a7de8779e75046783bd896e034f6/src/bundles/std_commands/src/lighting.py#L22-L64)
 
 | 入口 | 核查范围 | 对 AXMol 的参考 |
 | --- | --- | --- |

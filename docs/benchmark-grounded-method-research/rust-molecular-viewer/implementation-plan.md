@@ -26,9 +26,9 @@ M0-M2 合计约 6-10 人周，达到有边界的可用 viewer；M0-M4 约 13-23 
 | 检查范围 | 当前 AXMol | 具体差距 |
 | --- | --- | --- |
 | 原子显示表示 | 5/12 有桌面入口，即 `lines`、`sticks`、`spheres`、`cartoon`、`ribbon` | 按 PyMOL 的 `cRepsAtomMask` 计，其余包含 `surface`、`mesh`、`dots`、`labels`、`nonbonded`、`nb_spheres`、`ellipsoids`。这里的 `labels` 指原子标签，测距文字另计。 |
-| 化学键线框 | 2/7 项已接入，即基本连线、全局线宽 | 另外五项为端点分色、单端可见时的半键、双/三键、芳香键线型、键拾取。AXMol 对两端均可见的键取首端颜色，两端均选中时取高亮色。线像素使用背景拾取 ID，点击会尝试查找附近原子。 |
+| 化学键线框 | 基本连线、全局线宽、端点分色、半键、双键和三键、芳香键虚实线、键拾取 | `show lines` 使用来源键级。每条线框键的各段共享同一拾取身份，端点按各自的颜色和显隐绘制。 |
 | 蛋白 cartoon | 4 个环节已接入首版单结构桌面 | 文件二级结构输入、主链分段、GPU 截面挤出、按选区显示和残基拾取。 |
-| 结构文件 | PDB、mmCIF、SDF/MOL、MOL2 支持读取和写出，GRO 支持单快照读取。 | 字段覆盖、多帧和独立记录的边界见[第 11 项](#file-format-expansion)。 |
+| 结构文件 | PDB、mmCIF、SDF/MOL、MOL2 支持读取和写出，GRO 和普通 XYZ 支持读取。 | 字段覆盖、多帧和独立记录的边界见[第 11 项](#file-format-expansion)。 |
 | 几何测量 | 距离、夹角、二面角三类中支持 1/3 | 已有两原子测距和屏幕标签。夹角、二面角和多条测量的独立管理待实现。 |
 | 对象与帧 | 多个源文件共用视口，各自可切换记录和模型 | 桌面以 Document 对象与实例区分拾取。每个源文件显示其所选记录和帧。GPU 表面与测量作用于活动对象。 |
 
@@ -75,7 +75,13 @@ M0-M2 合计约 6-10 人周，达到有边界的可用 viewer；M0-M4 约 13-23 
 | 5c β 桥与 β 折叠 | 在两段主链之间搜索平行或反平行的氢键配对，允许跨链。保留孤立 β 桥 B，将相邻的桥组合成梯形配对，再归并为 sheet，连续 β 链段记 E。 | 样本覆盖平行、反平行、跨链及孤立桥。逐残基核对 E/B，对提供配对信息的基准再核对伙伴残基和方向。 |
 | 5d 接入与差分验证 | 先导入上游逐残基输出，保留 H/G/I、E/B、T/S、P 和空白的含义，由表示层映射为样式。若移植算法，在同一输入、帧、构象和参数下对比固定版本的 `mkdssp`。 | 先逐一核对 1CRN A 链 46 个残基，再扩展到上述边界样本，记录不一致的残基身份和原码。切帧更新计算来源与结果。 |
 
-上游 1CRN 公开结果的文件头报告 DSSP 4.6.1。A 链 H 为 7–17、23–30（19 个残基），E 为 2–3、33–34（4 个），G 为 42–44（3 个）。余下为 T 3 个、S 6 个、空白 11 个。文件注释的 29 个残基用于验收导入，上述 46 个原码用于验收坐标赋值。此处统计取自公开结果，本地输入的同版本复算留在 5d。[上游 1CRN 逐残基记录](https://pdb-redo.eu/dssp/db/pdb_00001crn/legacy)
+上游 1CRN 公开结果的文件头报告 DSSP 4.6.1。A 链 H 为 7–17、23–30（19 个残基），E 为 2–3、33–34（4 个），G 为 42–44（3 个）。余下为 T 3 个、S 6 个、空白 11 个。文件注释的 29 个残基用于验收导入，本地通过 `mkdssp 4.6.1` 复算的 46 个原码与公开记录逐一吻合。 [上游 1CRN 逐残基记录](https://pdb-redo.eu/dssp/db/pdb_00001crn/legacy)
+
+桌面可为活动帧后台计算、列出原码并切换回文件注释。主链缺失的残基单独标记，计算结果里的有效空白显示为 coil。cartoon 将 H/G/I/P 绘制为螺旋，E/B 绘制为 β 链，T/S 和 coil 绘制为 loop。Metal 双帧回归覆盖赋值变化和 PNG 等待。 [桌面用法](../../user-guide/desktop-commands.md#按帧计算蛋白二级结构)
+
+5b、5c 已使用 1UBQ、1TTA 和 1FHA 验证。AXMol 用 `mkdssp 4.6.1` 复算，500 个残基的原码、3/4/5-turn 标记及 104 个 β 配对的伙伴与方向和公开结果一致。另用 `TER` 断链变体验证 α 螺旋在断点截断，并确认下一段首个残基仍正常赋值。缺失主链与只有 Cα 的情况由独立测试覆盖。 [样本和复跑命令](../../../crates/axmol-app/tests/fixtures/dssp/README.md)
+
+桌面默认按记录选择来源。有文件注释时直接使用，蛋白记录没有注释时自动调用 `mkdssp`。`dssp on`、`dssp file` 和 `dssp auto` 可切换来源。
 
 <a id="file-format-expansion"></a>
 
@@ -98,6 +104,8 @@ M0-M2 合计约 6-10 人周，达到有边界的可用 viewer；M0-M4 约 13-23 
 文件入口接受 UTF-8 文本，解压后上限为 128 MiB。SDF/MOL 支持 V2000 和 V3000 的原子、键、形式电荷、同位素绝对质量数和源立体标记。MOL2 保留源原子及键类型、子结构编号和名称以及部分电荷。SDF/MOL2 按显式键表显示连接，零键记录可显示独立原子。视口目前以单条图元显示每条键，归一化拓扑仍保留键级。复杂 MDL 属性（如 S-group 和增强立体集合）及未支持的 MOL2 区段通过诊断报告。11i 的写出范围见[保存与写出计划](#structure-and-session-save)。 [桌面补键和键级](../../../crates/axmol-app/src/scene.rs) · [格式回归](../../../crates/axmol-io/tests/structure_formats.rs)
 
 11d 的 GRO 单快照已交付。支持 `.gro`、`.gro.gz` 和文本粘贴。导入保持原子行序和源编号，连续的同编号同名原子归入同一残基，保留标题及可读的 `t=` 时间（ps）。坐标和盒长度从 nm 换算为 Å，接受三值正交盒及 GROMACS 约定的九值三斜盒。全零盒按无晶胞处理。速度校验后给出省略诊断。标准残基、水和常见单原子离子从名称推定元素，其他未识别元素保留未知状态。GRO 没有显式连接表。拼接多快照、GRO 写出和速度保存仍属后续工作。 [GROMACS 2026.4 规范](https://manual.gromacs.org/2026.4/reference-manual/file-formats.html#gro) · [GRO 回归](../../../crates/axmol-io/tests/gro_import.rs)
+
+11d 的普通 XYZ 读取支持 `.xyz`、`.xyz.gz` 和文本粘贴。每个数据块作为独立记录，保留标题、元素及按源行序排列的 Å 坐标。桌面按距离补出的键标记为几何推断。扩展 XYZ、原子编号变体和 XYZ 写出仍属后续范围。 [Open Babel 3.2.0 格式说明](https://openbabel.org/docs/FileFormats/XYZ_cartesian_coordinates_format.html) · [XYZ 回归](../../../crates/axmol-io/tests/xyz_import.rs)
 
 11f 支持标准 `.xtc`（magic `1995`）、`.trr`（magic `1993`）及下述 DCD、AMBER NetCDF 和 AMBER ASCII 变体显式绑定到已载入的 GRO 或 PDB。配套结构决定原子顺序。XTC 和 TRR 的坐标与盒长度从 nm 换算为 Å。XTC、TRR 和 DCD 扫描帧头及载荷长度建立文件偏移表。各格式索引上限为 100 万源帧。绑定时解码首个坐标帧，其余坐标按需解码。每个轨迹的缓存上限为 256 MiB 和 64 帧，超额逐出最久未访问的帧。读取时检查已打开文件的长度和修改时间，失败保留当前显示。 [GROMACS 2026.4 XTC 格式](https://manual.gromacs.org/2026.4/reference-manual/file-formats.html#xtc) · [索引和缓存回归](../../../crates/axmol-io/src/trajectory/indexed/tests.rs)
 
@@ -152,8 +160,8 @@ Python 或第三方工具可以用于生成固定回归样本和比较解析输�
 
 M0 曾用双球原型验证 color/depth pass。当前桌面 GPU 视口已绘制真实分子，PNG 读取含 egui 叠加层的显示帧。
 
-3. 实现最小 OrbitCamera，支持透视和正交；覆盖右手系、深度约定、zoom、clip、DPI 和窗口坐标到 viewport 坐标变换。
-4. 创建最小 `Command::Load`、`Command::Select`、`Command::Color` 与 Document。相同操作从按钮和测试入口得到同样的领域状态。
+3. 桌面 OrbitCamera 已支持透视和正交投影。两种投影共享视口坐标变换、裁剪与拾取，正交模式可保存到会话 1.4。
+4. 桌面 `Command::Load`、`Command::Select`、`Command::Color` 已接入控制台、GUI 和相应的启动入口。库层共享执行待实施。
 5. PDB adapter 已覆盖作者编号、插入码、altloc、occupancy、B-factor、CRYST1、CONECT、TER 与按身份匹配的多 model。基础 mmCIF adapter 已覆盖 `_atom_site`、`_cell`、`_struct_conn` 和同一身份的多 model 对齐。二者都保留蛋白螺旋与 β 链文件区间。固定的 RCSB 1CRN PDB/mmCIF snapshot 已验证这些当前范围；其余 mmCIF category 或第三方 parser 的适配成本尚未评估。
 6. 用 GPU 绘制球实例并验证整数 ID 附件和异步读回。
 7. 运行固定 10k/100k 合成球场景，测首帧、p95 帧时、近景覆盖影响；记录结果，不提前接受“百万原子”宣传指标。

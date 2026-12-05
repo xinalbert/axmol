@@ -123,3 +123,12 @@
 - 关键结论：cpptraj 使用每行最多十个八列字段。三值盒中的角度来自配套拓扑，六值盒显式提供角度。MDTraj 会在三个盒长度字段之间插入空格。少于三个原子时，盒行宽可能与坐标行相同。
 - 对实施计划的影响：以配套 GRO/PDB 确定每帧坐标行数，检查整条轨迹并确定可行布局。多种布局都合法时要求明确声明。优先使用配套结构的盒角，否则报告采用 90°。
 - 未解决问题：REMD 扩展、压缩轨迹及写出待按实际用途评估。
+
+## 2026-12-05 DSSP 独立边界样本
+
+- 检索问题：哪些公开记录可核对孤立 β 桥、平行和反平行方向、跨链配对及 π 螺旋。
+- 检索原因：完成 5b、5c 的样本验收并验证 AXMol 的实际输入输出映射。
+- 来源列表：[1UBQ DSSP](https://pdb-redo.eu/dssp/db/pdb_00001ubq/legacy) · [1TTA DSSP](https://pdb-redo.eu/dssp/db/pdb_00001tta/legacy) · [1FHA DSSP](https://pdb-redo.eu/dssp/db/pdb_00001fha/legacy) · [4.6.1 legacy 输出源码](https://github.com/PDB-REDO/dssp/blob/v4.6.1/libdssp/src/dssp-io.cpp) · [PDB 3.3 TER 规范](https://www.wwpdb.org/documentation/file-format-content/format33/sect9.html#TER)
+- 关键结论：三份参考表提供逐残基原码和 3/4/5-turn 标记。β 伙伴按原残基编号核对，标签大小写编码配对方向。PDB 的 TER 需包含终止残基的标识。
+- 对实施计划的影响：固定三份独立参考表并新增 1UBQ 同坐标断链变体。按完整 TER 格式写出送给 mkdssp 的临时文件以保留下段首个残基。
+- 未解决问题：配对对照基于固定版本 4.6.1，其他版本需要单独验收。

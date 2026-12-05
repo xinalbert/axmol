@@ -2,28 +2,41 @@
 
 ## 当前目标
 
-- 目标 ID：20261205-desktop-clippy
-- 目标：修复桌面二进制和测试目标的严格 Clippy 诊断。
-- 交付物：通过工作区严格 Clippy，并复验桌面计算与原生窗口。
+- 目标 ID：20261205-roadmap-gaps
+- 目标：按已确认范围完成 M0–M5 的桌面功能缺口。
+- 交付物：共享类型化命令、双投影、化学键与 DSSP、多对象和后台工作流、格式扩展、表面命中，以及 Python 包、原生命令、帮助和离屏 PNG。
 
 ## 项目边界
 
 - 根目录：`<repo-root>`
-- 当前范围：桌面目标、测试及其显式数值边界。
-- 依赖：Rust 1.97.1、既有 Cargo.lock、wgpu 30.0.1 和本机 Metal。
-- 不在本轮范围内：新增桌面功能、依赖升级和渲染算法变更。
+- 当前范围：实施路线中的命令与相机、成键与二级结构、多对象与后台任务、格式扩展、表面拾取及 M5。
+- 依赖：Rust 1.97.1、既有 Cargo.lock、Apple M1 Pro Metal。环境预检沿用已核对的项目环境记录。
+- 不在本轮范围内：改写既有里程碑、扩大格式兼容承诺或改动与缺口无关的功能。
 
 ## 当前状态
 
-- 阶段：已完成
+- 阶段：实施中
 - 开工判定：允许开工
-- 是否需要联网：否
+- 是否需要联网：是，已完成
 - 多 agent：未使用
 
 ## 活动计划
 
 | Step | Status | Deliverable | Verification | Notes |
 | --- | --- | --- | --- | --- |
+| CMD1 | completed | Open、Select、Color 的桌面类型化执行入口 | GUI、控制台与启动载入共用执行，载入和选择错误保留当前状态 | 库层共享执行待实施 |
+| DROP1 | completed | 窗口消费 egui 文件拖放事件并执行 Open 或 Add | 通过 egui 拖放事件回归及 3 项原生打开／追加回归。用户的 1HQ3 通过原生 `--open` 载入并导出 PNG | Finder 手势未自动复测 |
+| CAM1 | completed | 透视与正交投影 | CPU、Metal、拾取、原生 PNG 和旧会话兼容通过 | 默认透视，正交状态存入 1.4 |
+| BOND1 | completed | 线框键级、半键及键拾取 | 双键、三键、芳香虚实线、C–O 分色及相同源原子编号的双对象拾取 | 各线段共享其所属键的拾取身份 |
+| DSSP1 | completed | `mkdssp` 逐帧计算、来源切换和 cartoon 接入 | 1CRN 的 46 个原码全部吻合，缺失主链和旧任务失效回归及 Metal 双帧 PNG 通过 | 参考版本 4.6.1，保留原文件注释 |
+| DSSP2 | completed | 无二级结构注释的蛋白记录默认计算 DSSP | 文件注释优先、配体跳过、默认逐帧 PNG、命令切换 | 使用已有后台计算 |
+| DSSP3 | completed | 5b、5c 的独立 DSSP 边界样本与断链修复 | 500 个残基、104 个 β 配对与公开 4.6.1 结果一致。链断点、供体及双帧 PNG 回归通过 | [样本和复跑命令](../../crates/axmol-app/tests/fixtures/dssp/README.md) |
+| CMD2 | completed | 支持按链和元素的 `color by` 写法，补充缺少 `mkdssp` 时的配置提示 | 应用测试、严格 Clippy、1HQ3 原生窗口复跑通过 | 在 DSSP 4.6.1 环境中赋值 755 个残基 |
+| REPR1 | completed | 桌面新结构默认 cartoon | 1CRN 混合场景和 1HQ3 的默认与显式 cartoon 的 Metal PNG 一致，22 项原生窗口回归通过 | 无可绘制 cartoon 时用 spheres |
+| DOC1 | pending | 多对象会话、表面和测量 | 多对象状态和历史会话回读 | 保存稳定身份 |
+| JOB1 | pending | 后台导入与几何任务 | 取消、过期结果、脚本顺序 | 有界队列 |
+| FMT1 | in_progress | 11d、11e、11g、11h 的缺失格式 | 普通 XYZ、gzip、粘贴、错误定位和会话回读通过 | 其余格式与配套拓扑待实施 |
+| HIT1 | completed | 表面命中位置和图元 | Metal 双投影下坐标落在返回的三角形上，覆盖实体、网格、采样点与遮挡 | 同时保留关联原子，图元编号仅在当前网格或点集内有效 |
 | LINT1 | completed | 修复桌面诊断 | 工作区所有目标通过严格 Clippy | Rust 1.97.1 |
 | LINT2 | completed | 工作区与 Metal 验证 | 147 项工作区测试、54 项自检、82 项 Metal 桌面测试和 20 项原生窗口测试通过 | 跳过性能基准 |
 | CORE1 | completed | 拓扑键归属校验与晶胞最小镜像 | 跨拓扑键、退化晶胞及斜晶胞回归通过 | 兼容已有局部编号 |
@@ -31,7 +44,12 @@
 | CORE3 | completed | 工作区与原生桌面验证 | 147 项默认测试、82 项桌面二进制测试和 20 项原生窗口测试通过 | 桌面 Clippy 见 LINT1 |
 | SURF1 | completed | 按内存与设备限制扩容，预算超限后提高采样间距 | 1TII 同间距扩容与细网格回退通过 | 保留表面类型、选区和原始设置 |
 | SURF2 | completed | PNG 等待表面及重试完成 | Metal 渲染、拾取与原生窗口 PNG 通过 | 首次脚本导出包含完整表面 |
+| SURF3 | completed | 分子表面顶点颜色过渡与光照 | Metal 验证混色像素和图元拾取，1HQ3 同视角 PNG 对照 | 28 字节顶点沿用原有网格容量 |
+| SURF4 | completed | 分子表面默认按链着色 | 1CRN、1HQ3 Metal PNG，显式着色跨帧与会话复原测试通过 | 显式配色写入会话 1.5 |
+| SURF5 | completed | 默认 SES、混合结构表面排除水、插值表面法线 | 1TII 原生 PNG 验证红球消失及显式加水和撤销，Metal 双球法线测试通过 | 探针半径 1.4 Å，支持显式 VdW 和水选区 |
 | UI1 | completed | 固定命令框并限制日志高度 | 720 × 480 下长日志、鼠标聚焦与回车执行通过，原生截图确认左栏可见 | 左栏布局修复，沿用现有命令入口 |
+| UI2 | completed | macOS 系统菜单栏与 Windows 窗口菜单栏 | AppKit 菜单、选择、投影及表示勾选、打开文件对话框通过，Windows x64 交叉检查与严格 Clippy 通过 | Windows 窗口交互待实机验收 |
+| UI3 | completed | 原生菜单按需打开表示参数、光照、测量及导入面板 | egui 回归覆盖初始隐藏、切换、关闭和回退入口 | 一次显示一个，原生菜单不可用时显示折叠入口 |
 | MDCRD1 | completed | ASCII 行布局校验与按需解码 | MDTraj 样本、无盒、三值和六值、截断、歧义及错误拓扑通过 | 三值盒沿用源结构盒角或提示采用 90° |
 | MDCRD2 | completed | 桌面绑定、播放与普通会话 | Metal 原生窗口测距、播放、会话重开和 PNG 回归通过 | 复用通用缓存、帧数与会话 |
 | NC1 | completed | AMBER NetCDF 头部校验及随机读取 | 独立 CDF-1/CDF-2 样本、单位、晶胞及损坏输入 | 由记录步幅计算偏移 |
@@ -69,6 +87,13 @@
 
 ## 已完成
 
+- 桌面载入、选择、着色与投影共用类型化命令。透视为默认，可从 View 菜单或 `projection orthographic` 切换正交。正交相机和 XYZ 使用会话 1.4。 [命令速查](../user-guide/desktop-commands.md) · [JSON Schema 1.4](../benchmark-grounded-method-research/rust-molecular-viewer/session-1.4.schema.json)
+- macOS 在系统菜单栏显示 AXMol 菜单，Windows 在窗口顶部显示菜单。文件、选择、投影和表示开关由菜单提供。表示参数、光照、测量和导入通过菜单按需打开，每次显示一个侧栏面板。 [桌面菜单](../user-guide/desktop-commands.md#桌面菜单)
+- 线框按键级显示，支持端点分色、单端可见的半键与键拾取。拾取日志标明来源、键级、两端原子及对象和实例。
+- 桌面默认用文件注释绘制蛋白 cartoon。活动蛋白记录缺少注释时，自动后台计算该帧的 DSSP。`dssp on` 强制计算，`dssp file` 只用文件注释，`dssp auto` 恢复默认。`dssp list` 显示残基编号、原码和可用的 altloc。切帧和切换对象会使旧任务失效。 [使用方法](../user-guide/desktop-commands.md#按帧计算蛋白二级结构)
+- 分子表面 GPU 拾取返回三角形或点编号和 Å 坐标，并另外报告关联原子。实体、线框、点和透明表面使用相同的命中契约。 [GPU 表示计划](../benchmark-grounded-method-research/rust-molecular-viewer/gpu-representation-plan.md)
+- 新视图的 `show surface` 默认生成 SES 并按链着色。混有水和其他原子的结构默认排除水。VdW 和 SAS 使用场梯度插值法线。 [桌面命令速查](../user-guide/desktop-commands.md)
+- 普通 `.xyz`、`.xyz.gz` 和 XYZ 文本粘贴已接入。按块载入独立记录，保持元素、标题和 Å 坐标。
 - 原子、残基和链键绑定所属拓扑。导入记录与桌面 Document 共享不可变拓扑，文件往返按各自拓扑核对端点与属性。
 - 周期空间选择使用最短镜像距离并拒绝退化晶胞。桌面距离推断跳过同一残基内不同 altloc 的原子对，保留文件显式键。
 - 分子表面在初始顶点容量不足时读取实际顶点数，按 GPU 预算扩容并复用标量场。仍超出预算时逐步调粗采样间距并报告实际值，PNG 等网格完成或报错后开始捕获。 [GPU 表示计划](../benchmark-grounded-method-research/rust-molecular-viewer/gpu-representation-plan.md)
@@ -93,6 +118,13 @@
 
 ## 验证
 
+- 按需侧栏通过 egui 交互回归。全 workspace 通过 210 项测试，含 22 项 macOS 原生窗口回归，跳过性能基准。macOS AppKit 菜单操作及 Windows x64 MSVC 严格 Clippy 复测通过。
+- macOS AppKit 自动操作菜单，核对实际菜单层级、全选、投影及 Cartoon 勾选同步，验证原生打开对话框弹出、取消及取消后菜单继续响应。129 项应用测试通过，含 22 项 macOS 原生窗口回归。格式检查、macOS 严格 Clippy、Windows x64 MSVC 交叉检查及严格 Clippy、无桌面 feature 领域测试通过。
+- 使用 `mkdssp 4.6.1` 复算 1CRN，A 链的 46 个原码与上游公开结果逐残基一致。Metal 双帧回归中，移开部分主链后 THR 2 从 E 变为 coil，两个帧的导出均反映各自的计算结果。恢复文件模式并回到首帧后，PNG 与首帧初始画面逐像素一致。 [1CRN 上游记录](https://pdb-redo.eu/dssp/db/pdb_00001crn/legacy)
+- DSSP 接入后，严格工作区 Clippy、157 项工作区默认测试、5 项纯领域测试、54 项桌面自检、91 项桌面二进制测试和 22 项 macOS 原生窗口测试通过。另验证 `mkdssp` 路径失效时仍可用文件注释导出 PNG。桌面二进制测试使用 Apple M1 Pro Metal 和 `mkdssp 4.6.1`，性能基准未运行。
+- DSSP 边界样本与断链修复通过应用测试、无桌面 feature 测试、严格 Clippy、94 项桌面二进制测试及 22 项 macOS 原生窗口测试。Metal 双帧用例修正为两帧均有 46 个已赋值残基。
+- 本轮通过格式检查、严格工作区 Clippy、154 项工作区默认测试、5 项无桌面 feature 领域测试和 54 项桌面自检。Apple M1 Pro Metal 上通过 87 项桌面测试和 21 项原生窗口测试，跳过性能基准。
+- 正交会话重开后恢复相机与表面，视口 PNG 与同一合成帧的整窗裁剪一致。Metal 测试核对透视和正交下的命中坐标与实际网格三角形，并覆盖透明网格、实体、采样点和前景遮挡。
 - `cargo clippy --locked --workspace --all-targets -- -D warnings` 通过，覆盖桌面二进制与测试目标。
 - 格式检查、147 项工作区默认测试和 54 项桌面自检通过。Apple M1 Pro Metal 上 82 项桌面二进制测试和 20 项原生窗口测试通过，跳过性能基准。
 - 表面容量回归在 Apple M1 Pro Metal 上通过。1TII 的 5,684 个原子以 0.50 Å 请求时实际使用 0.781 Å，首次 PNG 即包含表面。以 0.25 Å 请求时实际使用 0.763 Å。离屏回归以 0.78125 Å 验证扩容复用标量场。
@@ -112,6 +144,7 @@
 
 ## 验收边界
 
+- DSSP 调用外部 `mkdssp`。每个载入源缓存最近一次活动记录与帧的结果。计算使用当前帧的 N、Cα、C、O，按 PDB 坐标精度 0.001 Å 写入，使用笛卡尔距离。计算模式和派生结果在当前桌面会话内生效。5b、5c 的独立样本固定在 4.6.1。
 - 周期距离搜索遇到极端斜晶胞的遍历超限或数值问题时返回错误。替代构象的成键校验限同一残基。
 - 分子网格自动回退最多至 1.0 Å，仍超过预算时提示缩小目标集合。OpenDX 固定网格保留原顶点上限。
 - 轨迹按用户提供的原子行序绑定，校验轨迹记录长度以及可用的原子数；`.mdcrd` 按配套结构的原子数检查行宽。轨迹索引上限为 100 万源帧，解码缓存上限为 256 MiB 和 64 帧。建索引和手动跳帧同步执行，播放读帧在后台执行。TRR、DCD、AMBER NetCDF 和 AMBER ASCII 会话使用内嵌保存，在 128 MiB 解压 JSON 预算内保存坐标、晶胞、可用时间和活动帧。
@@ -121,12 +154,14 @@
 
 ## 风险与阻塞
 
+- Windows 原生菜单和文件对话框尚未在 Windows 上交互验收。
 - GPU 分子表面与桌面测量以活动对象为范围。原生鼠标验收受当前执行进程的 macOS 事件发送权限限制。
 
 ## 下一步
 
-- 进入 11g 的 MD 拓扑与配套坐标，先评估 GROMACS `.top` / `.itp` 与 GRO 的原子顺序、显式键和 include 支持范围。
+- 继续多对象会话、表面、测量及可取消后台任务。
+- 格式任务中的 11g 先验证 GROMACS `.top` / `.itp` 与 GRO。
 
 ## 最后更新时间
 
-- 2026-12-05 16:02 +0800
+- 2026-12-05 20:50 +0800
