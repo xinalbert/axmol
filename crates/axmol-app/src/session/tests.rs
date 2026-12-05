@@ -728,3 +728,70 @@ fn restores_amber_netcdf_time_and_cell_without_the_original_files() {
     restored.activate_record(0, 2).unwrap();
     assert_eq!(restored.active_frame().unwrap().time_ps(), Some(5.0));
 }
+
+#[test]
+fn object_tree_session_restores_ids_visibility_colors_and_inactive_styles() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("scene.axmol");
+    let input = dir.path().join("extra.xyz");
+    fs::write(&input, "1\noxygen\nO 3 0 0\n").unwrap();
+    let mut viewer = app();
+    viewer.load_text(MODELS, ImportFormat::Pdb, "models.pdb");
+    viewer.append_path(&input).unwrap();
+    for command in [
+        "scene group Complex",
+        "scene move 1 3",
+        "scene move 2 3",
+        "scene before 2 1",
+        "scene rename 1 Receptor",
+        "scene hide 1",
+        "scene color 1 cyan",
+        "scene repr 1 show lines",
+    ] {
+        viewer.run_command(command);
+    }
+    viewer.save_session(&path, false).unwrap();
+    let scene = payload(&path);
+    assert_eq!(scene["schema_minor"], 6);
+    assert_eq!(scene["required_features"], json!(["object_tree"]));
+    assert_eq!(scene["active_source"], 2);
+    fs::remove_file(input).unwrap();
+
+    let mut restored = app();
+    restored.open_session(&path).unwrap();
+    let left = &restored.other_objects[0];
+    assert_eq!(left.file.node, 1);
+    assert!(left.style.lines);
+    assert_eq!(left.molecule.color[0], crate::named_color("cyan").unwrap());
+    assert_eq!(restored.loaded.as_ref().unwrap().node, 2);
+    assert!(!restored.object_tree.visible(1));
+    assert!(restored.object_tree.visible(2));
+    assert_eq!(
+        restored
+            .object_tree
+            .sort_rows()
+            .into_iter()
+            .map(|(_, node)| node.id)
+            .collect::<Vec<_>>(),
+        [3, 2, 1]
+    );
+    assert_eq!(restored.object_tree.node(1).unwrap().name, "Receptor");
+
+    let mut corrupt = scene;
+    let group = corrupt["tree"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|node| node["id"] == 3)
+        .unwrap();
+    group["parent"] = json!(3);
+    container::write(&path, &corrupt).unwrap();
+    assert!(
+        restored
+            .open_session(&path)
+            .unwrap_err()
+            .contains("parent group")
+    );
+    assert_eq!(restored.loaded.as_ref().unwrap().node, 2);
+    assert_eq!(restored.object_tree.node(1).unwrap().name, "Receptor");
+}

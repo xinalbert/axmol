@@ -51,7 +51,10 @@ pub struct BondView {
     pub source: BondSource,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum Representation {
     Sticks,
     Spheres,
@@ -99,6 +102,7 @@ pub struct Molecule {
     pub explicit_bond_table: bool,
     pub draw_unbonded_xyz_atoms: bool,
     pub selected: Vec<bool>,
+    pub highlight_selection: bool,
     pub visible: Vec<bool>,
     pub representation_masks: [Option<Vec<bool>>; Representation::ALL.len()],
     pub color: Vec<[f32; 3]>,
@@ -193,6 +197,7 @@ impl Molecule {
             explicit_bond_table,
             draw_unbonded_xyz_atoms: structure.provenance().format() == ImportFormat::Xyz,
             selected: vec![false; n],
+            highlight_selection: true,
             visible: vec![true; n],
             representation_masks: Default::default(),
             color: Vec::new(),
@@ -258,9 +263,12 @@ impl Molecule {
         }
     }
 
-    #[allow(dead_code)]
+    pub fn highlighted(&self, slot: usize) -> bool {
+        self.highlight_selection && self.selected[slot]
+    }
+
     pub fn clear_selection(&mut self) {
-        self.selected = vec![false; self.atoms.len()];
+        self.selected.fill(false);
     }
 
     pub fn set_visible_selected(&mut self, visible: bool) {

@@ -39,6 +39,21 @@ fn default_surface_mask(molecule: &Molecule) -> Option<Vec<bool>> {
     None
 }
 
+pub(super) fn scoped_representation_mask(
+    previous: Option<&[bool]>,
+    enabled: bool,
+    scope: &[bool],
+    show: bool,
+) -> Vec<bool> {
+    let mut mask = previous.map_or_else(|| vec![enabled; scope.len()], <[bool]>::to_vec);
+    for (&included, visible) in scope.iter().zip(&mut mask) {
+        if included {
+            *visible = show;
+        }
+    }
+    mask
+}
+
 impl Patch {
     fn bytes(&self) -> usize {
         match self {
@@ -157,16 +172,8 @@ impl AxmolApp {
                 .as_mut()
                 .map(|mol| &mut mol.representation_masks[kind as usize]);
             let mut next = scope.map_or(default_mask, |scope| {
-                let mut mask = old_mask
-                    .as_ref()
-                    .and_then(|mask| (**mask).clone())
-                    .unwrap_or_else(|| vec![old_show; scope.len()]);
-                for (included, visible) in scope.iter().zip(&mut mask) {
-                    if *included {
-                        *visible = show;
-                    }
-                }
-                Some(mask)
+                let previous = old_mask.as_ref().and_then(|mask| mask.as_deref());
+                Some(scoped_representation_mask(previous, old_show, scope, show))
             });
             let new_show = if scope.is_some() { old_show } else { show };
             let mask_changed = old_mask.as_ref().is_some_and(|mask| **mask != next);

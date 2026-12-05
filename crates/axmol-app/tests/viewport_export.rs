@@ -147,6 +147,107 @@ fn desktop_append_draws_both_objects_and_focus_keeps_the_scene() {
 
 #[test]
 #[ignore = "opens a native desktop window"]
+fn desktop_scene_script_restores_a_hidden_active_object_and_group_style() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    std::fs::write(path.join("left.xyz"), "1\nleft\nC -3 0 0\n").unwrap();
+    std::fs::write(path.join("right.xyz"), "1\nright\nO 3 0 0\n").unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command.current_dir(path).args([
+        "--open",
+        "left.xyz",
+        "--run",
+        "append right.xyz",
+        "--run",
+        "scene group Complex",
+        "--run",
+        "scene move 1 3",
+        "--run",
+        "scene move 2 3",
+        "--run",
+        "scene before 2 1",
+        "--run",
+        "scene color 3 cyan",
+        "--run",
+        "scene repr 3 show spheres",
+        "--run",
+        "scene label 3 show",
+        "--run",
+        "scene hide 2",
+        "--run",
+        "scene list",
+        "--run",
+        "save_session scene.axmol",
+        "--run",
+        "save original.png",
+        "--screenshot",
+        "window.png",
+    ]);
+    let output = run_desktop(command, path);
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    assert!(
+        log.contains("2 object right.xyz [hidden] [active]"),
+        "{log}"
+    );
+    std::fs::remove_file(path.join("left.xyz")).unwrap();
+    std::fs::remove_file(path.join("right.xyz")).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command.current_dir(path).args([
+        "--open",
+        "scene.axmol",
+        "--run",
+        "scene list",
+        "--run",
+        "save restored.png",
+        "--run",
+        "scene label 3 hide",
+        "--run",
+        "save unlabelled.png",
+        "--run",
+        "scene undo",
+        "--run",
+        "scene show 2",
+        "--run",
+        "save both.png",
+        "--screenshot",
+        "restored-window.png",
+    ]);
+    let output = run_desktop(command, path);
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    let group = log.find("3 group Complex [visible]").unwrap();
+    let right = log.find("2 object right.xyz [hidden] [active]").unwrap();
+    let left = log.find("1 object left.xyz [visible]").unwrap();
+    assert!(group < right && right < left, "{log}");
+    let original = Image::read(&path.join("original.png"));
+    let restored = Image::read(&path.join("restored.png"));
+    let unlabelled = Image::read(&path.join("unlabelled.png"));
+    let both = Image::read(&path.join("both.png"));
+    assert!(
+        original.rgba == restored.rgba,
+        "reopening changed the viewport"
+    );
+    assert_ne!(
+        original.rgba, unlabelled.rgba,
+        "label did not affect the viewport"
+    );
+    let cyan =
+        |rgba: &[u8]| rgba[1] > rgba[0].saturating_add(25) && rgba[2] > rgba[0].saturating_add(25);
+    assert!(original.rgba.chunks_exact(4).any(cyan));
+    assert!(
+        original
+            .rgba
+            .chunks_exact(4)
+            .zip(both.rgba.chunks_exact(4))
+            .any(|(hidden, shown)| !cyan(hidden) && cyan(shown))
+    );
+    assert_viewport_crop(&original, &Image::read(&path.join("window.png")));
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
 fn desktop_session_reopens_without_the_source_and_restores_viewport() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("model file.pdb");
@@ -896,8 +997,8 @@ fn check_viewport(viewport_args: &[&str], gpu: bool) {
 }
 
 fn assert_viewport_crop(viewport: &Image, window: &Image) {
-    // The fixtures leave the viewport borders black. Locate them in the
-    // window independently of the app's egui rectangle and DPI calculation.
+    // Locate the black viewport edges independently of its egui rectangle and DPI.
+    // A molecule can intersect a vertical edge, so find the bottom from below.
     let black = [0, 0, 0, 255];
     let middle = window.width / 2;
     let top = (0..window.height)
@@ -912,8 +1013,10 @@ fn assert_viewport_crop(viewport: &Image, window: &Image) {
         .find(|&x| window.pixel(x, top) != black)
         .unwrap();
     let bottom = (top..window.height)
-        .find(|&y| window.pixel(right - 1, y) != black)
-        .unwrap();
+        .rev()
+        .find(|&y| window.pixel(right - 1, y) == black)
+        .unwrap()
+        + 1;
     assert_eq!(
         (viewport.width, viewport.height),
         (right - left, bottom - top)

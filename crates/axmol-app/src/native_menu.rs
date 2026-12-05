@@ -25,6 +25,7 @@ enum Action {
     Panel(SidebarPanel),
     Undo,
     Fit,
+    ToggleObjects,
     #[cfg(target_os = "windows")]
     Quit,
 }
@@ -203,6 +204,7 @@ impl NativeMenu {
             view,
             &[
                 ("Fit Scene", Action::Fit),
+                ("Toggle Objects Panel", Action::ToggleObjects),
                 ("Show Scene Panel", Action::Panel(SidebarPanel::Scene)),
                 ("Show Lighting Panel", Action::Panel(SidebarPanel::Lighting)),
             ],
@@ -298,6 +300,9 @@ impl AxmolApp {
                         self.say(error);
                     }
                 }
+                Action::ToggleObjects => self.submit(Command::Scene(
+                    crate::object_panel::SceneCommand::Panel(!self.object_panel.open),
+                )),
                 Action::Fit => {
                     self.fit_scene();
                     self.dirty = true;

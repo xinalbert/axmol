@@ -150,6 +150,9 @@ pub fn expand_residues(mol: &Molecule, mask: &mut [bool]) {
 
 /// Resolves a bare word the parser could not match to a keyword predicate.
 fn named(mol: &Molecule, store: &SelStore, name: &str) -> Vec<bool> {
+    if name.eq_ignore_ascii_case("sele") {
+        return mol.selected.clone();
+    }
     let n = mol.atoms.len();
     if let Some(m) = store.get(name)
         && m.len() == n

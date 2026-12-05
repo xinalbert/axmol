@@ -2,7 +2,7 @@
 
 ## 保存范围
 
-`.axmol` 用于重新打开工作现场。v1 保存一个源文件的独立 record、各 record 的全部已导入帧、活动 record 和活动帧。相机、显示方式、逐原子颜色与显隐、当前选区、命名选区和测量随当前结构保存。普通保存内嵌分子数据，原文件移动或删除后仍能重开。1.3 支持链接 XTC，重开时从外部轨迹恢复坐标。桌面在载入多个源文件时拒绝写入 v1 会话。PDB、MOL2 等结构导出沿用独立的 writer。多源文件会话与撤销历史属于后续格式扩展。[桌面状态与切帧入口](../../../crates/axmol-app/src/main.rs) · [结构导出与会话总计划](implementation-plan.md#structure-and-session-save)
+`.axmol` 用于重新打开工作现场。各来源保存独立 record、各 record 的全部已导入帧、活动 record 和活动帧。相机、表示、逐原子颜色与显隐、选区和测量随视图保存。普通保存内嵌分子数据，1.3 起可链接外部 XTC。1.6 保存多来源和带编辑的对象树。PDB、MOL2 等结构导出沿用独立的 writer。撤销历史留在当前运行中。 [桌面状态与切帧入口](../../../crates/axmol-app/src/main.rs) · [结构导出与会话总计划](implementation-plan.md#structure-and-session-save)
 
 | 存储组 | 首版数据及约束 |
 | --- | --- |
@@ -24,7 +24,7 @@
 | [PyMOL `.pse`](https://github.com/schrodinger/pymol-open-source/blob/46530027e68dcda561c2126c8e65be8e3102ccc5/modules/pymol/exporting.py) 与 Mol* `.molj` / `.molx` | 各自应用的原生状态格式。PyMOL 提供 `pse_export_version` 处理旧版写出。Mol* 文档区分状态快照与包含资源的 ZIP 会话。 | 参考显式版本转换和自包含资源设计。原生会话的编辑状态和版本迁移以 `.axmol` 规格为准。[Mol* 查看器文档](https://molstar.org/viewer-docs/common-actions/) · [Mol* 会话文件格式](https://molstar.org/me-docs/fileformat/) |
 | [ChimeraX `.cxs`](https://chimerax.readthedocs.io/en/latest/modules/core/session.html) | ChimeraX 原生会话，应用对象分别实现快照与恢复接口 | 参考各类状态对象的保存和恢复边界。 |
 
-`.axmol` 1.0 至 1.5 已接入桌面和控制台。MolViewSpec 场景交换待实施。 [来源记录](source-tracking.md#session-format-sources)
+`.axmol` 1.0 至 1.6 已接入桌面和控制台。MolViewSpec 场景交换待实施。 [来源记录](source-tracking.md#session-format-sources)
 
 ## 文件封装
 
@@ -41,7 +41,7 @@
 
 JSON 根文档包含 `schema_major`、`schema_minor`、`required_features`、结构记录及会话状态。首版数据版本为 1.0。写入时使用文件内稳定的字段名和字符串枚举值。容器版本负责文件头、压缩封装和字节布局，数据版本负责字段及其含义，应用发布版本仅用于来源显示。
 
-持久 ID 在 JSON 中编码为非空字符串，以便在 JavaScript 等只支持有限精度整数的 JSON 实现中无损传递。解析时拒绝同一对象内的重复字段名。发布版本的 schema 固定随版本维护。对未来次版本，读取器按下表核查 `required_features` 和已知字段，再执行同样的语义校验。
+记录、帧与原子的持久 ID 在 JSON 中编码为非空字符串，以便在 JavaScript 等只支持有限精度整数的 JSON 实现中无损传递。对象树节点采用非零 `u32` ID。解析时拒绝同一对象内的重复字段名。发布版本的 schema 固定随版本维护。对未来次版本，读取器按下表核查 `required_features` 和已知字段，再执行同样的语义校验。
 
 读取先查文件头、受支持的算法和声明长度，再按应用配置的上限解压。实测解压长度必须与声明一致，并验证 gzip 校验和与文件末尾。加载未知容器版本、未知算法、截断或超过预算的文件时，在修改工作现场前返回错误。
 
@@ -62,6 +62,10 @@ JSON 根文档包含 `schema_major`、`schema_minor`、`required_features`、结
 正交相机和普通 XYZ 记录从会话 1.4 起支持。正交相机声明 `orthographic_camera`，并在 `view.camera.projection` 写入 `"orthographic"`。XYZ 记录声明 `xyz_records`，对应记录的 `format` 为 `xyz`，各数据块仍独立保存。两者同时使用时声明两项能力。透视相机省略 `projection`，缺少该字段的会话恢复为透视。 [Schema 1.4](session-1.4.schema.json)
 
 会话包含显式原子配色时写为 1.5，声明 `surface_color_overrides`，并在相应原子状态中保存 `explicit_color: true`。旧版会话中，只有与默认元素色不同的颜色会被推断为显式配色。 [Schema 1.5](session-1.5.schema.json)
+
+多来源或对象树经过编辑的场景写为 1.6，顶层声明 `object_tree`。`sources` 中每项由 `id` 和该来源的 `state` 组成，`state` 沿用 1.0 至 1.5 会话结构。`active_source` 指定活动对象，其相机用于整个场景。`tree` 是有序节点数组，成员包括 `id`、`name`、`parent`、`group` 和 `visible`，根节点的 `parent` 为 `null`，兄弟节点按数组中的位置排序。对象可以另存 `palette` 及跨记录的 `representations` 开关。节点 ID 在场景内唯一，每个来源有且仅有一个对象节点，父节点必须是组。读取器校验来源关联、环、32 层深度及最多 4096 个节点。原始单来源场景沿用 1.0 至 1.5 的写入规则。 [Schema 1.6](session-1.6.schema.json) · [使用对象树和命令](../../user-guide/desktop-commands.md#右侧对象树与-scene-命令)
+
+对象节点可选字段 `label` 默认关闭。开启时视口在对象当前帧的中心显示对象名称，组和对象隐藏时不绘制对应标签。组的标签命令作用于现有后代对象，由各对象节点保存状态。
 
 路径为相对于会话目录的 UTF-8 路径，使用 `/` 分隔，允许 `..` 访问上级目录。保存以磁盘上解析后的目录和 XTC 位置计算路径。搬迁时保持两者相对目录布局，原 GRO 或 PDB 可移走。保存与重开均同步流式计算 SHA-256，耗时随 XTC 文件字节数增长。重开在临时工作现场重新建立帧索引，核验文件、数量和指纹后恢复活动帧。轨迹缺失、被替换或验证失败时保留当前工作现场。重开后再次另存时可选择链接或内嵌。
 

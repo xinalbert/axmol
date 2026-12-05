@@ -162,6 +162,15 @@ impl GpuViewport {
     }
 
     fn upload_surface_geometry(&mut self, device: &wgpu::Device, frame: &Frame<'_>) {
+        if !frame.active_visible {
+            self.renderer.clear_surface();
+            let _ = self.renderer.upload_surface_dots(device, None);
+            self.surface_key = None;
+            self.surface_dots_key = None;
+            self.surface_issue = None;
+            self.surface_retry_spacing = None;
+            return;
+        }
         if frame.style.surface_draw_mode == SurfaceDrawMode::Dots {
             let dots_key = PreparedSurfaceDots::cache_key(frame.molecule, frame.style);
             let dots_changed = self.surface_dots_key != Some(dots_key);
@@ -237,9 +246,10 @@ impl GpuViewport {
         queue: &wgpu::Queue,
         frame: &Frame<'_>,
     ) -> Result<(), String> {
-        let mut materials = if frame
-            .molecule
-            .has_representation(frame.style, Representation::Surface)
+        let mut materials = if frame.active_visible
+            && frame
+                .molecule
+                .has_representation(frame.style, Representation::Surface)
         {
             render_data::surface_materials(frame.molecule, frame.style)
         } else {
@@ -339,6 +349,7 @@ impl Drop for GpuViewport {
 
 pub struct Frame<'a> {
     pub molecule: &'a Molecule,
+    pub active_visible: bool,
     pub camera: &'a Camera,
     pub style: &'a Style,
     pub size: [u32; 2],
@@ -371,12 +382,14 @@ impl RenderObject<'_> {
 
 impl Frame<'_> {
     fn objects(&self) -> impl Iterator<Item = RenderObject<'_>> {
-        std::iter::once(RenderObject {
-            molecule: self.molecule,
-            style: self.style,
-            backbone: self.backbone,
-        })
-        .chain(self.additional.iter().copied())
+        self.active_visible
+            .then_some(RenderObject {
+                molecule: self.molecule,
+                style: self.style,
+                backbone: self.backbone,
+            })
+            .into_iter()
+            .chain(self.additional.iter().copied())
     }
 
     fn primitives(&self) -> Vec<Primitive> {
@@ -503,8 +516,12 @@ impl Viewport {
         ctx: &egui::Context,
         frame: &Frame<'_>,
         geometry_changed: bool,
+        invalidate_picks: bool,
     ) -> Option<String> {
-        self.picks.invalidate();
+        // Selection-only redraws preserve the slot mapping of copies already submitted.
+        if invalidate_picks {
+            self.picks.invalidate();
+        }
         let error = if let Some(gpu) = &mut self.gpu {
             match gpu.render(frame, geometry_changed) {
                 Ok(()) => {
@@ -516,6 +533,7 @@ impl Viewport {
                     return None;
                 }
                 Err(error) => {
+                    self.picks.invalidate();
                     gpu.clear();
                     Some(error)
                 }

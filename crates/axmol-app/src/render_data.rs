@@ -78,7 +78,7 @@ pub fn surface_materials(molecule: &Molecule, style: &Style) -> Vec<[f32; 4]> {
         .into_iter()
         .enumerate()
         .map(|(slot, chain_color)| {
-            let [r, g, b] = if molecule.selected[slot] {
+            let [r, g, b] = if molecule.highlighted(slot) {
                 style.selection_color
             } else if molecule.explicit_color[slot] {
                 molecule.color[slot]
@@ -104,7 +104,7 @@ pub fn sweeps(backbone: &Backbone, mol: &Molecule, style: &Style) -> Result<Vec<
             flags[0] |= mol.representation_at(style, Representation::Cartoon, slot);
             flags[1] |= mol.representation_at(style, Representation::Ribbon, slot);
             flags[2] |= mol.representation_at(style, Representation::Putty, slot);
-            flags[3] |= mol.selected[slot];
+            flags[3] |= mol.highlighted(slot);
         }
     }
     let mut sweeps: Vec<Sweep> = Vec::new();
@@ -206,7 +206,7 @@ pub fn primitives(mol: &Molecule, style: &Style, residue_slots: usize) -> Vec<Pr
     if mol.has_representation(style, Representation::Sticks) {
         for bond in visible_bonds(Representation::Sticks) {
             let slots = [bond.a, bond.b];
-            let selected = mol.selected[bond.a] || mol.selected[bond.b];
+            let selected = mol.highlighted(bond.a) || mol.highlighted(bond.b);
             let materials = slots.map(|slot| Material {
                 color: if selected {
                     style.selection_color
@@ -234,7 +234,7 @@ pub fn primitives(mol: &Molecule, style: &Style, residue_slots: usize) -> Vec<Pr
         }
         let ball_radius = if mol.representation_at(style, Representation::Spheres, slot) {
             atom.vdw * style.sphere_scale.max(0.02)
-        } else if mol.selected[slot] {
+        } else if mol.highlighted(slot) {
             style.stick_radius.max(0.25) * 1.2
         } else if (mol.draw_unbonded_xyz_atoms
             && joints[slot].is_none()
@@ -263,7 +263,7 @@ pub fn primitives(mol: &Molecule, style: &Style, residue_slots: usize) -> Vec<Pr
                 center: atom.pos,
                 radius: ball_radius,
                 material: Material {
-                    color: if mol.selected[slot] {
+                    color: if mol.highlighted(slot) {
                         style.selection_color
                     } else {
                         mol.color[slot]
@@ -295,7 +295,7 @@ fn append_bond_lines(out: &mut Vec<Primitive>, mol: &Molecule, style: &Style, fi
             if !mol.visible[slot] || !mol.representation_at(style, Representation::Lines, slot) {
                 continue;
             }
-            let color = if mol.selected[slot] {
+            let color = if mol.highlighted(slot) {
                 style.selection_color
             } else {
                 mol.color[slot]

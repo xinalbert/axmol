@@ -68,6 +68,7 @@ fn two_objects() -> AxmolApp {
 
 fn frame<'a>(app: &'a AxmolApp, additional: &'a [RenderObject<'a>]) -> viewport::Frame<'a> {
     viewport::Frame {
+        active_visible: true,
         molecule: app.mol.as_ref().unwrap(),
         camera: &app.cam,
         style: &app.style,
@@ -122,8 +123,15 @@ fn wireframe_picks_distinguish_objects_with_matching_atom_serials() {
                 .project([x, 0.3, 0.0], frame.molecule.center, 256.0, 192.0)
                 .unwrap();
             let id = cpu.pick_id[point.y.round() as usize * cpu.width + point.x.round() as usize];
-            app.describe_bond_pick(usize::try_from(id).unwrap())
-                .unwrap()
+            let (slot, label) = app
+                .resolve_bond_pick(
+                    usize::try_from(id).unwrap(),
+                    [point.x, point.y],
+                    [256.0, 192.0],
+                )
+                .unwrap();
+            assert!(app.resolve_pick(slot).unwrap().label.ends_with("O1"));
+            label
         });
         assert!(labels[0].contains("object 1, instance 1"));
         assert!(labels[1].contains("object 2, instance 2"));
@@ -172,6 +180,92 @@ fn cpu_picks_keep_their_object_and_instance_when_focus_changes() {
     app.focus_object(Some("1")).unwrap();
     assert_eq!(picks(&app), [left, right]);
     assert!(app.style.spheres);
+}
+
+#[test]
+fn sele_picks_and_commands_share_a_scene_selection() {
+    let mut app = two_objects();
+    let left = concat!(
+        "HETATM    7  C1  LIG A   1      -3.000   0.000   0.000  1.00  0.00           C\n",
+        "HETATM    8  N1  LIG A   1      -2.000   0.000   0.000  1.00  0.00           N\n",
+        "HETATM    9  O2  LIG B   1      -1.000   0.000   0.000  1.00  0.00           O\nEND\n",
+    );
+    app.load_text(left, ImportFormat::Pdb, "left.pdb");
+    app.append_result(
+        import_text(ImportFormat::Pdb, RIGHT).unwrap(),
+        "right.pdb".into(),
+    )
+    .unwrap();
+    let pick = |app: &mut AxmolApp, result| {
+        app.on_pick(
+            viewport::Pick {
+                pixel: [0, 0],
+                result,
+                surface: None,
+            },
+            256.0,
+            192.0,
+        );
+    };
+    pick(&mut app, Ok(Some(1)));
+    assert_eq!(app.other_objects[0].molecule.selected, [true, true, false]);
+    assert_eq!(app.selection_count(), 2);
+    pick(&mut app, Ok(Some(0)));
+    assert_eq!(app.selection_count(), 3);
+    app.run_command("sele mode atom");
+    pick(&mut app, Ok(Some(2)));
+    assert_eq!(app.other_objects[0].molecule.selected, [true, false, false]);
+    pick(&mut app, Err("test readback error".into()));
+    assert_eq!(app.selection_count(), 2);
+    pick(&mut app, Ok(None));
+    assert_eq!(app.selection_count(), 0);
+
+    app.run_command("select sele, chain A");
+    assert_eq!(app.selection_count(), 3);
+    app.run_command("select sele, sele and not name N1");
+    assert_eq!(app.selection_count(), 2);
+    app.run_command("select sele, (");
+    assert_eq!(app.selection_count(), 2);
+    app.run_command("sele highlight hide");
+    assert!(!app.other_objects[0].molecule.highlighted(0));
+    assert_eq!(app.selection_count(), 2);
+    app.run_command("show lines, sele");
+    assert_eq!(
+        app.other_objects[0].molecule.representation_masks[crate::Representation::Lines as usize]
+            .as_deref(),
+        Some(&[true, false, false][..])
+    );
+    app.run_command("color magenta, sele");
+    let magenta = crate::named_color("magenta").unwrap();
+    assert_eq!(app.mol.as_ref().unwrap().color, [magenta]);
+    assert_eq!(
+        app.other_objects[0].molecule.color[0].map(f32::to_bits),
+        magenta.map(f32::to_bits)
+    );
+    assert_ne!(
+        app.other_objects[0].molecule.color[1].map(f32::to_bits),
+        magenta.map(f32::to_bits)
+    );
+    app.run_command("scene undo");
+    assert_ne!(app.mol.as_ref().unwrap().color, [magenta]);
+    app.run_command("scene focus 1");
+    assert_eq!(app.mol.as_ref().unwrap().selected, [true, false, false]);
+
+    app.run_command("measure pick picked distance");
+    pick(&mut app, Ok(Some(0)));
+    pick(&mut app, Ok(Some(1)));
+    assert!(app.named_measurements.contains_key("picked"));
+    assert_eq!(app.selection_count(), 2);
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("selected.axmol");
+    app.run_command(&format!("save_session \"{}\"", path.display()));
+    app.run_command("unselect");
+    assert_eq!(app.selection_count(), 0);
+    app.run_command(&format!("open_session \"{}\"", path.display()));
+    assert_eq!(app.selection_count(), 2);
+    assert_eq!(app.mol.as_ref().unwrap().selected, [true, false, false]);
+    assert_eq!(app.other_objects[0].molecule.selected, [true]);
 }
 
 #[test]
@@ -258,4 +352,121 @@ fn metal_pick_readback_resolves_both_objects_with_serial_seven() {
     assert_ne!(left.identity.atom(), right.identity.atom());
     assert_ne!(left.identity.object(), right.identity.object());
     assert_ne!(left.identity.instance(), right.identity.instance());
+}
+
+#[test]
+fn scene_commands_target_inactive_objects_and_keep_child_visibility() {
+    let mut app = two_objects();
+    for command in [
+        "scene group Complex",
+        "scene group Ligands",
+        "scene move 4 3",
+        "scene move 1 3",
+        "scene move 2 4",
+        "scene color 3 cyan",
+        "scene repr 3 show lines",
+        "scene rename 1 Receptor",
+        "scene before 4 1",
+    ] {
+        app.run_command(command);
+    }
+    assert_eq!(app.loaded.as_ref().unwrap().node, 2);
+    assert_eq!(app.object_tree.node(1).unwrap().name, "Receptor");
+    assert_eq!(
+        app.object_tree
+            .sort_rows()
+            .into_iter()
+            .map(|(_, node)| node.id)
+            .collect::<Vec<_>>(),
+        [3, 4, 2, 1]
+    );
+    assert!(app.style.lines && app.other_objects[0].style.lines);
+    let cyan = crate::named_color("cyan").unwrap();
+    assert_eq!(app.mol.as_ref().unwrap().color, [cyan]);
+    assert_eq!(app.other_objects[0].molecule.color, [cyan]);
+    app.run_command("scene color 1 orange");
+    assert_eq!(app.mol.as_ref().unwrap().color, [cyan]);
+    assert_ne!(app.other_objects[0].molecule.color, [cyan]);
+    app.run_command("scene undo");
+    assert_eq!(app.other_objects[0].molecule.color, [cyan]);
+    app.run_command("scene hide 2");
+    assert_eq!(app.resolve_pick(0).unwrap().identity.object().get(), 1);
+    app.run_command("scene hide 3");
+    assert!(app.resolve_pick(0).is_none());
+    assert!(
+        app.nearest_object_atom([128.0, 96.0], [256.0, 192.0])
+            .is_none()
+    );
+    app.run_command("scene show 3");
+    assert!(app.object_tree.visible(1));
+    assert!(!app.object_tree.visible(2));
+    let before = app.object_tree.clone();
+    app.run_command("scene move 3 4");
+    assert_eq!(app.object_tree, before);
+    assert!(app.log.last().unwrap().contains("cannot contain itself"));
+    assert_eq!(app.loaded.as_ref().unwrap().node, 2);
+}
+
+#[test]
+fn scene_visibility_offsets_match_rendered_primitives_and_pick_ids() {
+    let mut app = two_objects();
+    let additional = [app.other_objects[0].render_object()];
+    let mut render = frame(&app, &additional);
+    render.active_visible = false;
+    let (primitives, _) = render.geometry().unwrap();
+    assert!(!primitives.is_empty());
+    let cpu = raster::render_primitives(
+        render.molecule.center,
+        render.camera,
+        render.style,
+        render.size,
+        primitives,
+    );
+    assert!(cpu.pick_id.contains(&0));
+    assert!(cpu.pick_id.iter().all(|id| *id <= 0));
+    app.run_command("scene hide 2");
+    assert_eq!(app.resolve_pick(0).unwrap().identity.object().get(), 1);
+}
+
+#[test]
+fn scene_colors_are_undone_as_a_batch_and_survive_record_switching() {
+    let mut app = app();
+    let result = import_text(
+        ImportFormat::Xyz,
+        "1\ncarbon\nC 0 0 0\n1\noxygen\nO 0 0 0\n",
+    )
+    .unwrap();
+    app.load_result(result, "records.xyz".into()).unwrap();
+    app.append_result(
+        import_text(ImportFormat::Pdb, RIGHT).unwrap(),
+        "right.pdb".into(),
+    )
+    .unwrap();
+    for command in [
+        "scene group Complex",
+        "scene move 1 3",
+        "scene move 2 3",
+        "scene color 3 cyan",
+        "scene repr 3 hide spheres",
+        "scene repr 3 show sticks",
+        "scene focus 1",
+    ] {
+        app.run_command(command);
+    }
+    let first_key = app.loaded.as_ref().unwrap().identity().unwrap().0;
+    app.activate_record(1, 0).unwrap();
+    let file = app.loaded.as_ref().unwrap();
+    assert_ne!(file.identity().unwrap().0, first_key);
+    assert_eq!(file.node, 1);
+    assert_eq!(app.object_tree.node(1).unwrap().parent, Some(3));
+    let cyan = crate::named_color("cyan").unwrap();
+    assert_eq!(app.mol.as_ref().unwrap().color, [cyan]);
+    assert!(app.style.sticks && !app.style.spheres);
+    app.run_command("scene undo");
+    assert!(!app.style.sticks && !app.other_objects[0].style.sticks);
+    app.run_command("scene undo");
+    assert!(app.style.spheres && app.other_objects[0].style.spheres);
+    app.run_command("scene undo");
+    assert_ne!(app.mol.as_ref().unwrap().color, [cyan]);
+    assert_ne!(app.other_objects[0].molecule.color, [cyan]);
 }

@@ -26,6 +26,8 @@ mod gpu;
 mod measurement;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod native_menu;
+mod object_panel;
+mod object_tree;
 mod playback;
 mod raster;
 mod render_data;
@@ -33,6 +35,7 @@ mod representation;
 mod scalar_color;
 mod scene;
 mod selection;
+mod selection_ui;
 mod selftest;
 mod session;
 mod sheet;
@@ -77,6 +80,7 @@ struct Measure {
 }
 
 struct LoadedFile {
+    node: object_tree::NodeId,
     name: String,
     result: ImportResult,
     active: Option<(usize, usize)>,
@@ -128,6 +132,9 @@ struct AxmolApp {
     loaded: Option<LoadedFile>,
     document: Document,
     other_objects: Vec<desktop_scene::ObjectWorkspace>,
+    object_tree: object_tree::ObjectTree,
+    object_panel: object_panel::ObjectPanel,
+    scene_history: object_panel::SceneHistory,
     volume: Option<Volume>,
     style: Style,
     backbone: Option<Result<Backbone, String>>,
@@ -161,6 +168,7 @@ struct AxmolApp {
     sidebar_panel: Option<SidebarPanel>,
     /// Selections the user saved by name (`create sel1, ...`).
     sel_store: selection::SelStore,
+    sele: selection_ui::SelectionView,
     dirty: bool,
     geometry_dirty: bool,
 }
@@ -177,6 +185,9 @@ impl AxmolApp {
             loaded: None,
             document: Document::default(),
             other_objects: Vec::new(),
+            object_tree: object_tree::ObjectTree::default(),
+            object_panel: object_panel::ObjectPanel::default(),
+            scene_history: object_panel::SceneHistory::default(),
             volume: None,
             style: Style::default(),
             backbone: None,
@@ -209,6 +220,7 @@ impl AxmolApp {
             batch_result,
             save_name: "axmol_view.png".to_string(),
             sel_store: selection::SelStore::default(),
+            sele: selection_ui::SelectionView::default(),
             dirty: true,
             geometry_dirty: true,
         };
@@ -297,7 +309,10 @@ impl AxmolApp {
             ));
         }
         let mut document = Document::default();
-        let file = LoadedFile::register(&mut document, name, result)?;
+        let mut file = LoadedFile::register(&mut document, name, result)?;
+        let mut tree = object_tree::ObjectTree::default();
+        file.node = tree.add_source(&file.name)?;
+        self.replace_object_tree(tree);
         self.playback.pause();
         self.document = document;
         self.other_objects.clear();
@@ -430,6 +445,7 @@ impl AxmolApp {
         let (object, _) = file.identities[record].ok_or("record has no coordinate frame")?;
         let name = LoadedFile::molecule_name(structure, &file.name);
         let mut molecule = Molecule::from_frame(structure, Some(&data), name);
+        molecule.highlight_selection = self.sele.highlight;
         self.document
             .set_object_frame(object, data)
             .map_err(|error| error.to_string())?;
@@ -463,7 +479,18 @@ impl AxmolApp {
         self.mol = Some(molecule);
         self.backbone = None;
         if !same_record {
+            let node = self.object_tree.node(file.node)?;
+            let representations = node.representations.clone();
+            if let Some(palette) = node.palette
+                && let Some(molecule) = &mut self.mol
+            {
+                palette.apply(molecule);
+            }
             self.set_initial_representation();
+            for (kind, show) in representations {
+                self.style.set_representation(kind, show);
+            }
+            self.prepare_backbone();
         }
         self.invalidate_geometry();
         if let Some(message) = message {
@@ -642,10 +669,6 @@ impl AxmolApp {
                 i += 1;
                 continue;
             }
-            if lw == "sele" {
-                i += 1;
-                continue;
-            }
             let m = self.select_atom_mask(&mut i, words)?;
             mask = Some(match mask {
                 None => m,
@@ -764,18 +787,17 @@ impl AxmolApp {
             .into_iter()
             .find(|kind| kind.name() == name)
         {
+            if scope.is_some_and(selection_ui::is_sele) {
+                return self.execute(Command::Select(Selection::Display(kind, show)));
+            }
             let mask = if let Some(scope) = scope {
                 let mol = self.mol.as_ref().ok_or("load a molecule first")?;
                 if scope.is_empty() {
                     return Err(format!("usage: show|hide {}, <selection>", kind.name()));
                 }
-                let mut mask = if matches!(scope.to_ascii_lowercase().as_str(), "sel" | "sele") {
-                    mol.selected.clone()
-                } else {
-                    let expr =
-                        parse_selection(&normalize_selection(scope)).map_err(|e| e.to_string())?;
-                    selection::eval(mol, &self.sel_store, &expr)
-                };
+                let expr =
+                    parse_selection(&normalize_selection(scope)).map_err(|e| e.to_string())?;
+                let mut mask = selection::eval(mol, &self.sel_store, &expr);
                 if !mask.iter().any(|&selected| selected) {
                     return Err(format!("selection matches no atoms: {scope}"));
                 }
@@ -824,12 +846,16 @@ impl AxmolApp {
                     .any(|residue| selection::is_polymer_residue(residue.name()))
             });
         self.prepare_backbone();
-        self.style.cartoon = self.backbone.as_ref().is_some_and(|backbone| {
+        self.style.cartoon = Self::has_cartoon(self.backbone.as_ref());
+        self.style.spheres = !self.style.cartoon;
+    }
+
+    fn has_cartoon(backbone: Option<&Result<Backbone, String>>) -> bool {
+        backbone.is_some_and(|backbone| {
             backbone.as_ref().is_ok_and(|backbone| {
                 !backbone.bases.is_empty() || backbone.spans.iter().any(|span| !span.trace_only)
             })
-        });
-        self.style.spheres = !self.style.cartoon;
+        })
     }
 
     fn prepare_backbone(&mut self) {
@@ -972,6 +998,10 @@ impl AxmolApp {
                 let expr = spec.1.trim().to_string();
                 if name.is_empty() || expr.is_empty() {
                     self.say("usage: create <name>, <selection>");
+                    return;
+                }
+                if selection_ui::is_sele(&name) {
+                    self.say("sele is the current selection; use select sele, <expression>");
                     return;
                 }
                 if let Some(mol) = self.mol.clone() {
@@ -1190,6 +1220,7 @@ impl AxmolApp {
                     self.loaded = None;
                     self.document = Document::default();
                     self.other_objects.clear();
+                    self.replace_object_tree(object_tree::ObjectTree::default());
                     self.backbone = None;
                     self.sel_store = selection::SelStore::default();
                     self.measure = Measure::default();
@@ -1225,14 +1256,17 @@ impl AxmolApp {
                     self.say(format!("  FAIL [{}] {}: {}", c.group, c.name, c.detail));
                 }
             }
+            "help" if args == ["scene"] => self.scene_help(),
+            "help" if args == ["select"] || args == ["sele"] => self.sele_help(),
             "help" => {
                 for h in [
                     "select <expr>    e.g. select elem C, chain A, resi 10-20",
                     "                 within 4 of sel / chain A around 5 / byres name CA",
                     "create N,EXPR    save a selection under a name; select N",
-                    "unselect|invert  selection",
+                    "unselect|invert  selection / help select for mouse selection and sele",
                     "dist A B | angle A B C | dihedral A B C D   atom indices start at 0",
                     "measure NAME distance|angle|dihedral A B [C D]",
+                    "measure pick NAME distance|angle|dihedral | measure cancel",
                     "measure list | measure delete NAME | undo",
                     "show|hide X      sticks / spheres / lines / cartoon / ribbon / putty / surface",
                     "show X, expr     display on a selection (e.g. chain A or ligand)",
@@ -1261,6 +1295,7 @@ impl AxmolApp {
                     "surface_display  solid / wireframe / dots",
                     "open FILE        load a structure, .axmol session or OpenDX map (.dx)",
                     "append FILE      add a structure to the current viewport",
+                    "scene list       list groups and objects; help scene shows all scene commands",
                     "objects          list displayed objects and their instance IDs",
                     "object N         make the displayed object with ID N active",
                     "                 .gz is supported for structure files",
@@ -1732,17 +1767,24 @@ impl AxmolApp {
             }
         }
 
-        let overlay = self.overlay();
-        if self.dirty || changed {
+        let active_visible = self
+            .loaded
+            .as_ref()
+            .is_some_and(|file| self.object_tree.visible(file.node));
+        let overlay = active_visible.then(|| self.overlay()).flatten();
+        let frame_changed = self.dirty || changed;
+        if frame_changed || self.sele.needs_redraw {
             self.prepare_backbone();
             if let Some(molecule) = &self.mol {
                 let additional: Vec<_> = self
                     .other_objects
                     .iter()
+                    .filter(|entry| self.object_tree.visible(entry.file.node))
                     .map(desktop_scene::ObjectWorkspace::render_object)
                     .collect();
                 let frame = viewport::Frame {
                     molecule,
+                    active_visible,
                     camera: &self.cam,
                     style: &self.style,
                     size: layout.size,
@@ -1754,7 +1796,12 @@ impl AxmolApp {
                         .as_ref()
                         .and_then(|result| result.as_ref().ok()),
                 };
-                if let Some(error) = self.viewport.render(ui.ctx(), &frame, self.geometry_dirty) {
+                if let Some(error) = self.viewport.render(
+                    ui.ctx(),
+                    &frame,
+                    self.geometry_dirty || self.sele.needs_redraw,
+                    frame_changed,
+                ) {
                     self.say(format!("using CPU viewport: {error}"));
                 }
             } else {
@@ -1762,6 +1809,7 @@ impl AxmolApp {
             }
             self.dirty = false;
             self.geometry_dirty = false;
+            self.sele.needs_redraw = false;
         }
 
         let (redraw, surface_issue) = self
@@ -1773,7 +1821,21 @@ impl AxmolApp {
         }
 
         self.viewport.paint(ui.painter(), rect);
-        self.paint_named_measurements(&ui.painter().with_clip_rect(rect), rect, w, h, scale);
+        self.paint_object_labels(
+            &ui.painter().with_clip_rect(visible_rect),
+            rect,
+            [w, h],
+            scale,
+        );
+        self.paint_selection_labels(
+            &ui.painter().with_clip_rect(visible_rect),
+            rect,
+            [w, h],
+            scale,
+        );
+        if active_visible {
+            self.paint_named_measurements(&ui.painter().with_clip_rect(rect), rect, w, h, scale);
+        }
         if let (Some(ov), Some(mol)) = (&overlay, &self.mol) {
             let mid = std::array::from_fn(|axis| ov.a[axis].midpoint(ov.b[axis]));
             if let Some(s) = self.cam.project(mid, mol.center, w, h) {
@@ -1801,6 +1863,7 @@ impl AxmolApp {
         if let Some(request) = &mut self.capture {
             request.update(ui.ctx(), visible);
         } else if !redraw
+            && !self.sele.needs_redraw
             && !self.viewport.surface_status_pending()
             && !self.dssp_pending()
             && (!self.viewport_exports.is_empty()
@@ -1821,7 +1884,7 @@ impl AxmolApp {
                 self.occluded_frames.load(Ordering::Relaxed),
             ));
         }
-        if self.dirty {
+        if self.dirty || self.sele.needs_redraw {
             ui.ctx().request_repaint();
         } else if self.capture.is_some() {
             ui.ctx()
@@ -1897,7 +1960,7 @@ impl AxmolApp {
             Ok(hit) => hit,
             Err(error) => {
                 self.say(format!("GPU pick readback failed: {error}"));
-                None
+                return;
             }
         };
         if exact == Some(gpu::VOLUME_PICK_SLOT) {
@@ -1909,16 +1972,21 @@ impl AxmolApp {
         }
         let pixel = pick.pixel.map(|coord| coord as f32);
         let mut hit = exact;
-        if let Some(label) = exact.and_then(|id| self.describe_bond_pick(id)) {
+        if let Some((endpoint, label)) =
+            exact.and_then(|id| self.resolve_bond_pick(id, pixel, [width, height]))
+        {
             if self.measure_pick.is_none() {
                 self.say(format!("pick: {label}"));
-                return;
             }
-            // Measurement mode still accepts nearby atom endpoints.
-            hit = None;
+            hit = Some(endpoint);
         }
-        let hit = hit.or_else(|| self.nearest_object_atom(pixel, [width, height]));
+        if self.measure_pick.is_some() && hit.is_none() {
+            hit = self.nearest_object_atom(pixel, [width, height]);
+        }
         let Some(hit) = hit.and_then(|id| self.resolve_pick(id)) else {
+            if self.measure_pick.is_none() && exact.is_none() && self.selection_count() != 0 {
+                self.submit(Command::Select(Selection::Clear));
+            }
             return;
         };
         let object = hit.identity.object();
@@ -1942,39 +2010,19 @@ impl AxmolApp {
             self.say(format!(
                 "surface pick: {primitive} at ({x:.3}, {y:.3}, {z:.3}) Å, atom {label}"
             ));
-            if self.measure_pick.is_none() {
-                return;
-            }
         }
-        if self.loaded.as_ref().and_then(LoadedFile::identity) != Some((object, instance)) {
-            self.say(format!("pick: {label}"));
+        if self.measure_pick.is_some() {
+            if self.loaded.as_ref().and_then(LoadedFile::identity) == Some((object, instance)) {
+                self.pick_measurement_atom(hit.slot, &label);
+            } else {
+                self.say(format!(
+                    "measurement uses the active object; picked {label}"
+                ));
+            }
             return;
         }
-        let slot = hit.slot;
-        if self.pick_measurement_atom(slot, &label) {
-            return;
-        }
-        let had_overlay = self.measure.a.is_some() && self.measure.b.is_some();
-        if self.measure.a.is_none() {
-            self.measure.a = Some(slot);
-            self.say(format!("pick 1: {label}"));
-        } else if self.measure.b.is_none() {
-            self.measure.b = Some(slot);
-            if let (Some(a), Some(b)) = (self.measure.a, self.measure.b)
-                && let Ok(d) = self.measurement_value(Measurement::Distance([a, b]))
-            {
-                self.say(format!("distance = {d:.2} A"));
-            }
-        } else {
-            self.measure = Measure {
-                a: Some(slot),
-                b: None,
-            };
-            self.say(format!("pick 1: {label}"));
-        }
-        if had_overlay || self.measure.b.is_some() {
-            self.dirty = true;
-        }
+        self.submit(Command::Select(Selection::Toggle(hit.identity)));
+        self.say(format!("pick: {label}"));
     }
 
     fn save_viewport_png(&mut self, path: impl AsRef<Path>) {
@@ -2136,6 +2184,7 @@ impl eframe::App for AxmolApp {
             self.fallback_menu(ui);
         }
         self.draw_sidebar(ui);
+        self.draw_object_panel(ui);
 
         egui::CentralPanel::default().show(ui, |ui| {
             self.draw_viewport(ui);
@@ -2171,6 +2220,11 @@ impl AxmolApp {
         egui::Panel::top("fallback_menu").show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
                 ui.menu_button("Panels", |ui| {
+                    let mut open = self.object_panel.open;
+                    if ui.checkbox(&mut open, "Objects").changed() {
+                        self.submit(Command::Scene(object_panel::SceneCommand::Panel(open)));
+                        ui.close();
+                    }
                     for panel in SidebarPanel::ALL {
                         if ui.button(panel.title()).clicked() {
                             self.sidebar_panel = Some(panel);
@@ -2228,7 +2282,6 @@ impl AxmolApp {
     }
 
     fn scene_controls(&mut self, ui: &mut egui::Ui) {
-        self.object_controls(ui);
         if let Some(mol) = self.mol.as_ref() {
             ui.label(mol.selection_report());
         }
@@ -2242,7 +2295,6 @@ impl AxmolApp {
         if !native {
             self.load_path_controls(ui);
         }
-        self.object_controls(ui);
         if !native && ui.button("Save session").clicked() {
             let path = PathBuf::from(self.input_path.trim());
             if let Err(error) = self.session_command(session::SessionCommand::Save(&path)) {
@@ -2296,7 +2348,7 @@ impl AxmolApp {
     }
 
     fn can_save_linked_session(&self) -> bool {
-        self.loaded.as_ref().is_some_and(|file| {
+        self.displayed_objects().any(|(file, _)| {
             file.result.structures().iter().any(|structure| {
                 structure
                     .xtc_source()

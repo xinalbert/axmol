@@ -89,6 +89,22 @@ impl State {
             Mode::Calculate => true,
         }
     }
+
+    pub(super) fn assignment(
+        &self,
+        record: usize,
+        object: ObjectKey,
+        frame: &CoordinateFrame,
+    ) -> Option<&Assignment> {
+        let cached = self.cached.as_ref()?;
+        if self.enabled(record)
+            && cached.target.object == object
+            && std::ptr::eq(frame, cached.target.frame.as_ref())
+        {
+            return cached.result.as_ref().ok();
+        }
+        None
+    }
 }
 
 struct Target {
@@ -149,10 +165,9 @@ impl AxmolApp {
     }
 
     pub(super) fn dssp_assignment(&self) -> Option<&Assignment> {
-        if !self.dssp_enabled() {
-            return None;
-        }
-        self.dssp_current()?.result.as_ref().ok()
+        let file = self.loaded.as_ref()?;
+        file.dssp
+            .assignment(file.active?.0, file.identity()?.0, self.active_frame()?)
     }
 
     pub(super) fn set_dssp(&mut self, action: Action) -> Result<(), String> {

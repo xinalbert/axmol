@@ -5,8 +5,12 @@ use std::path::Path;
 use axmol_io::ImportFormat;
 
 use crate::{
-    AxmolApp, DEMO_PDB, dssp_job, elements, named_color, scalar_color::ScalarField,
-    scene::ProjectionMode,
+    AxmolApp, DEMO_PDB, dssp_job, elements, named_color,
+    object_panel::SelectionStyle,
+    object_tree::Palette,
+    scalar_color::ScalarField,
+    scene::{ProjectionMode, Representation},
+    selection_ui::{PickMode, is_sele},
 };
 
 #[derive(Clone, Copy)]
@@ -21,14 +25,23 @@ pub(super) enum Command<'a> {
     Select(Selection<'a>),
     Color(Color<'a>),
     Projection(ProjectionMode),
+    Scene(crate::object_panel::SceneCommand<'a>),
     Dssp(dssp_job::Action),
 }
 
 #[derive(Clone, Copy)]
 pub(super) enum Selection<'a> {
     Expression(&'a str),
+    SceneExpression(&'a str),
+    Toggle(axmol_app::SceneAtomRef),
+    Count,
     Clear,
     Invert,
+    Mode(PickMode),
+    Highlight(bool),
+    Labels(bool),
+    Display(Representation, bool),
+    Color(Palette),
 }
 
 #[derive(Clone, Copy)]
@@ -64,18 +77,67 @@ impl<'a> Command<'a> {
                 }
             }
             "demo" => Ok(Self::demo()),
-            "select" => Ok(Self::Select(Selection::Expression(arguments))),
+            "select" => Ok(Self::Select(
+                if let Some((target, expression)) = arguments.split_once(',')
+                    && is_sele(target)
+                {
+                    Selection::SceneExpression(expression.trim())
+                } else if is_sele(arguments) {
+                    Selection::Count
+                } else {
+                    Selection::Expression(arguments)
+                },
+            )),
+            "sele" => Selection::parse_control(arguments).map(Self::Select),
             "unselect" => Ok(Self::Select(Selection::Clear)),
             "invert" => Ok(Self::Select(Selection::Invert)),
-            "color" => Color::parse(arguments).map(Self::Color),
+            "color" => {
+                if let Some((color, scope)) = arguments.rsplit_once(',')
+                    && is_sele(scope)
+                {
+                    Color::parse(color).and_then(|color| {
+                        let palette = match color {
+                            Color::Element => Palette::Element,
+                            Color::Chain => Palette::Chain,
+                            Color::Grey => Palette::Solid([0.75; 3]),
+                            Color::Solid { rgb, .. } => Palette::Solid(rgb),
+                            Color::Scalar(..) => {
+                                return Err(
+                                    "use an element, chain, named or RGB color for sele".into()
+                                );
+                            }
+                        };
+                        Ok(Self::Select(Selection::Color(palette)))
+                    })
+                } else {
+                    Color::parse(arguments).map(Self::Color)
+                }
+            }
+            "scene" => crate::object_panel::SceneCommand::parse(arguments).map(Self::Scene),
             "dssp" => dssp_job::Action::parse(arguments).map(Self::Dssp),
             _ => return None,
         })
     }
 }
 
+impl Selection<'_> {
+    fn parse_control(arguments: &str) -> Result<Self, String> {
+        match arguments.split_whitespace().collect::<Vec<_>>().as_slice() {
+            [] | ["count"] => Ok(Self::Count),
+            ["clear"] => Ok(Self::Clear),
+            ["mode", "atom"] => Ok(Self::Mode(PickMode::Atom)),
+            ["mode", "residue"] => Ok(Self::Mode(PickMode::Residue)),
+            ["highlight", "show"] => Ok(Self::Highlight(true)),
+            ["highlight", "hide"] => Ok(Self::Highlight(false)),
+            ["label", "show"] => Ok(Self::Labels(true)),
+            ["label", "hide"] => Ok(Self::Labels(false)),
+            _ => Err("usage: sele [count|clear|mode atom|mode residue|highlight show|highlight hide|label show|label hide]".into()),
+        }
+    }
+}
+
 impl<'a> Color<'a> {
-    fn parse(arguments: &'a str) -> Result<Self, String> {
+    pub(super) fn parse(arguments: &'a str) -> Result<Self, String> {
         let args: Vec<_> = arguments
             .split(|c: char| c == ',' || c.is_whitespace())
             .filter(|arg| !arg.is_empty())
@@ -166,6 +228,7 @@ impl AxmolApp {
             }
             Command::Color(color) => self.apply_color(color),
             Command::Dssp(action) => self.set_dssp(action),
+            Command::Scene(command) => self.execute_scene(command),
         }
     }
 
@@ -178,11 +241,11 @@ impl AxmolApp {
     fn apply_selection(&mut self, selection: Selection<'_>) -> Result<(), String> {
         match selection {
             Selection::Expression(expression) => return self.select_expr(expression),
+            Selection::SceneExpression(expression) => return self.select_scene(expression),
+            Selection::Toggle(atom) => return self.toggle_selected(atom),
+            Selection::Count => self.report_sele(),
             Selection::Clear => {
-                if let Some(mol) = self.mol.as_mut() {
-                    mol.set_selection(vec![false; mol.atoms.len()]);
-                }
-                self.invalidate_geometry();
+                self.clear_sele();
                 self.say("selection cleared");
             }
             Selection::Invert => {
@@ -194,6 +257,11 @@ impl AxmolApp {
                 }
                 self.invalidate_geometry();
             }
+            Selection::Mode(mode) => self.sele.mode = mode,
+            Selection::Highlight(show) => self.highlight_sele(show),
+            Selection::Labels(show) => self.sele.labels = show,
+            Selection::Display(kind, show) => return self.display_sele(kind, show),
+            Selection::Color(palette) => return self.style_sele(SelectionStyle::Color(palette)),
         }
         Ok(())
     }

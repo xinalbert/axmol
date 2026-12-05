@@ -44,6 +44,7 @@ impl LoadedFile {
         }
         let dssp = crate::dssp_job::State::new(&result);
         Ok(Self {
+            node: 0,
             name,
             result,
             active: None,
@@ -56,23 +57,51 @@ impl LoadedFile {
     pub(super) fn identity(&self) -> Option<(ObjectKey, InstanceKey)> {
         self.identities.get(self.active?.0).copied().flatten()
     }
+
+    pub(super) fn build_backbone(
+        &self,
+        document: &Document,
+        molecule: &Molecule,
+    ) -> Option<Result<Backbone, String>> {
+        let (record, frame) = self.active?;
+        let (key, _) = self.identity()?;
+        let data = document.object(key).ok()?.frame();
+        Some(Backbone::build_frame(
+            &self.result.structures()[record],
+            frame,
+            data,
+            molecule,
+            self.dssp.assignment(record, key, data),
+        ))
+    }
 }
 
 #[cfg(test)]
 mod tests;
 
 pub(super) struct ObjectWorkspace {
-    file: LoadedFile,
-    molecule: Molecule,
-    style: Style,
-    backbone: Option<Result<Backbone, String>>,
-    measure: Measure,
-    measurements: BTreeMap<String, Measurement>,
-    history: History,
-    selections: SelStore,
+    pub(super) file: LoadedFile,
+    pub(super) molecule: Molecule,
+    pub(super) style: Style,
+    pub(super) backbone: Option<Result<Backbone, String>>,
+    pub(super) measure: Measure,
+    pub(super) measurements: BTreeMap<String, Measurement>,
+    pub(super) history: History,
+    pub(super) selections: SelStore,
 }
 
 impl ObjectWorkspace {
+    pub(super) fn prepare_backbone(&mut self, document: &Document) {
+        if self.backbone.is_some()
+            || !crate::Representation::ALL.into_iter().any(|kind| {
+                kind.is_backbone() && self.molecule.has_representation(&self.style, kind)
+            })
+        {
+            return;
+        }
+        self.backbone = self.file.build_backbone(document, &self.molecule);
+    }
+
     pub(super) fn render_object(&self) -> RenderObject<'_> {
         RenderObject {
             molecule: &self.molecule,
@@ -111,11 +140,13 @@ impl AxmolApp {
             .first()
             .filter(|structure| !structure.frames().is_empty())
             .ok_or_else(|| format!("{name}: no structure with coordinates"))?;
-        let molecule =
+        let mut molecule =
             Molecule::from_structure(structure, 0, LoadedFile::molecule_name(structure, &name));
+        molecule.highlight_selection = self.sele.highlight;
         let mut document = self.document.clone();
         let mut file = LoadedFile::register(&mut document, name, result)?;
         file.active = Some((0, 0));
+        file.node = self.object_tree.add_source(&file.name)?;
         let (object, instance) = file.identity().ok_or("missing object identity")?;
         for diagnostic in file.result.diagnostics() {
             self.say(format!(
@@ -146,7 +177,7 @@ impl AxmolApp {
         Ok(())
     }
 
-    fn take_object(&mut self) -> Option<ObjectWorkspace> {
+    pub(super) fn take_object(&mut self) -> Option<ObjectWorkspace> {
         let file = self.loaded.take()?;
         let molecule = self.mol.take()?;
         self.playback.pause();
@@ -203,7 +234,9 @@ impl AxmolApp {
         Ok(())
     }
 
-    fn displayed_objects(&self) -> impl Iterator<Item = (&LoadedFile, RenderObject<'_>)> {
+    pub(super) fn displayed_objects(
+        &self,
+    ) -> impl Iterator<Item = (&LoadedFile, RenderObject<'_>)> {
         self.loaded
             .as_ref()
             .zip(self.mol.as_ref())
@@ -228,6 +261,11 @@ impl AxmolApp {
             )
     }
 
+    fn visible_objects(&self) -> impl Iterator<Item = (&LoadedFile, RenderObject<'_>)> {
+        self.displayed_objects()
+            .filter(|(file, _)| self.object_tree.visible(file.node))
+    }
+
     fn object_rows(&self) -> Vec<(u32, String, bool)> {
         let mut rows: Vec<_> = self
             .displayed_objects()
@@ -239,14 +277,13 @@ impl AxmolApp {
                     .objects()
                     .iter()
                     .find(|object| object.key() == key)?;
+                let name = self
+                    .object_tree
+                    .node(file.node)
+                    .map_or(definition.name(), |node| &node.name);
                 Some((
                     key.get(),
-                    format!(
-                        "{}  {}  (instance {})",
-                        key.get(),
-                        definition.name(),
-                        instance.get()
-                    ),
+                    format!("{}  {}  (instance {})", key.get(), name, instance.get()),
                     index == 0,
                 ))
             })
@@ -265,25 +302,20 @@ impl AxmolApp {
         }
     }
 
-    pub(super) fn object_controls(&mut self, ui: &mut egui::Ui) {
-        for (id, label, active) in self.object_rows() {
-            if ui.selectable_label(active, label).clicked()
-                && let Err(error) = self.focus_object(Some(&id.to_string()))
-            {
-                self.say(error);
-            }
-        }
-    }
-
     pub(super) fn fit_scene(&mut self) {
         let Some(molecule) = &self.mol else { return };
-        if self.other_objects.is_empty() {
+        if self.other_objects.is_empty()
+            && self
+                .loaded
+                .as_ref()
+                .is_some_and(|file| self.object_tree.visible(file.node))
+        {
             self.cam.fit(molecule.radius);
             return;
         }
         let mut lo = [f32::INFINITY; 3];
         let mut hi = [f32::NEG_INFINITY; 3];
-        for (_, view) in self.displayed_objects() {
+        for (_, view) in self.visible_objects() {
             for atom in view.molecule.atoms.iter().filter(|atom| atom.present) {
                 for axis in 0..3 {
                     lo[axis] = lo[axis].min(atom.pos[axis] - atom.radius);
@@ -302,7 +334,7 @@ impl AxmolApp {
     }
 
     pub(super) fn resolve_pick(&self, mut id: usize) -> Option<ObjectPick> {
-        for (file, view) in self.displayed_objects() {
+        for (file, view) in self.visible_objects() {
             let count = view.pick_slots();
             if id >= count {
                 id -= count;
@@ -345,11 +377,19 @@ impl AxmolApp {
         None
     }
 
-    pub(super) fn describe_bond_pick(&self, mut id: usize) -> Option<String> {
-        for (file, view) in self.displayed_objects() {
+    pub(super) fn resolve_bond_pick(
+        &self,
+        mut id: usize,
+        pixel: [f32; 2],
+        [width, height]: [f32; 2],
+    ) -> Option<(usize, String)> {
+        let center = self.mol.as_ref()?.center;
+        let mut offset = 0;
+        for (file, view) in self.visible_objects() {
             let count = view.pick_slots();
             if id >= count {
                 id -= count;
+                offset += count;
                 continue;
             }
             let bond = view
@@ -358,6 +398,18 @@ impl AxmolApp {
                 .get(id.checked_sub(view.first_bond_slot())?)?;
             let [left, right] =
                 [bond.a, bond.b].map(|slot| crate::raster::describe_atom(view.molecule, slot));
+            let distance = |slot: usize| {
+                self.cam
+                    .project(view.molecule.atoms[slot].pos, center, width, height)
+                    .map_or(f32::INFINITY, |point| {
+                        (point.x - pixel[0]).hypot(point.y - pixel[1])
+                    })
+            };
+            let slot = if distance(bond.b) < distance(bond.a) {
+                bond.b
+            } else {
+                bond.a
+            };
             let (object, instance) = file.identity()?;
             let order = match bond.order {
                 axmol_core::BondOrder::Unknown => "unknown order",
@@ -371,10 +423,13 @@ impl AxmolApp {
                 axmol_core::BondSource::ComponentDictionary => "dictionary",
                 axmol_core::BondSource::GeometryInferred => "distance inferred",
             };
-            return Some(format!(
-                "bond ({order}, {source}): {left} — {right} [object {}, instance {}]",
-                object.get(),
-                instance.get()
+            return Some((
+                offset + slot,
+                format!(
+                    "bond ({order}, {source}): {left} — {right} [object {}, instance {}]",
+                    object.get(),
+                    instance.get()
+                ),
             ));
         }
         None
@@ -383,7 +438,7 @@ impl AxmolApp {
     pub(super) fn nearest_object_atom(&self, pixel: [f32; 2], size: [f32; 2]) -> Option<usize> {
         let mut offset = 0;
         let mut best = None;
-        for (_, view) in self.displayed_objects() {
+        for (_, view) in self.visible_objects() {
             if let Some((distance, slot)) = crate::raster::nearest_atom(
                 view.molecule,
                 &self.cam,

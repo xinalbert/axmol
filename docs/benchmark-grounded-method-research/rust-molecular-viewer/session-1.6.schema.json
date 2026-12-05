@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AXMol session payload 1.6",
+  "type": "object",
+  "properties": {
+    "schema_major": {"const":1},
+    "schema_minor": {"const":6},
+    "required_features": {"const":["object_tree"]},
+    "active_source": {"$ref":"#/$defs/node_id"},
+    "tree": {
+      "type":"array", "minItems":1, "maxItems":4096,
+      "items":{"$ref":"#/$defs/node"}
+    },
+    "sources": {
+      "type":"array", "minItems":1, "maxItems":4096,
+      "items":{"$ref":"#/$defs/source"}
+    }
+  },
+  "required": ["schema_major", "schema_minor", "required_features", "active_source", "tree", "sources"],
+  "additionalProperties": false,
+  "$defs": {
+    "node_id": {"type":"integer", "minimum":1, "maximum":4294967295},
+    "node": {
+      "type":"object",
+      "properties": {
+        "id":{"$ref":"#/$defs/node_id"},
+        "name":{"type":"string", "minLength":1, "maxLength":240},
+        "parent":{"anyOf":[{"type":"null"},{"$ref":"#/$defs/node_id"}]},
+        "group":{"type":"boolean"},
+        "visible":{"type":"boolean"},
+        "label":{"type":"boolean"},
+        "palette":{
+          "oneOf":[
+            {"enum":["element","chain"]},
+            {
+              "type":"object",
+              "properties":{"solid":{"type":"array", "minItems":3, "maxItems":3, "items":{"type":"number", "minimum":0, "maximum":1}}},
+              "required":["solid"], "additionalProperties":false
+            }
+          ]
+        },
+        "representations":{
+          "type":"object",
+          "propertyNames":{"enum":["sticks","spheres","lines","cartoon","ribbon","putty"]},
+          "additionalProperties":{"type":"boolean"}
+        }
+      },
+      "if":{"properties":{"group":{"const":true}}},
+      "then":{
+        "properties":{"label":{"const":false}},
+        "not":{"anyOf":[{"required":["palette"]},{"required":["representations"]}]}
+      },
+      "required":["id","name","parent","group","visible"],
+      "additionalProperties":false
+    },
+    "source": {
+      "type":"object",
+      "properties": {
+        "id":{"$ref":"#/$defs/node_id"},
+        "state":{"oneOf":[
+          {"$ref":"session-1.0.schema.json"}, {"$ref":"session-1.1.schema.json"},
+          {"$ref":"session-1.2.schema.json"}, {"$ref":"session-1.3.schema.json"},
+          {"$ref":"session-1.4.schema.json"}, {"$ref":"session-1.5.schema.json"}
+        ]}
+      },
+      "required":["id","state"],
+      "additionalProperties":false
+    }
+  }
+}

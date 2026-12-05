@@ -19,14 +19,17 @@ use trajectory::ExternalXtc;
 
 use crate::{
     AxmolApp, LoadedFile, Measure,
+    desktop_scene::ObjectWorkspace,
     measurement::{MEASUREMENT_LIMIT, Measurement, valid_name},
+    object_tree::{NodeId, ObjectTree},
     scene::{Camera, Molecule, ProjectionMode, Representation, Style},
     selection::SelStore,
     surface::{SurfaceDrawMode, SurfaceKind},
 };
 
 const SCHEMA_MAJOR: u16 = 1;
-const SCHEMA_MINOR: u16 = 5;
+const SCHEMA_MINOR: u16 = 6;
+const OBJECT_TREE: &str = "object_tree";
 const NAMED_MEASUREMENTS: &str = "named_measurements";
 const GRO_RECORDS: &str = "gro_records";
 const EXTERNAL_XTC: &str = "external_xtc";
@@ -180,6 +183,40 @@ struct Session {
     active_record: String,
     active_frame: String,
     view: View,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SceneSession {
+    #[serde(flatten)]
+    version: Version,
+    active_source: NodeId,
+    tree: ObjectTree,
+    sources: Vec<SceneSource>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SceneSource {
+    id: NodeId,
+    state: Session,
+}
+
+struct RestoredSource {
+    object: ObjectWorkspace,
+    camera: Camera,
+    frame_count: usize,
+    record: usize,
+    frame: usize,
+    record_count: usize,
+    read_only: bool,
+}
+
+struct SourceView<'a> {
+    file: &'a LoadedFile,
+    molecule: &'a Molecule,
+    style: &'a Style,
+    selections: &'a SelStore,
+    measure: &'a Measure,
+    measurements: &'a BTreeMap<String, Measurement>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -395,20 +432,20 @@ impl View {
         self.atoms.iter().any(|atom| atom.explicit_color)
     }
 
-    fn capture(app: &AxmolApp, molecule: &Molecule, ids: &[String]) -> Result<Self, String> {
-        let camera = CameraRow::from(&app.cam);
+    fn capture(source: &SourceView<'_>, camera: &Camera, ids: &[String]) -> Result<Self, String> {
+        let camera = CameraRow::from(camera);
         camera.validate()?;
-        validate_style(&app.style)?;
-        check_selection_budget(ids.len(), app.sel_store.named.len())?;
+        validate_style(source.style)?;
+        check_selection_budget(ids.len(), source.selections.named.len())?;
         let atoms = ids
             .iter()
             .enumerate()
             .map(|(slot, id)| AtomViewRow {
                 id: id.clone(),
-                color: molecule.color[slot],
-                explicit_color: molecule.explicit_color[slot],
-                visible: molecule.visible[slot],
-                selected: molecule.selected[slot],
+                color: source.molecule.color[slot],
+                explicit_color: source.molecule.explicit_color[slot],
+                visible: source.molecule.visible[slot],
+                selected: source.molecule.selected[slot],
             })
             .collect::<Vec<_>>();
         if atoms.iter().any(|atom| !valid_color(atom.color)) {
@@ -426,21 +463,21 @@ impl View {
             .map(|kind| {
                 (
                     kind.name().to_owned(),
-                    molecule.representation_masks[kind as usize]
+                    source.molecule.representation_masks[kind as usize]
                         .as_deref()
                         .map(store_mask),
                 )
             })
             .collect();
-        let named_selections = app
-            .sel_store
+        let named_selections = source
+            .selections
             .named
             .iter()
             .map(|(name, mask)| (name.clone(), store_mask(mask)))
             .collect();
         let atom_id = |slot: usize| ids[slot].clone();
-        let named_measurements = app
-            .named_measurements
+        let named_measurements = source
+            .measurements
             .iter()
             .map(|(name, &measurement)| {
                 let row = match measurement {
@@ -453,11 +490,11 @@ impl View {
             .collect();
         Ok(Self {
             camera,
-            style: app.style.clone(),
+            style: source.style.clone(),
             atoms,
             representations,
             named_selections,
-            measure: [app.measure.a, app.measure.b].map(|slot| slot.map(|i| ids[i].clone())),
+            measure: [source.measure.a, source.measure.b].map(|slot| slot.map(|i| ids[i].clone())),
             named_measurements,
         })
     }
@@ -589,70 +626,64 @@ impl AxmolApp {
         if self.volume.is_some() {
             return Err("close the OpenDX volume before saving a v1 session".into());
         }
-        if !self.other_objects.is_empty() {
-            return Err("v1 sessions support one loaded source file".into());
-        }
         let file = self
             .loaded
             .as_ref()
             .ok_or("load a structure before saving a session")?;
-        let (record, frame) = file.active.ok_or("no active record")?;
-        let molecule = self.mol.as_ref().ok_or("no active molecule")?;
-        let structures = file.result.structures();
-        let is_indexed_xtc = |structure: &ImportedStructure| {
-            structure
-                .xtc_source()
-                .is_some_and(axmol_io::XtcSource::is_indexed)
+        let active = SourceView {
+            file,
+            molecule: self.mol.as_ref().ok_or("no active molecule")?,
+            style: &self.style,
+            selections: &self.sel_store,
+            measure: &self.measure,
+            measurements: &self.named_measurements,
         };
-        if link_xtc && !structures.iter().any(is_indexed_xtc) {
-            return Err("attach an indexed XTC before saving a linked session".into());
-        }
-        for structure in structures
-            .iter()
-            .filter(|s| !link_xtc || !is_indexed_xtc(s))
+        if self.other_objects.is_empty() && self.object_tree.is_plain_source(file.node, &file.name)
         {
-            check_inline_trajectory_size(structure)?;
-        }
-        let fresh_ids;
-        let ids = if let Some(session) = &file.session {
-            if session.read_only {
-                return Err("session is read-only in this AXMol version".into());
+            let data = capture_source(&active, &self.cam, path, link_xtc)?;
+            if link_xtc && data.external_xtc.is_empty() {
+                return Err("attach an indexed XTC before saving a linked session".into());
             }
-            &session.ids
+            container::write(path, &data)?;
         } else {
-            fresh_ids = structures
-                .iter()
-                .enumerate()
-                .map(|(i, structure)| StructureIds::new(i, structure))
-                .collect();
-            &fresh_ids
-        };
-        let view = View::capture(self, molecule, ids[record].atoms())?;
-        let mut external_xtc = Vec::new();
-        let records = structures
-            .iter()
-            .zip(ids)
-            .map(|(structure, ids)| {
-                let snapshot = if link_xtc && is_indexed_xtc(structure) {
-                    external_xtc.push(ExternalXtc::capture(path, structure, ids)?);
-                    StructureSnapshot::capture_seed(structure, ids)
-                } else {
-                    StructureSnapshot::capture(structure, ids)
+            let mut sources = Vec::with_capacity(self.other_objects.len() + 1);
+            sources.push(SceneSource {
+                id: file.node,
+                state: capture_source(&active, &self.cam, path, link_xtc)?,
+            });
+            for object in &self.other_objects {
+                let view = SourceView {
+                    file: &object.file,
+                    molecule: &object.molecule,
+                    style: &object.style,
+                    selections: &object.selections,
+                    measure: &object.measure,
+                    measurements: &object.measurements,
                 };
-                snapshot.map_err(|error| error.to_string())
-            })
-            .collect::<Result<_, _>>()?;
-        let data = Session {
-            version: Version::for_view(&view, structures, !external_xtc.is_empty()),
-            source_name: file.name.clone(),
-            display_bond_policy: DisplayBondPolicy::AxmolV1,
-            records,
-            external_xtc,
-            active_record: ids[record].record().to_owned(),
-            active_frame: ids[record].frame_id(frame).into_owned(),
-            view,
-        };
-        container::write(path, &data)?;
+                sources.push(SceneSource {
+                    id: object.file.node,
+                    state: capture_source(&view, &self.cam, path, link_xtc)?,
+                });
+            }
+            if link_xtc
+                && sources
+                    .iter()
+                    .all(|source| source.state.external_xtc.is_empty())
+            {
+                return Err("attach an indexed XTC before saving a linked session".into());
+            }
+            let data = SceneSession {
+                version: Version {
+                    schema_major: SCHEMA_MAJOR,
+                    schema_minor: SCHEMA_MINOR,
+                    required_features: vec![OBJECT_TREE.into()],
+                },
+                active_source: file.node,
+                tree: self.object_tree.clone(),
+                sources,
+            };
+            container::write(path, &data)?;
+        }
         Ok(format!("saved session {}", path.display()))
     }
 
@@ -660,79 +691,220 @@ impl AxmolApp {
         let bytes = container::read(path)?;
         let version: Version = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
         version.validate_major()?;
-        let data: Session = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-        let (has_gro, has_external, has_xyz) = version.validate(&data.view)?;
-        let read_only = version.schema_minor > SCHEMA_MINOR;
-        let (mut result, ids) = restore_records(data.records)?;
-        if has_gro != contains_format(result.structures(), ImportFormat::Gro)
-            || (version.schema_minor == 2 && !has_gro)
-        {
-            return Err("session GRO records do not match the schema and required features".into());
-        }
-        if has_xyz != contains_format(result.structures(), ImportFormat::Xyz) {
-            return Err("session XYZ records do not match the schema and required features".into());
-        }
-        let has_external_rows = !data.external_xtc.is_empty();
-        if has_external != has_external_rows || (version.schema_minor == 3 && !has_external) {
-            return Err(
-                "session external XTC references do not match the schema and required features"
-                    .into(),
-            );
-        }
-        for external in &data.external_xtc {
-            external.restore(path, &mut result, &ids)?;
-        }
-        let record = ids
+        let mut document = axmol_app::Document::default();
+        let (tree, active, mut others) = if version
+            .required_features
             .iter()
-            .position(|ids| ids.record() == data.active_record)
-            .ok_or_else(|| format!("unknown active record {:?}", data.active_record))?;
-        let structure = &result.structures()[record];
-        let frame = resolve_frame(structure, &ids[record], &data.active_frame)
-            .ok_or_else(|| format!("unknown active frame {:?}", data.active_frame))?;
-        let frame_data = structure
-            .load_frame(frame)
-            .map_err(|error| error.to_string())?;
-        let name = LoadedFile::molecule_name(structure, &data.source_name);
-        let mut molecule = match data.display_bond_policy {
-            DisplayBondPolicy::AxmolV1 => Molecule::from_frame(structure, Some(&frame_data), name),
+            .any(|name| name == OBJECT_TREE)
+        {
+            if version.schema_minor != SCHEMA_MINOR || version.required_features != [OBJECT_TREE] {
+                return Err("unsupported object tree session version or required features".into());
+            }
+            let scene: SceneSession =
+                serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+            let ids: std::collections::HashSet<_> =
+                scene.sources.iter().map(|source| source.id).collect();
+            if ids.len() != scene.sources.len() || !ids.contains(&scene.active_source) {
+                return Err("duplicate source or missing active source in scene session".into());
+            }
+            scene.tree.validate(&ids)?;
+            let mut active = None;
+            let mut others = Vec::new();
+            for source in scene.sources {
+                if source.state.version.schema_minor >= SCHEMA_MINOR {
+                    return Err("unsupported nested source session version".into());
+                }
+                let restored = restore_source(path, &mut document, source.id, source.state)?;
+                if source.id == scene.active_source {
+                    active = Some(restored);
+                } else {
+                    others.push(restored.object);
+                }
+            }
+            (
+                scene.tree,
+                active.ok_or("missing active scene source")?,
+                others,
+            )
+        } else {
+            if version.schema_minor == SCHEMA_MINOR {
+                return Err("session schema 1.6 requires the object_tree feature".into());
+            }
+            let state: Session =
+                serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+            let mut tree = ObjectTree::default();
+            let id = tree.add_source(&state.source_name)?;
+            let active = restore_source(path, &mut document, id, state)?;
+            (tree, active, Vec::new())
         };
-        let view =
-            data.view
-                .restore(&mut molecule, ids[record].atoms(), version.schema_minor < 5)?;
         let message = format!(
             "opened {}session {}: record {}/{}, frame {}/{}",
-            if read_only { "read-only " } else { "" },
+            if active.read_only { "read-only " } else { "" },
             path.display(),
-            record + 1,
-            ids.len(),
-            frame + 1,
-            structure.frame_count(),
+            active.record + 1,
+            active.record_count,
+            active.frame + 1,
+            active.frame_count,
         );
-        let mut document = axmol_app::Document::default();
-        let mut file = LoadedFile::register(&mut document, data.source_name, result)?;
-        file.active = Some((record, frame));
-        let (object, _) = file.identity().ok_or("missing session object identity")?;
-        document
-            .set_object_frame(object, frame_data)
-            .map_err(|error| error.to_string())?;
-        file.session = Some(SessionState { ids, read_only });
+        if self.viewport.gpu_enabled() {
+            for object in &mut others {
+                object.prepare_backbone(&document);
+            }
+        }
         self.playback.pause();
         self.document = document;
-        self.other_objects.clear();
-        self.loaded = Some(file);
-        self.mol = Some(molecule);
-        self.style = view.style;
-        self.cam = view.camera;
-        self.sel_store = view.selections;
-        self.measure = view.measure;
+        self.replace_object_tree(tree);
+        self.other_objects = others;
+        self.loaded = Some(active.object.file);
+        self.mol = Some(active.object.molecule);
+        self.style = active.object.style;
+        self.cam = active.camera;
+        self.sel_store = active.object.selections;
+        self.measure = active.object.measure;
         self.clear_measurement_workspace();
-        self.named_measurements = view.named_measurements;
+        self.named_measurements = active.object.measurements;
         self.volume = None;
         self.backbone = None;
         self.viewport.clear();
         self.invalidate_geometry();
         Ok(message)
     }
+}
+
+fn capture_source(
+    source: &SourceView<'_>,
+    camera: &Camera,
+    path: &Path,
+    link_xtc: bool,
+) -> Result<Session, String> {
+    let file = source.file;
+    let (record, frame) = file.active.ok_or("no active record")?;
+    let structures = file.result.structures();
+    let is_indexed_xtc = |structure: &ImportedStructure| {
+        structure
+            .xtc_source()
+            .is_some_and(axmol_io::XtcSource::is_indexed)
+    };
+    for structure in structures
+        .iter()
+        .filter(|s| !link_xtc || !is_indexed_xtc(s))
+    {
+        check_inline_trajectory_size(structure)?;
+    }
+    let fresh_ids;
+    let ids = if let Some(session) = &file.session {
+        if session.read_only {
+            return Err("session is read-only in this AXMol version".into());
+        }
+        &session.ids
+    } else {
+        fresh_ids = structures
+            .iter()
+            .enumerate()
+            .map(|(i, structure)| StructureIds::new(i, structure))
+            .collect();
+        &fresh_ids
+    };
+    let view = View::capture(source, camera, ids[record].atoms())?;
+    let mut external_xtc = Vec::new();
+    let records = structures
+        .iter()
+        .zip(ids)
+        .map(|(structure, ids)| {
+            let snapshot = if link_xtc && is_indexed_xtc(structure) {
+                external_xtc.push(ExternalXtc::capture(path, structure, ids)?);
+                StructureSnapshot::capture_seed(structure, ids)
+            } else {
+                StructureSnapshot::capture(structure, ids)
+            };
+            snapshot.map_err(|error| error.to_string())
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(Session {
+        version: Version::for_view(&view, structures, !external_xtc.is_empty()),
+        source_name: file.name.clone(),
+        display_bond_policy: DisplayBondPolicy::AxmolV1,
+        records,
+        external_xtc,
+        active_record: ids[record].record().to_owned(),
+        active_frame: ids[record].frame_id(frame).into_owned(),
+        view,
+    })
+}
+
+fn restore_source(
+    path: &Path,
+    document: &mut axmol_app::Document,
+    node: NodeId,
+    data: Session,
+) -> Result<RestoredSource, String> {
+    let version = data.version;
+    version.validate_major()?;
+    let (has_gro, has_external, has_xyz) = version.validate(&data.view)?;
+    let read_only = version.schema_minor > SCHEMA_MINOR;
+    let (mut result, ids) = restore_records(data.records)?;
+    if has_gro != contains_format(result.structures(), ImportFormat::Gro)
+        || (version.schema_minor == 2 && !has_gro)
+    {
+        return Err("session GRO records do not match the schema and required features".into());
+    }
+    if has_xyz != contains_format(result.structures(), ImportFormat::Xyz) {
+        return Err("session XYZ records do not match the schema and required features".into());
+    }
+    let has_external_rows = !data.external_xtc.is_empty();
+    if has_external != has_external_rows || (version.schema_minor == 3 && !has_external) {
+        return Err(
+            "session external XTC references do not match the schema and required features".into(),
+        );
+    }
+    for external in &data.external_xtc {
+        external.restore(path, &mut result, &ids)?;
+    }
+    let record = ids
+        .iter()
+        .position(|ids| ids.record() == data.active_record)
+        .ok_or_else(|| format!("unknown active record {:?}", data.active_record))?;
+    let structure = &result.structures()[record];
+    let frame = resolve_frame(structure, &ids[record], &data.active_frame)
+        .ok_or_else(|| format!("unknown active frame {:?}", data.active_frame))?;
+    let frame_data = structure
+        .load_frame(frame)
+        .map_err(|error| error.to_string())?;
+    let name = LoadedFile::molecule_name(structure, &data.source_name);
+    let mut molecule = match data.display_bond_policy {
+        DisplayBondPolicy::AxmolV1 => Molecule::from_frame(structure, Some(&frame_data), name),
+    };
+    let view = data
+        .view
+        .restore(&mut molecule, ids[record].atoms(), version.schema_minor < 5)?;
+    let frame_count = structure.frame_count();
+    let record_count = ids.len();
+    let mut file = LoadedFile::register(document, data.source_name, result)?;
+    file.node = node;
+    file.active = Some((record, frame));
+    let (object, _) = file.identity().ok_or("missing session object identity")?;
+    document
+        .set_object_frame(object, frame_data)
+        .map_err(|error| error.to_string())?;
+    file.session = Some(SessionState { ids, read_only });
+    Ok(RestoredSource {
+        object: ObjectWorkspace {
+            file,
+            molecule,
+            style: view.style,
+            backbone: None,
+            measure: view.measure,
+            measurements: view.named_measurements,
+            history: crate::History::default(),
+            selections: view.selections,
+        },
+        camera: view.camera,
+        frame_count,
+        record,
+        frame,
+        record_count,
+        read_only,
+    })
 }
 
 fn check_inline_trajectory_size(structure: &ImportedStructure) -> Result<(), String> {

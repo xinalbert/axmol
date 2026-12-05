@@ -241,6 +241,13 @@ impl AxmolApp {
                 name: (*name).to_owned(),
                 value: None,
             }),
+            ("measure", ["pick", name, variant]) => {
+                self.start_measurement_pick(name, kind(variant)?)
+            }
+            ("measure", ["cancel"]) => {
+                self.cancel_measurement_pick();
+                Ok(())
+            }
             ("measure", [name, variant, indices @ ..]) => self.edit_view(ViewEdit::Measurement {
                 name: (*name).to_owned(),
                 value: Some(bind(kind(variant)?, indices)?),
@@ -253,6 +260,29 @@ impl AxmolApp {
                 Ok(())
             }
         }
+    }
+
+    fn start_measurement_pick(&mut self, name: &str, kind: Kind) -> Result<(), String> {
+        if self.mol.is_none() {
+            return Err("load a molecule first".into());
+        }
+        if !valid_name(name) {
+            return Err(
+                "enter a measurement name using letters, digits, underscores or hyphens".into(),
+            );
+        }
+        self.measure_pick = Some(PickDraft {
+            kind,
+            name: name.to_owned(),
+            slots: Vec::new(),
+        });
+        self.dirty = true;
+        Ok(())
+    }
+
+    fn cancel_measurement_pick(&mut self) {
+        self.measure_pick = None;
+        self.dirty = true;
     }
 
     fn measurement_text(&self, measurement: Measurement) -> String {
@@ -310,25 +340,15 @@ impl AxmolApp {
                     ))
                     .clicked()
                 {
-                    self.measure_pick = None;
-                    self.dirty = true;
+                    self.cancel_measurement_pick();
                 }
             } else if ui
                 .add_enabled(self.mol.is_some(), egui::Button::new("Pick atoms"))
                 .clicked()
             {
-                let name = self.measure_name.trim();
-                if valid_name(name) {
-                    self.measure_pick = Some(PickDraft {
-                        kind: self.measure_kind,
-                        name: name.to_owned(),
-                        slots: Vec::new(),
-                    });
-                    self.dirty = true;
-                } else {
-                    self.say(
-                        "enter a measurement name using letters, digits, underscores or hyphens",
-                    );
+                let name = self.measure_name.trim().to_owned();
+                if let Err(error) = self.start_measurement_pick(&name, self.measure_kind) {
+                    self.say(error);
                 }
             }
             if ui
