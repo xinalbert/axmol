@@ -23,6 +23,8 @@ mod elements;
 mod export_structure;
 mod gpu;
 mod measurement;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod native_menu;
 mod playback;
 mod raster;
 mod render_data;
@@ -91,6 +93,25 @@ impl LoadedFile {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SidebarPanel {
+    Representation,
+    Lighting,
+    Measurements,
+    Load,
+}
+
+impl SidebarPanel {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Representation => "Representation",
+            Self::Lighting => "Lighting",
+            Self::Measurements => "Measurements",
+            Self::Load => "Load",
+        }
+    }
+}
+
 struct AxmolApp {
     mol: Option<Molecule>,
     loaded: Option<LoadedFile>,
@@ -122,6 +143,9 @@ struct AxmolApp {
     occluded_frames: Arc<AtomicUsize>,
     batch_result: Option<mpsc::Sender<Result<(), String>>>,
     save_name: String,
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    native_menu: Option<native_menu::NativeMenu>,
+    sidebar_panel: Option<SidebarPanel>,
     /// Selections the user saved by name (`create sel1, ...`).
     sel_store: selection::SelStore,
     dirty: bool,
@@ -149,6 +173,9 @@ impl AxmolApp {
             input_path: String::new(),
             input_text: String::new(),
             input_name: String::new(),
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            native_menu: None,
+            sidebar_panel: None,
             measure: Measure::default(),
             named_measurements: BTreeMap::new(),
             measure_pick: None,
@@ -1608,26 +1635,30 @@ impl AxmolApp {
         }
     }
 
-    fn display_controls(&mut self, ui: &mut egui::Ui) {
+    fn display_controls(&mut self, ui: &mut egui::Ui, native: bool) {
         self.volume_controls(ui);
-        self.selection_projection_controls(ui);
-        ui.collapsing("Representation", |ui| {
-            for kind in Representation::ALL {
-                let mut visible = self.representation_visible(kind);
-                if ui.checkbox(&mut visible, kind.name()).changed() {
-                    self.set_representation(kind, visible);
-                }
-            }
-            ui.menu_button("Color by scalar", |ui| {
-                for field in ScalarField::ALL {
-                    if ui.button(field.label()).clicked() {
-                        self.submit(Command::Color(Color::Scalar(field, None)));
-                        ui.close();
+        if !native {
+            self.selection_projection_controls(ui);
+        }
+        self.show_sidebar_panel(ui, native, SidebarPanel::Representation, |app, ui| {
+            if !native {
+                for kind in Representation::ALL {
+                    let mut visible = app.representation_visible(kind);
+                    if ui.checkbox(&mut visible, kind.name()).changed() {
+                        app.set_representation(kind, visible);
                     }
                 }
-            });
-            self.surface_type_control(ui);
-            let style = &mut self.style;
+                ui.menu_button("Color by scalar", |ui| {
+                    for field in ScalarField::ALL {
+                        if ui.button(field.label()).clicked() {
+                            app.submit(Command::Color(Color::Scalar(field, None)));
+                            ui.close();
+                        }
+                    }
+                });
+            }
+            app.surface_type_control(ui);
+            let style = &mut app.style;
             let changed = ui
                 .add(egui::Slider::new(&mut style.stick_radius, 0.01..=1.5).text("stick_radius"))
                 .changed()
@@ -1638,12 +1669,12 @@ impl AxmolApp {
                 | ui.add(egui::Slider::new(&mut style.line_width, 0.5..=8.0).text("line_width"))
                     .changed();
             if changed {
-                self.invalidate_geometry();
+                app.invalidate_geometry();
             }
         });
-        ui.collapsing("Lighting", |ui| {
-            let style = &mut self.style;
-            self.dirty |= ui
+        self.show_sidebar_panel(ui, native, SidebarPanel::Lighting, |app, ui| {
+            let style = &mut app.style;
+            app.dirty |= ui
                 .add(egui::Slider::new(&mut style.ambient, 0.0..=1.0).text("ambient"))
                 .changed()
                 | ui.add(egui::Slider::new(&mut style.direct, 0.0..=1.5).text("direct"))
@@ -1978,7 +2009,7 @@ fn normalize_selection(expr: &str) -> String {
 }
 
 impl eframe::App for AxmolApp {
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if let Some(request) = &self.capture
             && let Some(frame) = request.image(ctx)
         {
@@ -2007,6 +2038,10 @@ impl eframe::App for AxmolApp {
         }
 
         self.open_dropped_files(ctx);
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        self.handle_native_menu(ctx, frame);
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        let _ = frame;
 
         // Run scripts in order. Present each saved state before applying the
         // next command, including saves requested before the first layout.
@@ -2042,16 +2077,61 @@ impl eframe::App for AxmolApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.draw_sidebar(ui);
+        self.draw_sidebar(ui, self.has_native_menu());
 
         egui::CentralPanel::default().show(ui, |ui| {
             self.draw_viewport(ui);
         });
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        if let Some(menu) = &self.native_menu {
+            menu.sync(self);
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    fn on_exit(&mut self) {
+        // Drop the Win32 menu and detach its subclass while eframe still owns the window.
+        self.native_menu = None;
     }
 }
 
 impl AxmolApp {
-    fn draw_sidebar(&mut self, ui: &mut egui::Ui) {
+    fn has_native_menu(&self) -> bool {
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        {
+            self.native_menu.is_some()
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            let _ = self;
+            false
+        }
+    }
+
+    fn show_sidebar_panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        native: bool,
+        panel: SidebarPanel,
+        body: impl FnOnce(&mut Self, &mut egui::Ui),
+    ) {
+        if !native {
+            ui.collapsing(panel.title(), |ui| body(self, ui));
+        } else if self.sidebar_panel == Some(panel) {
+            ui.horizontal(|ui| {
+                ui.strong(panel.title());
+                if ui.small_button("Close").clicked() {
+                    self.sidebar_panel = None;
+                }
+            });
+            if self.sidebar_panel.is_some() {
+                body(self, ui);
+                ui.separator();
+            }
+        }
+    }
+
+    fn draw_sidebar(&mut self, ui: &mut egui::Ui, native: bool) {
         egui::Panel::left("console")
             .resizable(true)
             .default_size(330.0)
@@ -2089,11 +2169,20 @@ impl AxmolApp {
                     .id_salt("panels")
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
-                        self.display_controls(ui);
-                        self.measurement_controls(ui);
-                        ui.collapsing("Load", |ui| self.load_controls(ui));
+                        self.display_controls(ui, native);
+                        self.show_sidebar_panel(
+                            ui,
+                            native,
+                            SidebarPanel::Measurements,
+                            Self::measurement_controls,
+                        );
+                        self.show_sidebar_panel(ui, native, SidebarPanel::Load, |app, ui| {
+                            app.load_controls(ui, native);
+                        });
                         if let Some(mol) = self.mol.as_ref() {
-                            ui.separator();
+                            if !native {
+                                ui.separator();
+                            }
                             ui.label(mol.name.clone());
                             ui.label(mol.selection_report());
                         }
@@ -2104,33 +2193,37 @@ impl AxmolApp {
             });
     }
 
-    fn load_controls(&mut self, ui: &mut egui::Ui) {
-        self.load_path_controls(ui);
+    fn load_controls(&mut self, ui: &mut egui::Ui, native: bool) {
+        if !native {
+            self.load_path_controls(ui);
+        }
         self.object_controls(ui);
-        if ui.button("Save session").clicked() {
+        if !native && ui.button("Save session").clicked() {
             let path = PathBuf::from(self.input_path.trim());
             if let Err(error) = self.session_command(session::SessionCommand::Save(&path)) {
                 self.say(format!("session save failed: {error}"));
             }
         }
-        if self.can_save_linked_session() && ui.button("Save linked session").clicked() {
+        if !native && self.can_save_linked_session() && ui.button("Save linked session").clicked() {
             let path = PathBuf::from(self.input_path.trim());
             if let Err(error) = self.session_command(session::SessionCommand::SaveLinked(&path)) {
                 self.say(format!("session save failed: {error}"));
             }
         }
         self.load_pasted_text(ui);
-        if ui.button("Load demo 1tii.pdb").clicked() {
-            self.submit(Command::demo());
-        }
-        ui.separator();
-        ui.horizontal(|ui| {
-            ui.text_edit_singleline(&mut self.save_name);
-            if ui.button("Save PNG").clicked() {
-                let name = self.save_name.clone();
-                self.save_viewport_png(name);
+        if !native {
+            if ui.button("Load demo 1tii.pdb").clicked() {
+                self.submit(Command::demo());
             }
-        });
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.text_edit_singleline(&mut self.save_name);
+                if ui.button("Save PNG").clicked() {
+                    let name = self.save_name.clone();
+                    self.save_viewport_png(name);
+                }
+            });
+        }
     }
 
     fn load_path_controls(&mut self, ui: &mut egui::Ui) {
@@ -2225,6 +2318,31 @@ fn mdcrd_attachment_arguments(argument: &str) -> Result<(MdcrdBox, &str), &'stat
     Ok((mode, path))
 }
 
+fn desktop_options(background_capture: bool) -> eframe::NativeOptions {
+    let mut options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1200.0, 780.0])
+            .with_min_inner_size([720.0, 480.0])
+            .with_title("AXMol")
+            .with_visible(true),
+        renderer: eframe::Renderer::Wgpu,
+        ..Default::default()
+    };
+    if background_capture {
+        // Capture mode: create the window without stealing focus.
+        options.viewport.active = Some(false);
+        #[cfg(target_os = "macos")]
+        {
+            options.event_loop_builder = Some(Box::new(|builder| {
+                use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS as _};
+                builder.with_activate_ignoring_other_apps(false);
+                builder.with_activation_policy(ActivationPolicy::Accessory);
+            }));
+        }
+    }
+    options
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
     let mut shot: Option<PathBuf> = None;
@@ -2271,31 +2389,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let mut opts = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1200.0, 780.0])
-            .with_min_inner_size([720.0, 480.0])
-            .with_title("AXMol")
-            .with_visible(true),
-        renderer: eframe::Renderer::Wgpu,
-        ..Default::default()
-    };
+    let background_capture = shot.is_some() && !capture_foreground;
+    let mut opts = desktop_options(background_capture);
     let occluded_frames = capture::observe_occlusion(&mut opts.wgpu_options);
-    if shot.is_some() && !capture_foreground {
-        // Capture mode: create the window without stealing focus.
-        opts.viewport.active = Some(false);
-        #[cfg(target_os = "macos")]
-        {
-            opts.event_loop_builder = Some(Box::new(|builder| {
-                use winit::platform::macos::ActivationPolicy;
-                use winit::platform::macos::EventLoopBuilderExtMacOS as _;
-                builder.with_activate_ignoring_other_apps(false);
-                // Accessory: the app never becomes "active", so the window can
-                // not steal the front position from whatever the user is using.
-                builder.with_activation_policy(ActivationPolicy::Accessory);
-            }));
-        }
-    }
 
     let (sender, receiver) = mpsc::channel();
     let capture_window = shot.is_some();
@@ -2325,6 +2421,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(p) = open {
                 app.execute(Command::Load(Path::new(&p)))?;
             }
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            if !background_capture {
+                match native_menu::NativeMenu::install(cc) {
+                    Ok(menu) => app.native_menu = Some(menu),
+                    Err(error) => app.say(format!("native menu unavailable: {error}")),
+                }
+            }
             Ok(Box::new(app))
         }),
     )?;
@@ -2338,7 +2441,76 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(test)]
 mod viewport_input_tests {
-    use super::{AxmolApp, Path, PathBuf};
+    use super::{AxmolApp, Path, PathBuf, SidebarPanel};
+
+    #[test]
+    fn sidebar_shows_one_requested_panel_with_native_menus() {
+        let mut app = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
+        let context = egui::Context::default();
+        let draw = |app: &mut AxmolApp, native, events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1200.0, 780.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut output = context.run_ui(input, |ui| app.draw_sidebar(ui, native));
+            output.textures_delta.clear();
+            output
+                .shapes
+                .into_iter()
+                .filter_map(|shape| match shape.shape {
+                    egui::Shape::Text(text) => Some((
+                        text.galley.text().to_owned(),
+                        text.visual_bounding_rect().center(),
+                    )),
+                    _ => None,
+                })
+                .collect::<std::collections::HashMap<_, _>>()
+        };
+        let panels = [
+            SidebarPanel::Representation,
+            SidebarPanel::Lighting,
+            SidebarPanel::Measurements,
+            SidebarPanel::Load,
+        ];
+        let initial = draw(&mut app, true, vec![]);
+        assert!(
+            panels
+                .iter()
+                .all(|panel| !initial.contains_key(panel.title()))
+        );
+        assert!(initial.contains_key("command — help"));
+        for panel in panels {
+            app.sidebar_panel = Some(panel);
+            let visible = draw(&mut app, true, vec![]);
+            for candidate in panels {
+                assert_eq!(visible.contains_key(candidate.title()), candidate == panel);
+            }
+        }
+        let close = draw(&mut app, true, vec![])["Close"];
+        let button = |pressed| egui::Event::PointerButton {
+            pos: close,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        draw(
+            &mut app,
+            true,
+            vec![egui::Event::PointerMoved(close), button(true)],
+        );
+        draw(&mut app, true, vec![button(false)]);
+        assert!(app.sidebar_panel.is_none());
+        let fallback = draw(&mut app, false, vec![]);
+        assert!(
+            panels
+                .iter()
+                .all(|panel| fallback.contains_key(panel.title()))
+        );
+    }
 
     #[derive(Debug)]
     struct DroppedPath(PathBuf);
@@ -2410,7 +2582,7 @@ mod viewport_input_tests {
                 ..Default::default()
             };
             context
-                .run_ui(input, |ui| app.draw_sidebar(ui))
+                .run_ui(input, |ui| app.draw_sidebar(ui, false))
                 .drop_without_applying_deltas();
             context
                 .read_response(egui::Id::new("console_command"))

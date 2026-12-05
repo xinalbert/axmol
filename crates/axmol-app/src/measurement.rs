@@ -289,50 +289,73 @@ impl AxmolApp {
     }
 
     pub(super) fn measurement_controls(&mut self, ui: &mut Ui) {
-        ui.collapsing("Measurements", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for kind in Kind::ALL {
-                    ui.selectable_value(&mut self.measure_kind, kind, kind.label());
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.measure_name)
-                    .hint_text("Name").desired_width(100.0).char_limit(64));
-                if let Some(draft) = &self.measure_pick {
-                    if ui.button(format!("Cancel {}/{}", draft.slots.len(), draft.kind.count())).clicked() {
-                        self.measure_pick = None;
-                        self.dirty = true;
-                    }
-                } else if ui.add_enabled(self.mol.is_some(), egui::Button::new("Pick atoms")).clicked() {
-                    let name = self.measure_name.trim();
-                    if valid_name(name) {
-                        self.measure_pick = Some(PickDraft {
-                            kind: self.measure_kind, name: name.to_owned(), slots: Vec::new(),
-                        });
-                        self.dirty = true;
-                    } else {
-                        self.say("enter a measurement name using letters, digits, underscores or hyphens");
-                    }
-                }
-                if ui.add_enabled(!self.history.is_empty(), egui::Button::new("↶"))
-                    .on_hover_text("Undo last view edit").clicked() {
-                    let _ = self.edit_view(ViewEdit::Undo);
-                }
-            });
-            let mut remove = None;
-            for (name, &value) in &self.named_measurements {
-                ui.horizontal_wrapped(|ui| {
-                    if ui.small_button("×").on_hover_text("Delete measurement").clicked() {
-                        remove = Some(name.clone());
-                    }
-                    ui.label(format!("{name}  {}", self.measurement_text(value)))
-                        .on_hover_text(format!("{} {:?}", value.kind().label(), value.slots()));
-                });
-            }
-            if let Some(name) = remove {
-                let _ = self.edit_view(ViewEdit::Measurement { name, value: None });
+        ui.horizontal_wrapped(|ui| {
+            for kind in Kind::ALL {
+                ui.selectable_value(&mut self.measure_kind, kind, kind.label());
             }
         });
+        ui.horizontal_wrapped(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.measure_name)
+                    .hint_text("Name")
+                    .desired_width(100.0)
+                    .char_limit(64),
+            );
+            if let Some(draft) = &self.measure_pick {
+                if ui
+                    .button(format!(
+                        "Cancel {}/{}",
+                        draft.slots.len(),
+                        draft.kind.count()
+                    ))
+                    .clicked()
+                {
+                    self.measure_pick = None;
+                    self.dirty = true;
+                }
+            } else if ui
+                .add_enabled(self.mol.is_some(), egui::Button::new("Pick atoms"))
+                .clicked()
+            {
+                let name = self.measure_name.trim();
+                if valid_name(name) {
+                    self.measure_pick = Some(PickDraft {
+                        kind: self.measure_kind,
+                        name: name.to_owned(),
+                        slots: Vec::new(),
+                    });
+                    self.dirty = true;
+                } else {
+                    self.say(
+                        "enter a measurement name using letters, digits, underscores or hyphens",
+                    );
+                }
+            }
+            if ui
+                .add_enabled(!self.history.is_empty(), egui::Button::new("↶"))
+                .on_hover_text("Undo last view edit")
+                .clicked()
+            {
+                let _ = self.edit_view(ViewEdit::Undo);
+            }
+        });
+        let mut remove = None;
+        for (name, &value) in &self.named_measurements {
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .small_button("×")
+                    .on_hover_text("Delete measurement")
+                    .clicked()
+                {
+                    remove = Some(name.clone());
+                }
+                ui.label(format!("{name}  {}", self.measurement_text(value)))
+                    .on_hover_text(format!("{} {:?}", value.kind().label(), value.slots()));
+            });
+        }
+        if let Some(name) = remove {
+            let _ = self.edit_view(ViewEdit::Measurement { name, value: None });
+        }
     }
 
     pub(super) fn paint_named_measurements(

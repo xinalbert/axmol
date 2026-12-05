@@ -15,7 +15,7 @@ default = ["desktop"]
 desktop = [
     "dep:axmol-io", "dep:bytemuck", "dep:eframe", "dep:egui", "dep:png",
     "dep:pollster", "dep:winit", "dep:flate2", "dep:serde", "dep:serde_json",
-    "dep:tempfile",
+    "dep:tempfile", "dep:muda", "dep:rfd", "dep:raw-window-handle",
 ]
 
 [dependencies]
@@ -34,6 +34,13 @@ tempfile = { version = "3", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 winit = { version = "0.30", default-features = false, optional = true }
+
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+muda = { version = "0.19.3", default-features = false, optional = true }
+rfd = { version = "0.18", default-features = false, optional = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+raw-window-handle = { version = "0.6", optional = true }
 
 [dev-dependencies]
 tempfile = "3"

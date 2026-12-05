@@ -80,7 +80,7 @@ mod tests {
                     events,
                     ..Default::default()
                 },
-                |ui| app.display_controls(ui),
+                |ui| app.display_controls(ui, false),
             );
             output.textures_delta.clear();
             output

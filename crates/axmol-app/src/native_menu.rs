@@ -1,0 +1,383 @@
+//! OS menu installation and event routing for the root desktop window.
+
+use std::{
+    collections::HashMap,
+    sync::mpsc::{self, Receiver},
+};
+
+use muda::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
+use rfd::FileDialog;
+
+use crate::{
+    AxmolApp, SidebarPanel,
+    command::{Color, Command, Selection},
+    scalar_color::ScalarField,
+    scene::{ProjectionMode, Representation},
+    session::SessionCommand,
+    view_edit::ViewEdit,
+};
+
+#[derive(Clone, Copy)]
+enum Action {
+    Command(Command<'static>),
+    Representation(Representation),
+    File(FileAction),
+    Panel(SidebarPanel),
+    Undo,
+    Fit,
+    #[cfg(target_os = "windows")]
+    Quit,
+}
+
+#[derive(Clone, Copy)]
+enum FileAction {
+    Open,
+    Append,
+    Attach,
+    SaveSession,
+    SaveLinkedSession,
+    SavePng,
+}
+
+pub(super) struct NativeMenu {
+    menu: Menu,
+    events: Receiver<MenuEvent>,
+    actions: HashMap<MenuId, Action>,
+    projections: Vec<(CheckMenuItem, ProjectionMode)>,
+    representations: Vec<(CheckMenuItem, Representation)>,
+    linked_session: MenuItem,
+}
+
+impl NativeMenu {
+    pub(super) fn install(cc: &eframe::CreationContext<'_>) -> Result<Self, String> {
+        let file = Submenu::new("&File", true);
+        let selection = Submenu::new("&Selection", true);
+        let view = Submenu::new("&View", true);
+        let representation = Submenu::new("&Representation", true);
+        let measure = Submenu::new("&Measurements", true);
+        let color = Submenu::new("Color by", true);
+        let projection = Submenu::new("Projection", true);
+        let menu = Menu::new();
+
+        #[cfg(target_os = "macos")]
+        {
+            let application = Submenu::with_items(
+                "AXMol",
+                true,
+                &[
+                    &PredefinedMenuItem::hide(None),
+                    &PredefinedMenuItem::hide_others(None),
+                    &PredefinedMenuItem::show_all(None),
+                    &PredefinedMenuItem::separator(),
+                    &PredefinedMenuItem::quit(Some("Quit AXMol")),
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+            menu.append(&application)
+                .map_err(|error| error.to_string())?;
+        }
+
+        menu.append_items(&[&file, &selection, &view, &representation, &measure])
+            .map_err(|error| error.to_string())?;
+        let (send, events) = mpsc::channel();
+        let mut native = Self {
+            menu,
+            events,
+            actions: HashMap::new(),
+            projections: Vec::new(),
+            representations: Vec::new(),
+            linked_session: MenuItem::new("Save Linked Session…", false, None),
+        };
+        native
+            .populate_file(&file)
+            .map_err(|error| error.to_string())?;
+        native
+            .populate_display(&view, &representation, &projection, &color)
+            .map_err(|error| error.to_string())?;
+        native
+            .add_items(
+                &selection,
+                &[
+                    (
+                        "Select All Atoms",
+                        Action::Command(Command::Select(Selection::Expression("all"))),
+                    ),
+                    (
+                        "Clear Selection",
+                        Action::Command(Command::Select(Selection::Clear)),
+                    ),
+                    (
+                        "Invert Selection",
+                        Action::Command(Command::Select(Selection::Invert)),
+                    ),
+                ],
+            )
+            .and_then(|()| {
+                native.add_items(
+                    &measure,
+                    &[
+                        (
+                            "Show Measurements Panel",
+                            Action::Panel(SidebarPanel::Measurements),
+                        ),
+                        ("Undo Last View Edit", Action::Undo),
+                    ],
+                )
+            })
+            .map_err(|error| error.to_string())?;
+        #[cfg(target_os = "macos")]
+        native.menu.init_for_nsapp();
+        #[cfg(target_os = "windows")]
+        install_menu(&native.menu, cc)?;
+
+        let ctx = cc.egui_ctx.clone();
+        // Queue before waking eframe. The OS callback never mutates the application.
+        MenuEvent::set_event_handler(Some(move |event| {
+            if send.send(event).is_ok() {
+                ctx.request_repaint();
+            }
+        }));
+        Ok(native)
+    }
+
+    fn populate_file(&mut self, file: &Submenu) -> muda::Result<()> {
+        self.add_items(
+            file,
+            &[
+                ("&Open…", Action::File(FileAction::Open)),
+                ("&Add Structure…", Action::File(FileAction::Append)),
+                ("Attach Trajectory…", Action::File(FileAction::Attach)),
+            ],
+        )?;
+        file.append(&PredefinedMenuItem::separator())?;
+        self.add_items(
+            file,
+            &[("Save Session…", Action::File(FileAction::SaveSession))],
+        )?;
+        file.append(&self.linked_session)?;
+        self.actions.insert(
+            self.linked_session.id().clone(),
+            Action::File(FileAction::SaveLinkedSession),
+        );
+        self.add_items(
+            file,
+            &[("Save Viewport PNG…", Action::File(FileAction::SavePng))],
+        )?;
+        file.append(&PredefinedMenuItem::separator())?;
+        self.add_items(
+            file,
+            &[
+                ("Load Demo", Action::Command(Command::demo())),
+                ("Show Import Panel", Action::Panel(SidebarPanel::Load)),
+            ],
+        )?;
+        #[cfg(target_os = "windows")]
+        {
+            file.append(&PredefinedMenuItem::separator())?;
+            self.add_items(file, &[("E&xit", Action::Quit)])?;
+        }
+        Ok(())
+    }
+
+    fn populate_display(
+        &mut self,
+        view: &Submenu,
+        representation: &Submenu,
+        projection: &Submenu,
+        color: &Submenu,
+    ) -> muda::Result<()> {
+        for (label, mode) in [
+            ("Perspective", ProjectionMode::Perspective),
+            ("Orthographic", ProjectionMode::Orthographic),
+        ] {
+            let item = CheckMenuItem::new(label, true, false, None);
+            projection.append(&item)?;
+            self.actions.insert(
+                item.id().clone(),
+                Action::Command(Command::Projection(mode)),
+            );
+            self.projections.push((item, mode));
+        }
+        view.append(projection)?;
+        self.add_items(
+            view,
+            &[
+                ("Fit Scene", Action::Fit),
+                ("Show Lighting Panel", Action::Panel(SidebarPanel::Lighting)),
+            ],
+        )?;
+
+        for (label, kind) in [
+            ("Sticks", Representation::Sticks),
+            ("Spheres", Representation::Spheres),
+            ("Lines", Representation::Lines),
+            ("Cartoon", Representation::Cartoon),
+            ("Ribbon", Representation::Ribbon),
+            ("Surface", Representation::Surface),
+            ("Putty", Representation::Putty),
+        ] {
+            let item = CheckMenuItem::new(label, true, false, None);
+            representation.append(&item)?;
+            self.actions
+                .insert(item.id().clone(), Action::Representation(kind));
+            self.representations.push((item, kind));
+        }
+        self.add_items(
+            color,
+            &[
+                ("Chain", Action::Command(Command::Color(Color::Chain))),
+                ("Element", Action::Command(Command::Color(Color::Element))),
+            ],
+        )?;
+        for field in ScalarField::ALL {
+            self.add_items(
+                color,
+                &[(
+                    field.label(),
+                    Action::Command(Command::Color(Color::Scalar(field, None))),
+                )],
+            )?;
+        }
+        representation.append(&PredefinedMenuItem::separator())?;
+        representation.append(color)?;
+        self.add_items(
+            representation,
+            &[(
+                "Show Representation Settings",
+                Action::Panel(SidebarPanel::Representation),
+            )],
+        )
+    }
+
+    fn add_items(&mut self, menu: &Submenu, entries: &[(&str, Action)]) -> muda::Result<()> {
+        for &(label, action) in entries {
+            let item = MenuItem::new(label, true, None);
+            menu.append(&item)?;
+            self.actions.insert(item.id().clone(), action);
+        }
+        Ok(())
+    }
+
+    pub(super) fn sync(&self, app: &AxmolApp) {
+        for (item, mode) in &self.projections {
+            sync_check(item, app.cam.projection == *mode);
+        }
+        for (item, kind) in &self.representations {
+            sync_check(item, app.representation_visible(*kind));
+        }
+        let can_save_linked = app.can_save_linked_session();
+        if self.linked_session.is_enabled() != can_save_linked {
+            self.linked_session.set_enabled(can_save_linked);
+        }
+    }
+}
+
+fn sync_check(item: &CheckMenuItem, checked: bool) {
+    if item.is_checked() != checked {
+        item.set_checked(checked);
+    }
+}
+
+impl AxmolApp {
+    pub(super) fn handle_native_menu(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        while let Some(action) = self.native_menu.as_ref().and_then(|menu| {
+            menu.events
+                .try_iter()
+                .find_map(|event| menu.actions.get(event.id()).copied())
+        }) {
+            match action {
+                Action::Command(command) => self.submit(command),
+                Action::Representation(kind) => {
+                    self.set_representation(kind, !self.representation_visible(kind));
+                }
+                Action::File(action) => self.menu_file(action, frame),
+                Action::Panel(panel) => self.sidebar_panel = Some(panel),
+                Action::Undo => {
+                    if let Err(error) = self.edit_view(ViewEdit::Undo) {
+                        self.say(error);
+                    }
+                }
+                Action::Fit => {
+                    self.fit_scene();
+                    self.dirty = true;
+                }
+                #[cfg(target_os = "windows")]
+                Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            }
+            ctx.request_repaint();
+        }
+    }
+
+    fn menu_file(&mut self, action: FileAction, frame: &eframe::Frame) {
+        let dialog = FileDialog::new().set_parent(frame);
+        match action {
+            FileAction::Open => {
+                if let Some(path) = dialog
+                    .set_title("Open Structure, Session or Map")
+                    .pick_file()
+                {
+                    self.submit(Command::Load(&path));
+                }
+            }
+            FileAction::Append => {
+                if let Some(paths) = dialog.set_title("Add Structures").pick_files() {
+                    for path in paths {
+                        self.submit(Command::Append(&path));
+                    }
+                }
+            }
+            FileAction::Attach => {
+                if let Some(path) = dialog.set_title("Attach Trajectory").pick_file()
+                    && let Err(error) = self.attach_trajectory(&path)
+                {
+                    self.say(format!("trajectory attachment failed: {error}"));
+                }
+            }
+            FileAction::SaveSession | FileAction::SaveLinkedSession => {
+                let title = if matches!(action, FileAction::SaveLinkedSession) {
+                    "Save Linked Session"
+                } else {
+                    "Save Session"
+                };
+                if let Some(path) = dialog
+                    .set_title(title)
+                    .add_filter("AXMol session", &["axmol"])
+                    .set_file_name("session.axmol")
+                    .save_file()
+                {
+                    let command = if matches!(action, FileAction::SaveLinkedSession) {
+                        SessionCommand::SaveLinked(&path)
+                    } else {
+                        SessionCommand::Save(&path)
+                    };
+                    if let Err(error) = self.session_command(command) {
+                        self.say(format!("session save failed: {error}"));
+                    }
+                }
+            }
+            FileAction::SavePng => {
+                if let Some(path) = dialog
+                    .add_filter("PNG image", &["png"])
+                    .set_file_name(&self.save_name)
+                    .save_file()
+                {
+                    self.save_viewport_png(path);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code, reason = "muda requires a live, main-thread Win32 HWND")]
+fn install_menu(menu: &Menu, cc: &eframe::CreationContext<'_>) -> Result<(), String> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let handle = cc.window_handle().map_err(|error| error.to_string())?;
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return Err("eframe did not provide a Win32 window handle".to_owned());
+    };
+    // SAFETY: eframe calls the app creator on the window thread with its live
+    // root HWND. The app retains the menu for the lifetime of that window.
+    unsafe { menu.init_for_hwnd(handle.hwnd.get()) }.map_err(|error| error.to_string())
+}
