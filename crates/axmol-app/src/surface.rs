@@ -6,6 +6,32 @@ use std::hash::{Hash as _, Hasher as _};
 mod ses;
 use ses::SesSeeds;
 
+#[derive(Debug)]
+pub enum SurfaceError {
+    Budget(String),
+    Invalid(String),
+}
+
+impl std::fmt::Display for SurfaceError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Budget(message) | Self::Invalid(message) => formatter.write_str(message),
+        }
+    }
+}
+
+impl From<String> for SurfaceError {
+    fn from(message: String) -> Self {
+        Self::Invalid(message)
+    }
+}
+
+impl From<&str> for SurfaceError {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+
 const MAX_GRID_POINTS: usize = 4_000_000;
 const MAX_GRID_BINS: usize = 1_000_000;
 const MAX_ATOM_BIN_REFERENCES: usize = 8_000_000;
@@ -132,7 +158,8 @@ impl PreparedSurfaceDots {
         if !spacing.is_finite() || !(0.5..=4.0).contains(&spacing) {
             return Err("surface dot spacing must be between 0.5 and 4.0 Å".into());
         }
-        let Some(surface) = PreparedSurface::build_with_spacing(molecule, style, spacing, false)?
+        let Some(surface) = PreparedSurface::build_with_spacing(molecule, style, spacing, false)
+            .map_err(|error| error.to_string())?
         else {
             return Ok(None);
         };
@@ -244,7 +271,7 @@ impl PreparedSurface {
     }
 
     /// Build a padded grid and atom bins for the current visible surface target.
-    pub fn build(molecule: &Molecule, style: &Style) -> Result<Option<Self>, String> {
+    pub fn build(molecule: &Molecule, style: &Style) -> Result<Option<Self>, SurfaceError> {
         let Some(mut prepared) =
             Self::build_with_spacing(molecule, style, style.surface_spacing, true)?
         else {
@@ -270,7 +297,7 @@ impl PreparedSurface {
         style: &Style,
         spacing: f32,
         enforce_field_budget: bool,
-    ) -> Result<Option<Self>, String> {
+    ) -> Result<Option<Self>, SurfaceError> {
         if !molecule.has_representation(style, Representation::Surface) {
             return Ok(None);
         }
@@ -312,9 +339,7 @@ impl PreparedSurface {
                 continue;
             }
             if atom.z == 0 || !atom.vdw.is_finite() || atom.vdw <= 0.0 {
-                return Err(format!(
-                    "surface atom {slot} has no supported element radius"
-                ));
+                return Err(format!("surface atom {slot} has no supported element radius").into());
             }
             let atom_slot = u32::try_from(slot)
                 .ok()
@@ -404,7 +429,7 @@ fn grid_for_atoms(
     spacing: f32,
     enforce_field_budget: bool,
     support_scale: f32,
-) -> Result<SurfaceGrid, String> {
+) -> Result<SurfaceGrid, SurfaceError> {
     let mut minimum = [f32::INFINITY; 3];
     let mut maximum = [f32::NEG_INFINITY; 3];
     for atom in atoms {
@@ -445,9 +470,9 @@ fn grid_for_atoms(
         })
         .ok_or_else(|| "surface grid size overflow".to_owned())?;
     if enforce_field_budget && points > MAX_GRID_POINTS {
-        return Err(format!(
-            "surface grid requires {points} samples at {spacing:.2} Å; limit is {MAX_GRID_POINTS}. Increase surface spacing or narrow the selection"
-        ));
+        return Err(SurfaceError::Budget(format!(
+            "surface grid requires {points} samples at {spacing:.3} Å spacing, exceeding the {MAX_GRID_POINTS}-sample limit"
+        )));
     }
 
     let bins = cells.map(|dimension| dimension / BIN_CELLS + 1);
@@ -458,9 +483,9 @@ fn grid_for_atoms(
         })
         .ok_or_else(|| "surface atom-bin count overflow".to_owned())?;
     if bin_count > MAX_GRID_BINS {
-        return Err(format!(
+        return Err(SurfaceError::Budget(format!(
             "surface grid requires {bin_count} atom bins; limit is {MAX_GRID_BINS}"
-        ));
+        )));
     }
     Ok(SurfaceGrid {
         origin,
@@ -474,7 +499,7 @@ fn atom_bins(
     atoms: &[SurfaceAtom],
     grid: SurfaceGrid,
     support_scale: f32,
-) -> Result<(Vec<u32>, Vec<u32>), String> {
+) -> Result<(Vec<u32>, Vec<u32>), SurfaceError> {
     let bin_width = grid.spacing * BIN_CELLS_AS_F32;
     let margin = 1.732_050_8 * grid.spacing;
     let bin_count = grid
@@ -523,9 +548,9 @@ fn atom_bins(
                 for x in lower[0]..=upper[0] {
                     reference_count += 1;
                     if reference_count > MAX_ATOM_BIN_REFERENCES {
-                        return Err(format!(
+                        return Err(SurfaceError::Budget(format!(
                             "surface atom bins exceed the {MAX_ATOM_BIN_REFERENCES} reference limit"
-                        ));
+                        )));
                     }
                     bins[flatten([x, y, z], grid.bins)].push(atom_index);
                 }
@@ -612,6 +637,7 @@ mod tests {
         assert!(
             PreparedSurface::build(&molecule, &style)
                 .unwrap_err()
+                .to_string()
                 .contains("radius scale")
         );
         style.gaussian_radius_scale = 0.60;
@@ -619,6 +645,7 @@ mod tests {
         assert!(
             PreparedSurface::build(&molecule, &style)
                 .unwrap_err()
+                .to_string()
                 .contains("isovalue")
         );
     }
@@ -684,7 +711,9 @@ mod tests {
             surface: true,
             ..Style::default()
         };
-        let error = PreparedSurface::build(&molecule, &style).unwrap_err();
+        let error = PreparedSurface::build(&molecule, &style)
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("surface atom 0"));
         assert!(error.contains("element radius"));
     }
@@ -799,8 +828,11 @@ mod tests {
             surface_spacing: 0.25,
             ..Style::default()
         };
-        let error = PreparedSurface::build(&molecule, &style).unwrap_err();
-        assert!(error.contains("Increase surface spacing"));
-        assert!(error.contains("samples"));
+        let SurfaceError::Budget(error) = PreparedSurface::build(&molecule, &style).unwrap_err()
+        else {
+            panic!("expected a recoverable surface budget error");
+        };
+        assert!(error.contains("0.250 Å spacing"));
+        assert!(error.contains("4000000-sample limit"));
     }
 }

@@ -21,13 +21,9 @@ struct FieldSample {
 }
 
 struct SurfaceVertex {
-    position: vec4f,
-    normal: vec4f,
-    barycentric: vec4f,
+    position: array<f32, 3>,
+    normal: array<f32, 3>,
     owner: u32,
-    padding0: u32,
-    padding1: u32,
-    padding2: u32,
 }
 
 struct MeshControl {
@@ -270,26 +266,14 @@ fn interpolate_edge(first_point: vec3u, second_point: vec3u, point_dims: vec3u) 
 }
 
 fn write_vertex(index: u32, vertex: EdgeVertex, triangle_owner: u32) {
-    var barycentric = vec4f(0.0);
-    if index % 3u == 0u {
-        barycentric.x = 1.0;
-    } else if index % 3u == 1u {
-        barycentric.y = 1.0;
-    } else {
-        barycentric.z = 1.0;
-    }
     var owner = 0xffffffffu;
     if params.volume_spacing.w == 0.0 {
         owner = atoms[triangle_owner].owner;
     }
     vertices[index] = SurfaceVertex(
-        vec4f(vertex.position, 1.0),
-        vec4f(vertex.normal, 0.0),
-        barycentric,
-        owner,
-        0u,
-        0u,
-        0u
+        array(vertex.position.x, vertex.position.y, vertex.position.z),
+        array(vertex.normal.x, vertex.normal.y, vertex.normal.z),
+        owner
     );
 }
 
@@ -303,7 +287,7 @@ fn emit_triangle(first: EdgeVertex, second: EdgeVertex, third: EdgeVertex) {
         edge_c = swap;
     }
     let base = atomicAdd(&mesh.raw_vertex_count, 3u);
-    let capacity = params.cells.w;
+    let capacity = arrayLength(&vertices);
     if base <= capacity && capacity - base >= 3u {
         write_vertex(base, first, first.atom);
         write_vertex(base + 1u, edge_b, first.atom);

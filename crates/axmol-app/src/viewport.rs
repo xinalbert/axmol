@@ -10,7 +10,7 @@ use crate::{
     render_data::{self, Overlay, Primitive, Sweep},
     representation::Backbone,
     scene::{Camera, Molecule, Style},
-    surface::{PreparedSurface, PreparedSurfaceDots, SurfaceDrawMode},
+    surface::{PreparedSurface, PreparedSurfaceDots, SurfaceDrawMode, SurfaceError},
     volume::Volume,
 };
 
@@ -79,6 +79,7 @@ struct GpuViewport {
     surface_key: Option<u64>,
     surface_dots_key: Option<u64>,
     surface_issue: Option<String>,
+    surface_retry_spacing: Option<f32>,
     volume_key: Option<(Arc<axmol_io::DxGrid>, u32)>,
 }
 
@@ -92,6 +93,7 @@ impl GpuViewport {
         self.surface_key = None;
         self.surface_dots_key = None;
         self.surface_issue = None;
+        self.surface_retry_spacing = None;
         self.volume_key = None;
     }
 
@@ -100,8 +102,11 @@ impl GpuViewport {
         let queue = self.state.queue.clone();
         if geometry_changed || self.texture.is_none() {
             self.upload_geometry(&device, &queue, frame)?;
-            self.upload_surface_geometry(&device, &queue, frame)?;
-            self.upload_volume_geometry(&device, &queue, frame.volume);
+            self.upload_surface_geometry(&device, frame);
+            self.upload_volume_geometry(&device, frame.volume);
+            self.upload_surface_materials(&device, &queue, frame)?;
+        } else if let Some(spacing) = self.surface_retry_spacing.take() {
+            self.build_surface(&device, frame, spacing);
             self.upload_surface_materials(&device, &queue, frame)?;
         }
         if self
@@ -156,18 +161,14 @@ impl GpuViewport {
         self.renderer.upload_sweeps(device, queue, &sweeps)
     }
 
-    fn upload_surface_geometry(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        frame: &Frame<'_>,
-    ) -> Result<(), String> {
+    fn upload_surface_geometry(&mut self, device: &wgpu::Device, frame: &Frame<'_>) {
         if frame.style.surface_draw_mode == SurfaceDrawMode::Dots {
             let dots_key = PreparedSurfaceDots::cache_key(frame.molecule, frame.style);
             let dots_changed = self.surface_dots_key != Some(dots_key);
             if self.surface_key.is_some() || dots_changed {
-                self.renderer.upload_surface(device, queue, None)?;
+                self.renderer.clear_surface();
                 self.surface_key = None;
+                self.surface_retry_spacing = None;
             }
             if dots_changed {
                 match PreparedSurfaceDots::build(frame.molecule, frame.style) {
@@ -175,44 +176,59 @@ impl GpuViewport {
                         match self.renderer.upload_surface_dots(device, prepared.as_ref()) {
                             Ok(()) => self.surface_issue = None,
                             Err(error) => {
-                                self.renderer.upload_surface_dots(device, None)?;
+                                let _ = self.renderer.upload_surface_dots(device, None);
                                 self.surface_issue = Some(error);
                             }
                         }
                     }
                     Err(error) => {
-                        self.renderer.upload_surface_dots(device, None)?;
+                        let _ = self.renderer.upload_surface_dots(device, None);
                         self.surface_issue = Some(error);
                     }
                 }
                 self.surface_dots_key = Some(dots_key);
             }
-            return Ok(());
+            return;
         }
 
-        self.renderer.upload_surface_dots(device, None)?;
+        let _ = self.renderer.upload_surface_dots(device, None);
         self.surface_dots_key = None;
         let surface_key = PreparedSurface::cache_key(frame.molecule, frame.style);
         if self.surface_key != Some(surface_key) {
-            match PreparedSurface::build(frame.molecule, frame.style) {
-                Ok(prepared) => match self
-                    .renderer
-                    .upload_surface(device, queue, prepared.as_ref())
-                {
-                    Ok(()) => self.surface_issue = None,
-                    Err(error) => {
-                        self.renderer.upload_surface(device, queue, None)?;
-                        self.surface_issue = Some(error);
-                    }
-                },
-                Err(error) => {
-                    self.renderer.upload_surface(device, queue, None)?;
-                    self.surface_issue = Some(error);
-                }
-            }
+            self.renderer.clear_surface();
+            self.surface_retry_spacing = None;
+            self.build_surface(device, frame, frame.style.surface_spacing);
             self.surface_key = Some(surface_key);
+        } else if let Some(spacing) = self.surface_retry_spacing.take() {
+            self.build_surface(device, frame, spacing);
         }
-        Ok(())
+    }
+
+    fn build_surface(&mut self, device: &wgpu::Device, frame: &Frame<'_>, spacing: f32) {
+        let mut style = frame.style.clone();
+        style.surface_spacing = spacing;
+        self.surface_issue = None;
+        loop {
+            let result = PreparedSurface::build(frame.molecule, &style).and_then(|prepared| {
+                if let Some(prepared) = prepared {
+                    self.renderer.upload_surface(device, &prepared)?;
+                }
+                Ok(())
+            });
+            match result {
+                Ok(()) => return,
+                Err(SurfaceError::Budget(message)) => {
+                    if let Some(next) = coarser_surface_spacing(style.surface_spacing) {
+                        style.surface_spacing = next;
+                        continue;
+                    }
+                    self.surface_issue = Some(surface_budget_diagnostic(message));
+                }
+                Err(error) => self.surface_issue = Some(error.to_string()),
+            }
+            self.renderer.clear_surface();
+            return;
+        }
     }
 
     fn upload_surface_materials(
@@ -229,15 +245,10 @@ impl GpuViewport {
             .upload_surface_materials(device, queue, &materials)
     }
 
-    fn upload_volume_geometry(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        volume: Option<&Volume>,
-    ) {
+    fn upload_volume_geometry(&mut self, device: &wgpu::Device, volume: Option<&Volume>) {
         let Some(volume) = volume else {
             if self.volume_key.take().is_some() {
-                let _ = self.renderer.upload_volume(device, queue, None);
+                let _ = self.renderer.upload_volume(device, None);
             }
             return;
         };
@@ -249,29 +260,67 @@ impl GpuViewport {
         {
             return;
         }
-        if let Err(error) =
-            self.renderer
-                .upload_volume(device, queue, Some((&volume.grid, volume.level)))
+        if let Err(error) = self
+            .renderer
+            .upload_volume(device, Some((&volume.grid, volume.level)))
         {
-            let _ = self.renderer.upload_volume(device, queue, None);
+            let _ = self.renderer.upload_volume(device, None);
             self.surface_issue = Some(error);
         }
         self.volume_key = Some((Arc::clone(&volume.grid), level));
     }
 
-    fn take_surface_issue(&mut self) -> Option<String> {
-        self.surface_issue
-            .take()
-            .or_else(|| self.renderer.take_surface_issue(&self.state.device))
+    fn poll_surface(&mut self, requested_spacing: f32) -> (bool, Option<String>) {
+        let device = &self.state.device;
+        let queue = &self.state.queue;
+        let mut redraw = false;
+        let message = match self.renderer.poll_surface(device, queue) {
+            Some(Ok(gpu::SurfaceProgress::Resized)) => {
+                redraw = true;
+                None
+            }
+            Some(Ok(gpu::SurfaceProgress::Ready(spacing))) if spacing > requested_spacing => {
+                Some(format!(
+                    "surface rendered at {spacing:.3} Å (requested {requested_spacing:.3} Å) to fit the surface budget"
+                ))
+            }
+            Some(Err(SurfaceError::Budget(message))) => {
+                self.surface_retry_spacing = self
+                    .renderer
+                    .surface_spacing()
+                    .and_then(coarser_surface_spacing);
+                redraw = self.surface_retry_spacing.is_some();
+                if redraw {
+                    self.renderer.clear_surface();
+                    None
+                } else {
+                    Some(surface_budget_diagnostic(message))
+                }
+            }
+            Some(Err(error)) => Some(error.to_string()),
+            _ => None,
+        };
+        let issue = message
+            .or_else(|| self.surface_issue.take())
+            .or_else(|| self.renderer.take_render_issue(device, queue));
+        (redraw, issue)
     }
 
     fn surface_status_pending(&self) -> bool {
-        self.renderer.surface_status_pending()
+        self.surface_retry_spacing.is_some() || self.renderer.surface_status_pending()
     }
 
     fn supports_surface_transparency(&self) -> bool {
         self.renderer.supports_surface_transparency()
     }
+}
+
+fn coarser_surface_spacing(spacing: f32) -> Option<f32> {
+    (spacing < 1.0).then(|| (spacing * 1.25).min(1.0))
+}
+
+fn surface_budget_diagnostic(message: String) -> String {
+    message + ". Narrow the surface selection or hide distant atoms"
 }
 
 impl Drop for GpuViewport {
@@ -398,6 +447,7 @@ impl Viewport {
                 surface_dots_key: None,
                 volume_key: None,
                 surface_issue: None,
+                surface_retry_spacing: None,
             }),
             ..Default::default()
         })
@@ -467,13 +517,25 @@ impl Viewport {
         error
     }
 
-    pub fn poll_surface_issue(&mut self, ctx: &egui::Context) -> Option<String> {
-        let gpu = self.gpu.as_mut()?;
-        let issue = gpu.take_surface_issue();
+    pub fn poll_surface(
+        &mut self,
+        ctx: &egui::Context,
+        requested_spacing: f32,
+    ) -> (bool, Option<String>) {
+        let Some(gpu) = self.gpu.as_mut() else {
+            return (false, None);
+        };
+        let update = gpu.poll_surface(requested_spacing);
         if gpu.surface_status_pending() {
             ctx.request_repaint();
         }
-        issue
+        update
+    }
+
+    pub fn surface_status_pending(&self) -> bool {
+        self.gpu
+            .as_ref()
+            .is_some_and(GpuViewport::surface_status_pending)
     }
 
     pub fn paint(&self, painter: &egui::Painter, rect: Rect) {

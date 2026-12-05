@@ -1776,7 +1776,11 @@ impl AxmolApp {
             self.geometry_dirty = false;
         }
 
-        if let Some(issue) = self.viewport.poll_surface_issue(ui.ctx()) {
+        let (redraw, surface_issue) = self
+            .viewport
+            .poll_surface(ui.ctx(), self.style.surface_spacing);
+        self.dirty |= redraw;
+        if let Some(issue) = surface_issue {
             self.say(issue);
         }
 
@@ -1807,8 +1811,9 @@ impl AxmolApp {
         let visible = capture::pixel_bounds(rect.intersect(ui.clip_rect()), scale);
         if let Some(request) = &mut self.capture {
             request.update(ui.ctx(), visible);
-        } else if !self.viewport_exports.is_empty()
-            || (self.shot.is_some() && self.commands.is_empty() && !self.playback.is_playing())
+        } else if !self.viewport.surface_status_pending()
+            && (!self.viewport_exports.is_empty()
+                || (self.shot.is_some() && self.commands.is_empty() && !self.playback.is_playing()))
         {
             let window = if self.commands.is_empty() && !self.playback.is_playing() {
                 self.shot.take()

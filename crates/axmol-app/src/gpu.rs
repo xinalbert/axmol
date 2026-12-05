@@ -7,10 +7,11 @@ use crate::{
     raster,
     render_data::{Primitive, Sweep},
     scene::{Camera, Style},
-    surface::{PreparedSurface, PreparedSurfaceDots, SurfaceDrawMode},
+    surface::{PreparedSurface, PreparedSurfaceDots, SurfaceDrawMode, SurfaceError},
 };
 
 mod surface;
+pub use surface::SurfaceProgress;
 
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const ID: wgpu::TextureFormat = wgpu::TextureFormat::R32Uint;
@@ -566,17 +567,19 @@ impl Renderer {
     pub fn upload_surface(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        prepared: Option<&PreparedSurface>,
-    ) -> Result<(), String> {
-        if let Some(prepared) = prepared {
-            self.surface.prepare(device, queue, prepared)?;
-        } else {
-            self.surface.clear();
-            self.surface_material_group = None;
-            self.surface_material_buffer = None;
-        }
-        Ok(())
+        prepared: &PreparedSurface,
+    ) -> Result<(), SurfaceError> {
+        self.surface.prepare(device, prepared)
+    }
+
+    pub fn clear_surface(&mut self) {
+        self.surface.clear();
+        self.surface_material_group = None;
+        self.surface_material_buffer = None;
+    }
+
+    pub fn surface_spacing(&self) -> Option<f32> {
+        self.surface.spacing()
     }
 
     pub fn upload_surface_dots(
@@ -590,13 +593,12 @@ impl Renderer {
     pub fn upload_volume(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
         volume: Option<(&axmol_io::DxGrid, f32)>,
     ) -> Result<(), String> {
         if let Some((grid, level)) = volume {
             self.volume
                 .get_or_insert_with(|| surface::SurfaceRenderer::new(device))
-                .prepare_volume(device, queue, grid, level)?;
+                .prepare_volume(device, grid, level)?;
         } else {
             self.volume = None;
         }
@@ -664,11 +666,26 @@ impl Renderer {
         Ok(())
     }
 
-    pub fn take_surface_issue(&mut self, device: &wgpu::Device) -> Option<String> {
-        self.transparency_issue
-            .take()
-            .or_else(|| self.surface.poll_issue(device))
-            .or_else(|| self.volume.as_mut()?.poll_issue(device))
+    pub fn poll_surface(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Option<Result<SurfaceProgress, SurfaceError>> {
+        self.surface.poll_status(device, queue)
+    }
+
+    pub fn take_render_issue(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Option<String> {
+        self.transparency_issue.take().or_else(|| {
+            self.volume
+                .as_mut()?
+                .poll_status(device, queue)?
+                .err()
+                .map(|error| error.to_string())
+        })
     }
 
     pub fn surface_status_pending(&self) -> bool {

@@ -286,25 +286,29 @@ struct SurfaceMaterial {
 var<storage, read> surface_materials: array<SurfaceMaterial>;
 
 struct SurfaceVertexInput {
-    @location(0) position: vec4f,
-    @location(1) normal: vec4f,
-    @location(2) barycentric: vec4f,
-    @location(3) owner: u32,
+    @location(0) position: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) owner: u32,
 }
 
 @vertex
-fn vs_surface(input: SurfaceVertexInput) -> TriangleFragment {
+fn vs_surface(input: SurfaceVertexInput, @builtin(vertex_index) index: u32) -> TriangleFragment {
     if input.owner == 0xffffffffu {
-        return triangle_vertex(input.position.xyz, input.normal.xyz, vec3f(0.39, 0.73, 0.89), 0xffffffffu);
+        return triangle_vertex(input.position, input.normal, vec3f(0.39, 0.73, 0.89), 0xffffffffu);
     }
     let material = surface_materials[input.owner];
     var fragment = triangle_vertex(
-        input.position.xyz,
-        input.normal.xyz,
+        input.position,
+        input.normal,
         material.color.xyz,
         input.owner + 1u,
     );
-    fragment.barycentric = input.barycentric.xyz;
+    let corner = index % 3u;
+    fragment.barycentric = vec3f(
+        select(0.0, 1.0, corner == 0u),
+        select(0.0, 1.0, corner == 1u),
+        select(0.0, 1.0, corner == 2u),
+    );
     return fragment;
 }
 

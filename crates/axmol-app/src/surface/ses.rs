@@ -1,6 +1,6 @@
 //! Exterior probe-center connectivity and subvoxel boundary samples.
 
-use super::{BIN_CELLS, PreparedSurface, flatten};
+use super::{BIN_CELLS, PreparedSurface, SurfaceError, flatten};
 
 const MAX_SEEDS: usize = 2_000_000;
 const OCCUPIED: u8 = 0;
@@ -17,7 +17,7 @@ pub(crate) struct SesSeeds {
 }
 
 impl SesSeeds {
-    pub(super) fn build(surface: &PreparedSurface, probe: f32) -> Result<Self, String> {
+    pub(super) fn build(surface: &PreparedSurface, probe: f32) -> Result<Self, SurfaceError> {
         let dims = surface.grid.cells.map(|cells| cells + 1);
         let field = expanded_field(surface, dims);
         let mut state: Vec<u8> = field
@@ -114,7 +114,7 @@ fn boundary_seeds(
     state: &[u8],
     dims: [u32; 3],
     bin_dims: [u32; 3],
-) -> Result<(SeedBins, usize), String> {
+) -> Result<(SeedBins, usize), SurfaceError> {
     let mut bins: SeedBins =
         vec![Vec::new(); bin_dims.map(|dim| dim as usize).into_iter().product()];
     let strides = [1, dims[0] as usize, dims[0] as usize * dims[1] as usize];
@@ -137,9 +137,9 @@ fn boundary_seeds(
                     }
                     seed_count += 1;
                     if seed_count > MAX_SEEDS {
-                        return Err(format!(
-                            "SES exceeds the {MAX_SEEDS}-seed budget; increase surface spacing or narrow the selection"
-                        ));
+                        return Err(SurfaceError::Budget(format!(
+                            "SES exceeds the {MAX_SEEDS}-seed budget"
+                        )));
                     }
                     let fraction = field[index] / (field[index] - field[next]);
                     let mut seed = [x as f32, y as f32, z as f32, 0.0];

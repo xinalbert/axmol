@@ -951,6 +951,53 @@ fn desktop_exports_scoped_dna_cartoon() {
 
 #[test]
 #[ignore = "opens a native desktop window"]
+fn desktop_retries_large_surfaces_before_exporting_the_first_png() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command.current_dir(dir.path());
+    for action in [
+        "hide everything",
+        "show surface",
+        "save default.png",
+        "set surface_spacing 0.25",
+        "save fine.png",
+    ] {
+        command.args(["--run", action]);
+    }
+    command.args(["--screenshot", "window.png"]);
+
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    assert!(!log.contains("using CPU viewport:"), "{log}");
+    let first_save = log.find("wrote default.png").unwrap();
+    assert!(log[..first_save].contains("(requested 0.500 Å)"), "{log}");
+    let fine_save = log.find("wrote fine.png").unwrap();
+    assert!(
+        log[first_save..fine_save].contains("(requested 0.250 Å)"),
+        "{log}"
+    );
+    for name in ["default.png", "fine.png"] {
+        let image = Image::read(&dir.path().join(name));
+        assert!(
+            image
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[..3] != [0, 0, 0]),
+            "{name} has no visible surface"
+        );
+    }
+    assert_viewport_crop(
+        &Image::read(&dir.path().join("fine.png")),
+        &Image::read(&dir.path().join("window.png")),
+    );
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
 fn desktop_renders_and_exports_sas_and_ses_surfaces() {
     let dir = tempfile::tempdir().unwrap();
     let fixture =

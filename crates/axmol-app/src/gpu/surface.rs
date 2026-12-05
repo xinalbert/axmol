@@ -6,26 +6,24 @@ use axmol_io::DxGrid;
 use bytemuck::{Pod, Zeroable};
 use eframe::wgpu::{self, util::DeviceExt as _};
 
-use crate::surface::{BIN_CELLS, PreparedSurface, PreparedSurfaceDots, SurfaceGrid};
+use crate::surface::{BIN_CELLS, PreparedSurface, PreparedSurfaceDots, SurfaceError, SurfaceGrid};
 
 const WORKGROUP_SIZE: u32 = 64;
 const MAX_GPU_BYTES: u64 = 128 * 1024 * 1024;
-const MAX_OUTPUT_VERTICES: u64 = 1_000_000;
+const INITIAL_OUTPUT_VERTICES: u64 = 1_000_000;
+const STATUS_BYTES: u64 = 8;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct SurfaceVertex {
-    position: [f32; 4],
-    normal: [f32; 4],
-    barycentric: [f32; 4],
+    position: [f32; 3],
+    normal: [f32; 3],
     owner: u32,
-    padding: [u32; 3],
 }
 
 impl SurfaceVertex {
-    pub const ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
-        0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Uint32
-    ];
+    pub const ATTRIBUTES: [wgpu::VertexAttribute; 3] =
+        wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Uint32];
 }
 
 #[repr(C)]
@@ -65,26 +63,40 @@ struct MeshControlInit {
     words: [u32; 8],
 }
 
+impl MeshControlInit {
+    const EMPTY: Self = Self {
+        words: [0, 1, 0, 0, 0, 0, 0, 0],
+    };
+}
+
+struct MeshInputs {
+    params: wgpu::Buffer,
+    atoms: wgpu::Buffer,
+    bin_offsets: wgpu::Buffer,
+    bin_atoms: wgpu::Buffer,
+}
+
 struct GpuSurface {
+    inputs: MeshInputs,
     field: wgpu::Buffer,
     vertices: wgpu::Buffer,
     control: wgpu::Buffer,
     status_readback: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     ses_group: Option<wgpu::BindGroup>,
-    capacity_vertices: u32,
+    max_vertices: u32,
     cells: u32,
     pending_compute: bool,
     field_prepared: bool,
+    volume: bool,
     spacing: f32,
     allocation_bytes: u64,
 }
 
-struct PendingStatus {
-    ready: mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
-    capacity_vertices: u32,
-    spacing: f32,
-    volume: bool,
+#[derive(Debug)]
+pub enum SurfaceProgress {
+    Ready(f32),
+    Resized,
 }
 
 pub struct SurfaceRenderer {
@@ -96,7 +108,7 @@ pub struct SurfaceRenderer {
     surface: Option<GpuSurface>,
     dots: Option<wgpu::Buffer>,
     dot_count: u32,
-    pending_status: Option<PendingStatus>,
+    pending_status: Option<mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>>,
 }
 
 impl SurfaceRenderer {
@@ -222,20 +234,19 @@ impl SurfaceRenderer {
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
         prepared: &PreparedSurface,
-    ) -> Result<(), String> {
-        self.prepare_grid(device, queue, FieldInput::Atoms(prepared))
+    ) -> Result<(), SurfaceError> {
+        self.prepare_grid(device, FieldInput::Atoms(prepared))
     }
 
     pub fn prepare_volume(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
         grid: &DxGrid,
         level: f32,
     ) -> Result<(), String> {
-        self.prepare_grid(device, queue, FieldInput::Volume(grid, level))
+        self.prepare_grid(device, FieldInput::Volume(grid, level))
+            .map_err(|error| error.to_string())
     }
 
     #[expect(
@@ -245,9 +256,8 @@ impl SurfaceRenderer {
     fn prepare_grid(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
         input: FieldInput<'_>,
-    ) -> Result<(), String> {
+    ) -> Result<(), SurfaceError> {
         let grid = input.grid();
         let (point_count, cell_count) = match input {
             FieldInput::Atoms(input) => (input.point_count(), input.cell_count()),
@@ -297,11 +307,12 @@ impl SurfaceRenderer {
             .and_then(|size| size.checked_add(ses_seed_bytes))
             .and_then(|size| size.checked_add(size_of::<GpuParams>() as u64))
             .and_then(|size| size.checked_add(size_of::<MeshControlInit>() as u64))
+            .and_then(|size| size.checked_add(STATUS_BYTES))
             .ok_or_else(|| "surface GPU memory estimate overflow".to_owned())?;
         if input_bytes >= MAX_GPU_BYTES {
-            return Err(format!(
+            return Err(SurfaceError::Budget(format!(
                 "surface inputs require {input_bytes} GPU bytes; the surface budget is {MAX_GPU_BYTES} bytes"
-            ));
+            )));
         }
 
         let limits = device.limits();
@@ -317,22 +328,40 @@ impl SurfaceRenderer {
             ("SES boundary seeds", ses_seed_bytes),
         ] {
             if bytes > storage_limit {
-                return Err(format!(
+                return Err(SurfaceError::Budget(format!(
                     "surface {name} buffer needs {bytes} bytes; adapter limit is {storage_limit}"
-                ));
+                )));
             }
         }
 
-        let remaining_bytes = MAX_GPU_BYTES - input_bytes;
-        let output_bytes = storage_limit.min(remaining_bytes);
-        let capacity_vertices = MAX_OUTPUT_VERTICES
-            .min(output_bytes / size_of::<SurfaceVertex>() as u64)
-            .min(u64::from(u32::MAX - 3));
-        if capacity_vertices < 3 {
-            return Err("adapter memory limits leave no capacity for a surface triangle".into());
+        let dispatch_limit = u64::from(limits.max_compute_workgroups_per_dimension);
+        if cell_count.div_ceil(u64::from(WORKGROUP_SIZE)) > dispatch_limit
+            || (prepared.is_some()
+                && point_count.div_ceil(u64::from(WORKGROUP_SIZE)) > dispatch_limit)
+        {
+            return Err(SurfaceError::Budget(format!(
+                "surface grid exceeds the device's {dispatch_limit}-workgroup dispatch limit"
+            )));
+        }
+
+        let output_bytes = storage_limit.min(MAX_GPU_BYTES - input_bytes);
+        // Each cell has at most six tetrahedra with two triangles each.
+        let max_vertices = (output_bytes / size_of::<SurfaceVertex>() as u64).min(cell_count * 36);
+        let initial_vertices = max_vertices.min(INITIAL_OUTPUT_VERTICES);
+        if initial_vertices < 3 {
+            return Err(SurfaceError::Budget(
+                "device memory limits leave no capacity for a surface triangle".into(),
+            ));
         }
         let capacity_vertices =
-            u32::try_from(capacity_vertices).map_err(|error| error.to_string())? / 3 * 3;
+            u32::try_from(initial_vertices / 3 * 3).map_err(|error| error.to_string())?;
+        let max_vertices = if prepared.is_some() {
+            max_vertices
+        } else {
+            initial_vertices
+        };
+        let max_vertices =
+            u32::try_from(max_vertices / 3 * 3).map_err(|error| error.to_string())?;
 
         let gpu_atoms: Vec<_> = atoms
             .iter()
@@ -344,12 +373,7 @@ impl SurfaceRenderer {
         let bins = grid.bins;
         let params = GpuParams {
             origin_spacing: [grid.origin[0], grid.origin[1], grid.origin[2], grid.spacing],
-            cells: [
-                grid.cells[0],
-                grid.cells[1],
-                grid.cells[2],
-                capacity_vertices,
-            ],
+            cells: [grid.cells[0], grid.cells[1], grid.cells[2], 0],
             bins: [bins[0], bins[1], bins[2], BIN_CELLS],
             ses: [ses.map_or(0.0, |ses| ses.probe), 0.0, 0.0, 0.0],
             gaussian: prepared
@@ -404,19 +428,10 @@ impl SurfaceRenderer {
                 mapped_at_creation: false,
             })
         };
-        let vertices = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("AXMol surface mesh vertices"),
-            size: u64::from(capacity_vertices) * size_of::<SurfaceVertex>() as u64,
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::VERTEX
-                | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
+        let vertices = mesh_vertex_buffer(device, capacity_vertices);
         let control = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("AXMol surface indirect draw and status"),
-            contents: bytemuck::bytes_of(&MeshControlInit {
-                words: [0, 1, 0, 0, 0, 0, 0, 0],
-            }),
+            contents: bytemuck::bytes_of(&MeshControlInit::EMPTY),
             usage: wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::INDIRECT
                 | wgpu::BufferUsages::COPY_SRC
@@ -424,22 +439,9 @@ impl SurfaceRenderer {
         });
         let status_readback = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("AXMol surface status readback"),
-            size: 8,
+            size: STATUS_BYTES,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
-        });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("AXMol surface compute resources"),
-            layout: &self.bind_group_layout,
-            entries: &[
-                buffer_entry(0, &params),
-                buffer_entry(1, &atoms),
-                buffer_entry(2, &bin_offsets),
-                buffer_entry(3, &bin_atoms),
-                buffer_entry(4, &field),
-                buffer_entry(5, &control),
-                buffer_entry(6, &vertices),
-            ],
         });
         let ses_group = ses.map(|ses| {
             let grid = storage_buffer(
@@ -466,28 +468,30 @@ impl SurfaceRenderer {
                 ],
             })
         });
-        queue.write_buffer(
-            &control,
-            0,
-            bytemuck::bytes_of(&MeshControlInit {
-                words: [0, 1, 0, 0, 0, 0, 0, 0],
-            }),
-        );
+        let inputs = MeshInputs {
+            params,
+            atoms,
+            bin_offsets,
+            bin_atoms,
+        };
+        let bind_group =
+            inputs.mesh_bind_group(device, &self.bind_group_layout, &field, &control, &vertices);
+        let allocation_bytes = input_bytes + vertices.size();
         self.surface = Some(GpuSurface {
+            inputs,
             field,
             vertices,
             control,
             status_readback,
             bind_group,
             ses_group,
-            capacity_vertices,
+            max_vertices,
             cells: u32::try_from(cell_count).map_err(|error| error.to_string())?,
             pending_compute: true,
             field_prepared: prepared.is_none(),
+            volume: prepared.is_none(),
             spacing: grid.spacing,
-            allocation_bytes: input_bytes
-                .checked_add(u64::from(capacity_vertices) * size_of::<SurfaceVertex>() as u64)
-                .ok_or_else(|| "surface GPU allocation estimate overflow".to_owned())?,
+            allocation_bytes,
         });
         self.pending_status = None;
         Ok(())
@@ -554,7 +558,13 @@ impl SurfaceRenderer {
             pass.set_bind_group(0, &surface.bind_group, &[]);
             pass.dispatch_workgroups(1, 1, 1);
         }
-        encoder.copy_buffer_to_buffer(&surface.control, 16, &surface.status_readback, 0, 8);
+        encoder.copy_buffer_to_buffer(
+            &surface.control,
+            16,
+            &surface.status_readback,
+            0,
+            STATUS_BYTES,
+        );
         let (sender, ready) = mpsc::channel();
         encoder.map_buffer_on_submit(
             &surface.status_readback,
@@ -564,12 +574,8 @@ impl SurfaceRenderer {
                 let _ = sender.send(result);
             },
         );
-        self.pending_status = Some(PendingStatus {
-            ready,
-            capacity_vertices: surface.capacity_vertices,
-            spacing: surface.spacing,
-            volume: surface.field_prepared,
-        });
+        self.pending_status = Some(ready);
+        surface.field_prepared = true;
         surface.pending_compute = false;
     }
 
@@ -578,48 +584,126 @@ impl SurfaceRenderer {
         Some((&surface.vertices, &surface.control))
     }
 
-    pub fn poll_issue(&mut self, device: &wgpu::Device) -> Option<String> {
+    pub fn spacing(&self) -> Option<f32> {
+        self.surface.as_ref().map(|surface| surface.spacing)
+    }
+
+    pub fn poll_status(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Option<Result<SurfaceProgress, SurfaceError>> {
         let pending = self.pending_status.as_ref()?;
         if let Err(error) = device.poll(wgpu::PollType::Poll) {
             self.pending_status = None;
-            return Some(format!("surface status polling failed: {error}"));
+            return Some(Err(format!("surface status polling failed: {error}").into()));
         }
-        match pending.ready.try_recv() {
-            Ok(Ok(())) => {
-                let capacity_vertices = pending.capacity_vertices;
-                let spacing = pending.spacing;
-                let volume = pending.volume;
-                let status_buffer = &self.surface.as_ref()?.status_readback;
-                let bytes = match status_buffer.get_mapped_range(..) {
-                    Ok(bytes) => bytes.to_vec(),
-                    Err(error) => {
-                        status_buffer.unmap();
-                        self.pending_status = None;
-                        return Some(format!("surface status mapping failed: {error}"));
-                    }
-                };
-                status_buffer.unmap();
-                self.pending_status = None;
-                let vertex_count = u32::from_le_bytes(bytes[0..4].try_into().ok()?);
-                let overflow = u32::from_le_bytes(bytes[4..8].try_into().ok()?);
-                (overflow != 0 || vertex_count > capacity_vertices).then(|| {
-                    if volume {
-                        return format!("volume isosurface exceeds its {capacity_vertices}-vertex budget");
-                    }
-                    format!("surface output exceeds its {capacity_vertices}-vertex budget at {spacing:.2} Å spacing; increase spacing or narrow the selection")
-                })
-            }
+        let status = pending.try_recv();
+        if matches!(status, Err(mpsc::TryRecvError::Empty)) {
+            return None;
+        }
+        self.pending_status = None;
+        match status {
+            Ok(Ok(())) => {}
             Ok(Err(error)) => {
-                self.pending_status = None;
-                Some(format!("surface status readback failed: {error}"))
+                return Some(Err(
+                    format!("surface status readback failed: {error}").into()
+                ));
             }
-            Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                self.pending_status = None;
-                Some("surface status readback disconnected".into())
+            Err(error) => {
+                return Some(Err(
+                    format!("surface status readback failed: {error}").into()
+                ));
             }
         }
+
+        let surface = self.surface.as_mut()?;
+        let counts = surface
+            .status_readback
+            .get_mapped_range(..)
+            .map(|bytes| bytemuck::pod_read_unaligned::<[u32; 2]>(&bytes));
+        surface.status_readback.unmap();
+        let [vertex_count, overflow] = match counts {
+            Ok(counts) => counts,
+            Err(error) => {
+                return Some(Err(format!("surface status mapping failed: {error}").into()));
+            }
+        };
+        let vertex_bytes = u64::from(vertex_count) * size_of::<SurfaceVertex>() as u64;
+        if overflow == 0 && vertex_bytes <= surface.vertices.size() {
+            return Some(Ok(SurfaceProgress::Ready(surface.spacing)));
+        }
+
+        let max_vertices = surface.max_vertices;
+        let grown_bytes = surface.allocation_bytes - surface.vertices.size() + vertex_bytes;
+        if vertex_bytes > surface.vertices.size()
+            && vertex_count <= max_vertices
+            && grown_bytes <= MAX_GPU_BYTES
+        {
+            let vertices = mesh_vertex_buffer(device, vertex_count);
+            surface.bind_group = surface.inputs.mesh_bind_group(
+                device,
+                &self.bind_group_layout,
+                &surface.field,
+                &surface.control,
+                &vertices,
+            );
+            surface.vertices = vertices;
+            surface.allocation_bytes = grown_bytes;
+            queue.write_buffer(
+                &surface.control,
+                0,
+                bytemuck::bytes_of(&MeshControlInit::EMPTY),
+            );
+            surface.pending_compute = true;
+            return Some(Ok(SurfaceProgress::Resized));
+        }
+        let spacing = surface.spacing;
+        let message = if surface.volume {
+            format!("volume isosurface exceeds its {max_vertices}-vertex budget")
+        } else {
+            format!(
+                "surface requires {vertex_count} vertices at {spacing:.3} Å spacing; GPU budget allows {max_vertices}"
+            )
+        };
+        Some(Err(SurfaceError::Budget(message)))
     }
+}
+
+impl MeshInputs {
+    fn mesh_bind_group(
+        &self,
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        field: &wgpu::Buffer,
+        control: &wgpu::Buffer,
+        vertices: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("AXMol surface compute resources"),
+            layout,
+            entries: &[
+                buffer_entry(0, &self.params),
+                buffer_entry(1, &self.atoms),
+                buffer_entry(2, &self.bin_offsets),
+                buffer_entry(3, &self.bin_atoms),
+                buffer_entry(4, field),
+                buffer_entry(5, control),
+                buffer_entry(6, vertices),
+            ],
+        })
+    }
+}
+
+fn mesh_vertex_buffer(device: &wgpu::Device, capacity: u32) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("AXMol surface mesh vertices"),
+        size: u64::from(capacity) * size_of::<SurfaceVertex>() as u64,
+        usage: wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::VERTEX
+            | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -987,7 +1071,7 @@ mod tests {
         queue: &wgpu::Queue,
         prepared: &PreparedSurface,
     ) -> Vec<u8> {
-        renderer.prepare(device, queue, prepared).unwrap();
+        renderer.prepare(device, prepared).unwrap();
         read_extracted_vertices(renderer, device, queue)
     }
 
@@ -1000,7 +1084,10 @@ mod tests {
         renderer.encode_compute(&mut encoder);
         queue.submit([encoder.finish()]);
         wait(device);
-        assert_eq!(renderer.poll_issue(device), None);
+        assert!(matches!(
+            renderer.poll_status(device, queue),
+            Some(Ok(super::SurfaceProgress::Ready(_)))
+        ));
         let (vertices, control) = renderer.draw_buffers().unwrap();
         let state = read_buffer(device, queue, control, 24);
         let vertex_count = u32::from_le_bytes(state[16..20].try_into().unwrap());
@@ -1017,6 +1104,58 @@ mod tests {
 
     #[test]
     #[ignore = "requires a native wgpu adapter"]
+    fn large_surface_grows_at_the_same_spacing_and_reuses_the_field() {
+        let (_, device, queue) = crate::gpu::tests::device();
+        let imported = import_text(ImportFormat::Pdb, crate::DEMO_PDB).unwrap();
+        let molecule = Molecule::from_structure(&imported.structures()[0], 0, "1tii.pdb");
+        let style = Style {
+            surface: true,
+            surface_spacing: 0.78125,
+            ..Style::default()
+        };
+        let prepared = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
+        let mut renderer = SurfaceRenderer::new(&device);
+        renderer.prepare(&device, &prepared).unwrap();
+        let old_capacity = renderer.draw_buffers().unwrap().0.size();
+        let field = renderer.surface.as_ref().unwrap().field.clone();
+        let submit = |renderer: &mut SurfaceRenderer| {
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            renderer.encode_compute(&mut encoder);
+            queue.submit([encoder.finish()]);
+            wait(&device);
+        };
+
+        submit(&mut renderer);
+        let (_, control) = renderer.draw_buffers().unwrap();
+        let counts = read_buffer(&device, &queue, control, 24);
+        let draw_count = u32::from_le_bytes(counts[..4].try_into().unwrap());
+        let required = u32::from_le_bytes(counts[16..20].try_into().unwrap());
+        let required_bytes = u64::from(required) * VERTEX_STRIDE as u64;
+        assert_eq!(draw_count, 0, "an incomplete mesh must not be drawn");
+        assert!(required_bytes > old_capacity);
+        assert!(matches!(
+            renderer.poll_status(&device, &queue),
+            Some(Ok(super::SurfaceProgress::Resized))
+        ));
+        assert!(renderer.status_pending());
+        assert_eq!(renderer.surface.as_ref().unwrap().field, field);
+
+        submit(&mut renderer);
+        assert!(matches!(
+            renderer.poll_status(&device, &queue),
+            Some(Ok(super::SurfaceProgress::Ready(spacing)))
+                if spacing.to_bits() == style.surface_spacing.to_bits()
+        ));
+        assert!(!renderer.status_pending());
+        let (vertices, control) = renderer.draw_buffers().unwrap();
+        assert_eq!(vertices.size(), required_bytes);
+        let draw_count = read_buffer(&device, &queue, control, 4);
+        assert_eq!(u32::from_le_bytes(draw_count.try_into().unwrap()), required);
+    }
+
+    #[test]
+    #[ignore = "requires a native wgpu adapter"]
     fn volume_plane_keeps_world_coordinates_normals_and_independent_pick_id() {
         let (adapter, device, queue) = crate::gpu::tests::device();
         let grid =
@@ -1024,7 +1163,7 @@ mod tests {
         let mut renderer = Renderer::new(&adapter, &device).unwrap();
         for level in [5.5, 7.5] {
             renderer
-                .upload_volume(&device, &queue, Some((&grid, level)))
+                .upload_volume(&device, Some((&grid, level)))
                 .unwrap();
             let bytes = read_extracted_vertices(renderer.volume.as_mut().unwrap(), &device, &queue);
             for vertex in bytes.chunks_exact(VERTEX_STRIDE) {
@@ -1032,7 +1171,7 @@ mod tests {
                     |offset| f32::from_le_bytes(vertex[offset..offset + 4].try_into().unwrap());
                 let [x, y, z] = [scalar(0), scalar(4), scalar(8)];
                 assert!(((x - 2.0) + 2.0 * (y + 3.0) + 4.0 * (z + 4.0) - level).abs() < 1e-5);
-                let normal = [scalar(16), scalar(20), scalar(24)];
+                let normal = [scalar(12), scalar(16), scalar(20)];
                 let expected = [-1.0, -2.0, -4.0].map(|n| n / 21.0_f32.sqrt());
                 assert!(
                     normal
@@ -1401,9 +1540,7 @@ mod tests {
         style.surface_spacing = 0.5;
         let prepared = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
         renderer.upload(&device, &queue, &[]).unwrap();
-        renderer
-            .upload_surface(&device, &queue, Some(&prepared))
-            .unwrap();
+        renderer.upload_surface(&device, &prepared).unwrap();
         let materials: Vec<_> = molecule
             .color
             .iter()
@@ -1422,7 +1559,10 @@ mod tests {
         renderer.encode(&device, &mut encoder, &mut targets, &style, None);
         queue.submit([encoder.finish()]);
         wait(&device);
-        assert_eq!(renderer.take_surface_issue(&device), None);
+        assert!(matches!(
+            renderer.poll_surface(&device, &queue),
+            Some(Ok(super::SurfaceProgress::Ready(_)))
+        ));
 
         let pick = targets.request_pick(&device, &queue, [32, 32]);
         wait(&device);
@@ -1450,13 +1590,11 @@ mod tests {
         };
         let key = PreparedSurface::cache_key(&molecule, &style);
         let prepared = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
-        renderer
-            .upload_surface(&device, &queue, Some(&prepared))
-            .unwrap();
+        renderer.upload_surface(&device, &prepared).unwrap();
         let mut camera = Camera::default();
         camera.distance = 8.0;
         let mut targets = Targets::new(&device, [64, 64]).unwrap();
-        let mut draw = |molecule: &Molecule| {
+        let mut draw = |molecule: &Molecule, builds_mesh: bool| {
             let materials = crate::render_data::surface_materials(molecule, &style);
             renderer
                 .upload_surface_materials(&device, &queue, &materials)
@@ -1469,14 +1607,22 @@ mod tests {
             renderer.encode(&device, &mut encoder, &mut targets, &style, None);
             queue.submit([encoder.finish()]);
             let pixel = read_color_pixel(&device, &queue, &targets, [32, 32]);
-            assert_eq!(renderer.take_surface_issue(&device), None);
+            let progress = renderer.poll_surface(&device, &queue);
+            if builds_mesh {
+                assert!(matches!(
+                    progress,
+                    Some(Ok(super::SurfaceProgress::Ready(_)))
+                ));
+            } else {
+                assert!(progress.is_none());
+            }
             (pixel, read_ids(&device, &queue, &targets))
         };
-        let (original, original_ids) = draw(&molecule);
+        let (original, original_ids) = draw(&molecule, true);
         crate::scalar_color::ScalarField::BFactor
             .apply(&mut molecule, structure, 0, Some([100.0, 200.0]))
             .unwrap();
-        let (colored, colored_ids) = draw(&molecule);
+        let (colored, colored_ids) = draw(&molecule, false);
         assert_eq!(PreparedSurface::cache_key(&molecule, &style), key);
         assert!(colored[2] > colored[0]);
         assert_ne!(colored, original);
@@ -1518,7 +1664,7 @@ mod tests {
         ] {
             style.surface_draw_mode = mode;
             if mode == SurfaceDrawMode::Dots {
-                renderer.upload_surface(&device, &queue, None).unwrap();
+                renderer.clear_surface();
                 let dots = PreparedSurfaceDots::build(&molecule, &style)
                     .unwrap()
                     .unwrap();
@@ -1526,9 +1672,7 @@ mod tests {
             } else {
                 renderer.upload_surface_dots(&device, None).unwrap();
                 let prepared = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
-                renderer
-                    .upload_surface(&device, &queue, Some(&prepared))
-                    .unwrap();
+                renderer.upload_surface(&device, &prepared).unwrap();
             }
             renderer
                 .upload_surface_materials(&device, &queue, &materials)
@@ -1541,7 +1685,15 @@ mod tests {
             renderer.encode(&device, &mut encoder, &mut targets, &style, None);
             queue.submit([encoder.finish()]);
             wait(&device);
-            assert_eq!(renderer.take_surface_issue(&device), None);
+            let progress = renderer.poll_surface(&device, &queue);
+            if mode == SurfaceDrawMode::Dots {
+                assert!(progress.is_none());
+            } else {
+                assert!(matches!(
+                    progress,
+                    Some(Ok(super::SurfaceProgress::Ready(_)))
+                ));
+            }
             assert!(
                 read_ids(&device, &queue, &targets).contains(&1),
                 "{mode:?} did not write a surface atom ID"
@@ -1587,7 +1739,7 @@ mod tests {
             style.gaussian_isovalue = isovalue;
             let prepared = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
             renderer
-                .upload_surface(&device, &queue, Some(&prepared))
+                .upload_surface(&device, &prepared)
                 .unwrap();
             renderer
                 .upload_surface_materials(&device, &queue, &materials)
@@ -1600,7 +1752,10 @@ mod tests {
             renderer.encode(&device, &mut encoder, &mut targets, &style, None);
             queue.submit([encoder.finish()]);
             wait(&device);
-            assert_eq!(renderer.take_surface_issue(&device), None);
+            assert!(matches!(
+                renderer.poll_surface(&device, &queue),
+                Some(Ok(super::SurfaceProgress::Ready(_)))
+            ));
             let ids = read_ids(&device, &queue, &targets);
             let count = ids.iter().filter(|&&id| id != 0).count();
             assert!(count > 0);
@@ -1680,9 +1835,7 @@ mod tests {
         };
         let prepared = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
         renderer.upload(&device, &queue, &[]).unwrap();
-        renderer
-            .upload_surface(&device, &queue, Some(&prepared))
-            .unwrap();
+        renderer.upload_surface(&device, &prepared).unwrap();
         let materials: Vec<_> = molecule
             .color
             .iter()
