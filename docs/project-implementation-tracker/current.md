@@ -2,61 +2,115 @@
 
 ## 当前目标
 
-- 目标 ID：20261205-gpu-ses
-- 目标：按 GPU 表示计划 10c 实现带外部探针可达性的溶剂排除表面。
-- 交付物：CPU 外部连通域与独立数值对照、GPU 欧氏距离与网格生成、显式 SES 命令和原生窗口验收。
+- 目标 ID：20261205-amber-ascii-coordinate-trajectory
+- 目标：继续第 11f 项，实现 AMBER ASCII（`.mdcrd`）坐标轨迹读取。
+- 交付物：定宽行校验、有界磁盘索引、可选晶胞、桌面绑定与普通会话。
 
 ## 项目边界
 
 - 根目录：`<repo-root>`
-- 当前范围：SES 已接入 GPU。剩余工作在 `crates/axmol-app/src/capture.rs`、原生窗口入口、锁定依赖的截图路径和窗口回归。
-- 依赖：复用原子半径、选区、网格及三角面绘制。Rust 1.97.1，eframe 0.36.2，wgpu 30.0.1。无新依赖。
-- 不在本轮范围内：SES 点表示、Gaussian、跨对象计算、封闭空腔显式显示，以及 PyMOL 默认命令兼容切换。
+- 当前范围：AMBER ASCII 标题与定宽 Å 坐标、无周期盒或三值和六值周期盒，按已有 GRO/PDB 的原子行序绑定。
+- 依赖：Rust 1.97.1 与既有 Cargo.lock，复用坐标帧和解码缓存。MDTraj 用于生成和核验样本。
+- 不在本轮范围内：AMBER restart、REMD、压缩轨迹及写出。歧义行结构需要明确指定盒布局。
 
 ## 当前状态
 
-- 阶段：验证中
+- 阶段：已完成
 - 开工判定：允许开工
-- 是否需要联网：否
+- 是否需要联网：是，已完成
 - 多 agent：未使用
 
 ## 活动计划
 
 | Step | Status | Deliverable | Verification | Notes |
 | --- | --- | --- | --- | --- |
-| S1 | completed | 环境、方法和参考源码 | 锁定 Cargo 版本，核查 EDTSurf 原论文与本地 ChimeraX 表面源码 | 延续 10a–10b |
-| S2 | completed | 外部探针中心、亚体素边界种子、CPU 对照 | 6 邻接空腔与连续双球、三球构型测试通过 | 固定探针 1.4 Å |
-| S3 | completed | GPU 窄带距离场、法线、原子归属和显存预算 | Metal 场读回、闭合网格与连续解析误差测试通过 | CPU 对照遍历全部种子 |
-| S4 | blocked | 桌面 SES、文档和验证 | 1CRN 的实体、透明网格线及拾取通过 Metal 离屏回归，窗口 PNG 等待解锁后复验 | VdW 为默认值 |
-| S5 | completed | 定位截图超时并改进错误提示 | 锁屏时请求到达 eframe，Metal 持续返回 `Occluded`。原生用例验证了新提示 | 视口与整窗沿用同一合成帧 |
+| UI1 | completed | 固定命令框并限制日志高度 | 720 × 480 下长日志、鼠标聚焦与回车执行通过，原生截图确认左栏可见 | 左栏布局修复，沿用现有命令入口 |
+| MDCRD1 | completed | ASCII 行布局校验与按需解码 | MDTraj 样本、无盒、三值和六值、截断、歧义及错误拓扑通过 | 三值盒沿用源结构盒角或提示采用 90° |
+| MDCRD2 | completed | 桌面绑定、播放与普通会话 | Metal 原生窗口测距、播放、会话重开和 PNG 回归通过 | 复用通用缓存、帧数与会话 |
+| NC1 | completed | AMBER NetCDF 头部校验及随机读取 | 独立 CDF-1/CDF-2 样本、单位、晶胞及损坏输入 | 由记录步幅计算偏移 |
+| NC2 | completed | 桌面绑定、播放及会话 | Metal 原生窗口切帧、测量和像素往返通过 | 帧数独立于模拟步号 |
+| DCD1 | completed | 标准 DCD 解码及按需索引 | 独立样本、端序、固定原子、晶胞与损坏记录通过 | 保留步号 |
+| DCD2 | completed | 桌面入口与普通会话 | Metal 原生窗口切帧、播放、测距与重开通过 | 复用 GRO/PDB 拓扑绑定 |
+| TRR1 | completed | TRR 解码和共享偏移索引 | 两种精度、三斜盒、附加数据块及截断回归通过 | MDTraj 样本与合成边界回归 |
+| TRR2 | completed | 桌面绑定、跳帧、播放和内嵌会话 | Metal 原生窗口验证测距、末帧及会话像素一致 | 复用已有命令和会话版本 |
+| XTC10 | completed | 会话 1.3 和外部 XTC 核验 | 相对路径、内容指纹、活动帧、旧版兼容通过 | 单帧种子和有界索引 |
+| XTC11 | completed | 桌面入口、脚本及原生回归 | 大型 XTC、搬迁、失败保留现场、Metal 像素通过 | 原生窗口通过脚本执行会话命令 |
+| XTC7 | completed | 有界后台读帧和过期结果隔离 | 可控读取顺序、暂停和重启通过 | 复用当前解码缓存 |
+| XTC8 | completed | 桌面播放、暂停、速度和对象切换 | 顺序播放、测量和活动对象切换通过 | 播放到末帧停止 |
+| XTC9 | completed | 工程与原生窗口回归 | 工作区、严格 I/O Clippy、Metal 二进制和原生窗口通过 | 严格 app Clippy 有既有诊断 |
+| XTC4 | completed | XTC 偏移索引和按需缓存 | 超出原整条预算的轨迹、跳帧、预算逐出、截断和文件变化通过 | 复用标准 XTC 解码 |
+| XTC5 | completed | 桌面切帧、结构导出与内嵌会话 | PDB 单帧和 mmCIF 全帧回读，测量、会话与失败保留现场通过 | 活动帧进入 Document |
+| XTC6 | completed | 工程与桌面回归 | 工作区、严格 I/O Clippy、Metal 二进制和原生窗口通过 | 严格 app Clippy 有既有诊断 |
+| XTC1 | completed | 有界 XTC 解码 | MDTraj 原子顺序、三斜盒、大范围编码及损坏帧通过 | 安全 Rust |
+| XTC2 | completed | 绑定与切帧 | GRO/PDB 原子身份、第 2 帧测量及会话重开通过 | 按输入顺序 |
+| XTC3 | completed | 工程与桌面回归 | 工作区、严格 I/O Clippy、Metal 二进制及原生窗口通过 | 严格 app Clippy 有既有诊断 |
+| GRO1 | completed | GRO 文件和文本适配器 | 文件顺序、重复编号、精度、单位、三斜盒、损坏数据通过 | 单快照 |
+| GRO2 | completed | 桌面路径与会话集成 | 压缩导入、原生绘制、保存重开及 Schema 通过 | 复用现有入口 |
+| M8a | completed | 桌面载入、对象和实例、当前帧 | 重排 MODEL、缺坐标掩码与稳定原子身份通过 | Open 替换，Add 追加 |
+| M8b | completed | 多对象视口和拾取 | Metal 与 CPU 同 serial 拾取、原生视口 PNG 通过 | 共用相机与深度 |
+| E5 | completed | V2000/V3000 单记录写出 | 坐标、键方向、手性、同位素和形式电荷重读 | 采用源版本 |
+| E6 | completed | SDF 数据项、多记录和桌面命令 | 重复名称、多行和空数据值、零键、gzip 和原文件保护 | MOL 写单记录 |
+| V4 | completed | OpenDX 原生 PNG | 两档等值与同帧裁剪 | Apple M1 Pro Metal 通过 |
+| G4 | completed | Gaussian 原生 PNG | 1CRN 两档等值与同帧裁剪 | Apple M1 Pro Metal 通过 |
+| V6 | blocked | Volume 面板原生鼠标交互 | 展开、拖动等值、Fit、Close | macOS 未授权进程发送鼠标事件 |
+| S1 | completed | 文件封装与结构快照 | 长度、gzip、重复字段、持久 ID、字段和断言 | 同目录原子替换 |
+| S2 | completed | 桌面状态和保存打开入口 | 多帧和多记录，恢复相机、颜色、显示、选区及测量 | 先校验后提交 |
+| S3 | completed | JSON Schema、版本与原生回归 | 固定 1.0 样本、第 2 帧原生像素、兼容与损坏回归通过 | 未来次版本只读 |
+| M9a | completed | 命名距离、夹角和二面角 | 精确位置、符号、退化、切帧与选择顺序 | 活动记录 |
+| M9b | completed | 桌面操作与基础撤销 | 控制台、拾取结果入口、全局表示和局部掩码 | 有界历史 |
+| M9c | completed | 会话 1.1 与原生回归 | 持久 ID、1.0 兼容和原生视口输出 | 两版固定样本及原生像素复验通过 |
 
 ## 已完成
 
-- CPU 用 6 邻接识别外部探针中心，按网格边生成亚体素样本。GPU 精确搜索有限距离内的最近样本并提取三角网格。
-- `surface_mode ses` 和 Representation 面板提供 SES。进入 SES 时会将 dots 自动切为 solid。原子拾取沿用最近原子归属。
-- PNG 失败消息区分未完成布局、截图事件未返回和捕获期间出现遮挡。遮挡时提示解锁并使窗口可见。
+- 左栏命令框固定在标题下方，日志独立滚动，加载、表示、测量和播放控件可在下方滚动查看。
+- `Save linked session` 或 `save_session --external-xtc` 保存链接 XTC 的会话 1.3。会话内嵌拓扑与首帧，重开使用相对路径和 SHA-256 恢复活动帧、模拟步号及持久原子引用。 [JSON Schema 1.3](../benchmark-grounded-method-research/rust-molecular-viewer/session-1.3.schema.json)
+- 多帧 XTC、TRR、DCD、AMBER NetCDF 和 AMBER ASCII 支持侧栏播放和暂停、`play [FPS]` 与 `pause`。默认 10 FPS，在 1–60 FPS 内逐帧播放到末帧。后台仅保留一个在途读取。暂停、跳帧和切换对象后，过期结果不会覆盖显示。
+- XTC、TRR、DCD、AMBER NetCDF 和 AMBER ASCII 的受支持变体可显式绑定到 GRO 或 PDB 的活动记录。桌面使用 `Attach trajectory`，控制台使用 `attach_xtc`、`attach_trr`、`attach_dcd`、`attach_netcdf` 或 `attach_mdcrd`。切帧、导出和保存会话共用磁盘偏移索引及按需解码缓存。TRR 保留单、双精度坐标和晶胞、时间及步号，跳过无坐标帧，并报告省略的速度、力、virial 和压力。
+- AMBER ASCII 支持 `.mdcrd` 的定宽 Å 坐标、无盒及三值和六值周期盒。三值盒沿用原结构盒角，缺少晶胞时提示采用 90°。歧义时用 `attach_mdcrd --box` 指定布局。
+- AMBER NetCDF 支持 CDF-1/CDF-2、单精度和双精度 Å 坐标、可选 ps 时间和晶胞。直接按记录跨度定位帧。速度与力给出省略诊断，侧栏按可用信息显示帧号和时间。
+- DCD 支持大小端的 32 位记录、固定原子和常见六值晶胞。按帧显示步号，时间留空。
+- `.gro`、`.gro.gz` 和 GRO 粘贴读取保留原子行序、重复源编号、标题、可选时间和支持的晶胞。速度字段校验后给出诊断。
+- 内嵌 GRO 的会话写为 1.2，按 `gro_records` 声明能力。含命名测量时同时声明 `named_measurements`。 [JSON Schema 1.2](../benchmark-grounded-method-research/rust-molecular-viewer/session-1.2.schema.json)
+- 桌面可追加结构文件并切换活动对象。每个文件显示其活动记录及当前帧，保留其选区、表示与测量状态。
+- 桌面拾取结果包含 Document 对象与实例，切换兼容帧保留原子身份。多源文件的球棒与主链显示共用相机和深度缓冲。
+- 11i-1 至 11i-4 已交付 PDB、mmCIF、MOL2、SDF/MOL 写出。
+- 桌面 `--all-records` 可按源文件顺序输出独立的 SDF 分子记录，包含该记录的数据项。
+- `--capture-foreground` 允许 CLI 截图激活 AXMol 窗口。原生窗口回归通过该选项运行。
+- `.axmol` 1.0 已接入 Load 面板、`--open` 和控制台。它保存内嵌记录和帧、活动视图、相机、选区及测量端点。
+- [JSON Schema 1.0](../benchmark-grounded-method-research/rust-molecular-viewer/session-1.0.schema.json) 和[固定样本](../../crates/axmol-app/tests/fixtures/session-1.0.axmol) 已落地。
+- 桌面面板与控制台支持命名距离、夹角和二面角。切帧后按双精度坐标重新计算，表示开关、局部掩码和命名测量编辑支持基础撤销。
+- 含命名测量的会话按持久原子 ID 写为 1.1。[JSON Schema 1.1](../benchmark-grounded-method-research/rust-molecular-viewer/session-1.1.schema.json) · [固定样本](../../crates/axmol-app/tests/fixtures/session-1.1.axmol)
 
 ## 验证
 
-- 已完成：69 项 workspace 测试通过，18 项默认忽略。6 项 Apple M1 Pro Metal 表面测试通过。0.25 Å 间距下，单球 SES 面积和体积误差分别为 0.67% 和 1.30%，双球、三球再入深度误差分别为 0.00137 Å 和 0.00160 Å。
-- 严格 app Clippy 仍报告已有的 84 项桌面目标和 85 项测试目标 lint。未在本轮表面模块中报告新 lint。
-- 未完成：前一轮原生窗口 6 项用例均在第一张图超时。此次单独重跑 SES 窗口用例，在第一张 SAS 截图时复现，应用返回了新的遮挡错误提示。
+- 左栏回归覆盖 720 × 480 窗口与 80 行额外日志，egui 指针和键盘事件提交 `help` 成功。67 项 app 默认测试与 19 项 Metal 原生窗口回归通过，原生截图确认输入框及 Load 控件可见。
+- 已完成：格式检查、工作区默认测试 140 项、无桌面 feature 领域库测试 4 项、Metal 桌面二进制测试 80 项、原生窗口测试 19 项和严格 I/O Clippy 通过。
+- AMBER ASCII 回归：MDTraj 三帧样本通过异序访问，覆盖三值盒、六值盒、无盒、错误拓扑与截断。Apple M1 Pro Metal 上第 2 帧距离为 2.00 Å，播放末帧和会话重开均为 3.20 Å，视口像素一致。
+- AMBER NetCDF 回归：MDTraj CDF-2 与 SciPy CDF-1 样本通过异序访问、精度、单位、晶胞与损坏输入验证。Apple M1 Pro Metal 上第 2 帧距离 2.00 Å，末帧和重开会话的距离均为 3.20 Å，视口像素一致。内嵌会话可在移除结构和轨迹后恢复第 2 帧的 2.5 ps 时间及三斜晶胞。
+- DCD 回归：MDTraj 样本和构造记录通过，覆盖变长记录、固定原子、晶胞和损坏输入。Apple M1 Pro Metal 上第 2 帧距离为 2.00 Å，播放末帧和内嵌会话重开均为 3.20 Å，视口像素一致。
+- TRR 回归：MDTraj 单精度样本与构造双精度帧通过。异序读帧、跳过无坐标帧、损坏载荷保留前一来源、三斜盒和附加块校验通过。Apple M1 Pro Metal 播放到第 3 帧后，普通会话重开恢复 3.20 Å 距离及相同视口像素。
+- 链接会话回归：4096 原子与 2049 帧超出内嵌预算，链接后可直接恢复末帧。搬迁后保留活动帧、选区与测量，缺文件、同尺寸内容变化与源路径替换给出诊断。1.0 至 1.3 样本通过 Schema。
+- 播放回归：验证按顺序提交、帧间测量更新、暂停和重启、手动跳帧、焦点切换及文件变化后保持显示。Metal 窗口通过控制台播放，末帧截图与手动切帧逐像素一致，脚本在播放完成后继续。
+- XTC 回归：4096 原子的合成轨迹超出旧版 256 MiB 整条解码预算，首、中、末帧随机读取通过。两帧预算逐出最久未访问的帧。已打开的轨迹文件被修改后，读帧报错并保留显示和测量。PDB 指定帧和 mmCIF 全帧导出回读通过。
+- 原生窗口：Apple M1 Pro Metal 上切换 XTC 第 1、2 帧时，距离从 1.00 Å 变为 2.00 Å。拒绝截断输入后原轨迹仍可切帧。内嵌和链接会话均恢复第 2 帧，视口画面逐像素一致。
+- 未完成：Measurements、Volume、Load → Add、对象列表、轨迹绑定和播放控件及 Save linked session 的 macOS 原生鼠标操作。
+- 检查问题：严格 app Clippy 仍报告桌面目标 84 项、测试目标 96 项既有诊断。MDL 写出的第三方工具兼容性待验。
 
 ## 验收边界
 
-- 各长度使用 Å，探针半径 1.4 Å。对膨胀原子球外的格点用 6 邻接从网格边界 flood fill，封闭的探针中心空腔不参与生成外表面。
-- 单球对照解析面积和体积，双球和三球对照连续探针的再入深度。GPU 窄带距离与 CPU 全种子搜索对照，记录 0.5 和 0.25 Å 的误差。
-- SES 实体及网格线复用透明与拾取，原子归属为最近原子近似。
+- 轨迹按用户提供的原子行序绑定，校验轨迹记录长度以及可用的原子数；`.mdcrd` 按配套结构的原子数检查行宽。轨迹索引上限为 100 万源帧，解码缓存上限为 256 MiB 和 64 帧。建索引和手动跳帧同步执行，播放读帧在后台执行。TRR、DCD、AMBER NetCDF 和 AMBER ASCII 会话使用内嵌保存，在 128 MiB 解压 JSON 预算内保存坐标、晶胞、可用时间和活动帧。
+- 链接会话保存和重开均同步读取完整 XTC 计算 SHA-256。搬迁需保持 XTC 与会话的相对目录布局。
+- 兼容帧切换保持对象、实例及原子键，缺坐标原子随帧从绘制与拾取中消失或恢复。PDB 中原子集合变化的 MODEL 作为独立记录。
+- v1 会话保存单源文件。加载多个源文件时，保存命令在写入前报告限制。
 
 ## 风险与阻塞
 
-- 网格离散可能改变狭窄通道连通性。CPU 种子准备仍同步执行，大分子开销与其他 GPU 后端有待测量。
-- macOS 15.7.4 的控制台会话报告屏幕已锁定。实测 wgpu Metal 在这一状态下无法获取可呈现帧，eframe 跳过截图。切换到 Aqua 会话仍受同一屏幕锁定状态影响。
+- GPU 分子表面与桌面测量以活动对象为范围。原生鼠标验收受当前执行进程的 macOS 事件发送权限限制。
 
 ## 下一步
 
-- 解锁 Mac 并保持桌面可见后，复跑 6 项窗口测试，核验 1CRN 的 SAS、SES、透明网格线和同帧像素裁剪。
+- 进入 11g 的 MD 拓扑与配套坐标，先评估 GROMACS `.top` / `.itp` 与 GRO 的原子顺序、显式键和 include 支持范围。
 
 ## 最后更新时间
 
-- 2026-12-05 01:28 +0800
+- 2026-12-05 15:06 +0800

@@ -136,3 +136,90 @@
 - 受影响文件：`docs/project-env-audit/current.md`、本记录。
 - 更新后的命令或环境：运行原生窗口回归前需解锁并保持窗口可见。锁屏复现验证了新的遮挡提示。
 - 验证结果：69 项 workspace 测试及 6 项 Metal 表面测试通过，严格 Clippy 的既有告警数量不变。
+
+## 7c 原生窗口验证
+
+- 日期：2026-12-05
+- 变化摘要：Rust 1.97.1、eframe 0.36.2 和 wgpu 30.0.1 延续使用。增加固定 1BNA 样本，无依赖变化。
+- 受影响文件：`docs/project-env-audit/current.md`、本记录。
+- 更新后的命令或环境：在可绘制的 macOS Aqua 会话顺序执行 `cargo test --locked -p axmol-app --test viewport_export -- --ignored --test-threads=1`。
+- 验证结果：73 项 workspace、47 项桌面二进制、7 项原生窗口测试通过。
+
+## 10d Gaussian 表面验证
+
+- 日期：2026-12-05
+- 变化摘要：锁定工具链及依赖无变化。Apple M1 Pro Metal 在锁屏时可运行离屏 GPU 测试。
+- 受影响文件：`docs/project-env-audit/current.md`、本记录。
+- 更新后的命令或环境：执行 workspace 回归、带忽略项的桌面二进制回归和独立的 Gaussian 原生窗口测试。
+- 验证结果：workspace 74 项、桌面二进制 49 项通过。Gaussian 原生窗口用例在首个截图等待时收到 wgpu 窗口遮挡报告，测试退出。严格 app Clippy 的既有告警数量不变。
+
+## 10d 标量着色与 OpenDX 验证
+
+- 日期：2026-12-05
+- 变化摘要：新增原子标量着色与规则 OpenDX 输入。使用原有工具链和依赖锁定版本。
+- 受影响文件：`docs/project-env-audit/current.md`、本记录。
+- 更新后的命令或环境：执行 workspace 回归、Metal 桌面二进制测试及 OpenDX 原生窗口专项。
+- 验证结果：79 项 workspace、54 项桌面二进制测试通过。严格 axmol-io Clippy 通过，严格 app Clippy 受已有 84 项桌面目标和 85 项测试目标告警阻塞。OpenDX 窗口在第一次截图等待时收到遮挡报告。
+
+## 9 会话 1.0
+
+- 日期：2026-12-05
+- 变化摘要：桌面增用 Serde 和 Serde JSON，复用现有 gzip 后端与 tempfile。其余锁定依赖保留。
+- 受影响文件：`Cargo.lock`、`crates/axmol-app/Cargo.toml`、`crates/axmol-io/Cargo.toml`。
+- 更新后的命令或环境：用 `cargo clippy --locked -p axmol-io --features session --all-targets -- -D warnings` 覆盖快照模块。原生窗口测试增加跨进程会话往返。
+- 验证结果：默认工作区测试 99 项、无桌面 feature 领域测试 4 项、桌面二进制测试 63 项及原生窗口测试 10 项通过。独立 Draft 2020-12 验证器通过 1.0 样本。
+
+## 9 命名测量与会话 1.1
+
+- 日期：2026-12-05
+- 变化摘要：沿用 Rust 1.97.1 与当前依赖锁。新增命名测量的原生窗口往返回归。
+- 受影响文件：`docs/project-env-audit/current.md`、`crates/axmol-app/tests/viewport_export.rs`。
+- 更新后的命令或环境：Apple M1 Pro Metal、macOS 15.7.4 顺序执行原生窗口测试。使用本地 Draft 2020-12 验证器校验 1.0 和 1.1 固定样本。
+- 验证结果：默认工作区测试 103 项、无桌面 feature 领域测试 4 项、桌面二进制测试 67 项和原生窗口测试 11 项通过。严格 app Clippy 的既有诊断数量相同。
+
+## 11f XTC 磁盘帧索引
+
+- 日期：2026-12-05
+- 变化摘要：XTC 按需读取使用 Rust 1.97.1 的标准库文件读取和同步接口。
+- 受影响文件：`crates/axmol-io/src/xtc/indexed.rs`、`docs/project-env-audit/current.md`。
+- 更新后的命令或环境：在 Apple M1 Pro Metal、macOS 15.7.4 上顺序执行桌面二进制和全量原生窗口回归。
+- 验证结果：默认工作区测试 117 项、无桌面 feature 领域测试 4 项、桌面二进制测试 72 项和原生窗口测试 14 项通过。严格 I/O Clippy 通过，严格 app Clippy 报告既有诊断。
+
+## 11f XTC 播放与后台预读
+
+- 日期：2026-12-05
+- 变化摘要：使用现有 egui 和 Rust 1.97.1 的标准库线程与消息通道。
+- 受影响文件：`crates/axmol-app/src/playback.rs`、`docs/project-env-audit/current.md`。
+- 更新后的命令或环境：在 Apple M1 Pro Metal 上顺序运行播放专项和原生窗口回归。
+- 验证结果：默认工作区测试 121 项、无桌面 feature 领域测试 4 项、桌面二进制测试 75 项和原生窗口测试 15 项通过。严格 I/O Clippy 通过，严格 app Clippy 报告既有诊断。
+
+## 11f XTC 外部会话引用
+
+- 日期：2026-12-05
+- 变化摘要：`axmol-io` 的 `session` feature 增加 `sha2` 0.11.1 用于流式内容哈希，使用锁文件中已有的 `same-file` 1.0.6 核对源文件身份。
+- 受影响文件：`Cargo.lock`、`crates/axmol-io/Cargo.toml`、`docs/project-env-audit/current.md`。
+- 更新后的命令或环境：保持 Rust 1.97.1，在 Apple M1 Pro Metal 上验证桌面和原生窗口。外部参考会话及旧版样本通过 JSON Schema Draft 2020-12 校验。
+- 验证结果：默认工作区测试 124 项、无桌面 feature 领域测试 4 项、桌面二进制测试 78 项和原生窗口测试 15 项通过。严格 I/O Clippy 通过，严格 app Clippy 报告既有诊断。
+
+## 11f TRR 坐标轨迹
+
+- 日期：2026-12-05
+- 变化摘要：TRR 使用现有 Rust 工具链和磁盘索引，固定样本由 MDTraj 1.11.1.post1 生成并回读。
+- 受影响文件：`crates/axmol-io/src/trr.rs`、`crates/axmol-io/tests/fixtures/water-trajectory.trr`、`docs/project-env-audit/current.md`。
+- 更新后的命令或环境：继续使用 Rust 1.97.1 和 Apple M1 Pro Metal，沿用原生窗口顺序执行命令。
+- 验证结果：默认工作区测试 127 项、无桌面 feature 领域测试 4 项、桌面二进制测试 78 项和原生窗口测试 16 项通过。严格 I/O Clippy 通过，严格 app Clippy 报告既有诊断。
+
+## 2026-12-05 14:16 +0800 DCD 坐标轨迹
+
+- DCD 复用 Rust 文件索引与桌面会话，无新增运行依赖。三帧样本用 MDTraj 1.11.1.post1 写出并回读。
+- 格式、工作区默认 131 项、无桌面 feature 领域测试 4 项、Metal 桌面二进制 78 项、原生窗口 17 项和严格 I/O Clippy 通过。桌面严格 Clippy 维持既有诊断。
+
+## 2026-12-05 14:27 +0800 AMBER NetCDF 坐标轨迹
+
+- 轨迹读帧沿用 Rust 工具链和缓存。CDF-2 样本使用 MDTraj 1.11.1.post1 与 SciPy 1.18.1，CDF-1 样本由 SciPy 1.18.1 核验。
+- 格式、工作区默认 135 项、无桌面 feature 领域测试 4 项、Metal 桌面二进制 79 项、原生窗口 18 项及严格 I/O Clippy 通过。严格 app Clippy 仍报告既有诊断。
+
+## 2026-12-05 14:38 +0800 AMBER ASCII 坐标轨迹
+
+- AMBER ASCII 使用现有 Rust 文件读取、轨迹索引和缓存。固定样本由 MDTraj 1.11.1.post1 写出并回读。
+- 格式、工作区默认 139 项、无桌面 feature 领域测试 4 项、Metal 桌面二进制 79 项、原生窗口 19 项及严格 I/O Clippy 通过。严格 app Clippy 仍报告既有诊断。

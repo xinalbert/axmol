@@ -10,11 +10,21 @@ axmol/
     axmol-core/                  # 已实现：身份、拓扑、坐标帧
       Cargo.toml
       src/lib.rs
-    axmol-io/                    # PDB、基础 mmCIF、SDF/MOL、MOL2 的导入、归一化及诊断
+    axmol-io/                    # 结构和轨迹的导入、归一化及诊断
       Cargo.toml
       src/lib.rs
       src/file.rs                # 路径分派、gzip 解压与文件错误
+      src/export.rs              # PDB、mmCIF、MOL2、SDF/MOL 写出、帧和记录选择、gzip
       src/ligand/                # MDL 和 Tripos 适配器
+      src/gro.rs                 # GRO 单快照
+      src/xtc.rs                 # XTC 帧解码与显式结构绑定
+      src/trr.rs                 # TRR 单、双精度坐标帧解码
+      src/trajectory/dcd.rs      # DCD 文件头、记录校验和固定原子恢复
+      src/trajectory/mdcrd.rs    # AMBER ASCII 定宽布局、磁盘帧偏移和晶胞
+      src/trajectory/netcdf.rs   # AMBER 约定、时间与晶胞读帧
+      src/trajectory/netcdf/classic.rs  # 经典 NetCDF 文件头和记录布局
+      src/trajectory/indexed.rs  # 轨迹磁盘索引和解码缓存
+      src/gromacs.rs             # GRO、XTC 和 TRR 共用的单位与晶胞转换
       src/secondary_structure.rs # PDB/mmCIF 注释映射到残基身份
     axmol-select/                # 已实现：选择 AST、parser 与静态 topology evaluator
       Cargo.toml
@@ -23,6 +33,8 @@ axmol/
       Cargo.toml
       src/lib.rs                # Document、对象/实例、空间与命名选择
       src/main.rs               # egui 宿主、视口控件和命令
+      src/playback.rs           # 轨迹播放和有界后台预读
+      src/export_structure.rs   # 活动记录、帧和选区的结构导出
       src/representation.rs     # 蛋白主链分段、曲线和截面数据
       src/render_data.rs        # 球棒、线段与主链绘制数据
       src/gpu.rs                # wgpu 离屏颜色、深度和整数拾取附件

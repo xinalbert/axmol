@@ -28,9 +28,9 @@ M0-M2 合计约 6-10 人周，达到有边界的可用 viewer；M0-M4 约 13-23 
 | 原子显示表示 | 5/12 有桌面入口，即 `lines`、`sticks`、`spheres`、`cartoon`、`ribbon` | 按 PyMOL 的 `cRepsAtomMask` 计，其余包含 `surface`、`mesh`、`dots`、`labels`、`nonbonded`、`nb_spheres`、`ellipsoids`。这里的 `labels` 指原子标签，测距文字另计。 |
 | 化学键线框 | 2/7 项已接入，即基本连线、全局线宽 | 另外五项为端点分色、单端可见时的半键、双/三键、芳香键线型、键拾取。AXMol 对两端均可见的键取首端颜色，两端均选中时取高亮色。线像素使用背景拾取 ID，点击会尝试查找附近原子。 |
 | 蛋白 cartoon | 4 个环节已接入首版单结构桌面 | 文件二级结构输入、主链分段、GPU 截面挤出、按选区显示和残基拾取。 |
-| 结构文件 | 原核查的 PDB、mmCIF、SDF、MOL2 四种格式现均可读取各自的已支持字段 | 结构写出仍待实现。桌面 `save` 导出 PNG，支持范围见[第 11 项](#file-format-expansion)。 |
+| 结构文件 | PDB、mmCIF、SDF/MOL、MOL2 支持读取和写出，GRO 支持单快照读取。 | 字段覆盖、多帧和独立记录的边界见[第 11 项](#file-format-expansion)。 |
 | 几何测量 | 距离、夹角、二面角三类中支持 1/3 | 已有两原子测距和屏幕标签。夹角、二面角和多条测量的独立管理待实现。 |
-| 对象与帧 | 加载后可在文件的结构记录和模型间切换 | 导入层保留多模型，领域库已有 Document 和实例。桌面当前显示一个结构及其所选帧，多文件对象同时显示仍待接入。 |
+| 对象与帧 | 多个源文件共用视口，各自可切换记录和模型 | 桌面以 Document 对象与实例区分拾取。每个源文件显示其所选记录和帧。GPU 表面与测量作用于活动对象。 |
 
 **PyMOL 怎样生成画面**
 
@@ -56,9 +56,11 @@ M0-M2 合计约 6-10 人周，达到有边界的可用 viewer；M0-M4 约 13-23 
 | 11 | 格式扩展 · io、core、app 文件命令 | 按[文件格式扩展计划](#file-format-expansion)增加压缩结构、配体、对接和 MD 数据入口，分别记录读取、显示和写出范围。 | 逐格式核对原子身份、坐标、键和源属性，并通过桌面打开、选择记录或切帧。 |
 | 12 | M2–M4 · app 表示缓存、渲染、测试 | 分别记录拓扑、坐标、表示参数、颜色、相机变化引起的重算。通过默认 GPU 路径验收每种新表示及其 picking，显式启用 CPU 回退可验证已有回退能力。 | 旋转时几何重建次数为零，换帧时更新对应几何。固定分子、键数、硬件、分辨率与画质，分别报告构建时间、p95 帧时和拾取结果。复用现有视口 PNG 对照，并增加线框与 cartoon 的语义断言。 |
 
+第 8 项的桌面对象身份、多源载入和切帧已实施。追加结构保留原始 Å 坐标，切换活动对象保留各源文件的选区与视图编辑状态。GPU 和 CPU 测试验证相同源 serial 的拾取归属。PDB 导入按化学身份对齐重排的 MODEL，原子集合不同的 MODEL 继续作为独立记录。已对齐的帧可用缺失掩码表达缺坐标。连续轨迹播放随第 11 项的 MD 数据入口推进。[桌面对象与拾取](../../../crates/axmol-app/src/desktop_scene.rs) · [实施记录](../../project-implementation-tracker/current.md)
+
 #### 后续 GPU 表示
 
-主链、蛋白 cartoon、ribbon、VdW、SAS 和 SES 已接入共用 GPU 深度与拾取路径。10a 和 10b 已通过基础表面、网格线、采样点、透明和 macOS PNG 验收。10c 已接入显式 SES 并通过 Metal 数值和原子拾取回归，原生 PNG 状态单列。后续表示按 7c / 10d 推进。 [实现分工、依赖与验收](gpu-representation-plan.md) · [当前进度](../../project-implementation-tracker/current.md)
+蛋白和核酸 cartoon、ribbon、Putty、VdW、SAS、SES 和 Gaussian 已接入共用 GPU 深度与拾取路径。10a–10c 的分子表面以及 7c 的 Putty 和标准核酸 cartoon 已通过 Metal 与 macOS 原生 PNG 验收。10d 的 Gaussian、原子标量着色和规则 OpenDX 等值面已通过 Metal 离屏验收。Gaussian 与 OpenDX 的原生 PNG 待解锁复验。 [实现分工、依赖与验收](gpu-representation-plan.md) · [当前进度](../../project-implementation-tracker/current.md)
 
 <a id="dssp-assignment"></a>
 
@@ -88,12 +90,28 @@ M0-M2 合计约 6-10 人周，达到有边界的可用 viewer；M0-M4 约 13-23 
 | 11c · 首批 | `.mol2` | 保留 ATOM/BOND、源原子类型、可用的子结构和部分电荷。用含芳香键、酰胺键和非连续源原子编号的样本检查端点、键型和电荷。未覆盖的键类型应保留原值或给出诊断。 |
 | 11d · 后续结构 | `.pdbqt`、`.pqr`、`.gro`、`.xyz` | PDBQT 保留部分电荷、AutoDock 原子类型、多 pose 和文件提供的扭转树，完整键级需另有可靠来源。PQR 独立保存电荷、电荷来源和半径，验证有链与无链记录。GRO 验证原子顺序、三斜盒和 nm → Å（乘 10），可选速度按支持范围处理。普通 XYZ 验证元素、坐标和多记录，距离补键记录为推断。 |
 | 11e · 大分子与晶体 | `.bcif`、`.bcif.gz`、小分子晶体 `.cif` | BinaryCIF 解码后走共享的 PDBx/mmCIF 归一化流程，以同一条目核对文本版和二进制版的身份、坐标与已支持类别。小分子 CIF 通过数据项识别，单独验证分数坐标、晶胞和对称性展开范围。`.mmtf` 留作存量兼容候选。 |
-| 11f · M4 轨迹 | `.xtc`，再评估 `.trr`、`.dcd`、`.nc`、`.mdcrd` | 先打通 GRO/PDB + XTC，验证坐标单位、原子数和用户提供的拓扑原子顺序。轨迹段缺少原子身份时，要求显式绑定拓扑并记录映射依据。`.nc` 优先限定 AMBER NetCDF 轨迹约定。验收随机切帧、盒信息、错误拓扑和按字节预算缓存。 |
+| 11f · M4 轨迹 | `.xtc`、`.trr`、`.dcd`、AMBER `.nc` 和 `.mdcrd` | GRO/PDB 与轨迹按源原子顺序显式绑定，校验单位和记录布局。`.nc` 限定 AMBER NetCDF 轨迹约定，`.mdcrd` 以配套原子数检查定宽坐标行。验收随机切帧、晶胞、错误拓扑和按字节预算缓存。 |
 | 11g · MD 拓扑与配套坐标 | `.top` / `.itp`、`.tpr`、`.prmtop` + `.inpcrd`、`.psf` + 坐标文件 | 按实际 MD 工作流逐组评估。明确拓扑与坐标的绑定条件、字段覆盖及参数用途。`.itp` 的 include 解析、TPR 版本差异和力场参数各自界定范围。验收从拓扑取键和原子顺序，从配套文件取坐标。 |
 | 11h · 序列、化学标识与额外交换格式 | `.fasta` / `.fa`、`.smi` / `.smiles`、`.inchi`、`.cml`、`.mae` / `.maegz` | FASTA 用于序列视图或结构关联。SMILES/InChI 可进入分子图入口，生成三维构象需由用户触发并记录生成方法。CML 与 Maestro 按实际交换需求选样本和字段范围，MAEGZ 同时验证压缩封装与内部记录。 |
 | 11i · 写出 | PDB、MOL2、mmCIF、SDF/MOL | 按[保存与写出计划](#structure-and-session-save)交付当前帧、指定帧和多帧导出，逐格式公布字段覆盖和限值。 |
 
-文件入口接受 UTF-8 文本，解压后上限为 128 MiB。SDF/MOL 支持 V2000 和 V3000 的原子、键、形式电荷、同位素绝对质量数和源立体标记。MOL2 保留源原子及键类型、子结构编号和名称以及部分电荷。SDF/MOL2 按显式键表显示连接，零键记录可显示独立原子。视口目前以单条图元显示每条键，归一化拓扑仍保留键级。复杂 MDL 属性（如 S-group 和增强立体集合）及未支持的 MOL2 区段通过诊断报告。完整结构写出仍在 11i。[桌面补键和键级](../../../crates/axmol-app/src/scene.rs) · [读取回归](../../../crates/axmol-io/tests/structure_formats.rs)
+文件入口接受 UTF-8 文本，解压后上限为 128 MiB。SDF/MOL 支持 V2000 和 V3000 的原子、键、形式电荷、同位素绝对质量数和源立体标记。MOL2 保留源原子及键类型、子结构编号和名称以及部分电荷。SDF/MOL2 按显式键表显示连接，零键记录可显示独立原子。视口目前以单条图元显示每条键，归一化拓扑仍保留键级。复杂 MDL 属性（如 S-group 和增强立体集合）及未支持的 MOL2 区段通过诊断报告。11i 的写出范围见[保存与写出计划](#structure-and-session-save)。 [桌面补键和键级](../../../crates/axmol-app/src/scene.rs) · [格式回归](../../../crates/axmol-io/tests/structure_formats.rs)
+
+11d 的 GRO 单快照已交付。支持 `.gro`、`.gro.gz` 和文本粘贴。导入保持原子行序和源编号，连续的同编号同名原子归入同一残基，保留标题及可读的 `t=` 时间（ps）。坐标和盒长度从 nm 换算为 Å，接受三值正交盒及 GROMACS 约定的九值三斜盒。全零盒按无晶胞处理。速度校验后给出省略诊断。标准残基、水和常见单原子离子从名称推定元素，其他未识别元素保留未知状态。GRO 没有显式连接表。拼接多快照、GRO 写出和速度保存仍属后续工作。 [GROMACS 2026.4 规范](https://manual.gromacs.org/2026.4/reference-manual/file-formats.html#gro) · [GRO 回归](../../../crates/axmol-io/tests/gro_import.rs)
+
+11f 支持标准 `.xtc`（magic `1995`）、`.trr`（magic `1993`）及下述 DCD、AMBER NetCDF 和 AMBER ASCII 变体显式绑定到已载入的 GRO 或 PDB。配套结构决定原子顺序。XTC 和 TRR 的坐标与盒长度从 nm 换算为 Å。XTC、TRR 和 DCD 扫描帧头及载荷长度建立文件偏移表。各格式索引上限为 100 万源帧。绑定时解码首个坐标帧，其余坐标按需解码。每个轨迹的缓存上限为 256 MiB 和 64 帧，超额逐出最久未访问的帧。读取时检查已打开文件的长度和修改时间，失败保留当前显示。 [GROMACS 2026.4 XTC 格式](https://manual.gromacs.org/2026.4/reference-manual/file-formats.html#xtc) · [索引和缓存回归](../../../crates/axmol-io/src/trajectory/indexed/tests.rs)
+
+TRR 按帧识别单、双精度，读取可选晶胞、坐标、时间（ps）和有符号步号。支持 GROMACS 约定的正交与三斜盒，全零盒按无晶胞处理。缺少坐标的帧跳过并报告。速度、力、virial 和压力只校验块长度并报告省略，lambda 随帧头读取后丢弃。含非零旧式输入、能量、拓扑或对称性块时拒绝绑定。 [GROMACS 2026.4 TRR 格式](https://manual.gromacs.org/2026.4/reference-manual/file-formats.html#trr) · [TRR 回归](../../../crates/axmol-io/src/trr/tests.rs)
+
+DCD 支持大小端的 32 位 Fortran 记录、`CORD` 坐标、CHARMM/NAMD 与 X-PLOR 文件头。按三个 float32 轴记录读入 Å 坐标，使用完整首帧和一基 free atom 列表恢复后续帧，首帧占用一个缓存槽。CHARMM/NAMD 的 48 字节晶胞记录使用长度与角度或角余弦，全零按无晶胞处理。晶胞矩阵变体、额外维度和 64 位记录标记超出支持范围。步号按起始步和间隔计算，时间留空。帧数以文件中完整且边界有效的记录为准，非零头部计数不符时给出诊断。 [VMD DCD 插件源码](https://www.ks.uiuc.edu/Research/vmd/plugins/doxygen/dcdplugin_8c-source.html) · [DCD 回归](../../../crates/axmol-io/src/trajectory/dcd/tests.rs)
+
+AMBER NetCDF（`.nc`）使用经典 CDF-1 或 CDF-2 容器及 AMBER 1.0 轨迹约定。坐标是 Å，时间是 ps，晶胞使用 Å 和度。坐标必需，时间可省略，盒长和盒角须成对出现，数值字段可用 float32 和 float64。读帧通过文件头中的记录跨度计算磁盘偏移，检查变量形状、单位、载荷边界、缺失值和晶胞。速度与力仅计入记录布局并给出省略诊断。模拟步号留空。带数值缩放、偏移或 `missing_value` 属性的已读取变量、NetCDF-4/HDF5、CDF-5、AMBER restart 和未结束的流式记录超出本次支持范围。 [AmberTools 轨迹约定](https://ics.uci.edu/~sources/amber/AmberTools.pdf#page=135) · [Unidata 经典文件布局](https://docs.unidata.ucar.edu/nug/current/file_format_specifications.html) · [AMBER NetCDF 回归](../../../crates/axmol-io/src/trajectory/netcdf/tests.rs)
+
+AMBER ASCII（`.mdcrd`）在标题行后使用每行最多十个八列坐标字段，坐标单位为 Å。支持无盒、三值盒长和六值盒长与盒角，盒角使用度。三值盒沿用原始 GRO/PDB 的盒角。原结构缺少晶胞时会提示采用 90°。帧索引通过行布局定位，时间和模拟步号留空。文件不带原子数，用户需提供原子顺序一致的结构。桌面默认自动判定盒布局。若多种布局都可成立，可用 `attach_mdcrd --box none "trajectory.mdcrd"`、`--box lengths` 或 `--box lengths-angles` 指定。首版支持普通坐标轨迹，REMD 扩展、合并为一行的自由格式和 AMBER restart 不在支持范围内。 [cpptraj 读写实现](https://raw.githubusercontent.com/Amber-MD/cpptraj/master/src/Traj_AmberCoord.cpp) · [MDTraj 读写实现](https://raw.githubusercontent.com/mdtraj/mdtraj/master/mdtraj/formats/mdcrd.py) · [AMBER ASCII 回归](../../../crates/axmol-io/src/trajectory/mdcrd/tests.rs)
+
+多帧 XTC、TRR、DCD、AMBER NetCDF 和 AMBER ASCII 可用侧栏播放按钮或 `play [FPS]` 顺序播放，默认 10 FPS，可设 1–60 FPS。显示速率为上限，遇到较慢的读帧或绘制时等待。播放到末帧停止，再次播放从首帧开始。后台工作线程与手动切帧共用解码缓存，同时只预读下一帧。暂停、手动切帧或切换对象时废弃在途结果，读帧失败时停在已显示的帧。`--run` 脚本会等播放结束再执行下一条命令。 [播放与预读](../../../crates/axmol-app/src/playback.rs)
+
+轨迹帧沿用结构导出的格式约束。普通会话内嵌全部帧，JSON 载荷上限为 128 MiB。1.3 支持用相对路径链接大型 XTC，保存拓扑、首帧、活动帧 ID 和源文件 SHA-256，重开后按需读取并恢复模拟步号。 [会话规格](session-format.md)
 
 Python 或第三方工具可以用于生成固定回归样本和比较解析输出。优先用 Open Babel/RDKit 核对配体，Gemmi/Biotite 核对结构，GROMACS 或 MDAnalysis/MDTraj 核对轨迹。正式接入某个库前确认字段保留、许可证和分发成本。适配器统一输出 AXMol 类型。
 
@@ -101,7 +119,7 @@ Python 或第三方工具可以用于生成固定回归样本和比较解析输�
 
 #### 第 9 项与 11i 项补充：结构写出与会话保存
 
-桌面目前能在已加载文件内切换 record 和 frame。`save` 与 `png` 当前都导出 PNG。结构写出由 `axmol-io` 接收拓扑、选中的坐标帧和源属性。应用层负责解析对象、选区及帧范围，并管理 AXMol 会话。已有 `save view.png` 继续按当前行为导出图片。[桌面命令入口](../../../crates/axmol-app/src/main.rs) · [帧与拓扑](../../../crates/axmol-core/src/frame.rs)
+桌面能在已加载文件内切换 record 和 frame。`export_structure` 将当前记录、帧索引和可选原子掩码传给 `axmol-io`。`save` 与 `png` 导出 PNG。`save_session` 和 `open_session` 支持自包含的 `.axmol` 1.0 至 1.2 会话及链接 XTC 的 1.3 会话。 [结构命令](../../../crates/axmol-app/src/export_structure.rs) · [会话规格](session-format.md)
 
 | 子项 | 保存范围 | 验收 |
 | --- | --- | --- |
@@ -117,7 +135,15 @@ Python 或第三方工具可以用于生成固定回归样本和比较解析输�
 
 [AXMol 会话文件 v1](session-format.md) 规定了文件头、数据版本、磁盘身份、迁移和发布前的跨版兼容验收。
 
-交付顺序采用 **PDB/MOL2 当前帧 → 指定帧、多帧及 mmCIF → SDF/MOL**。会话保存可独立推进，使用版本化的应用文档。结构导出可用 `export_structure`，会话使用 `save_session` / `open_session`，PNG 继续使用 `save` / `png`。这些新命令名用于描述首版入口。
+11i-1 至 11i-4 已交付。桌面使用 `export_structure [--selected] [--frame N | --all-frames] <path>`，文件路径有空格时可用双引号包住。帧号从 1 开始，省略时取活动帧。后缀为 `.pdb`、`.ent`、`.cif`、`.mmcif`、`.mol2`、`.mol` 或 `.sdf`，均可再加 `.gz`。全部帧来自活动记录，使用同一原子顺序和选区。缺少选中原子的坐标或晶胞逐帧变化时返回错误。纯文本和 gzip 压缩前的内容共用 128 MiB 限制。
+
+- PDB 写出来源为 ATOM/HETATM 的原子。坐标保留 3 位小数，占有率和 B-factor 保留 2 位，晶胞长度保留 3 位、角度保留 2 位。保留可表达的 author 身份、altloc、插入码、形式电荷、PDB 来源的 TER 和无键级共价连接。多帧使用从 1 开始的 MODEL 序号，全文件连续分配 ATOM/HETATM/TER 的五列编号，CONECT 引用第一帧的编号。编号、坐标、链冲突或所选显式连接无法表达时返回错误。晶胞只写长度和角度，二级结构、对称性和其他存档注释不在首批字段中。
+- mmCIF 写出来源为 ATOM/HETATM 的原子，保留原始 mmCIF 的 author 与 label 原子和残基名称、链与编号，以及插入码、altloc、占有率、B-factor 和形式电荷。PDB 来源的 label 链和序号由拓扑键生成。重编 `_atom_site.id` 和从 1 开始的 `_atom_site.pdbx_PDB_model_num`。写出 `_cell` 的长度与角度及可按 label 身份解析的 `_struct_conn` 显式键。二级结构、原始连接分类细节、对称性和其他存档类别不在本版范围内。
+- MOL2 写出使用已导入的 Tripos 原子与键类型，保留子结构编号、名称以及可用的部分电荷。每帧写为一条可独立读取的记录，多帧时在名称追加 `[frame N]`。导入的 MOL2 块仍各为独立记录。对接分数、UNITY 和其他扩展记录不在首批字段中。
+- SDF/MOL 写出沿用源 CTAB 版本、手性标志和原子顺序，保留单键、双键、三键和芳香键的端点方向及支持的原子与键立体标记，显式零键仍为空键表。V2000 原子和键各最多 999 个，Å 坐标使用四位小数，电荷和同位素使用 `M  CHG`、`M  ISO`。V3000 保留源原子编号，Å 坐标按可往返的浮点精度写出，使用 `CHG`、`MASS`、`CFG`，长原子行按 CTAB 规则续写。导入时报告的未支持 CTAB 特征、坐标溢出或选区切断显式立体标记的相邻连接会导致导出失败，已有目标文件保留。
+- MOL 写一个分子记录。SDF 逐记录写出由导入器保留的数据项，维持字段顺序、重复名称、多行和空值。桌面 `export_structure --all-records ligands.sdf.gz` 按源文件顺序导出每个独立分子及其数据项。此模式要求 SDF 目标，与帧和选区选项互斥。原始头部注释、数据项头中的附加信息和原子映射超出本版字段范围。
+
+第 9 项已接入活动记录的距离、夹角、二面角、命名测量与基础撤销。`measure` 和桌面点选共用命名测量状态，切帧按原坐标重新计算。全局表示、局部掩码和测量增删替换共用撤销历史，最多保留 32 次编辑和 32 MiB 掩码数据。切换记录或重新打开会话会开启一段新历史。 [测量与会话字段](session-format.md)
 
 ## 2. M0 的具体任务
 

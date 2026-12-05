@@ -2,7 +2,7 @@
 
 ## 保存范围
 
-`.axmol` 用于重新打开工作现场。首版覆盖当前桌面能表示的一批已加载结构，包含其中的独立 record、各 record 的全部已导入帧、活动 record 和活动帧。相机、显示方式、逐原子颜色与显隐、当前选区、命名选区和测量随当前结构保存。分子数据内嵌，原文件移动或删除后仍能重开。PDB、MOL2 等结构导出沿用独立的 writer。大型外部轨迹引用、多对象编辑和撤销历史在对应功能具备后扩展。[桌面状态与切帧入口](../../../crates/axmol-app/src/main.rs) · [结构导出与会话总计划](implementation-plan.md#structure-and-session-save)
+`.axmol` 用于重新打开工作现场。v1 保存一个源文件的独立 record、各 record 的全部已导入帧、活动 record 和活动帧。相机、显示方式、逐原子颜色与显隐、当前选区、命名选区和测量随当前结构保存。普通保存内嵌分子数据，原文件移动或删除后仍能重开。1.3 支持链接 XTC，重开时从外部轨迹恢复坐标。桌面在载入多个源文件时拒绝写入 v1 会话。PDB、MOL2 等结构导出沿用独立的 writer。多源文件会话与撤销历史属于后续格式扩展。[桌面状态与切帧入口](../../../crates/axmol-app/src/main.rs) · [结构导出与会话总计划](implementation-plan.md#structure-and-session-save)
 
 | 存储组 | 首版数据及约束 |
 | --- | --- |
@@ -24,7 +24,7 @@
 | [PyMOL `.pse`](https://github.com/schrodinger/pymol-open-source/blob/46530027e68dcda561c2126c8e65be8e3102ccc5/modules/pymol/exporting.py) 与 Mol* `.molj` / `.molx` | 各自应用的原生状态格式。PyMOL 提供 `pse_export_version` 处理旧版写出。Mol* 文档区分状态快照与包含资源的 ZIP 会话。 | 参考显式版本转换和自包含资源设计。原生会话的编辑状态和版本迁移以 `.axmol` 规格为准。[Mol* 查看器文档](https://molstar.org/viewer-docs/common-actions/) · [Mol* 会话文件格式](https://molstar.org/me-docs/fileformat/) |
 | [ChimeraX `.cxs`](https://chimerax.readthedocs.io/en/latest/modules/core/session.html) | ChimeraX 原生会话，应用对象分别实现快照与恢复接口 | 参考各类状态对象的保存和恢复边界。 |
 
-当前已核查公开规格和参考实现。AXMol 的 `.axmol` 读写及 MolViewSpec 互操作验证待实施。[来源记录](source-tracking.md#session-format-sources)
+`.axmol` 1.0 至 1.3 已接入桌面和控制台。MolViewSpec 场景交换待实施。[来源记录](source-tracking.md#session-format-sources)
 
 ## 文件封装
 
@@ -44,6 +44,22 @@ JSON 根文档包含 `schema_major`、`schema_minor`、`required_features`、结
 持久 ID 在 JSON 中编码为非空字符串，以便在 JavaScript 等只支持有限精度整数的 JSON 实现中无损传递。解析时拒绝同一对象内的重复字段名。发布版本的 schema 固定随版本维护。对未来次版本，读取器按下表核查 `required_features` 和已知字段，再执行同样的语义校验。
 
 读取先查文件头、受支持的算法和声明长度，再按应用配置的上限解压。实测解压长度必须与声明一致，并验证 gzip 校验和与文件末尾。加载未知容器版本、未知算法、截断或超过预算的文件时，在修改工作现场前返回错误。
+
+当前实现限制解压后的 JSON 为 128 MiB，压缩文件为 129 MiB。命名选区恢复允许最多 134,217,728 个原子掩码条目，按活动记录原子数乘以命名选区数计。当前会话要求先关闭独立 OpenDX 体数据再保存。
+
+帧的 `positions_angstrom`、`occupancy` 和 `b_factor` 与同一记录的原子表顺序一致。重排原子表时同时重排这三个帧列。视图颜色的 RGB 分量为 0 至 1。相机保存右、上、后轴和 Å 单位的可选目标及距离。表示掩码的 `null` 使用相应全局开关，空数组为显式空选区。命名选区保存小写键和原子 ID 数组。`display_bond_policy` 的 `axmol_v1` 使用当前显式成键优先、缺失或稀疏连接时按坐标补键的规则。
+
+`view.measure` 保存临时测距的两个端点。1.1 增加 `view.named_measurements`，以名称为键，保存 `kind` 和有序的 `atoms` 持久 ID。`distance` 为两个 ID，`angle` 为三个，`dihedral` 为四个。名称含 1 至 64 个 ASCII 字母、数字、下划线或连字符，区分大小写，每个活动记录最多保存 1024 条。读取器验证每个端点属于活动记录。
+
+距离用活动帧的原始笛卡尔坐标按 Å 计算。夹角以第二个原子为顶点，单位为度，范围为 0 至 180。二面角按右手规则绕第二个原子指向第三个原子的轴计算，从指向第一个原子的投影转向指向第四个原子的投影，范围为 −180° 至 180°。切帧重新计算数值，缺坐标或退化时显示不可用。命名测量保留有序端点，撤销历史和未完成的点选留在当前运行中。
+
+含 GRO 记录的会话写为 1.2，声明必需能力 `gro_records`，该记录的 `format` 为 `gro`。如同时含命名测量，也声明 `named_measurements`。其余会话根据是否包含命名测量写为 1.1 或 1.0。1.0 文件打开后命名测量默认为空。ID 唯一性、跨表引用、帧列长度和相机轴由读取器另行核查。 [Schema 1.0](session-1.0.schema.json) · [固定 1.0 样本](../../../crates/axmol-app/tests/fixtures/session-1.0.axmol) · [Schema 1.1](session-1.1.schema.json) · [固定 1.1 样本](../../../crates/axmol-app/tests/fixtures/session-1.1.axmol) · [Schema 1.2](session-1.2.schema.json)
+
+绑定 XTC、TRR、DCD、AMBER NetCDF 或 AMBER ASCII 后，普通保存按需读取各帧，在 128 MiB 解压 JSON 预算内内嵌坐标、时间和晶胞。读取失败或超出预算时保留已有文件。内嵌会话保留活动帧，可独立于原结构和轨迹重开。模拟步号由绑定的轨迹提供，内嵌会话只保存帧序号。TRR、DCD、AMBER NetCDF 和 AMBER ASCII 使用内嵌保存。
+
+**Save linked session** 和 `save_session --external-xtc "work.axmol"` 写出会话 1.3，声明必需能力 `external_xtc`。每个链接记录内嵌拓扑、源原子顺序和一份首帧快照。顶层 `external_xtc` 数组按持久 `record` ID 绑定该记录，另存相对 `path`、完整 XTC 字节的 `sha256`、`frame_count` 及 `atom_order: "source_atom_order_v1"`。链接记录的帧 ID 为一基序号 `frame-1`、`frame-2` 等，由已核验的轨迹恢复。视图中的选区与测量继续通过持久原子 ID 绑定。 [Schema 1.3](session-1.3.schema.json)
+
+路径为相对于会话目录的 UTF-8 路径，使用 `/` 分隔，允许 `..` 访问上级目录。保存以磁盘上解析后的目录和 XTC 位置计算路径。搬迁时保持两者相对目录布局，原 GRO 或 PDB 可移走。保存与重开均同步流式计算 SHA-256，耗时随 XTC 文件字节数增长。重开在临时工作现场重新建立帧索引，核验文件、数量和指纹后恢复活动帧。轨迹缺失、被替换或验证失败时保留当前工作现场。重开后再次另存时可选择链接或内嵌。
 
 ## 版本兼容规则
 
@@ -68,4 +84,4 @@ JSON 根文档包含 `schema_major`、`schema_minor`、`required_features`、结
 4. **桌面往返与版本回归。** 打开一个多记录文件和一个多帧结构，分别保存后移动原文件。重开检查活动记录及帧、逐原子颜色、显隐、选区、相机和测距。用同一份磁盘格式测试缺失坐标、原子重排、损坏引用、意外追加数据、未知版本和超大载荷。
 5. **跨查看器场景交换。** 选取含蛋白 cartoon、配体和相机的场景，分别在 Mol* 中打开 `.mvsj` 和 `.mvsx`，核对组件范围、表示和取景。对相同场景验证 AXMol 的导入映射与不可映射字段的诊断。
 
-会话文件、读写命令和兼容回归均为待实施项。
+第 1 至 4 步已实施。原生 wgpu 回归在移走 PDB 后打开会话，恢复第 2 帧和 2.84 Å 测量，两次导出的视口 PNG 像素相同。格式回归另覆盖三条独立 SDF 记录、原子重排、缺失坐标、超预算、损坏载荷、原子 ID 冲突和未来次版本只读。第 5 步随 MolViewSpec 支持推进。

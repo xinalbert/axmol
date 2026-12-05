@@ -141,6 +141,7 @@
 | --- | --- | --- |
 | `layer2/RepCartoon.cpp` | `RepCartoonGeneratePASS1`（2998）、`CartoonGenerateSample`（2159）、`CartoonExtrudeOval`（2383）、`CartoonExtrudeArrow`（2398）、`RepCartoonNew`（4103） | 主链分段、采样与截面挤出。CGO 的 VBO 转换入口可查 165、213 行 |
 | `layer2/RepCartoon.cpp` | `GenerateRepCartoonDrawRings`（1928）、`CartoonExtrudePutty`（2307）、`RepCartoonComputePuttyValues`（3317） | 核酸碱基环和可变管径使用独立数据或标量 |
+| `layer1/Extrude.cpp` | `ExtrudeComputePuttyScaleFactors`（2175） | 7c 对照。PyMOL 用原子 B 值和可配置变换缩放圆截面，包含线性相对变换和零范围处理。AXMol 固定使用当前帧所选 Cα 的 B-factor 及线性范围 |
 | `layer2/RepSurface.cpp` | `SurfaceJobRun`（3793）、采样与探针分支（3837–3875）、清理与三角化（3985–4051）、`RepSurfaceNew`（4357）、`SolventDotNew`（5027） | 默认 SES 有探针及再入相关分支，表面受原子模式与空腔设置影响。点集三角化是 PyMOL 的实现路径 |
 | `layer2/RepRibbon.cpp`、`RepMesh.cpp`、`RepDot.cpp` | 分别核对 184、236、451、597 行，713、1060 行，以及 247、288 行附近 | 区分路径轨迹、等值网格线和球面采样点 |
 | `layer1/SettingInfo.h` | `solvent_radius`（88）、`surface_quality`（122）、`mesh_solvent`（290）、`dot_solvent`（291）、`surface_solvent`（433） | 默认探针 1.4 Å、默认 SES，分别核查 mesh 与 dots 的模式开关 |
@@ -154,7 +155,7 @@
 | [Wang 等，2008](https://hub.hku.hk/handle/10722/152386) | 作者机构题录与摘要。搜索 `computation of rotation minimizing frames double reflection` | 核查低旋转标架用途。未针对 AXMol 实现或复算 |
 | [Lewiner 等，2003](https://thomas.lewiner.org/pub/marching_cubes_jgt.html) | 作者论文入口。搜索 `Marching Cubes topological guarantees MC33` | 摘要说明普通查表的裂缝与拓扑歧义。DOI 页不可读，采用作者入口。用于选取解歧策略 |
 | [Xu 与 Zhang，2009，EDTSurf](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0008140) | 原论文。搜索 `EDTSurf Euclidean distance transform molecular surface` | 核查 VdW/SAS/SES 定义、EDT 流程和 MSMS 对照入口。PMC 被验证页拦截。用 PLOS 正文作为依据 |
-| [Krone 等，2012，QuickSurf](https://tcbg.illinois.edu/Publications/Papers/paper.cgi?tbcode=KRON2012) | 作者机构论文摘要与 [VMD 手册](https://www.ks.uiuc.edu/Research/vmd/current/ug/node73.html)。搜索 `GPU QuickSurf Gaussian density marching cubes` | 核查邻域、密度场及 GPU 等值面流程。DOI 入口不可读。此例用于计算组织，场定义为 Gaussian density |
+| [Krone 等，2012，QuickSurf](https://tcbg.illinois.edu/Publications/Papers/paper.cgi?tbcode=KRON2012) | 作者机构论文摘要与 [VMD 1.9.3 手册](https://www.ks.uiuc.edu/Research/vmd/vmd-1.9.3/ug/node73.html) | 核查原子密度求和、原子半径比例、等值和网格间距。AXMol 采用上述参数模型，4σ 截断、归一化与原子归属按本项目规则实现 |
 | [McGuire 与 Bavoil，2013](https://jcgt.org/published/0002/02/09/paper.pdf) | JCGT 原论文。搜索 `weighted blended order independent transparency` | 可核查论文及与排序合成的示例。HTML 入口无正文。作为透明近似路线候选 |
 | [RCSB 1BNA](https://www.rcsb.org/structure/1BNA) | 归档结构条目 | 核查为 B-DNA 十二聚体，列为核酸阶段的候选样本 |
 | Wiki 派生说明、论文聚合站和发布说明中的性能数字 | 同组检索返回的其余结果 | 作为定位线索。当前没有在同机同数据同画质条件下验证 PyMOL、EDTSurf、QuickSurf 与 AXMol 的性能排序 |
@@ -164,6 +165,8 @@
 <a id="molstar-gpu-representation-sources"></a>
 
 ## 10. Mol* 的 cartoon、分子表面与 WebGPU 网格
+
+2026-12-05 的核酸专项使用本地 Mol* `508f1e90a5adbe8c6c34c8c9d91d6b1e823bca15`，读取 `packages/graphics/src/repr/structure/visual/nucleotide-block-mesh.ts` 的 `createNucleotideBlockMesh` 碱基分支（99–150 行），核对 P/C4′ 主链示意、N9/N1 连接与基于坐标的底板方向。另查 ChimeraX `1d862c609de6a7de8779e75046783bd896e034f6` 的 `src/bundles/nucleotides/src/_data.py` 所列环原子和糖苷连接。AXMol 采用自己的分段、环平面和八边形截面规则。[RCSB 1BNA 验收数据](https://www.rcsb.org/structure/1BNA)
 
 2026-12-04 核查用户指定的 `/Volumes/albert_xin/2026/soft/github/molstar`。HEAD 为 `5ecef87055d2248b52ec850dfed248d492afef44`，`git describe` 为 `v5.13.0-359-g5ecef8705`。源码工作树干净，根 `LICENSE` 为 MIT。以下路径相对于 Mol* 根目录。核查范围是表示、计算、状态与透明合成入口，证据来自静态读码和已有测试定义。
 
@@ -221,3 +224,57 @@
 | [Carneiro、Silva 与 Kaufman，Tetra-Cubes](https://www.visgraf.impa.br/sibgrapi96/trabs/pdf/a26.pdf)（SIBGRAPI 1996） | 论文对比 tetrahedral cell 与 marching cubes，描述单元转换、四面体内部案例和相邻单元关联处理。 | 作为四面体分解处理立方网格的早期来源；该论文提出五四面体及棋盘交替方案，未据此声称 AXMol 实现与其规则相同。 |
 
 AXMol 使用固定对角线的 Freudenthal 六四面体分解，对表面交点统一排序以确保相同格点边具有一致插值结果。对精确零值采样添加全局格点索引确定的微扰以回避退化交点。Metal 测试覆盖单球、相交双球、面积/体积收敛、闭合边和拾取。尚未测量性能开销或与 Marching Cubes 33 对比。
+
+## PyMOL 原子标量着色
+
+2026-12-05 核查用户提供的本地 PyMOL 源码提交 `580fce6523f51860661a26d502c1883d53c20535`。读取 `modules/pymol/viewing.py` 的 `spectrum` 接口，确认 B-factor、占有率和部分电荷可作为逐原子字段，并支持选区及自动或显式范围。AXMol 首版以自身的固定色阶、缺值和帧切换规则实现。验证采用 AXMol 的 PDB 双帧、MOL2 和 Metal 用例。 [PyMOL 固定提交](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pymol/viewing.py#L2065)
+
+## OpenDX 规则网格
+
+APBS 手册用于确认规则网格记录、Z 最快的标量顺序和 APBS 电势单位。另核查用户提供的 Mol* 提交 `508f1e90a5adbe8c6c34c8c9d91d6b1e823bca15` 中的 `packages/io/src/reader/dx/parser.ts`，范围为文本头、间距及样本读取。AXMol 使用独立的解析实现，支持正向轴对齐的单场子集，并检查解析平面、法线及显示归属。 [APBS 格式](https://apbs.readthedocs.io/en/latest/formats/opendx.html) · [APBS 电势单位](https://apbs.readthedocs.io/en/stable/using/input/new/read.html)
+
+本地 PyMOL 提交 `580fce6523f51860661a26d502c1883d53c20535` 的 `testing/data/mapaligned.dx` 省略 gridconnections，AXMol 实测保留了其 2 × 2 × 2 尺寸、原点、非等距步长与标量值。相同目录的 `mapskewed.dx` 返回轴向诊断。
+
+## PDB 与 MOL2 单帧写出
+
+2026-12-05 核对 wwPDB 3.3 的 ATOM、HETATM 与 TER 固定列，以及 CONECT 的五位编号、每行四个目标和双向记录规则。MOL2 对照 Open Babel 3.2.0 的格式说明和仓库已有的输入适配器。MOL2 往返验收使用仓库稀疏 ID 样本，保留芳香、酰胺类型及显式部分电荷。 [wwPDB 坐标区](https://www.wwpdb.org/documentation/file-format-content/format33/sect9.html) · [wwPDB 连接区](https://www.wwpdb.org/documentation/file-format-content/format33/sect10.html) · [Open Babel MOL2](https://openbabel.org/docs/FileFormats/Sybyl_Mol2_format.html)
+
+## mmCIF 与多帧写出
+
+2026-12-05 核对 wwPDB 3.3 的 MODEL/ENDMDL、从 1 开始的模型编号与连续原子编号示例。核对 PDBx/mmCIF v5 的原子模型字段、`_struct_conn` 两端 label 身份、`pdbx_ptnr*_label_alt_id` 和键级字段。AXMol 以同一拓扑写出帧组，用 1CRN 和包含不同 author/label 身份、重排坐标和备用构象的样本往返验证。 [wwPDB 坐标区](https://www.wwpdb.org/documentation/file-format-content/format33/sect9.html) · [PDBx/mmCIF 模型号](https://mmcif.wwpdb.org/dictionaries/mmcif_pdbx_v50.dic/Items/_atom_site.pdbx_PDB_model_num.html) · [PDBx/mmCIF 连接类别](https://mmcif.wwpdb.org/dictionaries/mmcif_pdbx_v50.dic/Categories/struct_conn.html)
+
+## SDF/MOL 写出
+
+2026-12-05 核对 MDL 的《CTFile Formats》第 2、6、10 章，范围为 V2000 固定列、手性标志、原子 parity、键立体标记、电荷与同位素属性、SD 数据字段，以及 V3000 的 `COUNTS`、`CHG`、`MASS`、`CFG` 和续行。AXMol 以混合版本、多记录、显式零键和长原子行测试自身导入及写出的往返。 [MDL CTFile Formats](https://www.chem.ucl.ac.uk/cposs/computational/vconf_ctfile.pdf)
+
+## XTC 解码与互操作样本
+
+2026-12-05 核对 GROMACS 2026.4 的 XTC 帧字段、nm 到 Å 的换算，以及 magic `1995` 的短帧和压缩帧编码。压缩参考范围包括混合基数绝对坐标、独立分量位宽、差分序列及顺序恢复。 [格式手册](https://manual.gromacs.org/2026.4/reference-manual/file-formats.html#xtc) · [GROMACS v2026.4 XDR 源码](https://raw.githubusercontent.com/gromacs/gromacs/v2026.4/src/gromacs/fileio/libxdrf.cpp)
+
+`water-trajectory.xtc` 由 MDTraj 1.11.1.post1 的 `XTCTrajectoryFile` 写出并独立回读。合成轨迹有四个三原子水分子，第一帧坐标来自 `water-topology.gro`，第二帧只将第 2 个原子的 x 坐标改为 0.2 nm，第三帧只将第 12 个原子的 x 坐标改为 25 000 nm。步号为 10、20、30，时间为 0、2.5、5 ps。第一帧为正交盒，第二帧为三斜盒，第三帧盒向量为零。MDTraj 写入和回读的坐标容差为 0.00051 nm。AXMol 的固定样本回归逐原子核对坐标和顺序，并独立核对盒长度、角度、时间和步号。 [MDTraj 版本](https://pypi.org/project/mdtraj/1.11.1.post1/) · [测试数据](../../../crates/axmol-io/tests/fixtures/water-topology.gro) · [XTC 回归](../../../crates/axmol-io/src/xtc/tests.rs)
+
+## TRR 坐标帧与互操作样本
+
+2026-12-05 核对 GROMACS 2026.4 的 TRR 帧头、XDR 字符串长度、实数精度推断和载荷顺序。AXMol 逐帧识别单、双精度，校验各块声明尺寸和文件边界，并将坐标和盒长度从 nm 换算为 Å。测试覆盖按帧精度切换、跳过无坐标帧及损坏块定位。 [格式手册](https://manual.gromacs.org/2026.4/reference-manual/file-formats.html#trr) · [TRR 源码](https://github.com/gromacs/gromacs/blob/v2026.4/src/gromacs/fileio/trrio.cpp#L48-L188) · [XDR 字符串实现](https://github.com/gromacs/gromacs/blob/v2026.4/src/gromacs/fileio/gmxfio_xdr.cpp#L368-L408)
+
+`water-trajectory.trr` 由 MDTraj 1.11.1.post1 的 `TRRTrajectoryFile` 写出并回读。使用 `water-topology.gro` 的 12 个原子，三帧依次把第 2 个原子的 x 设为 0.10、0.20、0.32 nm，步号为 10、20、30，时间为 0、2.5、5 ps。第一帧为 2 nm 立方盒，第二帧向量为 (2, 0, 0)、(0.5, 2, 0)、(0.25, 0.5, 2) nm，第三帧为全零盒。结果以 float32 精度完整回读。双精度和附加块使用构造帧覆盖。 [MDTraj 版本](https://pypi.org/project/mdtraj/1.11.1.post1/) · [TRR 样本](../../../crates/axmol-io/tests/fixtures/water-trajectory.trr) · [回归](../../../crates/axmol-io/src/trr/tests.rs)
+
+## DCD 坐标帧与互操作样本
+
+2026-12-05 核对 VMD molfile 插件的 `read_dcdheader`、`read_charmm_extrablock`、`read_fixed_atoms` 和三轴坐标读取，并查阅 MDAnalysis 2.10.0 关于不同晶胞编码和时间单位的说明。AXMol 的读取范围是 32 位记录、float32 坐标和常见六值晶胞。大小端、变长记录、固定原子、晶胞角度及损坏记录由构造帧覆盖。 [VMD DCD 插件源码](https://www.ks.uiuc.edu/Research/vmd/plugins/doxygen/dcdplugin_8c-source.html) · [MDAnalysis 2.10.0 DCD 读取说明](https://docs.mdanalysis.org/2.10.0/documentation_pages/coordinates/DCD.html)
+
+`water-trajectory.dcd` 由 MDTraj 1.11.1.post1 的 `DCDTrajectoryFile` 写出并回读。12 个原子的三帧坐标取自同目录 TRR 样本并从 nm 转为 Å。第 2 个原子的 x 坐标为 1.00、2.00 和 3.20 Å。第 1 和第 3 帧为 20 Å 和 30 Å 立方盒，第 2 帧的 b 长度为 √425 Å，γ 为 atan2(20, 5) 换算成的度数。独立回读的坐标、盒长和盒角绝对容差分别为 10⁻⁶ Å、10⁻⁵ Å 和 10⁻⁵°。样本 SHA-256 为 `93fe821b1ce5111fd016f4286364a4f3febcaaedbd5e050bc281c6ca56242dbe`。 [DCD 样本](../../../crates/axmol-io/tests/fixtures/water-trajectory.dcd) · [DCD 回归](../../../crates/axmol-io/src/trajectory/dcd/tests.rs)
+
+## AMBER NetCDF 轨迹规范与互操作样本
+
+2026-12-05 核对 AmberTools 手册第 6.11 节的 AMBER 1.0 轨迹约定、Unidata 的经典格式布局和 cpptraj 的文件头处理。读取范围为 CDF-1 和 CDF-2 的坐标轨迹，单位为 Å、ps 和度。NetCDF 默认浮点填充值和自定义 `_FillValue` 按缺失输入处理。 [AmberTools 手册](https://ics.uci.edu/~sources/amber/AmberTools.pdf#page=135) · [Unidata NetCDF 文件布局](https://docs.unidata.ucar.edu/nug/current/file_format_specifications.html) · [cpptraj NetcdfFile.cpp](https://raw.githubusercontent.com/Amber-MD/cpptraj/master/src/NetcdfFile.cpp)
+
+两个样本的 12 个原子和三帧坐标来自同目录 TRR 样本，并从 nm 转为 Å。CDF-2 由 MDTraj 1.11.1.post1 和 SciPy 1.18.1 后端写出并回读。三帧时间为 0、2.5 和 5 ps，第一、第三帧为 20 和 30 Å 的立方盒，第二帧的 b 长度为 √425 Å，γ 为 atan2(20, 5) 对应的度数。坐标、盒长及盒角回读绝对容差分别为 10⁻⁶ Å、10⁻⁵ Å、10⁻⁵°。样本 SHA-256 为 `8131a26a919106baf04987c0329c8270f62ce057cdd575f9187912607fb31c4f`。 [CDF-2 样本](../../../crates/axmol-io/tests/fixtures/water-trajectory.nc)
+
+CDF-1 由 SciPy 1.18.1 直接写出并回读。它以双精度存储相同坐标，带速度变量，无时间或晶胞。样本 SHA-256 为 `6aa5dc1a2603f3d2b87c6cdd5d35c579e406f0618355f1cf2c32b73532c723cc`。 [CDF-1 样本](../../../crates/axmol-io/tests/fixtures/water-trajectory-cdf1.nc) · [AMBER NetCDF 回归](../../../crates/axmol-io/src/trajectory/netcdf/tests.rs)
+
+## AMBER ASCII 轨迹布局与互操作样本
+
+2026-12-05 核对 cpptraj 手册 11.5.2、cpptraj 的 `Traj_AmberCoord.cpp` 和 MDTraj 的 `MDCRDTrajectoryFile`。首行标题后使用定宽坐标。cpptraj 支持三值盒长及六值显式晶胞，MDTraj 在三个盒长字段间添加空格。AXMol 以配套结构的原子数验证每帧坐标行布局，并在自动判定歧义时要求显式盒选项。 [cpptraj 手册](https://raw.githubusercontent.com/Amber-MD/cpptraj/master/doc/CpptrajManual.pdf#page=104) · [cpptraj 源码](https://raw.githubusercontent.com/Amber-MD/cpptraj/master/src/Traj_AmberCoord.cpp) · [MDTraj 源码](https://raw.githubusercontent.com/mdtraj/mdtraj/master/mdtraj/formats/mdcrd.py)
+
+`water-trajectory.mdcrd` 由 MDTraj 1.11.1.post1 写出并回读。12 个原子的三帧坐标取自同目录 TRR 样本并从 nm 换算为 Å。独立回读的坐标绝对容差为 0.0005 Å。第 2 个原子的 x 坐标为 1.00、2.00 和 3.20 Å，三帧盒长依次为 (20, 20, 20)、(20, 21, 22) 和 (30, 30, 30) Å。样本 SHA-256 为 `f1893457e0df645b37427048aad40c1cfbd5a2d70e066d6ddd14a7acff0df2f4`。六值盒与无盒使用构造回归。 [轨迹样本](../../../crates/axmol-io/tests/fixtures/water-trajectory.mdcrd) · [解析回归](../../../crates/axmol-io/src/trajectory/mdcrd/tests.rs)
