@@ -17,6 +17,7 @@
 
 mod capture;
 mod command;
+mod console;
 mod desktop_scene;
 mod dssp_job;
 mod elements;
@@ -95,6 +96,7 @@ impl LoadedFile {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SidebarPanel {
+    Scene,
     Representation,
     Lighting,
     Measurements,
@@ -102,8 +104,17 @@ enum SidebarPanel {
 }
 
 impl SidebarPanel {
+    const ALL: [Self; 5] = [
+        Self::Scene,
+        Self::Representation,
+        Self::Lighting,
+        Self::Measurements,
+        Self::Load,
+    ];
+
     fn title(self) -> &'static str {
         match self {
+            Self::Scene => "Scene",
             Self::Representation => "Representation",
             Self::Lighting => "Lighting",
             Self::Measurements => "Measurements",
@@ -122,7 +133,7 @@ struct AxmolApp {
     backbone: Option<Result<Backbone, String>>,
     cam: Camera,
     log: Vec<String>,
-    cmd: String,
+    console: console::Console,
     input_path: String,
     input_text: String,
     input_name: String,
@@ -169,7 +180,7 @@ impl AxmolApp {
             backbone: None,
             cam: Camera::default(),
             log: vec!["AXMol ready — type a command, press Enter (help for the list)".to_string()],
-            cmd: String::new(),
+            console: console::Console::default(),
             input_path: String::new(),
             input_text: String::new(),
             input_name: String::new(),
@@ -1635,59 +1646,52 @@ impl AxmolApp {
         }
     }
 
-    fn display_controls(&mut self, ui: &mut egui::Ui, native: bool) {
-        self.volume_controls(ui);
+    fn representation_controls(&mut self, ui: &mut egui::Ui, native: bool) {
         if !native {
-            self.selection_projection_controls(ui);
-        }
-        self.show_sidebar_panel(ui, native, SidebarPanel::Representation, |app, ui| {
-            if !native {
-                for kind in Representation::ALL {
-                    let mut visible = app.representation_visible(kind);
-                    if ui.checkbox(&mut visible, kind.name()).changed() {
-                        app.set_representation(kind, visible);
+            for kind in Representation::ALL {
+                let mut visible = self.representation_visible(kind);
+                if ui.checkbox(&mut visible, kind.name()).changed() {
+                    self.set_representation(kind, visible);
+                }
+            }
+            ui.menu_button("Color by scalar", |ui| {
+                for field in ScalarField::ALL {
+                    if ui.button(field.label()).clicked() {
+                        self.submit(Command::Color(Color::Scalar(field, None)));
+                        ui.close();
                     }
                 }
-                ui.menu_button("Color by scalar", |ui| {
-                    for field in ScalarField::ALL {
-                        if ui.button(field.label()).clicked() {
-                            app.submit(Command::Color(Color::Scalar(field, None)));
-                            ui.close();
-                        }
-                    }
-                });
-            }
-            app.surface_type_control(ui);
-            let style = &mut app.style;
-            let changed = ui
-                .add(egui::Slider::new(&mut style.stick_radius, 0.01..=1.5).text("stick_radius"))
+            });
+        }
+        self.surface_type_control(ui);
+        let style = &mut self.style;
+        let changed = ui
+            .add(egui::Slider::new(&mut style.stick_radius, 0.01..=1.5).text("stick_radius"))
+            .changed()
+            | ui.add(egui::Slider::new(&mut style.sphere_scale, 0.05..=3.0).text("sphere_scale"))
                 .changed()
-                | ui.add(
-                    egui::Slider::new(&mut style.sphere_scale, 0.05..=3.0).text("sphere_scale"),
-                )
+            | ui.add(egui::Slider::new(&mut style.line_width, 0.5..=8.0).text("line_width"))
+                .changed();
+        if changed {
+            self.invalidate_geometry();
+        }
+    }
+
+    fn lighting_controls(&mut self, ui: &mut egui::Ui) {
+        let style = &mut self.style;
+        self.dirty |= ui
+            .add(egui::Slider::new(&mut style.ambient, 0.0..=1.0).text("ambient"))
+            .changed()
+            | ui.add(egui::Slider::new(&mut style.direct, 0.0..=1.5).text("direct"))
                 .changed()
-                | ui.add(egui::Slider::new(&mut style.line_width, 0.5..=8.0).text("line_width"))
-                    .changed();
-            if changed {
-                app.invalidate_geometry();
-            }
-        });
-        self.show_sidebar_panel(ui, native, SidebarPanel::Lighting, |app, ui| {
-            let style = &mut app.style;
-            app.dirty |= ui
-                .add(egui::Slider::new(&mut style.ambient, 0.0..=1.0).text("ambient"))
+            | ui.add(egui::Slider::new(&mut style.reflect, 0.0..=1.5).text("reflect"))
                 .changed()
-                | ui.add(egui::Slider::new(&mut style.direct, 0.0..=1.5).text("direct"))
-                    .changed()
-                | ui.add(egui::Slider::new(&mut style.reflect, 0.0..=1.5).text("reflect"))
-                    .changed()
-                | ui.add(egui::Slider::new(&mut style.power, 0.1..=6.0).text("power"))
-                    .changed()
-                | ui.add(egui::Slider::new(&mut style.specular, 0.0..=1.0).text("specular"))
-                    .changed()
-                | ui.add(egui::Slider::new(&mut style.shininess, 1.0..=200.0).text("shininess"))
-                    .changed();
-        });
+            | ui.add(egui::Slider::new(&mut style.power, 0.1..=6.0).text("power"))
+                .changed()
+            | ui.add(egui::Slider::new(&mut style.specular, 0.0..=1.0).text("specular"))
+                .changed()
+            | ui.add(egui::Slider::new(&mut style.shininess, 1.0..=200.0).text("shininess"))
+                .changed();
     }
 
     #[expect(
@@ -2077,11 +2081,16 @@ impl eframe::App for AxmolApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.draw_sidebar(ui, self.has_native_menu());
+        let native = self.has_native_menu();
+        if !native {
+            self.fallback_menu(ui);
+        }
+        self.draw_sidebar(ui);
 
         egui::CentralPanel::default().show(ui, |ui| {
             self.draw_viewport(ui);
         });
+        self.draw_settings(ui.ctx(), native);
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         if let Some(menu) = &self.native_menu {
             menu.sync(self);
@@ -2108,89 +2117,75 @@ impl AxmolApp {
         }
     }
 
-    fn show_sidebar_panel(
-        &mut self,
-        ui: &mut egui::Ui,
-        native: bool,
-        panel: SidebarPanel,
-        body: impl FnOnce(&mut Self, &mut egui::Ui),
-    ) {
-        if !native {
-            ui.collapsing(panel.title(), |ui| body(self, ui));
-        } else if self.sidebar_panel == Some(panel) {
-            ui.horizontal(|ui| {
-                ui.strong(panel.title());
-                if ui.small_button("Close").clicked() {
-                    self.sidebar_panel = None;
-                }
+    fn fallback_menu(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::top("fallback_menu").show(ui, |ui| {
+            egui::MenuBar::new().ui(ui, |ui| {
+                ui.menu_button("Panels", |ui| {
+                    for panel in SidebarPanel::ALL {
+                        if ui.button(panel.title()).clicked() {
+                            self.sidebar_panel = Some(panel);
+                            ui.close();
+                        }
+                    }
+                });
+                self.selection_projection_controls(ui);
             });
-            if self.sidebar_panel.is_some() {
-                body(self, ui);
-                ui.separator();
-            }
-        }
+        });
     }
 
-    fn draw_sidebar(&mut self, ui: &mut egui::Ui, native: bool) {
+    fn draw_sidebar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::left("console")
             .resizable(true)
             .default_size(330.0)
             .show(ui, |ui| {
-                ui.heading("AXMol");
-                ui.separator();
-                ui.horizontal(|ui| {
-                    ui.label(">");
-                    let r = ui.add_sized(
-                        [ui.available_width(), 22.0],
-                        egui::TextEdit::singleline(&mut self.cmd)
-                            .id(egui::Id::new("console_command"))
-                            .hint_text("command — help"),
-                    );
-                    let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    if enter && (r.lost_focus() || r.has_focus()) && !self.cmd.is_empty() {
-                        let command = std::mem::take(&mut self.cmd);
+                egui::Panel::bottom("console_input").show(ui, |ui| {
+                    if let Some(command) = self.console.show(ui) {
                         self.run_command(&command);
                         ui.ctx().request_repaint();
                     }
                 });
-                ui.separator();
                 egui::ScrollArea::vertical()
                     .id_salt("log")
-                    .max_height(ui.available_height() / 3.0)
-                    .auto_shrink([false, true])
+                    .auto_shrink([false, false])
                     .stick_to_bottom(true)
                     .show(ui, |ui| {
                         for line in &self.log {
                             ui.label(line);
                         }
                     });
-                ui.separator();
-                egui::ScrollArea::vertical()
-                    .id_salt("panels")
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        self.display_controls(ui, native);
-                        self.show_sidebar_panel(
-                            ui,
-                            native,
-                            SidebarPanel::Measurements,
-                            Self::measurement_controls,
-                        );
-                        self.show_sidebar_panel(ui, native, SidebarPanel::Load, |app, ui| {
-                            app.load_controls(ui, native);
-                        });
-                        if let Some(mol) = self.mol.as_ref() {
-                            if !native {
-                                ui.separator();
-                            }
-                            ui.label(mol.name.clone());
-                            ui.label(mol.selection_report());
-                        }
-                        self.record_controls(ui);
-                        self.dssp_controls(ui);
-                        self.playback_controls(ui);
-                    });
             });
+    }
+
+    fn draw_settings(&mut self, ctx: &egui::Context, native: bool) {
+        let Some(panel) = self.sidebar_panel else {
+            return;
+        };
+        let mut open = true;
+        egui::Window::new(panel.title())
+            .default_width(320.0)
+            .scroll([false, true])
+            .open(&mut open)
+            .show(ctx, |ui| match panel {
+                SidebarPanel::Scene => self.scene_controls(ui),
+                SidebarPanel::Representation => self.representation_controls(ui, native),
+                SidebarPanel::Lighting => self.lighting_controls(ui),
+                SidebarPanel::Measurements => self.measurement_controls(ui),
+                SidebarPanel::Load => self.load_controls(ui, native),
+            });
+        if !open {
+            self.sidebar_panel = None;
+        }
+    }
+
+    fn scene_controls(&mut self, ui: &mut egui::Ui) {
+        self.object_controls(ui);
+        if let Some(mol) = self.mol.as_ref() {
+            ui.label(mol.selection_report());
+        }
+        self.record_controls(ui);
+        self.dssp_controls(ui);
+        self.playback_controls(ui);
+        self.volume_controls(ui);
     }
 
     fn load_controls(&mut self, ui: &mut egui::Ui, native: bool) {
@@ -2442,74 +2437,64 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod viewport_input_tests {
     use super::{AxmolApp, Path, PathBuf, SidebarPanel};
+    use egui::Key::{ArrowDown, ArrowUp, Enter};
 
     #[test]
-    fn sidebar_shows_one_requested_panel_with_native_menus() {
+    fn sidebar_keeps_scene_controls_in_the_requested_panel() {
         let mut app = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
         let context = egui::Context::default();
-        let draw = |app: &mut AxmolApp, native, events| {
+        let draw = |app: &mut AxmolApp, native: bool| {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
                     egui::vec2(1200.0, 780.0),
                 )),
-                events,
                 ..Default::default()
             };
-            let mut output = context.run_ui(input, |ui| app.draw_sidebar(ui, native));
+            let mut output = context.run_ui(input, |ui| {
+                if !native {
+                    app.fallback_menu(ui);
+                }
+                app.draw_sidebar(ui);
+                app.draw_settings(ui.ctx(), native);
+            });
             output.textures_delta.clear();
             output
                 .shapes
                 .into_iter()
                 .filter_map(|shape| match shape.shape {
-                    egui::Shape::Text(text) => Some((
-                        text.galley.text().to_owned(),
-                        text.visual_bounding_rect().center(),
-                    )),
+                    egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
                     _ => None,
                 })
-                .collect::<std::collections::HashMap<_, _>>()
+                .collect::<std::collections::HashSet<_>>()
         };
-        let panels = [
-            SidebarPanel::Representation,
-            SidebarPanel::Lighting,
-            SidebarPanel::Measurements,
-            SidebarPanel::Load,
-        ];
-        let initial = draw(&mut app, true, vec![]);
+        let initial = draw(&mut app, true);
         assert!(
-            panels
+            SidebarPanel::ALL
                 .iter()
-                .all(|panel| !initial.contains_key(panel.title()))
+                .all(|panel| !initial.contains(panel.title()))
         );
-        assert!(initial.contains_key("command — help"));
-        for panel in panels {
+        assert!(initial.contains("command — help"));
+        assert!(!initial.contains("AXMol"));
+        assert!(!initial.contains("Secondary structure"));
+        assert!(initial.iter().all(|line| !line.starts_with("5684 atoms,")));
+        for panel in SidebarPanel::ALL {
             app.sidebar_panel = Some(panel);
-            let visible = draw(&mut app, true, vec![]);
-            for candidate in panels {
-                assert_eq!(visible.contains_key(candidate.title()), candidate == panel);
+            draw(&mut app, true);
+            let visible = draw(&mut app, true);
+            for candidate in SidebarPanel::ALL {
+                assert_eq!(visible.contains(candidate.title()), candidate == panel);
             }
+            assert_eq!(
+                visible.contains("Secondary structure"),
+                panel == SidebarPanel::Scene
+            );
+            assert!(visible.contains("command — help"));
         }
-        let close = draw(&mut app, true, vec![])["Close"];
-        let button = |pressed| egui::Event::PointerButton {
-            pos: close,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        draw(
-            &mut app,
-            true,
-            vec![egui::Event::PointerMoved(close), button(true)],
-        );
-        draw(&mut app, true, vec![button(false)]);
-        assert!(app.sidebar_panel.is_none());
-        let fallback = draw(&mut app, false, vec![]);
-        assert!(
-            panels
-                .iter()
-                .all(|panel| fallback.contains_key(panel.title()))
-        );
+        app.sidebar_panel = None;
+        let fallback = draw(&mut app, false);
+        assert!(fallback.contains("Panels"));
+        assert!(!fallback.contains("Secondary structure"));
     }
 
     #[derive(Debug)]
@@ -2569,12 +2554,14 @@ mod viewport_input_tests {
     }
 
     #[test]
-    fn console_accepts_commands_in_a_small_window_with_a_long_log() {
+    fn console_accepts_and_recalls_commands_at_the_bottom_of_a_small_window() {
         let mut app = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
         app.log
             .extend((0..80).map(|index| format!("Log line {index}")));
         let context = egui::Context::default();
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(720.0, 480.0));
+        let other_field = egui::Id::new("other_input");
+        let mut other_input = String::new();
         let mut draw = |events| {
             let input = egui::RawInput {
                 screen_rect: Some(screen),
@@ -2582,7 +2569,10 @@ mod viewport_input_tests {
                 ..Default::default()
             };
             context
-                .run_ui(input, |ui| app.draw_sidebar(ui, false))
+                .run_ui(input, |ui| {
+                    app.draw_sidebar(ui);
+                    ui.add(egui::TextEdit::singleline(&mut other_input).id(other_field));
+                })
                 .drop_without_applying_deltas();
             context
                 .read_response(egui::Id::new("console_command"))
@@ -2590,25 +2580,63 @@ mod viewport_input_tests {
         };
         let response = draw(Vec::new());
         assert!(screen.contains_rect(response.rect));
-        let position = response.rect.center();
-        let click = |pressed| egui::Event::PointerButton {
-            pos: position,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        draw(vec![egui::Event::PointerMoved(position), click(true)]);
-        draw(vec![click(false)]);
-        draw(vec![egui::Event::Text("help".into())]);
-        draw(vec![egui::Event::Key {
-            key: egui::Key::Enter,
+        assert!(response.rect.bottom() > screen.bottom() - 24.0);
+        assert!(response.has_focus());
+        let key = |key| egui::Event::Key {
+            key,
             physical_key: None,
             pressed: true,
             repeat: false,
             modifiers: egui::Modifiers::NONE,
-        }]);
-        assert!(app.cmd.is_empty());
-        assert!(app.log.iter().any(|line| line == "> help"));
+        };
+        assert!(draw(vec![egui::Event::Text("help".into()), key(Enter)]).has_focus());
+        draw(vec![
+            egui::Event::Text("projection orthographic".into()),
+            key(Enter),
+        ]);
+        draw(vec![key(ArrowUp)]);
+        draw(vec![key(ArrowUp)]);
+        draw(vec![key(ArrowUp), key(Enter)]);
+        draw(vec![egui::Event::Text("show cartoon".into())]);
+        draw(vec![key(ArrowUp)]);
+        draw(vec![key(ArrowUp)]);
+        draw(vec![key(ArrowDown)]);
+        draw(vec![key(ArrowDown), key(Enter)]);
+        draw(vec![
+            egui::Event::Text("objects".into()),
+            egui::Event::Key {
+                key: ArrowUp,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::SHIFT,
+            },
+            key(Enter),
+        ]);
+        context.memory_mut(|memory| memory.request_focus(other_field));
+        assert!(
+            !draw(vec![
+                egui::Event::Text("other field draft".into()),
+                key(ArrowUp)
+            ])
+            .has_focus()
+        );
+        assert_eq!(other_input, "other field draft");
+        let submitted: Vec<_> = app
+            .log
+            .iter()
+            .filter(|line| line.starts_with("> "))
+            .collect();
+        assert_eq!(
+            submitted,
+            [
+                "> help",
+                "> projection orthographic",
+                "> help",
+                "> show cartoon",
+                "> objects"
+            ]
+        );
     }
 
     #[test]

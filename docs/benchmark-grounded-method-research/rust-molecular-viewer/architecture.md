@@ -189,7 +189,7 @@ PDB/mmCIF 先做解析器评估。pdbtbx 可作为纯 Rust 候选，但其 READM
 
 第一条 `load/show/color/select` 功能就经过相同命令执行器。建议接口返回状态变更、可撤销补丁和需要执行的任务描述。GUI 直接产生 typed Command，文本入口只负责词法、语法、参数绑定和错误定位。
 
-桌面 `native_menu.rs` 用 `muda 0.19` 安装 macOS AppKit 系统菜单和 Windows Win32 窗口菜单，用 `rfd 0.18` 调用原生文件对话框。平台回调只入队菜单事件，由 eframe 主线程调用现有 `Command`、`ViewEdit` 和会话入口。菜单勾选反映活动对象及相机状态。原生菜单可用时，egui 侧栏按需显示一个面板。Windows FFI 限于在 eframe 的窗口创建回调中将菜单绑定到当前有效 HWND，菜单在 eframe 关闭窗口前释放。
+桌面 `native_menu.rs` 用 `muda 0.19` 安装 macOS AppKit 系统菜单和 Windows Win32 窗口菜单，用 `rfd 0.18` 调用原生文件对话框。平台回调只入队菜单事件，由 eframe 主线程调用现有 `Command`、`ViewEdit` 和会话入口。菜单勾选反映活动对象及相机状态。场景和设置由菜单按需打开。egui 侧栏显示日志与底部命令框，历史与草稿保存在运行期 UI 状态中。Windows FFI 限于在 eframe 的窗口创建回调中将菜单绑定到当前有效 HWND，菜单在 eframe 关闭窗口前释放。
 
 处理流程：解析 -> 解析对象/选择引用 -> 校验 -> 原子提交状态变化 -> 发出变更通知和任务。业务修改失败时不留下半个对象或半套样式。
 

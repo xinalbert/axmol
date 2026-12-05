@@ -57,6 +57,7 @@
 | UI1 | completed | 固定命令框并限制日志高度 | 720 × 480 下长日志、鼠标聚焦与回车执行通过，原生截图确认左栏可见 | 左栏布局修复，沿用现有命令入口 |
 | UI2 | completed | macOS 系统菜单栏与 Windows 窗口菜单栏 | AppKit 菜单、选择、投影及表示勾选、打开文件对话框通过，Windows x64 交叉检查与严格 Clippy 通过 | Windows 窗口交互待实机验收 |
 | UI3 | completed | 原生菜单按需打开表示参数、光照、测量及导入面板 | egui 回归覆盖初始隐藏、切换、关闭和回退入口 | 一次显示一个，原生菜单不可用时显示折叠入口 |
+| UI4 | completed | 左栏仅显示日志和底部命令框，启动默认聚焦，支持方向键回调当前运行期间的命令历史 | 720 × 480 长日志、首次及连续键盘提交、历史草稿还原、面板焦点、macOS 原生菜单和截图通过 | 场景面板保留 DSSP、对象与轨迹帧操作 |
 | MDCRD1 | completed | ASCII 行布局校验与按需解码 | MDTraj 样本、无盒、三值和六值、截断、歧义及错误拓扑通过 | 三值盒沿用源结构盒角或提示采用 90° |
 | MDCRD2 | completed | 桌面绑定、播放与普通会话 | Metal 原生窗口测距、播放、会话重开和 PNG 回归通过 | 复用通用缓存、帧数与会话 |
 | NC1 | completed | AMBER NetCDF 头部校验及随机读取 | 独立 CDF-1/CDF-2 样本、单位、晶胞及损坏输入 | 由记录步幅计算偏移 |
@@ -95,7 +96,7 @@
 ## 已完成
 
 - 桌面载入、选择、着色与投影共用类型化命令。透视为默认，可从 View 菜单或 `projection orthographic` 切换正交。正交相机和 XYZ 使用会话 1.4。 [命令速查](../user-guide/desktop-commands.md) · [JSON Schema 1.4](../benchmark-grounded-method-research/rust-molecular-viewer/session-1.4.schema.json)
-- macOS 在系统菜单栏显示 AXMol 菜单，Windows 在窗口顶部显示菜单。文件、选择、投影和表示开关由菜单提供。表示参数、光照、测量和导入通过菜单按需打开，每次显示一个侧栏面板。 [桌面菜单](../user-guide/desktop-commands.md#桌面菜单)
+- macOS 在系统菜单栏显示 AXMol 菜单，Windows 在窗口顶部显示菜单。文件、选择、投影和表示开关由菜单提供。场景、表示参数、光照、测量和导入通过菜单按需打开，每次显示一个独立面板。 [桌面菜单](../user-guide/desktop-commands.md#桌面菜单)
 - 线框按键级显示，支持端点分色、单端可见的半键与键拾取。拾取日志标明来源、键级、两端原子及对象和实例。
 - 桌面默认用文件注释绘制蛋白 cartoon。活动蛋白记录缺少注释时，内置 Rust DSSP 在后台计算该帧。`dssp on` 强制计算，`dssp file` 只用文件注释，`dssp auto` 恢复默认。`dssp list` 显示残基编号、原码和可用的 altloc。切帧和切换对象会使旧任务失效。 [使用方法](../user-guide/desktop-commands.md#按帧计算蛋白二级结构)
 - 分子表面 GPU 拾取返回三角形或点编号和 Å 坐标，并另外报告关联原子。实体、线框、点和透明表面使用相同的命中契约。 [GPU 表示计划](../benchmark-grounded-method-research/rust-molecular-viewer/gpu-representation-plan.md)
@@ -104,12 +105,12 @@
 - 原子、残基和链键绑定所属拓扑。导入记录与桌面 Document 共享不可变拓扑，文件往返按各自拓扑核对端点与属性。
 - 周期空间选择使用最短镜像距离并拒绝退化晶胞。桌面距离推断跳过同一残基内不同 altloc 的原子对，保留文件显式键。
 - 分子表面在初始顶点容量不足时读取实际顶点数，按 GPU 预算扩容并复用标量场。仍超出预算时逐步调粗采样间距并报告实际值，PNG 等网格完成或报错后开始捕获。 [GPU 表示计划](../benchmark-grounded-method-research/rust-molecular-viewer/gpu-representation-plan.md)
-- 左栏命令框固定在标题下方，日志独立滚动，加载、表示、测量和播放控件可在下方滚动查看。
+- 左栏命令框固定在底部，日志占用其余空间并独立滚动。启动时命令框自动聚焦，回车提交后可继续输入，上下方向键浏览当前运行期间的命令历史。
 - `Save linked session` 或 `save_session --external-xtc` 保存链接 XTC 的会话 1.3。会话内嵌拓扑与首帧，重开使用相对路径和 SHA-256 恢复活动帧、模拟步号及持久原子引用。 [JSON Schema 1.3](../benchmark-grounded-method-research/rust-molecular-viewer/session-1.3.schema.json)
-- 多帧 XTC、TRR、DCD、AMBER NetCDF 和 AMBER ASCII 支持侧栏播放和暂停、`play [FPS]` 与 `pause`。默认 10 FPS，在 1–60 FPS 内逐帧播放到末帧。后台仅保留一个在途读取。暂停、跳帧和切换对象后，过期结果不会覆盖显示。
+- 多帧 XTC、TRR、DCD、AMBER NetCDF 和 AMBER ASCII 支持通过场景面板播放和暂停，也可使用 `play [FPS]` 与 `pause`。默认 10 FPS，在 1–60 FPS 内逐帧播放到末帧。后台仅保留一个在途读取。暂停、跳帧和切换对象后，过期结果不会覆盖显示。
 - XTC、TRR、DCD、AMBER NetCDF 和 AMBER ASCII 的受支持变体可显式绑定到 GRO 或 PDB 的活动记录。桌面使用 `Attach trajectory`，控制台使用 `attach_xtc`、`attach_trr`、`attach_dcd`、`attach_netcdf` 或 `attach_mdcrd`。切帧、导出和保存会话共用磁盘偏移索引及按需解码缓存。TRR 保留单、双精度坐标和晶胞、时间及步号，跳过无坐标帧，并报告省略的速度、力、virial 和压力。
 - AMBER ASCII 支持 `.mdcrd` 的定宽 Å 坐标、无盒及三值和六值周期盒。三值盒沿用原结构盒角，缺少晶胞时提示采用 90°。歧义时用 `attach_mdcrd --box` 指定布局。
-- AMBER NetCDF 支持 CDF-1/CDF-2、单精度和双精度 Å 坐标、可选 ps 时间和晶胞。直接按记录跨度定位帧。速度与力给出省略诊断，侧栏按可用信息显示帧号和时间。
+- AMBER NetCDF 支持 CDF-1/CDF-2、单精度和双精度 Å 坐标、可选 ps 时间和晶胞。直接按记录跨度定位帧。速度与力给出省略诊断，场景面板按可用信息显示帧号和时间。
 - DCD 支持大小端的 32 位记录、固定原子和常见六值晶胞。按帧显示步号，时间留空。
 - `.gro`、`.gro.gz` 和 GRO 粘贴读取保留原子行序、重复源编号、标题、可选时间和支持的晶胞。速度字段校验后给出诊断。
 - 内嵌 GRO 的会话写为 1.2，按 `gro_records` 声明能力。含命名测量时同时声明 `named_measurements`。 [JSON Schema 1.2](../benchmark-grounded-method-research/rust-molecular-viewer/session-1.2.schema.json)
@@ -125,6 +126,7 @@
 
 ## 验证
 
+- 底部控制台通过 720 × 480 长日志、启动自动聚焦、连续提交、历史草稿恢复及输入焦点切换回归。macOS 原生窗口通过键盘提交、方向键回调历史、场景菜单操作与整窗截图核对。应用共 129 项测试通过，含 22 项 macOS 原生窗口回归，跳过性能基准。macOS 和 Windows x64 MSVC 均通过严格 Clippy，Windows 窗口交互待实机验收。
 - 内置 Rust DSSP 的 546 个残基原码与 PDB-REDO 4.6.1 参考结果一致，另核对 3/4/5-turn 标记与 104 个 β 配对的方向。macOS Metal 上 129 项应用测试通过，含双帧 PNG 与 22 项原生窗口回归。1HQ3 在外部 DSSP 路径无效时完成 755 个残基赋值和 PNG 导出。Windows x64 MSVC 交叉严格 Clippy 通过。 [样本和复跑命令](../../crates/axmol-app/tests/fixtures/dssp/README.md)
 - 按需侧栏通过 egui 交互回归。全 workspace 通过 210 项测试，含 22 项 macOS 原生窗口回归，跳过性能基准。macOS AppKit 菜单操作及 Windows x64 MSVC 严格 Clippy 复测通过。
 - macOS AppKit 自动操作菜单，核对实际菜单层级、全选、投影及 Cartoon 勾选同步，验证原生打开对话框弹出、取消及取消后菜单继续响应。129 项应用测试通过，含 22 项 macOS 原生窗口回归。格式检查、macOS 严格 Clippy、Windows x64 MSVC 交叉检查及严格 Clippy、无桌面 feature 领域测试通过。

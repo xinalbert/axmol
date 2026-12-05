@@ -1,6 +1,8 @@
 # 桌面命令速查
 
-在 AXMol 左栏命令框输入 `help`，按回车可查看内置命令列表。运行结果显示在下方日志，`clear` 清空日志。
+启动后，光标默认在 AXMol 左栏底部的命令框。输入 `help` 并按 Enter 可查看命令列表，提交后可继续输入。结果显示在输入框上方的日志中，`clear` 清空日志。
+
+在命令框按 ↑ / ↓ 可浏览本次运行提交过的命令。选中的命令可以修改，再按 Enter 执行。向下回到最新位置会恢复原先未提交的草稿。
 
 ## 桌面菜单
 
@@ -10,11 +12,11 @@ macOS 在屏幕顶部显示 AXMol 菜单，Windows 在 AXMol 窗口顶部显示�
 | --- | --- |
 | **File** | 打开结构、会话或地图，添加结构，绑定轨迹，保存会话和视口 PNG。**Show Import Panel** 打开对象列表和文本导入。 |
 | **Selection** | 全选、清除或反选活动结构的原子。 |
-| **View** | 切换透视和正交投影，适配场景大小，打开光照面板。 |
+| **View** | 切换透视和正交投影，适配场景大小，打开场景和光照面板。 |
 | **Representation** | 开关 Cartoon、Sticks、Surface 等表示，按链、元素或标量着色，打开表示参数面板。 |
 | **Measurements** | 打开测量面板，在视口中拾取原子并查看结果。 |
 
-原生菜单可用时，这四个侧栏面板默认隐藏。通过 **File → Show Import Panel**、**View → Show Lighting Panel**、**Representation → Show Representation Settings** 或 **Measurements → Show Measurements Panel** 打开所需面板。每次显示一个，点 **Close** 收起。原生菜单不可用时，侧栏提供四个可折叠入口。
+左栏专用于日志和命令。通过 **View → Show Scene Panel** 可查看活动结构、原子与键数、二级结构来源、记录和轨迹帧。其他面板也从相应菜单按需打开，每次显示一个，点面板标题栏的 × 关闭。原生菜单不可用时，窗口顶部的 **Panels** 菜单提供面板入口。
 
 ## 从结构到 PNG
 
@@ -73,7 +75,7 @@ cargo run --locked -p axmol-app -- \
 
 ## 按帧计算蛋白二级结构
 
-侧栏 **Secondary structure** 默认设为 **Auto**。有二级结构注释的记录使用文件注释。蛋白记录缺少注释时，AXMol 使用内置 Rust DSSP 在后台计算活动帧，切帧时自动更新。可用 `dssp on` 强制计算，`dssp file` 仅使用文件注释，或 `dssp auto` 恢复自动模式。
+场景面板的 **Secondary structure** 默认设为 **Auto**。有二级结构注释的记录使用文件注释。蛋白记录缺少注释时，AXMol 使用内置 Rust DSSP 在后台计算活动帧，切帧时自动更新。可用 `dssp on` 强制计算，`dssp file` 仅使用文件注释，或 `dssp auto` 恢复自动模式。
 
 `dssp list` 显示残基的 DSSP 原码。`coil` 是有效的空白状态，`missing backbone` 表示缺少计算所需的主链原子 N、Cα、C 或 O。
 

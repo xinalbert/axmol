@@ -203,6 +203,7 @@ impl NativeMenu {
             view,
             &[
                 ("Fit Scene", Action::Fit),
+                ("Show Scene Panel", Action::Panel(SidebarPanel::Scene)),
                 ("Show Lighting Panel", Action::Panel(SidebarPanel::Lighting)),
             ],
         )?;

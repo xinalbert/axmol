@@ -51,6 +51,7 @@
 | `crates/axmol-select/src/lib.rs` | static selection crate | `AtomSet`、AST、parser、evaluator | author/label 编号语义与 topology compatibility |
 | `crates/axmol-app/src/lib.rs` | scene selection crate | `Document`、object/instance、named selection、PBC | scene revision 与空间求值边界 |
 | `crates/axmol-app/src/main.rs` | 桌面入口 | egui、文件拖放、控制台、拾取与截图 | 桌面程序和无窗口自检 |
+| `crates/axmol-app/src/console.rs` | 桌面命令输入 | 启动焦点、历史回调与草稿恢复 | 左栏底部键盘输入 |
 | `crates/axmol-app/src/native_menu.rs` | macOS 与 Windows 原生菜单 | 文件对话框、选择、投影、表示开关和面板入口 | eframe 主线程执行菜单命令，菜单状态从活动视图同步 |
 | `crates/axmol-app/src/desktop_scene.rs` | 桌面对象管理 | Document 对象和实例、追加、焦点、拾取归属 | 每个源文件的当前 record、帧和视图状态 |
 | `crates/axmol-app/src/playback.rs` | 轨迹播放与预读 | `Playback`、`play`、`pause`、单个在途读帧 | 播放速率、暂停和切换后的结果失效 |
@@ -99,8 +100,8 @@
 ## 刷新规则
 
 - 刷新触发：源码入口、crate 路径、skill 路由或文档位置发生变化。
-- 最近依据：macOS AppKit 菜单、按需侧栏及 22 项原生窗口回归通过。Windows x64 MSVC 严格 Clippy 通过。 [当前进度](current.md)
+- 最近依据：macOS 原生窗口的底部控制台、命令历史及场景菜单操作通过。Windows x64 MSVC 严格 Clippy 通过。 [当前进度](current.md)
 
 ## 最后更新时间
 
-- 2026-12-05 20:50 +0800
+- 2026-12-05 21:37 +0800
