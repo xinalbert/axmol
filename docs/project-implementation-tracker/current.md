@@ -24,7 +24,7 @@
 
 | Step | Status | Deliverable | Verification | Notes |
 | --- | --- | --- | --- | --- |
-| CMD1 | completed | Open、Select、Color 的桌面类型化执行入口 | GUI、控制台与启动载入共用执行，载入和选择错误保留当前状态 | 库层共享执行待实施 |
+| CMD1 | completed | Open、Select、Color 的桌面类型化执行入口 | GUI、控制台与启动载入共用执行，载入和选择错误保留当前状态 | 库层共享执行见 API1-CMD |
 | DROP1 | completed | 窗口消费 egui 文件拖放事件并执行 Open 或 Add | 通过 egui 拖放事件回归及 3 项原生打开／追加回归。用户的 1HQ3 通过原生 `--open` 载入并导出 PNG | Finder 手势未自动复测 |
 | CAM1 | completed | 透视与正交投影 | CPU、Metal、拾取、原生 PNG 和旧会话兼容通过 | 默认透视，正交状态存入 1.4 |
 | BOND1 | completed | 线框键级、半键及键拾取 | 双键、三键、芳香虚实线、C–O 分色及相同源原子编号的双对象拾取 | 各线段共享其所属键的拾取身份 |
@@ -37,6 +37,12 @@
 | JOB1 | pending | 后台导入与几何任务 | 取消、过期结果、脚本顺序 | 有界队列 |
 | FMT1 | in_progress | 11d、11e、11g、11h 的缺失格式 | 普通 XYZ、gzip、粘贴、错误定位和会话回读通过 | 其余格式与配套拓扑待实施 |
 | HIT1 | completed | 表面命中位置和图元 | Metal 双投影下坐标落在返回的三角形上，覆盖实体、网格、采样点与遮挡 | 同时保留关联原子，图元编号仅在当前网格或点集内有效 |
+| API1 | pending | M5 Python 0.1、原生命令和离屏 PNG | 在干净环境安装 wheel，完成加载、选择、着色和出图 | [Python 包与命令计划](../benchmark-grounded-method-research/rust-molecular-viewer/python-api-plan.md) |
+| API1-CMD | pending | 将 CMD1 的共享命令执行入口提到库层 | 无桌面 feature 可调用，载入失败保留状态，命名选区跨帧保持身份 | 依赖 CMD1 |
+| API1-PKG | pending | PyO3 绑定、独立会话和 macOS arm64 预览 wheel | 干净环境安装、会话隔离、Python `help()` 可查公开方法 | 依赖 API1-CMD |
+| API1-HELP | pending | `.axm`、桌面 `ax`、按命令查询、Python docstring 和命令参考 | 已实现命令覆盖完整，参数与执行一致，旧控制台回归通过，1CRN 示例结果一致 | 与 API1-CMD 共定命令描述，随各入口迁移 |
+| API1-PNG | pending | 无窗口 GPU 读回和 PNG 发布教程 | Metal 出图、异常诊断、干净 wheel 环境执行教程 | 依赖 API1-PKG 与 API1-HELP |
+| API1-PLAN | completed | 将 Python、帮助和文档方案纳入 M5，补现有桌面命令速查 | 追踪校验、控制台 `help` 回归和 1CRN 桌面 PNG 示例通过 | [桌面命令速查](../user-guide/desktop-commands.md) |
 | LINT1 | completed | 修复桌面诊断 | 工作区所有目标通过严格 Clippy | Rust 1.97.1 |
 | LINT2 | completed | 工作区与 Metal 验证 | 147 项工作区测试、54 项自检、82 项 Metal 桌面测试和 20 项原生窗口测试通过 | 跳过性能基准 |
 | CORE1 | completed | 拓扑键归属校验与晶胞最小镜像 | 跨拓扑键、退化晶胞及斜晶胞回归通过 | 兼容已有局部编号 |
@@ -141,6 +147,7 @@
 - 原生窗口：Apple M1 Pro Metal 上切换 XTC 第 1、2 帧时，距离从 1.00 Å 变为 2.00 Å。拒绝截断输入后原轨迹仍可切帧。内嵌和链接会话均恢复第 2 帧，视口画面逐像素一致。
 - 未完成：Measurements、Volume、Load → Add、对象列表、轨迹绑定和播放控件及 Save linked session 的 macOS 原生鼠标操作。
 - MDL 写出的第三方工具兼容性待验。
+- Python 包与帮助仅完成路线和文档规划。现有桌面控制台 `help` 定向测试通过，1CRN 示例生成 1708 × 1528 视口 PNG 和 2400 × 1560 整窗 PNG。
 
 ## 验收边界
 
@@ -160,7 +167,7 @@
 ## 下一步
 
 - 继续多对象会话、表面、测量及可取消后台任务。
-- 格式任务中的 11g 先验证 GROMACS `.top` / `.itp` 与 GRO。
+- 格式任务中的 11g 先验证 GROMACS `.top` / `.itp` 与 GRO。API1-CMD 从 `load`、`select`、`color` 提取库层共享执行和帮助描述，供 Python 与 CLI 使用。
 
 ## 最后更新时间
 

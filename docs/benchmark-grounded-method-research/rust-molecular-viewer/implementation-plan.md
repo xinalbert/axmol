@@ -17,6 +17,8 @@
 
 M0-M2 合计约 6-10 人周，达到有边界的可用 viewer；M0-M4 约 13-23 人周，尚不等于替代完整 PyMOL。若需要从头学习图形管线、重写完整 mmCIF parser 或实现 SES，应重新估算。已完成的 core 基础不替代 M0 的端到端原型验收，后续仍以 M0 的实际产出校准时间。
 
+M5 的 `API1` 从 CMD1 的类型化命令入手，分步交付无窗口 Python 会话、原生命令脚本与 GPU 出图。 [Python 包与命令计划](python-api-plan.md)
+
 <a id="pymol-display"></a>
 
 ### PyMOL 显示能力对照与分项实施计划
@@ -161,7 +163,7 @@ Python 或第三方工具可以用于生成固定回归样本和比较解析输�
 M0 曾用双球原型验证 color/depth pass。当前桌面 GPU 视口已绘制真实分子，PNG 读取含 egui 叠加层的显示帧。
 
 3. 桌面 OrbitCamera 已支持透视和正交投影。两种投影共享视口坐标变换、裁剪与拾取，正交模式可保存到会话 1.4。
-4. 桌面 `Command::Load`、`Command::Select`、`Command::Color` 已接入控制台、GUI 和相应的启动入口。库层共享执行待实施。
+4. 桌面 `Command::Load`、`Command::Select`、`Command::Color` 已接入控制台、GUI 和相应的启动入口。库层共享执行由 M5 的 API1-CMD 承接。
 5. PDB adapter 已覆盖作者编号、插入码、altloc、occupancy、B-factor、CRYST1、CONECT、TER 与按身份匹配的多 model。基础 mmCIF adapter 已覆盖 `_atom_site`、`_cell`、`_struct_conn` 和同一身份的多 model 对齐。二者都保留蛋白螺旋与 β 链文件区间。固定的 RCSB 1CRN PDB/mmCIF snapshot 已验证这些当前范围；其余 mmCIF category 或第三方 parser 的适配成本尚未评估。
 6. 用 GPU 绘制球实例并验证整数 ID 附件和异步读回。
 7. 运行固定 10k/100k 合成球场景，测首帧、p95 帧时、近景覆盖影响；记录结果，不提前接受“百万原子”宣传指标。

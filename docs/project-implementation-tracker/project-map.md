@@ -79,6 +79,7 @@
 | `crates/README.md` | 源码布局 | crate 目录、测试、shader | 创建 Cargo 成员 |
 | `docs/benchmark-grounded-method-research/rust-molecular-viewer/architecture.md` | 完整设计 | 数据、表示、命令、任务 | 模块边界 |
 | `docs/benchmark-grounded-method-research/rust-molecular-viewer/implementation-plan.md` | 长期路线 | M0-M5 | 安排实现与验收 |
+| `docs/benchmark-grounded-method-research/rust-molecular-viewer/python-api-plan.md` | M5 Python 包与命令路线 | 独立会话、`.axm`、无窗口 GPU、wheel | 实施 CMD1 与 API1 的共享入口 |
 | `docs/user-guide/desktop-commands.md` | 当前桌面使用指南 | `help`、`--run`、使用示例 | 查找已交付的命令及入口 |
 | `docs/benchmark-grounded-method-research/rust-molecular-viewer/session-format.md` | AXMol 会话规格 | 文件头、持久身份、版本迁移 | 会话读写及新旧版兼容验收 |
 | `docs/benchmark-grounded-method-research/rust-molecular-viewer/references.md` | 文献阅读索引 | 论文、源码、阅读顺序 | 科学算法实施前 |

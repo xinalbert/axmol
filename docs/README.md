@@ -10,6 +10,7 @@
 | --- | --- |
 | [架构评估](benchmark-grounded-method-research/rust-molecular-viewer/architecture.md) | 技术选择、数据模型、模块、渲染和任务机制 |
 | [实施计划](benchmark-grounded-method-research/rust-molecular-viewer/implementation-plan.md) | M0-M5、验收用例和规划估算 |
+| [Python 包、命令与帮助计划](benchmark-grounded-method-research/rust-molecular-viewer/python-api-plan.md) | `Session`、`.axm`、命令参考、wheel 与离屏 GPU 的设计和验收 |
 | [源码布局](../crates/README.md) | workspace 成员、shader 和测试的位置 |
 | [文献与源码](benchmark-grounded-method-research/rust-molecular-viewer/references.md) | 按算法与阶段组织的阅读入口 |
 | [来源记录](benchmark-grounded-method-research/rust-molecular-viewer/source-tracking.md) | 来源版本、访问范围与证据缺口 |
