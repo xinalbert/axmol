@@ -8,23 +8,35 @@ macro_rules! define_key {
     ($name:ident, $display_name:literal) => {
         #[doc = concat!("Stable one-based ", $display_name, " identity within a topology.")]
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-        pub struct $name(NonZeroU32);
+        pub struct $name {
+            topology: TopologyId,
+            ordinal: NonZeroU32,
+        }
 
         impl $name {
-            /// Returns the opaque, one-based representation of this key.
+            /// Returns the one-based ordinal local to the owning topology.
             #[must_use]
             pub const fn get(self) -> u32 {
-                self.0.get()
+                self.ordinal.get()
             }
 
-            pub(crate) fn from_one_based(raw: u32) -> Self {
-                Self(NonZeroU32::new(raw).expect("topology keys are never zero"))
+            pub(crate) const fn new(topology: TopologyId, ordinal: NonZeroU32) -> Self {
+                Self { topology, ordinal }
+            }
+
+            pub(crate) fn local_index(self, topology: Option<TopologyId>) -> Option<usize> {
+                (topology == Some(self.topology)).then(|| self.get() as usize - 1)
             }
         }
 
         impl fmt::Display for $name {
             fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                write!(formatter, concat!($display_name, "#{}"), self.get())
+                write!(
+                    formatter,
+                    concat!($display_name, "#{} in {}"),
+                    self.get(),
+                    self.topology
+                )
             }
         }
     };

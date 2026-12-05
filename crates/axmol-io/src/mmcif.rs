@@ -1578,7 +1578,17 @@ covale sing AA GLY 42 N B AA GLY 42 CA .
         assert_eq!(roundtrip.cif_labels[0].atom, "N");
         assert_eq!(roundtrip.cif_labels[0].residue, "GLY");
         assert_eq!(topology.bonds().len(), 1);
-        assert_eq!(topology.bonds(), source.topology().bonds());
+        let bond_fields = |topology: &axmol_core::Topology| {
+            let bond = &topology.bonds()[0];
+            (
+                topology.atom_index(bond.atom_a()).unwrap(),
+                topology.atom_index(bond.atom_b()).unwrap(),
+                bond.order(),
+                bond.kind(),
+                bond.source(),
+            )
+        };
+        assert_eq!(bond_fields(topology), bond_fields(source.topology()));
     }
 
     #[test]

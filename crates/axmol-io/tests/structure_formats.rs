@@ -1,9 +1,10 @@
 use std::{fs, io::Write};
 
-use axmol_core::{BondOrder, BondSource};
+use axmol_core::{BondOrder, BondSource, ResidueKey, Topology};
 use axmol_io::{
     CoordinateDimension, ExportFrames, FileImportError, ImportDiagnosticCode, ImportFormat,
-    export_sdf_records, export_structure_file, export_structure_frames, import_file, import_text,
+    ImportedStructure, export_sdf_records, export_structure_file, export_structure_frames,
+    import_file, import_text,
 };
 use flate2::{Compression, write::GzEncoder};
 
@@ -11,6 +12,34 @@ const PDB: &str = include_str!("fixtures/rcsb/1crn.pdb");
 const CIF: &str = include_str!("fixtures/rcsb/1crn.cif");
 const SDF: &str = include_str!("fixtures/ligands/records.sdf");
 const MOL2: &str = include_str!("fixtures/ligands/basic.mol2");
+
+fn assert_same_bonds(first: &Topology, second: &Topology) {
+    let bond_fields = |topology: &Topology| {
+        topology
+            .bonds()
+            .iter()
+            .map(|bond| {
+                (
+                    topology.atom_index(bond.atom_a()).unwrap(),
+                    topology.atom_index(bond.atom_b()).unwrap(),
+                    bond.order(),
+                    bond.kind(),
+                    bond.source(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(bond_fields(first), bond_fields(second));
+}
+
+fn termination_ordinals(structure: &ImportedStructure, frame: usize) -> Vec<u32> {
+    structure
+        .chain_terminations(frame)
+        .iter()
+        .copied()
+        .map(ResidueKey::get)
+        .collect()
+}
 
 #[test]
 fn pdb_export_writes_reordered_models_with_one_shared_topology() {
@@ -56,10 +85,10 @@ fn pdb_export_writes_reordered_models_with_one_shared_topology() {
         }
     }
     assert_eq!(
-        roundtrip.chain_terminations(1),
-        source.chain_terminations(1)
+        termination_ordinals(roundtrip, 1),
+        termination_ordinals(source, 1)
     );
-    assert_eq!(roundtrip.topology().bonds(), source.topology().bonds());
+    assert_same_bonds(roundtrip.topology(), source.topology());
 }
 
 #[test]
@@ -76,7 +105,7 @@ fn mmcif_export_roundtrips_crambin_from_pdb_and_mmcif() {
         let result = import_file(path).unwrap();
         assert_eq!(result.diagnostics(), []);
         let roundtrip = &result.structures()[0];
-        assert_eq!(roundtrip.topology().bonds(), original.topology().bonds());
+        assert_same_bonds(roundtrip.topology(), original.topology());
         assert_eq!(roundtrip.topology().residues().len(), 46);
         assert_eq!(
             roundtrip.frames()[0].unit_cell(),
@@ -104,8 +133,8 @@ fn pdb_export_preserves_one_frame_and_remaps_selected_connections() {
     assert_eq!(exported.residues().len(), 46);
     assert_eq!(exported.bonds().len(), 3);
     assert_eq!(
-        source.chain_terminations(0),
-        roundtrip.chain_terminations(0)
+        termination_ordinals(source, 0),
+        termination_ordinals(roundtrip, 0)
     );
     for (before, after) in original.atoms().iter().zip(exported.atoms()) {
         assert_eq!(before.name(), after.name());
@@ -401,7 +430,7 @@ fn sdf_export_roundtrips_both_ctab_versions_and_ordered_data_fields() {
     assert_eq!(output.structures().len(), 3);
     for (source, output) in source.structures().iter().zip(output.structures()) {
         assert_eq!(output.record(), source.record());
-        assert_eq!(output.topology().bonds(), source.topology().bonds());
+        assert_same_bonds(output.topology(), source.topology());
         assert!(output.has_explicit_bond_table());
         assert!(
             output.frames()[0]
@@ -430,10 +459,7 @@ fn sdf_export_roundtrips_both_ctab_versions_and_ordered_data_fields() {
     assert!(!written.contains("LABEL") && !written.contains("$$$$"));
     let result = import_file(&mol).unwrap();
     assert_eq!(result.structures().len(), 1);
-    assert_eq!(
-        result.structures()[0].topology().bonds(),
-        first.topology().bonds()
-    );
+    assert_same_bonds(result.structures()[0].topology(), first.topology());
     export_structure_file(third, 0, None, &mol).unwrap();
     assert!(
         fs::read_to_string(&mol)

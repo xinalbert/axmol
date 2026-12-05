@@ -108,7 +108,7 @@ impl ImportProvenance {
 /// One normalized topology with all compatible coordinate frames from an import.
 #[derive(Debug, Clone)]
 pub struct ImportedStructure {
-    topology: Topology,
+    topology: Arc<Topology>,
     frames: Vec<CoordinateFrame>,
     provenance: ImportProvenance,
     record: Option<RecordMetadata>,
@@ -141,7 +141,7 @@ impl ImportedStructure {
         provenance: ImportProvenance,
     ) -> Self {
         Self {
-            topology,
+            topology: Arc::new(topology),
             frames,
             provenance,
             record: None,
@@ -172,8 +172,14 @@ impl ImportedStructure {
 
     /// Returns the immutable atom, residue, chain, and bond topology.
     #[must_use]
-    pub const fn topology(&self) -> &Topology {
+    pub fn topology(&self) -> &Topology {
         &self.topology
+    }
+
+    /// Shares this immutable topology with another owner without copying its data.
+    #[must_use]
+    pub fn shared_topology(&self) -> Arc<Topology> {
+        Arc::clone(&self.topology)
     }
 
     /// Returns frames stored inline, aligned with [`Self::topology`].

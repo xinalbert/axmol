@@ -5,7 +5,7 @@
 //! existing `axmol-io` parsers; per-atom state (selection/visibility/colour)
 //! lives here, not in the topology.
 
-use axmol_core::{BondOrder, ResidueKey};
+use axmol_core::{Atom, BondOrder, ResidueKey};
 use axmol_io::ImportedStructure;
 
 use crate::{
@@ -183,7 +183,7 @@ impl Molecule {
                 chain_id: chain_id.to_owned(),
             });
         }
-        let mut bonds: Vec<BondView> = topo
+        let bonds: Vec<BondView> = topo
             .bonds()
             .iter()
             .filter_map(|b| {
@@ -196,13 +196,7 @@ impl Molecule {
                 })
             })
             .collect();
-        // Files without CONECT records get distance-derived bonds, using the
-        // target's own rule and its `connect_cutoff` default of 0.35 A
-        // (ObjectMoleculeConnect @0x24bfb8, setting index 182).
         let explicit_bond_table = structure.has_explicit_bond_table();
-        if !explicit_bond_table && bonds.is_empty() {
-            bonds = infer_bonds(&atoms, CONNECT_CUTOFF);
-        }
         let mut mol = Molecule {
             name: name.to_string(),
             atoms,
@@ -219,7 +213,9 @@ impl Molecule {
         // A real molecule has about as many bonds as atoms. PDB files with no
         // (or almost no) CONECT records need distance-derived bonding, which is
         // also what the target does for files lacking connectivity.
-        if !explicit_bond_table && !mol.bonds.is_empty() && mol.bonds.len() * 4 < n {
+        if !explicit_bond_table && mol.bonds.is_empty() {
+            mol.bonds = infer_bonds(&mol.atoms, topo.atoms(), CONNECT_CUTOFF);
+        } else if !explicit_bond_table && mol.bonds.len() * 4 < n {
             let mut have: Vec<(usize, usize)> = mol
                 .bonds
                 .iter()
@@ -227,7 +223,7 @@ impl Molecule {
                 .collect();
             have.sort_unstable();
             have.dedup();
-            for b in infer_bonds(&mol.atoms, CONNECT_CUTOFF) {
+            for b in infer_bonds(&mol.atoms, topo.atoms(), CONNECT_CUTOFF) {
                 let key = (b.a.min(b.b), b.a.max(b.b));
                 if have.binary_search(&key).is_err() {
                     mol.bonds.push(b);
@@ -367,12 +363,23 @@ fn max_bonds(z: u8) -> u8 {
 /// Label: observed for the rule and constants, derived for the ordering (the
 /// target's exact neighbour enumeration depends on `connect_mode`, which we
 /// approximate with a plain all-pairs scan).
-fn infer_bonds(atoms: &[AtomView], cutoff: f32) -> Vec<BondView> {
+fn infer_bonds(atoms: &[AtomView], source: &[Atom], cutoff: f32) -> Vec<BondView> {
     let mut left: Vec<u8> = atoms.iter().map(|a| max_bonds(a.z)).collect();
     let mut out = Vec::new();
     for i in 0..atoms.len() {
         for j in (i + 1)..atoms.len() {
             if !atoms[i].present || !atoms[j].present || left[i] == 0 || left[j] == 0 {
+                continue;
+            }
+            // Altloc labels describe mutually exclusive conformers within a
+            // residue. Unlabelled atoms can belong to either conformer.
+            if source[i].residue() == source[j].residue()
+                && let (Some(a), Some(b)) = (
+                    source[i].alternate_location(),
+                    source[j].alternate_location(),
+                )
+                && a != b
+            {
                 continue;
             }
             let dx = atoms[i].pos[0] - atoms[j].pos[0];

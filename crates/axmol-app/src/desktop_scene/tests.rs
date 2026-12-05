@@ -3,13 +3,50 @@ use crate::{gpu, raster, render_data::Primitive, viewport};
 use axmol_io::session::{StructureIds, StructureSnapshot, restore_records};
 use axmol_io::{ImportFormat, import_text};
 use eframe::wgpu;
-use std::sync::atomic::AtomicUsize;
+use std::sync::{Arc, atomic::AtomicUsize};
 
 const LEFT: &str =
     "HETATM    7  C1  LIG A   1      -3.000   0.000   0.000  1.00  0.00           C\nEND\n";
 const RIGHT: &str =
     "HETATM    7  O1  LIG A   1       3.000   0.000   0.000  1.00  0.00           O\nEND\n";
 const SIZE: [u32; 2] = [256, 192];
+const ALTLOCS: &str = concat!(
+    "ATOM      1  CA AALA A   1       0.000   0.000   0.000  0.50  0.00           C\n",
+    "ATOM      2  CA BALA A   1       1.400   0.000   0.000  0.50  0.00           C\n",
+    "ATOM      3  CB AALA A   1       0.000   1.400   0.000  0.50  0.00           C\n",
+    "ATOM      4  CB BALA A   1       1.400   1.400   0.000  0.50  0.00           C\n",
+    "ATOM      5  N   ALA A   1       0.700  -1.200   0.000  1.00  0.00           N\n",
+);
+
+#[test]
+fn desktop_infers_bonds_within_compatible_alternates_and_keeps_explicit_bonds() {
+    for connection_record in ["", "CONECT    1    2\n"] {
+        let mut app = app();
+        let pdb = format!("{ALTLOCS}{connection_record}END\n");
+        let result = import_text(ImportFormat::Pdb, &pdb).unwrap();
+        let topology = result.structures()[0].shared_topology();
+        app.load_result(result, "altlocs.pdb".into()).unwrap();
+        assert!(Arc::ptr_eq(
+            &topology,
+            &app.document.objects()[0].shared_topology()
+        ));
+
+        let mut pairs: Vec<_> = app
+            .mol
+            .as_ref()
+            .unwrap()
+            .bonds
+            .iter()
+            .map(|bond| (bond.a.min(bond.b), bond.a.max(bond.b)))
+            .collect();
+        pairs.sort_unstable();
+        let mut expected = vec![(0, 2), (0, 4), (1, 3), (1, 4)];
+        if !connection_record.is_empty() {
+            expected.insert(0, (0, 1));
+        }
+        assert_eq!(pairs, expected);
+    }
+}
 
 fn app() -> AxmolApp {
     AxmolApp::new(None, Vec::new(), None, Arc::new(AtomicUsize::new(0)))
@@ -61,7 +98,8 @@ fn cpu_picks_keep_their_object_and_instance_when_focus_changes() {
         })
     };
     let [left, right] = picks(&app);
-    assert_eq!(left.atom(), right.atom());
+    assert_eq!(left.atom().get(), right.atom().get());
+    assert_ne!(left.atom(), right.atom());
     assert_ne!(left.object(), right.object());
     assert_ne!(left.instance(), right.instance());
     let inactive = viewport::Pick {
@@ -156,7 +194,8 @@ fn metal_pick_readback_resolves_both_objects_with_serial_seven() {
     });
     assert!(left.label.contains("C1"));
     assert!(right.label.contains("O1"));
-    assert_eq!(left.identity.atom(), right.identity.atom());
+    assert_eq!(left.identity.atom().get(), right.identity.atom().get());
+    assert_ne!(left.identity.atom(), right.identity.atom());
     assert_ne!(left.identity.object(), right.identity.object());
     assert_ne!(left.identity.instance(), right.identity.instance());
 }

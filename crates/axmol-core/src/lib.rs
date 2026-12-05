@@ -10,11 +10,11 @@
 mod frame;
 mod identity;
 mod topology;
+mod unit_cell;
 
 pub use frame::{
     Angstrom, AtomMask, AtomMaskError, BoundsAngstrom, CoordinateAxis, CoordinateFrame,
-    CoordinateFrameError, FrameProperties, FramePropertiesError, PositionAngstrom, UnitCell,
-    UnitCellError,
+    CoordinateFrameError, FrameProperties, FramePropertiesError, PositionAngstrom,
 };
 pub use identity::{AtomIndex, AtomKey, ChainKey, ResidueKey, TopologyId, TopologyRevision};
 pub use topology::{
@@ -22,3 +22,4 @@ pub use topology::{
     ElementError, Residue, ResidueNumber, ResidueSpec, SourceAtomIdentifiers, Topology,
     TopologyBuildError, TopologyBuilder,
 };
+pub use unit_cell::{UnitCell, UnitCellError};

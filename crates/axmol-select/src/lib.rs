@@ -853,6 +853,18 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn atom_set_rejects_a_foreign_key_with_the_same_ordinal() {
+        let local = topology();
+        let foreign = topology();
+        let key = foreign.atoms()[0].key();
+        assert_eq!(local.atoms()[0].key().get(), key.get());
+        assert!(matches!(
+            AtomSet::from_atom_keys(&local, [key]),
+            Err(AtomSetError::UnknownAtom { atom_key }) if atom_key == key
+        ));
+    }
+
     fn topology() -> Topology {
         let mut builder = TopologyBuilder::new();
         let chain_a = builder

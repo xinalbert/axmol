@@ -689,11 +689,19 @@ impl Document {
         for entry in &subject.entries {
             let instance = self.instance(entry.instance)?;
             let object = self.object(instance.object)?;
+            let cell = object.frame().unit_cell();
             let mut keys = Vec::new();
             for point in self.positions_for_entry(entry)? {
                 let mut nearby = false;
                 for target_point in &targets {
-                    if Self::distance_at_most(point, *target_point, cutoff, mode)? {
+                    if Self::distance_at_most(
+                        point,
+                        *target_point,
+                        cutoff,
+                        mode,
+                        instance.transform,
+                        cell.as_ref(),
+                    )? {
                         nearby = true;
                         break;
                     }
@@ -743,8 +751,6 @@ impl Document {
             positions.push(PositionedAtom {
                 atom,
                 instance: instance.key,
-                transform: instance.transform,
-                cell: object.frame().unit_cell(),
                 position: instance.transform.apply(local),
             });
         }
@@ -756,9 +762,12 @@ impl Document {
         second: PositionedAtom,
         cutoff: f64,
         mode: DistanceMode,
+        transform: InstanceTransform,
+        cell: Option<&UnitCell>,
     ) -> Result<bool, DocumentError> {
-        let delta = match mode {
-            DistanceMode::Cartesian => subtract(first.position, second.position),
+        let delta = subtract(first.position, second.position);
+        match mode {
+            DistanceMode::Cartesian => Ok(dot(delta, delta) <= cutoff * cutoff),
             DistanceMode::MinimumImage => {
                 if first.instance != second.instance {
                     return Err(DocumentError::PbcDifferentInstances {
@@ -766,25 +775,20 @@ impl Document {
                         second: second.instance,
                     });
                 }
-                if !first.transform.is_identity() || !second.transform.is_identity() {
+                if !transform.is_identity() {
                     return Err(DocumentError::PbcTransformedInstance {
                         instance: first.instance,
                     });
                 }
-                let first_cell = first.cell.ok_or(DocumentError::PbcMissingUnitCell {
+                let cell = cell.ok_or(DocumentError::PbcMissingUnitCell {
                     instance: first.instance,
                 })?;
-                let second_cell = second.cell.ok_or(DocumentError::PbcMissingUnitCell {
-                    instance: second.instance,
-                })?;
-                if first_cell != second_cell {
-                    return Err(DocumentError::PbcIncompatibleUnitCell);
-                }
-                minimum_image(subtract(first.position, second.position), first_cell)
-                    .ok_or(DocumentError::PbcIncompatibleUnitCell)?
+                let distance = cell
+                    .minimum_image_distance(delta)
+                    .ok_or(DocumentError::PbcIncompatibleUnitCell)?;
+                Ok(distance <= cutoff)
             }
-        };
-        Ok(dot(delta, delta) <= cutoff * cutoff)
+        }
     }
 
     fn ensure_selection_revision(&self, selection: &SceneAtomSet) -> Result<(), DocumentError> {
@@ -853,8 +857,6 @@ enum SetOperation {
 struct PositionedAtom {
     atom: AtomKey,
     instance: InstanceKey,
-    transform: InstanceTransform,
-    cell: Option<UnitCell>,
     position: PositionAngstrom,
 }
 
@@ -863,68 +865,6 @@ fn subtract(left: PositionAngstrom, right: PositionAngstrom) -> PositionAngstrom
 }
 fn dot(left: PositionAngstrom, right: PositionAngstrom) -> f64 {
     left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
-}
-
-fn minimum_image(delta: PositionAngstrom, cell: UnitCell) -> Option<PositionAngstrom> {
-    let matrix = lattice_matrix(cell);
-    let fractional = multiply_matrix_vector(inverse_matrix(matrix)?, delta);
-    let wrapped = [
-        fractional[0] - fractional[0].round(),
-        fractional[1] - fractional[1].round(),
-        fractional[2] - fractional[2].round(),
-    ];
-    Some(multiply_matrix_vector(matrix, wrapped))
-}
-
-fn lattice_matrix(cell: UnitCell) -> [[f64; 3]; 3] {
-    let [a, b, c] = cell.lengths_angstrom();
-    let [alpha, beta, gamma] = cell.angles_degrees().map(f64::to_radians);
-    let cos_alpha = alpha.cos();
-    let cos_beta = beta.cos();
-    let cos_gamma = gamma.cos();
-    let sin_gamma = gamma.sin();
-    let cx = c * cos_beta;
-    let cy = c * (cos_alpha - cos_beta * cos_gamma) / sin_gamma;
-    let cz = (c * c - cx * cx - cy * cy).max(0.0).sqrt();
-    [
-        [a, b * cos_gamma, cx],
-        [0.0, b * sin_gamma, cy],
-        [0.0, 0.0, cz],
-    ]
-}
-
-fn inverse_matrix(matrix: [[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
-    let determinant = matrix[0][0] * (matrix[1][1] * matrix[2][2] - matrix[1][2] * matrix[2][1])
-        - matrix[0][1] * (matrix[1][0] * matrix[2][2] - matrix[1][2] * matrix[2][0])
-        + matrix[0][2] * (matrix[1][0] * matrix[2][1] - matrix[1][1] * matrix[2][0]);
-    (determinant.abs() > f64::EPSILON).then(|| {
-        let reciprocal = 1.0 / determinant;
-        [
-            [
-                (matrix[1][1] * matrix[2][2] - matrix[1][2] * matrix[2][1]) * reciprocal,
-                (matrix[0][2] * matrix[2][1] - matrix[0][1] * matrix[2][2]) * reciprocal,
-                (matrix[0][1] * matrix[1][2] - matrix[0][2] * matrix[1][1]) * reciprocal,
-            ],
-            [
-                (matrix[1][2] * matrix[2][0] - matrix[1][0] * matrix[2][2]) * reciprocal,
-                (matrix[0][0] * matrix[2][2] - matrix[0][2] * matrix[2][0]) * reciprocal,
-                (matrix[0][2] * matrix[1][0] - matrix[0][0] * matrix[1][2]) * reciprocal,
-            ],
-            [
-                (matrix[1][0] * matrix[2][1] - matrix[1][1] * matrix[2][0]) * reciprocal,
-                (matrix[0][1] * matrix[2][0] - matrix[0][0] * matrix[2][1]) * reciprocal,
-                (matrix[0][0] * matrix[1][1] - matrix[0][1] * matrix[1][0]) * reciprocal,
-            ],
-        ]
-    })
-}
-
-fn multiply_matrix_vector(matrix: [[f64; 3]; 3], vector: PositionAngstrom) -> PositionAngstrom {
-    [
-        dot(matrix[0], vector),
-        dot(matrix[1], vector),
-        dot(matrix[2], vector),
-    ]
 }
 
 /// Failure while modifying or evaluating a [`Document`].
@@ -1007,9 +947,8 @@ impl fmt::Display for DocumentError {
             Self::PbcMissingUnitCell { .. } => {
                 formatter.write_str("minimum-image PBC requires a unit cell")
             }
-            Self::PbcIncompatibleUnitCell => {
-                formatter.write_str("minimum-image PBC requires compatible unit cells")
-            }
+            Self::PbcIncompatibleUnitCell => formatter
+                .write_str("minimum-image PBC could not resolve the distance for this unit cell"),
             Self::AtomSet(error) => error.fmt(formatter),
             Self::StaticSelection(error) => error.fmt(formatter),
             Self::KeyExhausted => formatter.write_str("document key space is exhausted"),
@@ -1169,8 +1108,8 @@ mod tests {
     fn minimum_image_is_explicit_and_requires_one_untransformed_instance() {
         let (topology, frame) = structure(
             vec![
-                Some([0.1, 0.0, 0.0]),
-                Some([9.9, 0.0, 0.0]),
+                Some([0.25, 0.0, 0.0]),
+                Some([9.75, 0.0, 0.0]),
                 Some([5.0, 0.0, 0.0]),
             ],
             true,
@@ -1192,6 +1131,40 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn minimum_image_finds_a_closer_image_in_a_skewed_cell() {
+        let (topology, frame) = structure(
+            vec![
+                Some([7.35, 0.49 * 5.0 * 3.0_f64.sqrt(), 0.0]),
+                Some([0.0; 3]),
+                None,
+            ],
+            false,
+        );
+        let cell = UnitCell::new([10.0; 3], [90.0, 90.0, 60.0]).unwrap();
+        let frame = Arc::new(Arc::unwrap_or_clone(frame).with_unit_cell(cell));
+        let mut document = Document::new();
+        let ca = topology.atoms()[0].key();
+        document.add_object("skewed", topology, frame).unwrap();
+        for (query, expected) in [
+            ("name CA within 5.01 of name CB", Some(ca)),
+            ("name CA within 5.00 of name CB", None),
+            ("name CB around 5.01", Some(ca)),
+        ] {
+            assert_eq!(
+                document
+                    .evaluate(&parse_selection(query).unwrap(), DistanceMode::MinimumImage)
+                    .unwrap()
+                    .atom_refs(&document)
+                    .unwrap()
+                    .into_iter()
+                    .map(SceneAtomRef::atom)
+                    .collect::<Vec<_>>(),
+                expected.into_iter().collect::<Vec<_>>()
+            );
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use std::{error::Error, fmt};
 
-use crate::{AtomIndex, Topology, TopologyId, TopologyRevision};
+use crate::{AtomIndex, Topology, TopologyId, TopologyRevision, UnitCell};
 
 /// Scalar distance expressed in angstroms.
 pub type Angstrom = f64;
@@ -278,119 +278,6 @@ impl fmt::Display for FramePropertiesError {
 }
 
 impl Error for FramePropertiesError {}
-
-/// Crystallographic unit cell expressed in angstroms and degrees.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct UnitCell {
-    lengths_angstrom: [Angstrom; 3],
-    angles_degrees: [f64; 3],
-}
-
-impl UnitCell {
-    /// Builds a unit cell with strictly positive finite lengths and angles between zero and 180 degrees.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`UnitCellError`] when a source length or angle is invalid.
-    pub fn new(
-        lengths_angstrom: [Angstrom; 3],
-        angles_degrees: [f64; 3],
-    ) -> Result<Self, UnitCellError> {
-        for (axis, length) in lengths_angstrom.into_iter().enumerate() {
-            if !length.is_finite() || length <= 0.0 {
-                return Err(UnitCellError::InvalidLength {
-                    axis,
-                    value: length,
-                });
-            }
-        }
-        for (axis, angle) in angles_degrees.into_iter().enumerate() {
-            if !(angle.is_finite() && 0.0 < angle && angle < 180.0) {
-                return Err(UnitCellError::InvalidAngle { axis, value: angle });
-            }
-        }
-        if !cell_angles_have_positive_volume(angles_degrees) {
-            return Err(UnitCellError::IncompatibleAngles { angles_degrees });
-        }
-        Ok(Self {
-            lengths_angstrom,
-            angles_degrees,
-        })
-    }
-
-    /// Returns the a, b, c lengths in angstroms.
-    #[must_use]
-    pub const fn lengths_angstrom(&self) -> [Angstrom; 3] {
-        self.lengths_angstrom
-    }
-
-    /// Returns alpha, beta, gamma angles in degrees.
-    #[must_use]
-    pub const fn angles_degrees(&self) -> [f64; 3] {
-        self.angles_degrees
-    }
-}
-
-fn cell_angles_have_positive_volume(angles_degrees: [f64; 3]) -> bool {
-    let [alpha, beta, gamma] = angles_degrees.map(f64::to_radians);
-    let (cos_alpha, cos_beta, cos_gamma) = (alpha.cos(), beta.cos(), gamma.cos());
-    let volume_factor = 1.0 + 2.0 * cos_alpha * cos_beta * cos_gamma
-        - cos_alpha.powi(2)
-        - cos_beta.powi(2)
-        - cos_gamma.powi(2);
-    volume_factor > 0.0
-}
-
-/// Failure while creating a [`UnitCell`].
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum UnitCellError {
-    /// A length must be finite and greater than zero.
-    InvalidLength {
-        /// a/b/c axis index.
-        axis: usize,
-        /// Invalid source value.
-        value: Angstrom,
-    },
-    /// An angle must be finite and strictly between zero and 180 degrees.
-    InvalidAngle {
-        /// alpha/beta/gamma axis index.
-        axis: usize,
-        /// Invalid source value.
-        value: f64,
-    },
-    /// Individually valid angles cannot form a non-degenerate unit cell together.
-    IncompatibleAngles {
-        /// alpha, beta, gamma in degrees.
-        angles_degrees: [f64; 3],
-    },
-}
-
-impl fmt::Display for UnitCellError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidLength { axis, value } => {
-                write!(
-                    formatter,
-                    "unit-cell length at axis {axis} is invalid: {value}"
-                )
-            }
-            Self::InvalidAngle { axis, value } => {
-                write!(
-                    formatter,
-                    "unit-cell angle at axis {axis} is invalid: {value}"
-                )
-            }
-            Self::IncompatibleAngles { angles_degrees } => {
-                write!(
-                    formatter,
-                    "unit-cell angles cannot form a non-degenerate cell: {angles_degrees:?}"
-                )
-            }
-        }
-    }
-}
-
-impl Error for UnitCellError {}
 
 /// Axis-aligned bounds in angstroms computed only from present positions.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -705,7 +592,9 @@ impl Error for CoordinateFrameError {
 
 #[cfg(test)]
 mod tests {
-    use crate::{AtomSpec, ChainSpec, Element, FrameProperties, ResidueSpec, TopologyBuilder};
+    use crate::{
+        AtomSpec, ChainSpec, Element, FrameProperties, ResidueSpec, TopologyBuilder, UnitCellError,
+    };
 
     use super::*;
 

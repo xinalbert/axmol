@@ -1,8 +1,4 @@
-use std::{
-    collections::{HashMap, HashSet},
-    error::Error,
-    fmt,
-};
+use std::{collections::HashSet, error::Error, fmt, num::NonZeroU32};
 
 use crate::{
     AtomIndex, AtomKey, ChainKey, ResidueKey, TopologyId, TopologyRevision,
@@ -429,9 +425,6 @@ pub struct Topology {
     residues: Vec<Residue>,
     atoms: Vec<Atom>,
     bonds: Vec<Bond>,
-    chain_indices: HashMap<ChainKey, usize>,
-    residue_indices: HashMap<ResidueKey, usize>,
-    atom_indices: HashMap<AtomKey, AtomIndex>,
 }
 
 impl Topology {
@@ -480,30 +473,26 @@ impl Topology {
     /// Looks up a chain by its stable key.
     #[must_use]
     pub fn chain(&self, key: ChainKey) -> Option<&Chain> {
-        self.chain_indices
-            .get(&key)
-            .and_then(|index| self.chains.get(*index))
+        self.chains.get(key.local_index(Some(self.identity))?)
     }
 
     /// Looks up a residue by its stable key.
     #[must_use]
     pub fn residue(&self, key: ResidueKey) -> Option<&Residue> {
-        self.residue_indices
-            .get(&key)
-            .and_then(|index| self.residues.get(*index))
+        self.residues.get(key.local_index(Some(self.identity))?)
     }
 
     /// Looks up an atom by its stable key.
     #[must_use]
     pub fn atom(&self, key: AtomKey) -> Option<&Atom> {
-        self.atom_index(key)
-            .and_then(|index| self.atoms.get(index.get()))
+        self.atoms.get(key.local_index(Some(self.identity))?)
     }
 
     /// Converts a stable key to its compact coordinate-frame index.
     #[must_use]
     pub fn atom_index(&self, key: AtomKey) -> Option<AtomIndex> {
-        self.atom_indices.get(&key).copied()
+        let index = key.local_index(Some(self.identity))?;
+        (index < self.atoms.len()).then(|| AtomIndex::from_usize(index))
     }
 
     /// Looks up an atom by its compact coordinate-frame index.
@@ -516,13 +505,11 @@ impl Topology {
 /// Builder for an immutable [`Topology`].
 #[derive(Debug, Default)]
 pub struct TopologyBuilder {
+    identity: Option<TopologyId>,
     chains: Vec<Chain>,
     residues: Vec<Residue>,
     atoms: Vec<Atom>,
     bonds: Vec<Bond>,
-    chain_indices: HashMap<ChainKey, usize>,
-    residue_indices: HashMap<ResidueKey, usize>,
-    atom_indices: HashMap<AtomKey, AtomIndex>,
     bond_pairs: HashSet<(AtomKey, AtomKey)>,
 }
 
@@ -537,16 +524,14 @@ impl TopologyBuilder {
     ///
     /// # Errors
     ///
-    /// Returns [`TopologyBuildError::IdentifierExhausted`] when the stable chain key space is full.
+    /// Returns an exhaustion error if no topology identity or chain ordinal is available.
     pub fn add_chain(&mut self, spec: ChainSpec) -> Result<ChainKey, TopologyBuildError> {
-        let key = ChainKey::from_one_based(next_key(self.chains.len(), "chain")?);
-        let index = self.chains.len();
+        let key = ChainKey::new(self.identity()?, next_key(self.chains.len(), "chain")?);
         self.chains.push(Chain {
             key,
             auth_asym_id: spec.auth_asym_id,
             label_asym_id: spec.label_asym_id,
         });
-        self.chain_indices.insert(key, index);
         Ok(key)
     }
 
@@ -557,12 +542,11 @@ impl TopologyBuilder {
     /// Returns [`TopologyBuildError::UnknownChain`] when `spec.chain` is not owned by this builder,
     /// or [`TopologyBuildError::IdentifierExhausted`] when the residue key space is full.
     pub fn add_residue(&mut self, spec: ResidueSpec) -> Result<ResidueKey, TopologyBuildError> {
-        if !self.chain_indices.contains_key(&spec.chain) {
+        if spec.chain.local_index(self.identity).is_none() {
             return Err(TopologyBuildError::UnknownChain { chain: spec.chain });
         }
 
-        let key = ResidueKey::from_one_based(next_key(self.residues.len(), "residue")?);
-        let index = self.residues.len();
+        let key = ResidueKey::new(self.identity()?, next_key(self.residues.len(), "residue")?);
         self.residues.push(Residue {
             key,
             chain: spec.chain,
@@ -571,7 +555,6 @@ impl TopologyBuilder {
             label_sequence: spec.label_sequence,
             insertion_code: spec.insertion_code,
         });
-        self.residue_indices.insert(key, index);
         Ok(key)
     }
 
@@ -582,14 +565,13 @@ impl TopologyBuilder {
     /// Returns [`TopologyBuildError::UnknownResidue`] when `spec.residue` is not owned by this
     /// builder, or [`TopologyBuildError::IdentifierExhausted`] when the atom key space is full.
     pub fn add_atom(&mut self, spec: AtomSpec) -> Result<AtomKey, TopologyBuildError> {
-        if !self.residue_indices.contains_key(&spec.residue) {
+        if spec.residue.local_index(self.identity).is_none() {
             return Err(TopologyBuildError::UnknownResidue {
                 residue: spec.residue,
             });
         }
 
-        let key = AtomKey::from_one_based(next_key(self.atoms.len(), "atom")?);
-        let index = AtomIndex::from_usize(self.atoms.len());
+        let key = AtomKey::new(self.identity()?, next_key(self.atoms.len(), "atom")?);
         self.atoms.push(Atom {
             key,
             residue: spec.residue,
@@ -599,7 +581,6 @@ impl TopologyBuilder {
             formal_charge: spec.formal_charge,
             source_ids: spec.source_ids,
         });
-        self.atom_indices.insert(key, index);
         Ok(key)
     }
 
@@ -610,10 +591,10 @@ impl TopologyBuilder {
     /// Returns a referential-integrity error for unknown endpoints, a self-bond, or a bond that
     /// already exists regardless of endpoint order.
     pub fn add_bond(&mut self, spec: BondSpec) -> Result<(), TopologyBuildError> {
-        if !self.atom_indices.contains_key(&spec.atom_a) {
+        if spec.atom_a.local_index(self.identity).is_none() {
             return Err(TopologyBuildError::UnknownAtom { atom: spec.atom_a });
         }
-        if !self.atom_indices.contains_key(&spec.atom_b) {
+        if spec.atom_b.local_index(self.identity).is_none() {
             return Err(TopologyBuildError::UnknownAtom { atom: spec.atom_b });
         }
         if spec.atom_a == spec.atom_b {
@@ -644,9 +625,8 @@ impl TopologyBuilder {
     ///
     /// Returns [`TopologyBuildError::TopologyIdentityExhausted`] if the
     /// process-local topology identity space is exhausted.
-    pub fn build(self) -> Result<Topology, TopologyBuildError> {
-        let identity =
-            allocate_topology_id().ok_or(TopologyBuildError::TopologyIdentityExhausted)?;
+    pub fn build(mut self) -> Result<Topology, TopologyBuildError> {
+        let identity = self.identity()?;
         Ok(Topology {
             identity,
             revision: TopologyRevision::INITIAL,
@@ -654,18 +634,26 @@ impl TopologyBuilder {
             residues: self.residues,
             atoms: self.atoms,
             bonds: self.bonds,
-            chain_indices: self.chain_indices,
-            residue_indices: self.residue_indices,
-            atom_indices: self.atom_indices,
         })
+    }
+
+    fn identity(&mut self) -> Result<TopologyId, TopologyBuildError> {
+        if let Some(identity) = self.identity {
+            return Ok(identity);
+        }
+        let identity =
+            allocate_topology_id().ok_or(TopologyBuildError::TopologyIdentityExhausted)?;
+        self.identity = Some(identity);
+        Ok(identity)
     }
 }
 
-fn next_key(existing_count: usize, entity: &'static str) -> Result<u32, TopologyBuildError> {
-    let next = existing_count
+fn next_key(existing_count: usize, entity: &'static str) -> Result<NonZeroU32, TopologyBuildError> {
+    existing_count
         .checked_add(1)
-        .ok_or(TopologyBuildError::IdentifierExhausted { entity })?;
-    u32::try_from(next).map_err(|_| TopologyBuildError::IdentifierExhausted { entity })
+        .and_then(|next| u32::try_from(next).ok())
+        .and_then(NonZeroU32::new)
+        .ok_or(TopologyBuildError::IdentifierExhausted { entity })
 }
 
 fn normalized_bond_pair(atom_a: AtomKey, atom_b: AtomKey) -> (AtomKey, AtomKey) {
@@ -836,8 +824,12 @@ mod tests {
 
     #[test]
     fn topology_rejects_references_outside_the_builder() {
-        let mut builder = TopologyBuilder::new();
-        let foreign_chain = ChainKey::from_one_based(1);
+        let (foreign, foreign_atom, _) = builder_with_two_atoms();
+        let foreign = foreign.build().unwrap();
+        let foreign_chain = foreign.chains()[0].key();
+        let foreign_residue = foreign.residues()[0].key();
+        let (mut builder, first, _) = builder_with_two_atoms();
+        assert_eq!(first.get(), foreign_atom.get());
         assert_eq!(
             builder.add_residue(ResidueSpec {
                 chain: foreign_chain,
@@ -851,8 +843,6 @@ mod tests {
             })
         );
 
-        let (mut builder, first, _) = builder_with_two_atoms();
-        let foreign_residue = ResidueKey::from_one_based(99);
         assert_eq!(
             builder.add_atom(AtomSpec::new("O", Element::UNKNOWN, foreign_residue)),
             Err(TopologyBuildError::UnknownResidue {
@@ -860,7 +850,6 @@ mod tests {
             })
         );
 
-        let foreign_atom = AtomKey::from_one_based(99);
         assert_eq!(
             builder.add_bond(BondSpec {
                 atom_a: first,
@@ -881,6 +870,14 @@ mod tests {
             }),
             Err(TopologyBuildError::SelfBond { atom: first })
         );
+        let topology = builder.build().unwrap();
+        assert_eq!(topology.chains()[0].key().get(), foreign_chain.get());
+        assert_eq!(topology.residues()[0].key().get(), foreign_residue.get());
+        assert!(topology.chain(foreign_chain).is_none());
+        assert!(topology.residue(foreign_residue).is_none());
+        assert!(topology.atom_index(foreign_atom).is_none());
+        assert_ne!(first, foreign_atom);
+        assert!(topology.clone().atom(first).is_some());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Desktop projection of Document objects and their per-object view state.
 
-use std::{collections::BTreeMap, path::Path, sync::Arc};
+use std::{collections::BTreeMap, path::Path};
 
 use axmol_app::{Document, InstanceKey, ObjectKey, SceneAtomRef};
 use axmol_io::ImportResult;
@@ -35,7 +35,7 @@ impl LoadedFile {
                 suffix += 1;
             }
             let key = document
-                .add_object(unique, Arc::new(structure.topology().clone()), frame)
+                .add_object(unique, structure.shared_topology(), frame)
                 .map_err(|error| error.to_string())?;
             let instance = document
                 .identity_instance(key)
