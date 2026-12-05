@@ -1,10 +1,13 @@
 //! Polymer backbone controls in angstroms. The viewport extrudes these on the GPU.
 
+pub(super) mod dssp;
 mod nucleic;
 
 use std::collections::{BTreeMap, HashSet};
 
-use axmol_core::{Atom, BondKind, CoordinateFrame, Residue, ResidueKey, Topology};
+use axmol_core::{
+    Atom, AtomIndex, BondKind, ChainKey, CoordinateFrame, Residue, ResidueKey, Topology,
+};
 use axmol_io::{ImportedStructure, SecondaryStructureKind};
 
 use crate::{render_data::Point, scene::Molecule, selection::is_protein_residue};
@@ -42,13 +45,24 @@ struct Guide<'a> {
     ca: usize,
     n: Option<usize>,
     c: Option<usize>,
-    orientation: Option<Point>,
+    o: Option<usize>,
     alt: Option<&'a str>,
 }
 
 impl Guide<'_> {
     fn trace_only(self) -> bool {
         self.n.is_none()
+    }
+
+    fn orientation(self, mol: &Molecule) -> Option<Point> {
+        self.c.and_then(|c| {
+            self.o
+                .map(|o| sub(mol.atoms[o].pos, mol.atoms[c].pos))
+                .or_else(|| {
+                    self.n
+                        .map(|n| sub(mol.atoms[n].pos, mol.atoms[self.ca].pos))
+                })
+        })
     }
 }
 
@@ -66,7 +80,7 @@ impl Backbone {
         frame: usize,
         mol: &Molecule,
     ) -> Result<Self, String> {
-        Self::build_frame(structure, frame, &structure.frames()[frame], mol)
+        Self::build_frame(structure, frame, &structure.frames()[frame], mol, None)
     }
 
     pub fn build_frame(
@@ -74,32 +88,27 @@ impl Backbone {
         frame: usize,
         frame_data: &CoordinateFrame,
         mol: &Molecule,
+        dssp: Option<&dssp::Assignment>,
     ) -> Result<Self, String> {
         let topology = structure.topology();
         let mut backbone = Self {
             anchors: vec![None; topology.residues().len()],
             ..Default::default()
         };
-        let mut atom_slots = vec![Vec::new(); topology.residues().len()];
-        for (slot, atom) in topology.atoms().iter().enumerate() {
-            let number = match (atom.name(), atom.element().atomic_number()) {
-                ("N", Some(7)) => 0,
-                ("CA", Some(6)) => 1,
-                ("C", Some(6)) => 2,
-                ("O", Some(8)) => 3,
-                _ => continue,
-            };
-            atom_slots[index(atom.residue())].push((number, slot, atom));
-        }
+        let atom_slots = protein_atom_slots(topology);
         let mut shapes = vec![None; topology.residues().len()];
-        for (segment, annotation) in structure.secondary_structure().iter().enumerate() {
-            for &key in &annotation.residues {
-                // First source annotation wins if ranges overlap.
-                shapes[index(key)].get_or_insert(Annotation {
-                    kind: annotation.kind,
-                    segment,
-                    last: annotation.residues.last() == Some(&key),
-                });
+        if let Some(assignment) = dssp {
+            assignment.annotate(&mut shapes);
+        } else {
+            for (segment, annotation) in structure.secondary_structure().iter().enumerate() {
+                for &key in &annotation.residues {
+                    // First source annotation wins if ranges overlap.
+                    shapes[index(key)].get_or_insert(Annotation {
+                        kind: annotation.kind,
+                        segment,
+                        last: annotation.residues.last() == Some(&key),
+                    });
+                }
             }
         }
         let terminations: HashSet<_> = structure
@@ -119,17 +128,16 @@ impl Backbone {
                 Some((a.min(b), a.max(b)))
             })
             .collect();
-        let mut chains = BTreeMap::<_, Vec<_>>::new();
         let mut guides = vec![None; topology.residues().len()];
-        for residue in topology
-            .residues()
-            .iter()
-            .filter(|r| is_protein_residue(r.name()))
-        {
-            let slot = index(residue.key());
-            guides[slot] = choose_guide(&atom_slots[slot], frame_data, topology, mol);
-            backbone.anchors[slot] = guides[slot].map(|guide| guide.ca);
-            chains.entry(residue.chain()).or_default().push(residue);
+        let mut chains = protein_chains(topology);
+        for residues in chains.values() {
+            for residue in residues {
+                let slot = index(residue.key());
+                guides[slot] = dssp
+                    .and_then(|_| choose_guide(&atom_slots[slot], frame_data, true))
+                    .or_else(|| choose_guide(&atom_slots[slot], frame_data, false));
+                backbone.anchors[slot] = guides[slot].map(|guide| guide.ca);
+            }
         }
         let putty = putty_anchor_radii(&backbone.anchors, topology, frame_data);
         for residues in chains.values_mut() {
@@ -215,7 +223,7 @@ impl Backbone {
                 let t = f32::from(step) / f32::from(SAMPLES);
                 let (center, tangent) = sample([start, end], tangents, t);
                 let owner = i + usize::from(step >= SAMPLES / 2);
-                let hint = run[owner].1.orientation;
+                let hint = run[owner].1.orientation(mol);
                 let right = transported_right(tangent, previous_frame, hint);
                 let up = unit(cross(tangent, right)).unwrap_or_else(|| perpendicular(tangent));
                 previous_frame = Some((tangent, right));
@@ -323,17 +331,47 @@ fn sequence(residue: &Residue, label: bool) -> (Option<i32>, Option<&str>) {
     )
 }
 
+fn protein_chains(topology: &Topology) -> BTreeMap<ChainKey, Vec<&Residue>> {
+    let mut chains = BTreeMap::<_, Vec<_>>::new();
+    for residue in topology
+        .residues()
+        .iter()
+        .filter(|r| is_protein_residue(r.name()))
+    {
+        chains.entry(residue.chain()).or_default().push(residue);
+    }
+    chains
+}
+
+type BackboneAtom<'a> = (usize, AtomIndex, &'a Atom);
+
+fn protein_atom_slots(topology: &Topology) -> Vec<Vec<BackboneAtom<'_>>> {
+    let mut slots = vec![Vec::new(); topology.residues().len()];
+    for atom in topology.atoms() {
+        let kind = match (atom.name(), atom.element().atomic_number()) {
+            ("N", Some(7)) => 0,
+            ("CA", Some(6)) => 1,
+            ("C", Some(6)) => 2,
+            ("O", Some(8)) => 3,
+            _ => continue,
+        };
+        if let Some(atom_slot) = topology.atom_index(atom.key()) {
+            slots[index(atom.residue())].push((kind, atom_slot, atom));
+        }
+    }
+    slots
+}
+
 fn choose_guide<'a>(
-    slots: &[(usize, usize, &'a Atom)],
+    slots: &[BackboneAtom<'a>],
     frame: &CoordinateFrame,
-    topology: &Topology,
-    mol: &Molecule,
+    require_complete: bool,
 ) -> Option<Guide<'a>> {
-    let mut variants = BTreeMap::<Option<&str>, [Option<usize>; 4]>::new();
+    let mut variants = BTreeMap::<Option<&str>, [Option<AtomIndex>; 4]>::new();
     let mut has_peptide_atoms = false;
     for &(kind, slot, atom) in slots {
         has_peptide_atoms |= kind == 0 || kind == 2;
-        if mol.atoms[slot].present {
+        if frame.present().contains(slot) {
             variants.entry(atom.alternate_location()).or_default()[kind].get_or_insert(slot);
         }
     }
@@ -343,27 +381,23 @@ fn choose_guide<'a>(
     for (&alt, by_kind) in &variants {
         let [n, ca, c, o] = std::array::from_fn(|kind| by_kind[kind].or(shared[kind]));
         let Some(ca) = ca else { continue };
-        if has_peptide_atoms && (n.is_none() || c.is_none()) {
+        if ((has_peptide_atoms || require_complete) && (n.is_none() || c.is_none()))
+            || (require_complete && o.is_none())
+        {
             continue;
         }
-        let occupancy = |slot: usize| {
-            topology
-                .atom_index(topology.atoms()[slot].key())
-                .and_then(|i| frame.occupancy(i))
-                .unwrap_or(1.0)
-        };
-        let score = [n, Some(ca), c].into_iter().flatten().map(occupancy).sum();
+        let score = [n, Some(ca), c, require_complete.then_some(o).flatten()]
+            .into_iter()
+            .flatten()
+            .map(|slot| frame.occupancy(slot).unwrap_or(1.0))
+            .sum();
         if score > best_score {
-            let orientation = c.and_then(|c| {
-                o.map(|o| sub(mol.atoms[o].pos, mol.atoms[c].pos))
-                    .or_else(|| n.map(|n| sub(mol.atoms[n].pos, mol.atoms[ca].pos)))
-            });
             best_score = score;
             best = Some(Guide {
-                ca,
-                n,
-                c,
-                orientation,
+                ca: ca.get(),
+                n: n.map(AtomIndex::get),
+                c: c.map(AtomIndex::get),
+                o: o.map(AtomIndex::get),
                 alt,
             });
         }

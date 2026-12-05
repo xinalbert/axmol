@@ -1,6 +1,7 @@
 #![cfg(feature = "desktop")]
 
 use std::{
+    fmt::Write as _,
     fs::File,
     path::Path,
     process::{Command, Output},
@@ -331,6 +332,109 @@ fn viewport_matches_the_displayed_frame() {
 #[ignore = "opens a native desktop window"]
 fn cpu_viewport_matches_the_displayed_frame() {
     check_viewport(&["--cpu-viewport"], false);
+}
+
+#[test]
+#[ignore = "opens a native desktop window and requires mkdssp 4.6.1"]
+fn desktop_auto_dssp_recalculates_after_switching_frames_and_updates_png() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = include_str!("../../axmol-io/tests/fixtures/rcsb/1crn.pdb");
+    let mut trajectory = String::new();
+    for frame in 1..=2 {
+        writeln!(trajectory, "MODEL     {frame:>4}").unwrap();
+        for atom in source.lines().filter(|line| line.starts_with("ATOM  ")) {
+            let residue: u32 = atom[22..26].trim().parse().unwrap();
+            if frame == 2 && residue >= 23 {
+                let z = atom[46..54].trim().parse::<f64>().unwrap() + 100.0;
+                writeln!(trajectory, "{}{z:8.3}{}", &atom[..46], &atom[54..]).unwrap();
+            } else {
+                writeln!(trajectory, "{atom}").unwrap();
+            }
+        }
+        trajectory.push_str("ENDMDL\n");
+    }
+    trajectory.push_str("END\n");
+    std::fs::write(dir.path().join("frames.pdb"), trajectory).unwrap();
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command.current_dir(dir.path()).args([
+        "--open",
+        "frames.pdb",
+        "--run",
+        "hide everything",
+        "--run",
+        "show cartoon",
+        "--run",
+        "dssp list",
+        "--run",
+        "save dssp.png",
+        "--run",
+        "dssp file",
+        "--run",
+        "save file.png",
+        "--run",
+        "dssp auto",
+        "--run",
+        "frame 2",
+        "--run",
+        "dssp list",
+        "--run",
+        "save frame2.png",
+        "--run",
+        "dssp file",
+        "--run",
+        "save frame2-file.png",
+        "--run",
+        "frame 1",
+        "--run",
+        "save restored.png",
+        "--screenshot",
+        "window.png",
+    ]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    assert!(!log.contains("DSSP failed"), "{log}");
+    assert!(
+        log.contains("DSSP 4.6.1: record 1, frame 1, 46 assigned residues"),
+        "{log}"
+    );
+    let (first, second) = log
+        .split_once("DSSP 4.6.1: record 1, frame 2, 46 assigned residues")
+        .unwrap_or_else(|| panic!("{log}"));
+    assert!(
+        first
+            .split_once("> dssp file")
+            .unwrap()
+            .0
+            .contains("DSSP A 2 THR E"),
+        "{log}"
+    );
+    assert!(
+        second.contains("DSSP A 2 THR coil") && second.contains("DSSP A 23 GLU coil"),
+        "{log}"
+    );
+    assert!(second.contains("wrote frame2.png"), "{log}");
+
+    let original = Image::read(&dir.path().join("file.png"));
+    let calculated = Image::read(&dir.path().join("dssp.png"));
+    let second_calculated = Image::read(&dir.path().join("frame2.png"));
+    let second_file = Image::read(&dir.path().join("frame2-file.png"));
+    let restored = Image::read(&dir.path().join("restored.png"));
+    assert!(
+        original.rgba != calculated.rgba,
+        "DSSP did not change the cartoon"
+    );
+    assert!(
+        second_calculated.rgba != second_file.rgba,
+        "the second frame was exported without its calculated cartoon"
+    );
+    assert!(
+        original.rgba == restored.rgba,
+        "file mode did not restore the cartoon"
+    );
+    assert_viewport_crop(&restored, &Image::read(&dir.path().join("window.png")));
 }
 
 #[test]
@@ -848,9 +952,10 @@ fn desktop_composes_cartoon_ribbon_and_scoped_ligand_sticks() {
     let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
     command.current_dir(dir.path()).arg("--open").arg(file);
     for action in [
+        "color cyan",
+        "save default.png",
         "hide everything",
         "show cartoon, chain A",
-        "color cyan",
         "save cartoon.png",
         "hide cartoon",
         "show ribbon, chain A",
@@ -877,6 +982,7 @@ fn desktop_composes_cartoon_ribbon_and_scoped_ligand_sticks() {
     let ribbon = read("ribbon.png");
     let putty = read("putty.png");
     let mixed = read("mixed.png");
+    assert_eq!(read("default.png").rgba, cartoon.rgba);
     let black = [0, 0, 0, 255];
     let coverage = |image: &Image| {
         image
@@ -957,7 +1063,8 @@ fn desktop_retries_large_surfaces_before_exporting_the_first_png() {
     command.current_dir(dir.path());
     for action in [
         "hide everything",
-        "show surface",
+        "surface_mode vdw",
+        "show surface, all",
         "save default.png",
         "set surface_spacing 0.25",
         "save fine.png",
@@ -1069,6 +1176,7 @@ fn desktop_exports_gaussian_isovalues() {
     command.current_dir(dir.path()).arg("--open").arg(fixture);
     for action in [
         "hide everything",
+        "surface_mode vdw",
         "show surface, chain A",
         "surface_display dots",
         "surface_mode gaussian",
@@ -1214,4 +1322,66 @@ fn desktop_exports_opendx_volume_at_two_levels() {
     }
     assert_ne!(first.rgba, second.rgba);
     assert_viewport_crop(&second, &Image::read(&dir.path().join("window.png")));
+}
+
+#[test]
+#[ignore = "requires a native desktop window"]
+fn orthographic_surface_png_survives_a_session_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../axmol-io/tests/fixtures/rcsb/1crn.pdb");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command
+        .current_dir(dir.path())
+        .arg("--open")
+        .arg(fixture)
+        .args([
+            "--run",
+            "show surface",
+            "--run",
+            "save perspective.png",
+            "--run",
+            "projection orthographic",
+            "--run",
+            "save orthographic.png",
+            "--run",
+            "save_session projection.axmol",
+            "--run",
+            "projection perspective",
+            "--run",
+            "open_session projection.axmol",
+            "--run",
+            "save restored.png",
+            "--screenshot",
+            "window.png",
+        ]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    let perspective = Image::read(&dir.path().join("perspective.png"));
+    let orthographic = Image::read(&dir.path().join("orthographic.png"));
+    let restored = Image::read(&dir.path().join("restored.png"));
+    assert!(
+        perspective.rgba != orthographic.rgba,
+        "projection did not change pixels"
+    );
+    assert_eq!(
+        (orthographic.width, orthographic.height),
+        (restored.width, restored.height)
+    );
+    // GPU mesh emission can order triangles of equal depth differently.
+    let changed_pixels = orthographic
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(restored.rgba.as_chunks::<4>().0)
+        .filter(|(a, b)| a != b)
+        .count();
+    assert!(
+        changed_pixels <= 16,
+        "session changed {changed_pixels} pixels in the orthographic viewport\n{log}"
+    );
+    assert_viewport_crop(&restored, &Image::read(&dir.path().join("window.png")));
 }

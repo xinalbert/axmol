@@ -6,7 +6,7 @@
 
 先读 [项目地图](docs/project-implementation-tracker/project-map.md) 与 [当前进度](docs/project-implementation-tracker/current.md)，再定位任务文件与适用 skill。小改动只读取相关章节，不每次扫描完整 PyMOL 工作树或全部文档。
 
-当前根 workspace 包含四个 Cargo 包。`axmol-app` 的库目标提供 Document 和 scene selection，桌面目标 `axmol-desktop-app` 使用 eframe 和 wgpu 分子视口，附有 CPU 回退。`desktop` feature 默认启用，纯领域构建使用 `--no-default-features`。eframe 管理 wgpu 后端，视口保存与整窗截图读取同一合成画面。桌面球棒、蛋白 cartoon 和 ribbon 使用整数 ID 异步拾取。typed Command 仍属规划。mmCIF 支持 adapter 明列的 `_atom_site`、`_cell`、`_struct_conn`、`_struct_conf` 蛋白螺旋与 `_struct_sheet_range`。显式 PBC 属于 `axmol-app`，仅适用于同一未平移实例和相容 unit cell。
+当前根 workspace 包含四个 Cargo 包。`axmol-app` 的库目标提供 Document 和 scene selection，桌面目标 `axmol-desktop-app` 使用 eframe 和 wgpu 分子视口，附有 CPU 回退。`desktop` feature 默认启用，纯领域构建使用 `--no-default-features`。eframe 管理 wgpu 后端，视口保存与整窗截图读取同一合成画面。桌面球棒、线框、cartoon、ribbon 和表面使用整数附件异步拾取。桌面载入、选择、着色与投影使用类型化命令，共享库层入口待实施。mmCIF 支持 adapter 明列的 `_atom_site`、`_cell`、`_struct_conn`、`_struct_conf` 蛋白螺旋与 `_struct_sheet_range`。显式 PBC 属于 `axmol-app`，仅适用于同一未平移实例和相容 unit cell。
 
 ## 源码与模块边界
 

@@ -24,7 +24,7 @@
 | [PyMOL `.pse`](https://github.com/schrodinger/pymol-open-source/blob/46530027e68dcda561c2126c8e65be8e3102ccc5/modules/pymol/exporting.py) 与 Mol* `.molj` / `.molx` | 各自应用的原生状态格式。PyMOL 提供 `pse_export_version` 处理旧版写出。Mol* 文档区分状态快照与包含资源的 ZIP 会话。 | 参考显式版本转换和自包含资源设计。原生会话的编辑状态和版本迁移以 `.axmol` 规格为准。[Mol* 查看器文档](https://molstar.org/viewer-docs/common-actions/) · [Mol* 会话文件格式](https://molstar.org/me-docs/fileformat/) |
 | [ChimeraX `.cxs`](https://chimerax.readthedocs.io/en/latest/modules/core/session.html) | ChimeraX 原生会话，应用对象分别实现快照与恢复接口 | 参考各类状态对象的保存和恢复边界。 |
 
-`.axmol` 1.0 至 1.3 已接入桌面和控制台。MolViewSpec 场景交换待实施。[来源记录](source-tracking.md#session-format-sources)
+`.axmol` 1.0 至 1.5 已接入桌面和控制台。MolViewSpec 场景交换待实施。 [来源记录](source-tracking.md#session-format-sources)
 
 ## 文件封装
 
@@ -58,6 +58,10 @@ JSON 根文档包含 `schema_major`、`schema_minor`、`required_features`、结
 绑定 XTC、TRR、DCD、AMBER NetCDF 或 AMBER ASCII 后，普通保存按需读取各帧，在 128 MiB 解压 JSON 预算内内嵌坐标、时间和晶胞。读取失败或超出预算时保留已有文件。内嵌会话保留活动帧，可独立于原结构和轨迹重开。模拟步号由绑定的轨迹提供，内嵌会话只保存帧序号。TRR、DCD、AMBER NetCDF 和 AMBER ASCII 使用内嵌保存。
 
 **Save linked session** 和 `save_session --external-xtc "work.axmol"` 写出会话 1.3，声明必需能力 `external_xtc`。每个链接记录内嵌拓扑、源原子顺序和一份首帧快照。顶层 `external_xtc` 数组按持久 `record` ID 绑定该记录，另存相对 `path`、完整 XTC 字节的 `sha256`、`frame_count` 及 `atom_order: "source_atom_order_v1"`。链接记录的帧 ID 为一基序号 `frame-1`、`frame-2` 等，由已核验的轨迹恢复。视图中的选区与测量继续通过持久原子 ID 绑定。 [Schema 1.3](session-1.3.schema.json)
+
+正交相机和普通 XYZ 记录从会话 1.4 起支持。正交相机声明 `orthographic_camera`，并在 `view.camera.projection` 写入 `"orthographic"`。XYZ 记录声明 `xyz_records`，对应记录的 `format` 为 `xyz`，各数据块仍独立保存。两者同时使用时声明两项能力。透视相机省略 `projection`，缺少该字段的会话恢复为透视。 [Schema 1.4](session-1.4.schema.json)
+
+会话包含显式原子配色时写为 1.5，声明 `surface_color_overrides`，并在相应原子状态中保存 `explicit_color: true`。旧版会话中，只有与默认元素色不同的颜色会被推断为显式配色。 [Schema 1.5](session-1.5.schema.json)
 
 路径为相对于会话目录的 UTF-8 路径，使用 `/` 分隔，允许 `..` 访问上级目录。保存以磁盘上解析后的目录和 XTC 位置计算路径。搬迁时保持两者相对目录布局，原 GRO 或 PDB 可移走。保存与重开均同步流式计算 SHA-256，耗时随 XTC 文件字节数增长。重开在临时工作现场重新建立帧索引，核验文件、数量和指纹后恢复活动帧。轨迹缺失、被替换或验证失败时保留当前工作现场。重开后再次另存时可选择链接或内嵌。
 

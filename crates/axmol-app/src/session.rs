@@ -20,16 +20,19 @@ use trajectory::ExternalXtc;
 use crate::{
     AxmolApp, LoadedFile, Measure,
     measurement::{MEASUREMENT_LIMIT, Measurement, valid_name},
-    scene::{Camera, Molecule, Representation, Style},
+    scene::{Camera, Molecule, ProjectionMode, Representation, Style},
     selection::SelStore,
     surface::{SurfaceDrawMode, SurfaceKind},
 };
 
 const SCHEMA_MAJOR: u16 = 1;
-const SCHEMA_MINOR: u16 = 3;
+const SCHEMA_MINOR: u16 = 5;
 const NAMED_MEASUREMENTS: &str = "named_measurements";
 const GRO_RECORDS: &str = "gro_records";
 const EXTERNAL_XTC: &str = "external_xtc";
+const ORTHOGRAPHIC_CAMERA: &str = "orthographic_camera";
+const XYZ_RECORDS: &str = "xyz_records";
+const SURFACE_COLOR_OVERRIDES: &str = "surface_color_overrides";
 const SELECTION_SLOT_LIMIT: usize = 128 * 1024 * 1024;
 
 pub(super) struct SessionState {
@@ -51,10 +54,112 @@ struct Version {
     required_features: Vec<String>,
 }
 
-fn contains_gro(structures: &[ImportedStructure]) -> bool {
+impl Version {
+    fn for_view(view: &View, structures: &[ImportedStructure], has_external: bool) -> Self {
+        let features = [
+            (!view.named_measurements.is_empty(), 1, NAMED_MEASUREMENTS),
+            (
+                contains_format(structures, ImportFormat::Gro),
+                2,
+                GRO_RECORDS,
+            ),
+            (has_external, 3, EXTERNAL_XTC),
+            (view.camera.projection.is_some(), 4, ORTHOGRAPHIC_CAMERA),
+            (
+                contains_format(structures, ImportFormat::Xyz),
+                4,
+                XYZ_RECORDS,
+            ),
+            (
+                view.has_surface_color_overrides(),
+                5,
+                SURFACE_COLOR_OVERRIDES,
+            ),
+        ];
+        let mut version = Self {
+            schema_major: SCHEMA_MAJOR,
+            schema_minor: 0,
+            required_features: Vec::new(),
+        };
+        for (enabled, minor, feature) in features {
+            if enabled {
+                version.schema_minor = version.schema_minor.max(minor);
+                version.required_features.push(feature.to_owned());
+            }
+        }
+        version
+    }
+
+    fn validate_major(&self) -> Result<(), String> {
+        if self.schema_major != SCHEMA_MAJOR {
+            return Err(format!(
+                "unsupported session schema {}.{}",
+                self.schema_major, self.schema_minor
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate(&self, view: &View) -> Result<(bool, bool, bool), String> {
+        let mut has_measurements = false;
+        let mut has_gro = false;
+        let mut has_external = false;
+        let mut orthographic = false;
+        let mut has_xyz = false;
+        let mut has_surface_colors = false;
+        for feature in &self.required_features {
+            match feature.as_str() {
+                NAMED_MEASUREMENTS if self.schema_minor >= 1 && !has_measurements => {
+                    has_measurements = true;
+                }
+                GRO_RECORDS if self.schema_minor >= 2 && !has_gro => has_gro = true,
+                EXTERNAL_XTC if self.schema_minor >= 3 && !has_external => has_external = true,
+                ORTHOGRAPHIC_CAMERA if self.schema_minor >= 4 && !orthographic => {
+                    orthographic = true;
+                }
+                XYZ_RECORDS if self.schema_minor >= 4 && !has_xyz => has_xyz = true,
+                SURFACE_COLOR_OVERRIDES if self.schema_minor >= 5 && !has_surface_colors => {
+                    has_surface_colors = true;
+                }
+                _ => {
+                    return Err(format!(
+                        "unsupported required session features {:?}",
+                        self.required_features
+                    ));
+                }
+            }
+        }
+        if view.camera.projection != orthographic.then_some(ProjectionMode::Orthographic) {
+            return Err(
+                "session camera projection does not match the schema and required features".into(),
+            );
+        }
+        if self.schema_minor == 4 && !orthographic && !has_xyz {
+            return Err("session schema 1.4 requires an orthographic camera or XYZ records".into());
+        }
+        if has_surface_colors != view.has_surface_color_overrides()
+            || (self.schema_minor == 5 && !has_surface_colors)
+        {
+            return Err(
+                "session surface color overrides do not match the schema and required features"
+                    .into(),
+            );
+        }
+        let has_measurement_rows = !view.named_measurements.is_empty();
+        if has_measurements != has_measurement_rows || (self.schema_minor == 1 && !has_measurements)
+        {
+            return Err(
+                "session named measurements do not match the schema and required features".into(),
+            );
+        }
+        Ok((has_gro, has_external, has_xyz))
+    }
+}
+
+fn contains_format(structures: &[ImportedStructure], format: ImportFormat) -> bool {
     structures
         .iter()
-        .any(|structure| structure.provenance().format() == ImportFormat::Gro)
+        .any(|structure| structure.provenance().format() == format)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -110,6 +215,8 @@ struct RestoredView {
 struct AtomViewRow {
     id: String,
     color: [f32; 3],
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    explicit_color: bool,
     visible: bool,
     selected: bool,
 }
@@ -174,6 +281,8 @@ struct CameraRow {
     distance_angstrom: f32,
     zoom: f32,
     fov_degrees: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    projection: Option<ProjectionMode>,
     pan: [f32; 2],
 }
 
@@ -185,6 +294,7 @@ impl From<&Camera> for CameraRow {
             distance_angstrom: camera.distance,
             zoom: camera.zoom,
             fov_degrees: camera.fov_deg,
+            projection: (!camera.projection.is_perspective()).then_some(camera.projection),
             pan: camera.pan,
         }
     }
@@ -230,6 +340,7 @@ impl CameraRow {
             distance: self.distance_angstrom,
             zoom: self.zoom,
             fov_deg: self.fov_degrees,
+            projection: self.projection.unwrap_or_default(),
             pan: self.pan,
         }
     }
@@ -280,6 +391,10 @@ fn check_selection_budget(atoms: usize, masks: usize) -> Result<(), String> {
 }
 
 impl View {
+    fn has_surface_color_overrides(&self) -> bool {
+        self.atoms.iter().any(|atom| atom.explicit_color)
+    }
+
     fn capture(app: &AxmolApp, molecule: &Molecule, ids: &[String]) -> Result<Self, String> {
         let camera = CameraRow::from(&app.cam);
         camera.validate()?;
@@ -291,6 +406,7 @@ impl View {
             .map(|(slot, id)| AtomViewRow {
                 id: id.clone(),
                 color: molecule.color[slot],
+                explicit_color: molecule.explicit_color[slot],
                 visible: molecule.visible[slot],
                 selected: molecule.selected[slot],
             })
@@ -346,7 +462,12 @@ impl View {
         })
     }
 
-    fn restore(self, molecule: &mut Molecule, ids: &[String]) -> Result<RestoredView, String> {
+    fn restore(
+        self,
+        molecule: &mut Molecule,
+        ids: &[String],
+        infer_legacy_colors: bool,
+    ) -> Result<RestoredView, String> {
         self.camera.validate()?;
         validate_style(&self.style)?;
         check_selection_budget(ids.len(), self.named_selections.len())?;
@@ -370,6 +491,9 @@ impl View {
             if std::mem::replace(&mut seen[slot], true) || !valid_color(row.color) {
                 return Err(format!("invalid or duplicate view atom {:?}", row.id));
             }
+            molecule.explicit_color[slot] = row.explicit_color
+                || (infer_legacy_colors
+                    && row.color.map(f32::to_bits) != molecule.color[slot].map(f32::to_bits));
             molecule.color[slot] = row.color;
             molecule.visible[slot] = row.visible;
             molecule.selected[slot] = row.selected;
@@ -504,8 +628,6 @@ impl AxmolApp {
             &fresh_ids
         };
         let view = View::capture(self, molecule, ids[record].atoms())?;
-        let has_measurements = !view.named_measurements.is_empty();
-        let has_gro = contains_gro(structures);
         let mut external_xtc = Vec::new();
         let records = structures
             .iter()
@@ -520,27 +642,8 @@ impl AxmolApp {
                 snapshot.map_err(|error| error.to_string())
             })
             .collect::<Result<_, _>>()?;
-        let has_external = !external_xtc.is_empty();
         let data = Session {
-            version: Version {
-                schema_major: SCHEMA_MAJOR,
-                schema_minor: if has_external {
-                    3
-                } else if has_gro {
-                    2
-                } else {
-                    u16::from(has_measurements)
-                },
-                required_features: [
-                    has_measurements.then_some(NAMED_MEASUREMENTS),
-                    has_gro.then_some(GRO_RECORDS),
-                    has_external.then_some(EXTERNAL_XTC),
-                ]
-                .into_iter()
-                .flatten()
-                .map(str::to_owned)
-                .collect(),
-            },
+            version: Version::for_view(&view, structures, !external_xtc.is_empty()),
             source_name: file.name.clone(),
             display_bond_policy: DisplayBondPolicy::AxmolV1,
             records,
@@ -556,43 +659,18 @@ impl AxmolApp {
     fn open_session(&mut self, path: &Path) -> Result<String, String> {
         let bytes = container::read(path)?;
         let version: Version = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-        if version.schema_major != SCHEMA_MAJOR {
-            return Err(format!(
-                "unsupported session schema {}.{}",
-                version.schema_major, version.schema_minor
-            ));
-        }
-        let mut has_measurements = false;
-        let mut has_gro = false;
-        let mut has_external = false;
-        for feature in &version.required_features {
-            match feature.as_str() {
-                NAMED_MEASUREMENTS if version.schema_minor >= 1 && !has_measurements => {
-                    has_measurements = true;
-                }
-                GRO_RECORDS if version.schema_minor >= 2 && !has_gro => has_gro = true,
-                EXTERNAL_XTC if version.schema_minor >= 3 && !has_external => has_external = true,
-                _ => {
-                    return Err(format!(
-                        "unsupported required session features {:?}",
-                        version.required_features
-                    ));
-                }
-            }
-        }
-        let read_only = version.schema_minor > SCHEMA_MINOR;
+        version.validate_major()?;
         let data: Session = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-        let has_measurement_rows = !data.view.named_measurements.is_empty();
-        if has_measurements != has_measurement_rows
-            || (version.schema_minor == 1 && !has_measurements)
-        {
-            return Err(
-                "session named measurements do not match the schema and required features".into(),
-            );
-        }
+        let (has_gro, has_external, has_xyz) = version.validate(&data.view)?;
+        let read_only = version.schema_minor > SCHEMA_MINOR;
         let (mut result, ids) = restore_records(data.records)?;
-        if has_gro != contains_gro(result.structures()) || (version.schema_minor == 2 && !has_gro) {
+        if has_gro != contains_format(result.structures(), ImportFormat::Gro)
+            || (version.schema_minor == 2 && !has_gro)
+        {
             return Err("session GRO records do not match the schema and required features".into());
+        }
+        if has_xyz != contains_format(result.structures(), ImportFormat::Xyz) {
+            return Err("session XYZ records do not match the schema and required features".into());
         }
         let has_external_rows = !data.external_xtc.is_empty();
         if has_external != has_external_rows || (version.schema_minor == 3 && !has_external) {
@@ -618,7 +696,9 @@ impl AxmolApp {
         let mut molecule = match data.display_bond_policy {
             DisplayBondPolicy::AxmolV1 => Molecule::from_frame(structure, Some(&frame_data), name),
         };
-        let view = data.view.restore(&mut molecule, ids[record].atoms())?;
+        let view =
+            data.view
+                .restore(&mut molecule, ids[record].atoms(), version.schema_minor < 5)?;
         let message = format!(
             "opened {}session {}: record {}/{}, frame {}/{}",
             if read_only { "read-only " } else { "" },

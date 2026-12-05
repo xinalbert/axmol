@@ -49,13 +49,18 @@ fn mapped(device: &wgpu::Device, buffer: &wgpu::Buffer) -> Vec<u8> {
     bytes
 }
 
-fn pixels(
+pub(super) fn pixels(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     texture: &wgpu::Texture,
     size: [u32; 2],
 ) -> Vec<u8> {
-    let row = size[0] * 4;
+    let bytes_per_pixel = if texture.format() == ID {
+        PICK_BYTES_PER_PIXEL
+    } else {
+        4
+    };
+    let row = size[0] * bytes_per_pixel;
     let stride = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
@@ -79,7 +84,8 @@ fn pixels(
     queue.submit([encoder.finish()]);
     mapped(device, &buffer)
         .chunks_exact(stride as usize)
-        .flat_map(|line| line[..row as usize].iter().copied())
+        .flat_map(|line| line[..row as usize].chunks_exact(bytes_per_pixel as usize))
+        .flat_map(|pixel| pixel[..4].iter().copied())
         .collect()
 }
 
@@ -113,7 +119,7 @@ fn molecular_pixels_and_async_pick_match_cpu() {
         ..Style::default()
     };
 
-    for (case, size) in [[320, 320], [489, 213], [199, 243], [320, 320]]
+    for (case, size) in [[320, 320], [489, 213], [199, 243], [320, 320], [280, 220]]
         .into_iter()
         .enumerate()
     {
@@ -145,11 +151,17 @@ fn molecular_pixels_and_async_pick_match_cpu() {
                 style.lines = true;
                 mol.atoms[1].pos[0] = 1.0;
             }
+            4 => {
+                cam.projection = crate::scene::ProjectionMode::Orthographic;
+                style.sticks = true;
+                style.lines = false;
+                style.spheres = true;
+            }
             _ => {}
         }
         let [w, h] = size;
         let mut targets = Targets::new(&device, size).unwrap();
-        let primitives = render_data::primitives(&mol, &style);
+        let primitives = render_data::primitives(&mol, &style, 0);
         renderer.upload(&device, &queue, &primitives).unwrap();
         renderer
             .prepare_frame(&queue, &targets, &cam, mol.center, &style, None)
@@ -163,35 +175,21 @@ fn molecular_pixels_and_async_pick_match_cpu() {
         let mut mismatches = 0;
         for (i, bytes) in id.as_chunks::<4>().0.iter().enumerate() {
             let actual = i64::from(u32::from_le_bytes(*bytes)) - 1;
-            if case == 3 {
-                assert_eq!(actual, -1, "line fragments must use the background ID");
-            } else {
-                let error = color[i * 4..i * 4 + 4]
-                    .iter()
-                    .zip(&cpu.rgba[i * 4..i * 4 + 4])
-                    .any(|(a, b)| a.abs_diff(*b) > 2);
-                mismatches += usize::from(actual != cpu.pick_id[i] || error);
-            }
-        }
-        if case == 3 {
-            assert!(
-                color
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .any(|p| *p != [0, 0, 0, 255])
-            );
-            continue;
+            let error = color[i * 4..i * 4 + 4]
+                .iter()
+                .zip(&cpu.rgba[i * 4..i * 4 + 4])
+                .any(|(a, b)| a.abs_diff(*b) > 2);
+            mismatches += usize::from(actual != cpu.pick_id[i] || error);
         }
         let covered = cpu.pick_id.iter().filter(|&&slot| slot >= 0).count();
-        assert!(covered > 50);
+        assert!(covered > if case == 3 { 15 } else { 50 });
         assert!(
             mismatches <= covered / 100 + 2,
             "{mismatches} mismatches among {covered} covered pixels, case {case}"
         );
         eprintln!("case {case}: {mismatches} color/ID mismatches, {covered} covered pixels");
         let mut checks = vec![([0, 0], None)];
-        if case == 0 {
+        if case == 0 || case == 3 {
             let [a, b] = [0, 1].map(|slot| {
                 cam.project(mol.atoms[slot].pos, mol.center, w as f32, h as f32)
                     .unwrap()
@@ -203,7 +201,7 @@ fn molecular_pixels_and_async_pick_match_cpu() {
                 ];
                 let index = (pixel[1] * w + pixel[0]) as usize * 4;
                 assert_eq!(&color[index..index + 3], &rgb);
-                checks.push((pixel, Some(slot)));
+                checks.push((pixel, Some(if case == 3 { mol.atoms.len() } else { slot })));
             }
         }
         if case == 2 {
@@ -308,7 +306,7 @@ fn viewport_benchmark() {
         let mut camera = Camera::default();
         camera.fit(mol.radius);
         let start = Instant::now();
-        let primitives = render_data::primitives(&mol, &style);
+        let primitives = render_data::primitives(&mol, &style, 0);
         let build = start.elapsed().as_secs_f64() * 1000.0;
         let start = Instant::now();
         renderer.upload(&device, &queue, &primitives).unwrap();
@@ -418,7 +416,33 @@ fn swept_triangles_and_atom_solids_share_depth_and_pick_ids() {
         specular: 0.0,
         ..Style::default()
     };
-    for (z, id, color) in [(1.0, 2, [0, 255, 0, 255]), (-1.0, 1, [255, 0, 0, 255])] {
+    for (mode, z, id, color) in [
+        (
+            crate::scene::ProjectionMode::Perspective,
+            1.0,
+            2,
+            [0, 255, 0, 255],
+        ),
+        (
+            crate::scene::ProjectionMode::Perspective,
+            -1.0,
+            1,
+            [255, 0, 0, 255],
+        ),
+        (
+            crate::scene::ProjectionMode::Orthographic,
+            1.0,
+            2,
+            [0, 255, 0, 255],
+        ),
+        (
+            crate::scene::ProjectionMode::Orthographic,
+            -1.0,
+            1,
+            [255, 0, 0, 255],
+        ),
+    ] {
+        camera.projection = mode;
         let ring = |x| Ring {
             center: [x, 0.0, z],
             right: [0.0, 1.0, 0.0],

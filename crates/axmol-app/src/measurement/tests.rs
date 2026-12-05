@@ -101,6 +101,7 @@ fn keeps_the_displayed_xtc_frame_when_the_file_changes() {
 #[test]
 fn pick_completion_and_undo_preserve_edit_order() {
     let mut app = app();
+    app.style = crate::Style::default();
     app.measure_pick = Some(PickDraft {
         kind: Kind::Angle,
         name: "bend".into(),
@@ -111,6 +112,7 @@ fn pick_completion_and_undo_preserve_edit_order() {
             Pick {
                 pixel: [10, 10],
                 result: Ok(Some(slot)),
+                surface: None,
             },
             100.0,
             100.0,

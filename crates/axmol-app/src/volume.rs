@@ -65,7 +65,7 @@ mod tests {
     fn volume_panel_changes_level_fits_and_closes_the_map() {
         let mut app = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
         let map = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linear.dx");
-        app.load_path(map.to_str().unwrap()).unwrap();
+        app.load_path(&map).unwrap();
         let original_atoms = app.mol.as_ref().unwrap().atoms.len();
         app.dirty = false;
         app.geometry_dirty = false;
@@ -173,11 +173,12 @@ mod tests {
         app.run_command("volume level NaN");
         let bad = dir.path().join("bad.dx");
         std::fs::write(&bad, "bad input").unwrap();
-        assert!(app.load_path(bad.to_str().unwrap()).is_err());
+        assert!(app.load_path(&bad).is_err());
         app.on_pick(
             Pick {
                 pixel: [0, 0],
                 result: Ok(Some(VOLUME_PICK_SLOT)),
+                surface: None,
             },
             64.0,
             64.0,

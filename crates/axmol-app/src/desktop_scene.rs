@@ -42,12 +42,14 @@ impl LoadedFile {
                 .ok_or("missing identity instance")?;
             identities.push(Some((key, instance)));
         }
+        let dssp = crate::dssp_job::State::new(&result);
         Ok(Self {
             name,
             result,
             active: None,
             identities,
             session: None,
+            dssp,
         })
     }
 
@@ -90,11 +92,10 @@ pub(super) struct ObjectPick {
 }
 
 impl AxmolApp {
-    pub(super) fn append_path(&mut self, path: &str) -> Result<(), String> {
-        if path.is_empty() {
+    pub(super) fn append_path(&mut self, path: &Path) -> Result<(), String> {
+        if path.as_os_str().is_empty() {
             return Err("usage: append <structure file>".into());
         }
-        let path = Path::new(path);
         let result =
             axmol_io::import_file(path).map_err(|error| format!("{}: {error}", path.display()))?;
         let name = path
@@ -138,6 +139,7 @@ impl AxmolApp {
         self.loaded = Some(file);
         self.mol = Some(molecule);
         self.style = Style::default();
+        self.set_initial_representation();
         self.fit_scene();
         self.invalidate_geometry();
         self.say(message);
@@ -339,6 +341,41 @@ impl AxmolApp {
                 slot,
                 label,
             });
+        }
+        None
+    }
+
+    pub(super) fn describe_bond_pick(&self, mut id: usize) -> Option<String> {
+        for (file, view) in self.displayed_objects() {
+            let count = view.pick_slots();
+            if id >= count {
+                id -= count;
+                continue;
+            }
+            let bond = view
+                .molecule
+                .bonds
+                .get(id.checked_sub(view.first_bond_slot())?)?;
+            let [left, right] =
+                [bond.a, bond.b].map(|slot| crate::raster::describe_atom(view.molecule, slot));
+            let (object, instance) = file.identity()?;
+            let order = match bond.order {
+                axmol_core::BondOrder::Unknown => "unknown order",
+                axmol_core::BondOrder::Single => "single",
+                axmol_core::BondOrder::Double => "double",
+                axmol_core::BondOrder::Triple => "triple",
+                axmol_core::BondOrder::Aromatic => "aromatic",
+            };
+            let source = match bond.source {
+                axmol_core::BondSource::ExplicitFile => "file",
+                axmol_core::BondSource::ComponentDictionary => "dictionary",
+                axmol_core::BondSource::GeometryInferred => "distance inferred",
+            };
+            return Some(format!(
+                "bond ({order}, {source}): {left} — {right} [object {}, instance {}]",
+                object.get(),
+                instance.get()
+            ));
         }
         None
     }

@@ -14,7 +14,8 @@ mod surface;
 pub use surface::SurfaceProgress;
 
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-const ID: wgpu::TextureFormat = wgpu::TextureFormat::R32Uint;
+const ID: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Uint;
+const PICK_BYTES_PER_PIXEL: u32 = 16;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const OIT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const MAX_OIT_BYTES: u64 = 128 * 1024 * 1024;
@@ -66,11 +67,11 @@ impl Instance {
                 instance.color_b = vec4(materials[1].color, 0.0);
                 instance.ids = [1, id(materials[0].slot)?, id(materials[1].slot)?, 0];
             }
-            Primitive::Line { ends, width, color } => {
-                instance.start = vec4(ends[0], width);
-                instance.end = vec4(ends[1], 0.0);
-                instance.color_a = vec4(color, 0.0);
-                instance.ids[0] = 2;
+            Primitive::Line(line) => {
+                instance.start = vec4(line.ends[0], line.width);
+                instance.end = vec4(line.ends[1], line.offset_px);
+                instance.color_a = vec4(line.color, 0.0);
+                instance.ids = [2, line.pick_slot.map(id).transpose()?.unwrap_or(0), 0, 0];
             }
         }
         if [
@@ -121,7 +122,16 @@ impl View {
         Self {
             eye: vec4(transform.eye, 0.0),
             basis: transform.basis.map(|axis| vec4(axis, 0.0)),
-            viewport: [w, h, camera.focal_px(h), 0.0],
+            viewport: [
+                w,
+                h,
+                camera.projection_scale(h),
+                if camera.projection.is_perspective() {
+                    0.0
+                } else {
+                    camera.far_clip()
+                },
+            ],
             projection: [
                 w * 0.5 + camera.pan[0],
                 h * 0.5 + camera.pan[1],
@@ -279,7 +289,7 @@ impl Targets {
     ) -> PickReadback {
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("AXMol pick readback"),
-            size: 4,
+            size: u64::from(PICK_BYTES_PER_PIXEL),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
@@ -313,19 +323,57 @@ impl Targets {
 
 pub const VOLUME_PICK_SLOT: usize = u32::MAX as usize - 1;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SurfacePrimitive {
+    Triangle(u32),
+    Dot(u32),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SurfaceHit {
+    pub primitive: SurfacePrimitive,
+    pub view_depth: f32,
+}
+
+pub struct PickHit {
+    pub slot: usize,
+    pub surface: Option<SurfaceHit>,
+}
+
 pub struct PickReadback {
     buffer: wgpu::Buffer,
     ready: std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
 }
 
 impl PickReadback {
+    #[cfg(test)]
     pub fn try_get(&self) -> Option<Result<Option<usize>, String>> {
+        self.try_get_hit()
+            .map(|result| result.map(|hit| hit.map(|hit| hit.slot)))
+    }
+
+    pub fn try_get_hit(&self) -> Option<Result<Option<PickHit>, String>> {
         use std::sync::mpsc::TryRecvError;
         match self.ready.try_recv() {
             Ok(Ok(())) => {
                 let result = self.buffer.get_mapped_range(..).map(|bytes| {
-                    let id = u32::from_le_bytes(bytes[..4].try_into().expect("one R32Uint pixel"));
-                    id.checked_sub(1).map(|slot| slot as usize)
+                    let channel = |offset| {
+                        u32::from_le_bytes(
+                            bytes[offset..offset + 4]
+                                .try_into()
+                                .expect("one pick channel"),
+                        )
+                    };
+                    let slot = channel(0).checked_sub(1)? as usize;
+                    let surface = channel(4).checked_sub(1).map(|index| SurfaceHit {
+                        primitive: if channel(12) == 0 {
+                            SurfacePrimitive::Triangle(index)
+                        } else {
+                            SurfacePrimitive::Dot(index)
+                        },
+                        view_depth: f32::from_bits(channel(8)),
+                    });
+                    Some(PickHit { slot, surface })
                 });
                 self.buffer.unmap();
                 Some(result.map_err(|error| error.to_string()))
@@ -344,6 +392,7 @@ pub struct Renderer {
     surface_wireframe_pipeline: wgpu::RenderPipeline,
     surface_dots_pipeline: wgpu::RenderPipeline,
     surface_pick_pipeline: wgpu::RenderPipeline,
+    surface_wireframe_pick_pipeline: wgpu::RenderPipeline,
     surface_dots_pick_pipeline: wgpu::RenderPipeline,
     surface_transparency: Option<SurfaceTransparencyPipelines>,
     transparency_issue: Option<String>,
@@ -382,7 +431,7 @@ impl Renderer {
             .allowed_usages
             .contains(id_usage)
         {
-            return Err("adapter cannot render and copy R32Uint pick IDs".into());
+            return Err("adapter cannot render and copy Rgba32Uint pick data".into());
         }
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let shader = device.create_shader_module(wgpu::include_wgsl!("gpu/viewport.wgsl"));
@@ -435,6 +484,7 @@ impl Renderer {
             surface_pick_pipeline,
             surface_dots_pick_pipeline,
             surface_material_layout,
+            surface_wireframe_pick_pipeline,
         ) = create_surface_pipelines(device, &shader, &view_layout);
         let transparency_features = adapter.get_texture_format_features(OIT);
         let transparency_supported = transparency_features.allowed_usages.contains(
@@ -481,6 +531,7 @@ impl Renderer {
             surface_wireframe_pipeline,
             surface_dots_pipeline,
             surface_pick_pipeline,
+            surface_wireframe_pick_pipeline,
             surface_dots_pick_pipeline,
             surface_transparency,
             transparency_issue: None,
@@ -1082,7 +1133,12 @@ impl Renderer {
             match style.surface_draw_mode {
                 SurfaceDrawMode::Solid | SurfaceDrawMode::Wireframe => {
                     if let Some((vertices, control)) = self.surface.draw_buffers() {
-                        pass.set_pipeline(&self.surface_pick_pipeline);
+                        let pipeline = if style.surface_draw_mode == SurfaceDrawMode::Wireframe {
+                            &self.surface_wireframe_pick_pipeline
+                        } else {
+                            &self.surface_pick_pipeline
+                        };
+                        pass.set_pipeline(pipeline);
                         pass.set_vertex_buffer(0, vertices.slice(..));
                         pass.draw_indirect(control, 0);
                     }
@@ -1110,6 +1166,7 @@ fn create_surface_pipelines(
     wgpu::RenderPipeline,
     wgpu::RenderPipeline,
     wgpu::BindGroupLayout,
+    wgpu::RenderPipeline,
 ) {
     let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("AXMol surface material layout"),
@@ -1138,7 +1195,7 @@ fn create_surface_pipelines(
         device,
         &layout,
         shader,
-        ["vs_surface", "fs_triangles"],
+        ["vs_surface", "fs_surface"],
         wgpu::PrimitiveTopology::TriangleList,
         surface_input.clone(),
     );
@@ -1162,22 +1219,26 @@ fn create_surface_pipelines(
             attributes: &surface::SurfaceDotVertex::ATTRIBUTES,
         },
     );
-    let pick_pipeline = molecular_pipeline_with_targets(
-        device,
-        &layout,
-        shader,
-        ["vs_surface", "fs_surface_pick"],
-        wgpu::PrimitiveTopology::TriangleList,
-        wgpu::VertexBufferLayout {
-            array_stride: size_of::<surface::SurfaceVertex>() as u64,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &surface::SurfaceVertex::ATTRIBUTES,
-        },
-        &PipelineTargets {
-            colors: &[Some(target(ID))],
-            write_depth: true,
-        },
-    );
+    let create_pick_pipeline = |fragment| {
+        molecular_pipeline_with_targets(
+            device,
+            &layout,
+            shader,
+            ["vs_surface", fragment],
+            wgpu::PrimitiveTopology::TriangleList,
+            wgpu::VertexBufferLayout {
+                array_stride: size_of::<surface::SurfaceVertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &surface::SurfaceVertex::ATTRIBUTES,
+            },
+            &PipelineTargets {
+                colors: &[Some(target(ID))],
+                write_depth: true,
+            },
+        )
+    };
+    let pick_pipeline = create_pick_pipeline("fs_surface_pick");
+    let wireframe_pick_pipeline = create_pick_pipeline("fs_surface_wireframe_pick");
     let dots_pick_pipeline = molecular_pipeline_with_targets(
         device,
         &layout,
@@ -1201,6 +1262,7 @@ fn create_surface_pipelines(
         pick_pipeline,
         dots_pick_pipeline,
         material_layout,
+        wireframe_pick_pipeline,
     )
 }
 

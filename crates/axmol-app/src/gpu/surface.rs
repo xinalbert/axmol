@@ -17,14 +17,18 @@ const STATUS_BYTES: u64 = 8;
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct SurfaceVertex {
     position: [f32; 3],
-    normal: [f32; 3],
+    normal: [i16; 4],
     owner: u32,
+    color_owner: u32,
 }
 
 impl SurfaceVertex {
-    pub const ATTRIBUTES: [wgpu::VertexAttribute; 3] =
-        wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Uint32];
+    pub const ATTRIBUTES: [wgpu::VertexAttribute; 4] =
+        wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm16x4, 2 => Uint32, 3 => Uint32];
 }
+
+// Keep the vertex count allowed by the surface memory budget.
+const _: () = assert!(size_of::<SurfaceVertex>() == 28);
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -822,9 +826,9 @@ mod tests {
     use std::{mem::size_of, time::Duration};
 
     use crate::{
-        gpu::{Renderer, Targets},
+        gpu::{Renderer, SurfacePrimitive, Targets},
         render_data::Primitive,
-        scene::{Camera, Molecule, Style},
+        scene::{Camera, Molecule, ProjectionMode, Style},
         surface::{PreparedSurface, PreparedSurfaceDots, SurfaceDrawMode, SurfaceKind},
     };
     use axmol_io::{ImportFormat, import_text};
@@ -879,51 +883,10 @@ mod tests {
     }
 
     fn read_ids(device: &wgpu::Device, queue: &wgpu::Queue, targets: &Targets) -> Vec<u32> {
-        let row_bytes = targets.size[0] * 4;
-        let buffer_size = u64::from(row_bytes) * u64::from(targets.size[1]);
-        let staging = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("AXMol surface style ID readback"),
-            size: buffer_size,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture: &targets.id,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &staging,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(row_bytes),
-                    rows_per_image: Some(targets.size[1]),
-                },
-            },
-            wgpu::Extent3d {
-                width: targets.size[0],
-                height: targets.size[1],
-                depth_or_array_layers: 1,
-            },
-        );
-        queue.submit([encoder.finish()]);
-        let (sender, receiver) = std::sync::mpsc::channel();
-        staging.map_async(wgpu::MapMode::Read, .., move |result| {
-            let _ = sender.send(result);
-        });
-        wait(device);
-        receiver.recv().unwrap().unwrap();
-        let bytes = staging.get_mapped_range(..).unwrap();
-        let ids = bytes
+        crate::gpu::tests::pixels(device, queue, &targets.id, targets.size)
             .chunks_exact(size_of::<u32>())
             .map(|pixel| u32::from_le_bytes(pixel.try_into().unwrap()))
-            .collect();
-        drop(bytes);
-        staging.unmap();
-        ids
+            .collect()
     }
 
     fn read_color_pixel(
@@ -1110,6 +1073,7 @@ mod tests {
         let molecule = Molecule::from_structure(&imported.structures()[0], 0, "1tii.pdb");
         let style = Style {
             surface: true,
+            surface_kind: SurfaceKind::Vdw,
             surface_spacing: 0.78125,
             ..Style::default()
         };
@@ -1171,13 +1135,17 @@ mod tests {
                     |offset| f32::from_le_bytes(vertex[offset..offset + 4].try_into().unwrap());
                 let [x, y, z] = [scalar(0), scalar(4), scalar(8)];
                 assert!(((x - 2.0) + 2.0 * (y + 3.0) + 4.0 * (z + 4.0) - level).abs() < 1e-5);
-                let normal = [scalar(12), scalar(16), scalar(20)];
+                let normal = [12, 14, 16].map(|offset| {
+                    f32::from(i16::from_le_bytes(
+                        vertex[offset..offset + 2].try_into().unwrap(),
+                    )) / f32::from(i16::MAX)
+                });
                 let expected = [-1.0, -2.0, -4.0].map(|n| n / 21.0_f32.sqrt());
                 assert!(
                     normal
                         .into_iter()
                         .zip(expected)
-                        .all(|(n, e)| (n - e).abs() < 1e-5)
+                        .all(|(n, e)| (n - e).abs() <= 0.5 / f32::from(i16::MAX))
                 );
             }
         }
@@ -1307,6 +1275,45 @@ mod tests {
             (area / expected_area - 1.0).abs() <= 0.03,
             "overlapping-sphere area {area}, expected {expected_area}"
         );
+    }
+
+    #[test]
+    #[ignore = "requires a native wgpu adapter"]
+    fn overlapping_sphere_normals_blend_across_the_atom_boundary() {
+        let (_, device, queue) = crate::gpu::tests::device();
+        let mut renderer = SurfaceRenderer::new(&device);
+        let mut molecule = one_atom_molecule();
+        molecule.atoms[0].pos = [-1.0, 0.0, 0.0];
+        molecule.atoms[1].pos = [1.0, 0.0, 0.0];
+        molecule.atoms[0].vdw = 1.7;
+        molecule.atoms[1].vdw = 1.7;
+        molecule.visible[1] = true;
+
+        for kind in [SurfaceKind::Vdw, SurfaceKind::Sas] {
+            let style = Style {
+                surface: true,
+                surface_kind: kind,
+                surface_spacing: 0.25,
+                ..Style::default()
+            };
+            let prepared = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
+            let vertices = render_surface(&mut renderer, &device, &queue, &prepared);
+            let mut boundary_vertices = 0;
+            for v in vertices.chunks_exact(VERTEX_STRIDE) {
+                let x = f32::from_le_bytes(v[..4].try_into().unwrap());
+                if x.abs() <= 0.04 {
+                    boundary_vertices += 1;
+                    let normal_x = i16::from_le_bytes(v[12..14].try_into().unwrap());
+                    // The field is symmetric at x=0. The radial normal from
+                    // either atom alone would have a much larger x component.
+                    assert!(f32::from(normal_x).abs() / f32::from(i16::MAX) < 0.24);
+                }
+            }
+            assert!(
+                boundary_vertices > 0,
+                "no {kind:?} vertices near the boundary"
+            );
+        }
     }
 
     #[expect(
@@ -1521,7 +1528,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires a native wgpu adapter"]
-    fn rendered_surface_writes_the_nearest_atom_pick_id() {
+    fn rendered_surface_reports_the_hit_triangle_and_world_position() {
         let (adapter, device, queue) = crate::gpu::tests::device();
         let mut renderer = Renderer::new(&adapter, &device).unwrap();
         let mut molecule = one_atom_molecule();
@@ -1549,26 +1556,120 @@ mod tests {
         renderer
             .upload_surface_materials(&device, &queue, &materials)
             .unwrap();
-        let camera = Camera {
+        let mut camera = Camera {
             distance: 8.0,
             ..Camera::default()
         };
+        camera.set_angles(0.0, 0.0);
         let mut targets = Targets::new(&device, [64, 64]).unwrap();
+        for projection in [ProjectionMode::Perspective, ProjectionMode::Orthographic] {
+            camera.projection = projection;
+            renderer
+                .prepare_frame(&queue, &targets, &camera, center, &style, None)
+                .unwrap();
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            renderer.encode(&device, &mut encoder, &mut targets, &style, None);
+            queue.submit([encoder.finish()]);
+            let pick = targets.request_pick(&device, &queue, [33, 31]);
+            wait(&device);
+            let hit = pick.try_get_hit().unwrap().unwrap().unwrap();
+            assert_eq!(hit.slot, 0);
+            let surface = hit.surface.unwrap();
+            let SurfacePrimitive::Triangle(index) = surface.primitive else {
+                panic!("expected a triangle")
+            };
+            let world = camera.unproject([33.0, 31.0], surface.view_depth, center, [64.0; 2]);
+            let (vertices, control) = renderer.surface.draw_buffers().unwrap();
+            let state = read_buffer(&device, &queue, control, 24);
+            let count = u32::from_le_bytes(state[16..20].try_into().unwrap());
+            assert!(index * 3 + 2 < count);
+            let end = (index as usize + 1) * 3 * VERTEX_STRIDE;
+            let bytes = read_buffer(&device, &queue, vertices, end as u64);
+            let expected = &bytes[end - 3 * VERTEX_STRIDE..];
+            assert_world_on_triangle(world, expected);
+        }
+    }
+
+    fn assert_world_on_triangle(world: [f32; 3], bytes: &[u8]) {
+        use crate::scene::{cross, dot};
+
+        let [a, b, c] = std::array::from_fn(|index| {
+            let offset = index * VERTEX_STRIDE;
+            std::array::from_fn(|axis| {
+                let start = offset + axis * 4;
+                f32::from_le_bytes(bytes[start..start + 4].try_into().unwrap())
+            })
+        });
+        let sub =
+            |left: [f32; 3], right: [f32; 3]| std::array::from_fn(|axis| left[axis] - right[axis]);
+        let normal = cross(sub(b, a), sub(c, a));
+        let tolerance = 0.000_1 * dot(normal, normal).sqrt();
+        assert!(
+            dot(normal, sub(world, a)).abs() < tolerance,
+            "point {world:?} is outside the triangle plane"
+        );
+        for (start, end) in [(a, b), (b, c), (c, a)] {
+            assert!(
+                dot(normal, cross(sub(end, start), sub(world, start))) >= -tolerance,
+                "point {world:?} is outside the triangle edges"
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a native wgpu adapter"]
+    fn surface_blends_neighboring_atom_colors_and_writes_atom_ids() {
+        let (adapter, device, queue) = crate::gpu::tests::device();
+        let mut renderer = Renderer::new(&adapter, &device).unwrap();
+        let mut molecule = one_atom_molecule();
+        molecule.visible[1] = true;
+        molecule.atoms[0].pos = [-1.0, 0.0, 0.0];
+        molecule.atoms[1].pos = [1.0, 0.0, 0.0];
+        molecule.color[0] = [1.0, 0.0, 0.0];
+        molecule.color[1] = [0.0, 1.0, 0.0];
+        molecule.explicit_color[..2].fill(true);
+        let style = Style {
+            surface: true,
+            ambient: 1.0,
+            direct: 0.0,
+            specular: 0.0,
+            ..Style::default()
+        };
+        let prepared = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
+        renderer.upload_surface(&device, &prepared).unwrap();
         renderer
-            .prepare_frame(&queue, &targets, &camera, center, &style, None)
+            .upload_surface_materials(
+                &device,
+                &queue,
+                &crate::render_data::surface_materials(&molecule, &style),
+            )
+            .unwrap();
+        let mut camera = Camera {
+            distance: 8.0,
+            ..Camera::default()
+        };
+        camera.set_angles(0.0, 0.0);
+        let mut targets = Targets::new(&device, [128, 128]).unwrap();
+        renderer
+            .prepare_frame(&queue, &targets, &camera, [0.0; 3], &style, None)
             .unwrap();
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         renderer.encode(&device, &mut encoder, &mut targets, &style, None);
         queue.submit([encoder.finish()]);
-        wait(&device);
-        assert!(matches!(
-            renderer.poll_surface(&device, &queue),
-            Some(Ok(super::SurfaceProgress::Ready(_)))
-        ));
 
-        let pick = targets.request_pick(&device, &queue, [32, 32]);
-        wait(&device);
-        assert_eq!(pick.try_get().unwrap().unwrap(), Some(0));
+        let colors = crate::gpu::tests::pixels(&device, &queue, targets.color(), targets.size);
+        let ids = read_ids(&device, &queue, &targets);
+        assert!(ids.contains(&1) && ids.contains(&2));
+        let mixed_pixels = colors
+            .chunks_exact(4)
+            .zip(ids)
+            .filter(|(rgba, id)| matches!(id, 1 | 2) && rgba[0] > 32 && rgba[1] > 32)
+            .count();
+        assert!(
+            mixed_pixels > 8,
+            "found {mixed_pixels} blended surface pixels"
+        );
     }
 
     #[test]
@@ -1646,6 +1747,7 @@ mod tests {
             spheres: false,
             lines: false,
             surface: true,
+            surface_kind: SurfaceKind::Vdw,
             ambient: 1.0,
             direct: 0.0,
             specular: 0.0,
@@ -1663,12 +1765,14 @@ mod tests {
             .map(|color| [color[0], color[1], color[2], 1.0])
             .collect();
 
-        for mode in [
-            SurfaceDrawMode::Solid,
-            SurfaceDrawMode::Wireframe,
-            SurfaceDrawMode::Dots,
+        for (mode, opacity) in [
+            (SurfaceDrawMode::Solid, 1.0),
+            (SurfaceDrawMode::Wireframe, 1.0),
+            (SurfaceDrawMode::Wireframe, 0.5),
+            (SurfaceDrawMode::Dots, 1.0),
         ] {
             style.surface_draw_mode = mode;
+            style.surface_opacity = opacity;
             if mode == SurfaceDrawMode::Dots {
                 renderer.clear_surface();
                 let dots = PreparedSurfaceDots::build(&molecule, &style)
@@ -1700,10 +1804,25 @@ mod tests {
                     Some(Ok(super::SurfaceProgress::Ready(_)))
                 ));
             }
-            assert!(
-                read_ids(&device, &queue, &targets).contains(&1),
-                "{mode:?} did not write a surface atom ID"
+            let covered = read_ids(&device, &queue, &targets)
+                .into_iter()
+                .position(|id| id == 1)
+                .unwrap_or_else(|| panic!("{mode:?} did not write a surface atom ID"));
+            let index = u32::try_from(covered).unwrap();
+            let pick = targets.request_pick(&device, &queue, [index % 64, index / 64]);
+            wait(&device);
+            let hit = pick
+                .try_get_hit()
+                .unwrap()
+                .unwrap()
+                .unwrap()
+                .surface
+                .unwrap();
+            assert_eq!(
+                matches!(hit.primitive, SurfacePrimitive::Dot(_)),
+                mode == SurfaceDrawMode::Dots
             );
+            assert!(hit.view_depth.is_finite() && hit.view_depth > 0.0);
         }
     }
 
@@ -1822,7 +1941,9 @@ mod tests {
         );
         let pick = targets.request_pick(device, queue, [32, 32]);
         wait(device);
-        assert_eq!(pick.try_get().unwrap().unwrap(), Some(1));
+        let hit = pick.try_get_hit().unwrap().unwrap().unwrap();
+        assert_eq!(hit.slot, 1);
+        assert!(hit.surface.is_none());
     }
 
     #[test]
@@ -1902,7 +2023,12 @@ mod tests {
         );
         let pick = transparent_targets.request_pick(&device, &queue, [32, 32]);
         wait(&device);
-        assert_eq!(pick.try_get().unwrap().unwrap(), Some(0));
+        let hit = pick.try_get_hit().unwrap().unwrap().unwrap();
+        assert_eq!(hit.slot, 0);
+        assert!(matches!(
+            hit.surface.unwrap().primitive,
+            SurfacePrimitive::Triangle(_)
+        ));
 
         assert_opaque_sphere_occludes_transparent_surface(
             &device,

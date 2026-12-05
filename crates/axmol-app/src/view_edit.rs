@@ -3,7 +3,8 @@ use std::collections::VecDeque;
 use crate::{
     AxmolApp,
     measurement::{MEASUREMENT_LIMIT, Measurement, valid_name},
-    scene::Representation,
+    scene::{Molecule, Representation},
+    selection::is_water_residue,
 };
 
 pub(super) enum ViewEdit<'a> {
@@ -28,6 +29,14 @@ struct RepresentationPatch {
 enum Patch {
     Representations(Vec<RepresentationPatch>),
     Measurement(String, Option<Measurement>),
+}
+
+fn default_surface_mask(molecule: &Molecule) -> Option<Vec<bool>> {
+    let includes_atom = |atom: &crate::scene::AtomView| !is_water_residue(&atom.residue_name);
+    if molecule.atoms.iter().any(includes_atom) && !molecule.atoms.iter().all(includes_atom) {
+        return Some(molecule.atoms.iter().map(includes_atom).collect());
+    }
+    None
 }
 
 impl Patch {
@@ -138,11 +147,16 @@ impl AxmolApp {
         let mut parts = Vec::new();
         for &kind in kinds {
             let old_show = self.style.representation(kind);
+            let default_mask = if kind == Representation::Surface && show && scope.is_none() {
+                self.mol.as_ref().and_then(default_surface_mask)
+            } else {
+                None
+            };
             let old_mask = self
                 .mol
                 .as_mut()
                 .map(|mol| &mut mol.representation_masks[kind as usize]);
-            let mut next = scope.map(|scope| {
+            let mut next = scope.map_or(default_mask, |scope| {
                 let mut mask = old_mask
                     .as_ref()
                     .and_then(|mask| (**mask).clone())
@@ -152,7 +166,7 @@ impl AxmolApp {
                         *visible = show;
                     }
                 }
-                mask
+                Some(mask)
             });
             let new_show = if scope.is_some() { old_show } else { show };
             let mask_changed = old_mask.as_ref().is_some_and(|mask| **mask != next);
@@ -203,5 +217,47 @@ impl AxmolApp {
         }
         self.say("undid last view edit");
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use axmol_io::ImportFormat;
+
+    use super::*;
+    use crate::surface::SurfaceKind;
+
+    #[test]
+    fn show_surface_defaults_to_ses_without_water_and_accepts_explicit_scope() {
+        let mut viewer = AxmolApp::new(None, Vec::new(), None, Arc::default());
+        viewer.load_text(crate::DEMO_PDB, ImportFormat::Pdb, "1tii.pdb");
+        viewer.run_command("show surface");
+        assert_eq!(viewer.style.surface_kind, SurfaceKind::Ses);
+        let molecule = viewer.mol.as_ref().unwrap();
+        let slot = |is_water| {
+            molecule
+                .atoms
+                .iter()
+                .position(|atom| is_water_residue(&atom.residue_name) == is_water)
+                .unwrap()
+        };
+        let (protein, water) = (slot(false), slot(true));
+        let contains = |viewer: &AxmolApp, slot| {
+            viewer.mol.as_ref().unwrap().representation_at(
+                &viewer.style,
+                Representation::Surface,
+                slot,
+            )
+        };
+        assert!(contains(&viewer, protein));
+        assert!(!contains(&viewer, water));
+        viewer.run_command("show surface, water");
+        assert!(contains(&viewer, water));
+        viewer.run_command("undo");
+        assert!(!contains(&viewer, water));
+        viewer.run_command("surface_mode vdw");
+        assert_eq!(viewer.style.surface_kind, SurfaceKind::Vdw);
     }
 }

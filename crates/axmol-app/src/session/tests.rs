@@ -31,6 +31,48 @@ fn payload(path: &Path) -> Value {
 }
 
 #[test]
+fn surface_color_overrides_survive_session_restore_and_frame_changes() {
+    use crate::render_data::surface_materials;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("surface-colors.axmol");
+    let mut viewer = app();
+    viewer.load_text(MODELS, ImportFormat::Pdb, "models.pdb");
+    let materials =
+        |viewer: &AxmolApp| surface_materials(viewer.mol.as_ref().unwrap(), &viewer.style);
+    let defaults = materials(&viewer);
+    viewer.save_session(&path, false).unwrap();
+    let mut legacy = payload(&path);
+    assert_eq!(legacy["schema_minor"], 0);
+    legacy["view"]["atoms"][0]["color"] = json!([1.0, 0.0, 0.0]);
+    container::write(&path, &legacy).unwrap();
+    viewer.open_session(&path).unwrap();
+    assert_eq!(materials(&viewer), [[1.0, 0.0, 0.0, 1.0], defaults[1]]);
+
+    viewer.run_command("color by element");
+    let elemental = materials(&viewer);
+    assert_ne!(elemental, defaults);
+    viewer.save_session(&path, false).unwrap();
+    let mut data = payload(&path);
+    assert_eq!(data["schema_minor"], 5);
+    assert_eq!(data["required_features"], json!([SURFACE_COLOR_OVERRIDES]));
+    assert_eq!(data["view"]["atoms"][0]["explicit_color"], true);
+    viewer.open_session(&path).unwrap();
+    viewer.activate_record(0, 1).unwrap();
+    assert_eq!(materials(&viewer), elemental);
+
+    data["required_features"] = json!([]);
+    container::write(&path, &data).unwrap();
+    assert!(
+        viewer
+            .open_session(&path)
+            .unwrap_err()
+            .contains("surface color overrides")
+    );
+    assert_eq!(materials(&viewer), elemental);
+}
+
+#[test]
 fn opens_frozen_v1_file() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("session-1.0.axmol");
@@ -49,9 +91,86 @@ fn opens_frozen_v1_file() {
         ("LABEL".into(), "first line\nsecond line".into())
     );
     assert!(viewer.mol.as_ref().unwrap().bonds.is_empty());
+    assert_eq!(viewer.cam.projection, ProjectionMode::Perspective);
     assert!(viewer.named_measurements.is_empty());
     viewer.activate_record(0, 0).unwrap();
     assert_eq!(viewer.mol.as_ref().unwrap().atoms[1].pos, [1.4, 0.0, 0.0]);
+}
+
+#[test]
+fn orthographic_camera_requires_and_restores_schema_1_4() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("orthographic.axmol");
+    let mut viewer = app();
+    viewer.load_text(MODELS, ImportFormat::Pdb, "models.pdb");
+    viewer.run_command("projection orthographic");
+    viewer.save_session(&path, false).unwrap();
+
+    let mut data = payload(&path);
+    assert_eq!(data["schema_minor"], 4);
+    assert_eq!(data["required_features"], json!(["orthographic_camera"]));
+    assert_eq!(data["view"]["camera"]["projection"], "orthographic");
+    viewer.run_command("projection perspective");
+    viewer.open_session(&path).unwrap();
+    assert_eq!(viewer.cam.projection, ProjectionMode::Orthographic);
+
+    data["required_features"] = json!([]);
+    container::write(&path, &data).unwrap();
+    assert!(
+        viewer
+            .open_session(&path)
+            .unwrap_err()
+            .contains("camera projection")
+    );
+    assert_eq!(viewer.cam.projection, ProjectionMode::Orthographic);
+}
+
+#[test]
+fn xyz_records_restore_independent_topologies_from_the_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("two.xyz");
+    std::fs::write(&file, "2\nCO\nC 0 0 0\nO 1.2 0 0\n\n1\nHelium\nHe 4 0 0\n").unwrap();
+    let path = dir.path().join("xyz.axmol");
+    let mut viewer = app();
+    viewer
+        .execute(crate::command::Command::Load(&file))
+        .unwrap();
+    assert_eq!(
+        viewer.mol.as_ref().unwrap().bonds[0].source,
+        axmol_core::BondSource::GeometryInferred
+    );
+    viewer.activate_record(1, 0).unwrap();
+    viewer.save_session(&path, false).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    let mut data = payload(&path);
+    assert_eq!(data["schema_minor"], 4);
+    assert_eq!(data["required_features"], json!(["xyz_records"]));
+    assert_eq!(data["records"][1]["format"], "xyz");
+
+    let mut restored = app();
+    restored.open_session(&path).unwrap();
+    assert_eq!(restored.cam.projection, ProjectionMode::Perspective);
+    let molecule = restored.mol.as_ref().unwrap();
+    assert_eq!(molecule.name, "Helium");
+    assert_eq!(
+        molecule.atoms[0].pos.map(f32::to_bits),
+        [4.0, 0.0, 0.0].map(f32::to_bits)
+    );
+    let primitives = crate::render_data::primitives(molecule, &restored.style, 0);
+    assert!(matches!(
+        primitives.as_slice(),
+        [crate::render_data::Primitive::Sphere { .. }]
+    ));
+    data["required_features"] = json!(["orthographic_camera"]);
+    data["view"]["camera"]["projection"] = json!("orthographic");
+    container::write(&path, &data).unwrap();
+    assert!(
+        restored
+            .open_session(&path)
+            .unwrap_err()
+            .contains("XYZ records")
+    );
+    assert_eq!(restored.cam.projection, ProjectionMode::Perspective);
 }
 
 #[test]
@@ -85,14 +204,14 @@ fn saves_all_independent_records_and_ligand_metadata() {
     let source = dir.path().join("records.sdf");
     fs::write(&source, SDF).unwrap();
     let mut viewer = app();
-    viewer.load_path(source.to_str().unwrap()).unwrap();
+    viewer.load_path(&source).unwrap();
     viewer.activate_record(1, 0).unwrap();
     viewer.save_session(&path, false).unwrap();
     assert_eq!(payload(&path)["schema_minor"], 0);
     fs::rename(source, dir.path().join("moved.sdf")).unwrap();
 
     let mut reopened = app();
-    reopened.load_path(path.to_str().unwrap()).unwrap();
+    reopened.load_path(&path).unwrap();
     let file = reopened.loaded.as_ref().unwrap();
     assert_eq!(file.active, Some((1, 0)));
     assert_eq!(file.result.structures().len(), 3);
@@ -588,7 +707,7 @@ fn restores_amber_netcdf_time_and_cell_without_the_original_files() {
     )
     .unwrap();
     let mut viewer = app();
-    viewer.load_path(topology.to_str().unwrap()).unwrap();
+    viewer.load_path(&topology).unwrap();
     viewer.attach_trajectory(&source).unwrap();
     viewer.activate_record(0, 1).unwrap();
     let before = viewer.active_frame().unwrap();

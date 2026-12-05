@@ -104,7 +104,7 @@ fn changing_objects_and_read_failures_hold_the_displayed_frame() {
     let water = app.loaded.as_ref().unwrap().identity().unwrap().0;
     let other = dir.path().join("other.gro");
     std::fs::write(&other, GRO).unwrap();
-    app.append_path(other.to_str().unwrap()).unwrap();
+    app.append_path(&other).unwrap();
     let other = app.loaded.as_ref().unwrap().identity().unwrap().0;
     app.focus_object(Some(&water.get().to_string())).unwrap();
     app.run_command("play");

@@ -80,6 +80,65 @@ fn frame<'a>(app: &'a AxmolApp, additional: &'a [RenderObject<'a>]) -> viewport:
 }
 
 #[test]
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "known points lie inside the test viewport"
+)]
+fn wireframe_picks_distinguish_objects_with_matching_atom_serials() {
+    let mut app = app();
+    let left = concat!(
+        "HETATM    7  C1  LIG A   1      -3.000  -1.000   0.000  1.00  0.00           C\n",
+        "HETATM    8  O1  LIG A   1      -3.000   1.000   0.000  1.00  0.00           O\n",
+        "CONECT    7    8\nEND\n",
+    );
+    let right = left.replace("-3.000", " 3.000");
+    app.load_text(left, ImportFormat::Pdb, "left.pdb");
+    app.run_command("hide everything");
+    app.run_command("show lines");
+    app.append_result(
+        import_text(ImportFormat::Pdb, &right).unwrap(),
+        "right.pdb".into(),
+    )
+    .unwrap();
+    app.run_command("hide everything");
+    app.run_command("show lines");
+    app.cam.set_angles(0.0, 0.0);
+
+    for focus in ["2", "1"] {
+        app.focus_object(Some(focus)).unwrap();
+        let additional = [app.other_objects[0].render_object()];
+        let frame = frame(&app, &additional);
+        let cpu = raster::render_primitives(
+            frame.molecule.center,
+            frame.camera,
+            frame.style,
+            frame.size,
+            frame.geometry().unwrap().0,
+        );
+        let labels = [-3.0, 3.0].map(|x| {
+            let point = frame
+                .camera
+                .project([x, 0.3, 0.0], frame.molecule.center, 256.0, 192.0)
+                .unwrap();
+            let id = cpu.pick_id[point.y.round() as usize * cpu.width + point.x.round() as usize];
+            app.describe_bond_pick(usize::try_from(id).unwrap())
+                .unwrap()
+        });
+        assert!(labels[0].contains("object 1, instance 1"));
+        assert!(labels[1].contains("object 2, instance 2"));
+        for label in labels {
+            assert!(
+                label.contains("unknown order, file")
+                    && label.contains("C1")
+                    && label.contains("O1"),
+                "{label}"
+            );
+        }
+    }
+}
+
+#[test]
 fn cpu_picks_keep_their_object_and_instance_when_focus_changes() {
     let mut app = two_objects();
     let picks = |app: &AxmolApp| {
@@ -105,6 +164,7 @@ fn cpu_picks_keep_their_object_and_instance_when_focus_changes() {
     let inactive = viewport::Pick {
         pixel: [80, 96],
         result: Ok(Some(1)),
+        surface: None,
     };
     app.on_pick(inactive, 256.0, 192.0);
     assert!(app.measure.a.is_none());

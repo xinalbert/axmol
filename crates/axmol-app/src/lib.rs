@@ -142,6 +142,11 @@ impl MolecularObject {
     pub fn frame(&self) -> &CoordinateFrame {
         &self.frame
     }
+    /// Shares the displayed coordinate frame with a background reader.
+    #[must_use]
+    pub fn shared_frame(&self) -> Arc<CoordinateFrame> {
+        Arc::clone(&self.frame)
+    }
 }
 
 #[derive(Debug, Clone, Copy)]

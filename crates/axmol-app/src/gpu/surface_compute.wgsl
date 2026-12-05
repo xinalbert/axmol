@@ -22,8 +22,9 @@ struct FieldSample {
 
 struct SurfaceVertex {
     position: array<f32, 3>,
-    normal: array<f32, 3>,
+    normal: array<u32, 2>,
     owner: u32,
+    color_owner: u32,
 }
 
 struct MeshControl {
@@ -242,21 +243,16 @@ fn interpolate_edge(first_point: vec3u, second_point: vec3u, point_dims: vec3u) 
     let second_world = params.origin_spacing.xyz + vec3f(point_b) * spacing;
     let atom_index = select(second.atom, first.atom, first.distance < 0.0);
     let world = mix(first_world, second_world, fraction);
-    var direction = vec3f(0.0);
+    // Interpolate the field gradient across the edge so lighting is independent
+    // of which atom owns the vertex.
+    var direction = mix(field_gradient(point_a, point_dims), field_gradient(point_b, point_dims), fraction);
     if params.volume_spacing.w > 0.0 {
-        let gradient = mix(field_gradient(point_a, point_dims), field_gradient(point_b, point_dims), fraction);
-        let largest = max(abs(gradient.x), max(abs(gradient.y), abs(gradient.z)));
+        let largest = max(abs(direction.x), max(abs(direction.y), abs(direction.z)));
         if largest > 0.0 {
-            direction = gradient / largest;
+            direction /= largest;
         }
-    } else {
+    } else if dot(direction, direction) <= 1e-12 {
         direction = world - atoms[atom_index].center_radius.xyz;
-    }
-    if params.ses.x > 0.0 || params.gaussian.x > 0.0 {
-        let gradient = mix(field_gradient(point_a, point_dims), field_gradient(point_b, point_dims), fraction);
-        if dot(gradient, gradient) > 1e-12 {
-            direction = gradient;
-        }
     }
     var normal = vec3f(0.0, 0.0, 1.0);
     if dot(direction, direction) > 1e-14 {
@@ -267,13 +263,17 @@ fn interpolate_edge(first_point: vec3u, second_point: vec3u, point_dims: vec3u) 
 
 fn write_vertex(index: u32, vertex: EdgeVertex, triangle_owner: u32) {
     var owner = 0xffffffffu;
+    var color_owner = 0xffffffffu;
     if params.volume_spacing.w == 0.0 {
         owner = atoms[triangle_owner].owner;
+        // Shared edges supply the same color to both triangles, independent of picking.
+        color_owner = atoms[vertex.atom].owner;
     }
     vertices[index] = SurfaceVertex(
         array(vertex.position.x, vertex.position.y, vertex.position.z),
-        array(vertex.normal.x, vertex.normal.y, vertex.normal.z),
-        owner
+        array(pack2x16snorm(vertex.normal.xy), pack2x16snorm(vec2f(vertex.normal.z, 0.0))),
+        owner,
+        color_owner,
     );
 }
 

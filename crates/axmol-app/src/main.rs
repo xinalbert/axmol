@@ -12,11 +12,13 @@
 //! Screenshot mode preserves keyboard focus by default. Pass
 //! `--capture-foreground` to activate the window for capture.
 
-#![forbid(unsafe_code)]
+#![cfg_attr(not(target_os = "windows"), forbid(unsafe_code))]
 #![deny(rust_2018_idioms)]
 
 mod capture;
+mod command;
 mod desktop_scene;
+mod dssp_job;
 mod elements;
 mod export_structure;
 mod gpu;
@@ -38,7 +40,7 @@ mod volume;
 
 use std::{
     collections::{BTreeMap, VecDeque},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -53,10 +55,11 @@ use axmol_io::{ImportFormat, ImportResult, ImportedStructure, MdcrdBox, Trajecto
 use axmol_select::parse_selection;
 
 use crate::{
+    command::{Color, Command, Selection},
     measurement::Measurement,
     representation::Backbone,
     scalar_color::ScalarField,
-    scene::{Camera, Molecule, Representation, Style},
+    scene::{Camera, Molecule, ProjectionMode, Representation, Style},
     surface::{GAUSSIAN_ISO_RANGE, GAUSSIAN_SCALE_RANGE, SurfaceDrawMode, SurfaceKind},
     view_edit::{History, ViewEdit},
     volume::Volume,
@@ -76,6 +79,7 @@ struct LoadedFile {
     active: Option<(usize, usize)>,
     identities: Vec<Option<(ObjectKey, InstanceKey)>>,
     session: Option<session::SessionState>,
+    dssp: dssp_job::State,
 }
 
 impl LoadedFile {
@@ -108,6 +112,7 @@ struct AxmolApp {
     measure_kind: measurement::Kind,
     history: History,
     playback: playback::Playback,
+    dssp_job: Option<dssp_job::Job>,
     viewport: viewport::Viewport,
     shot: Option<PathBuf>,
     commands: VecDeque<String>,
@@ -151,6 +156,7 @@ impl AxmolApp {
             measure_kind: measurement::Kind::default(),
             history: History::default(),
             playback: playback::Playback::default(),
+            dssp_job: None,
             viewport: viewport::Viewport::default(),
             deadline: None,
             occluded_frames,
@@ -164,7 +170,7 @@ impl AxmolApp {
             dirty: true,
             geometry_dirty: true,
         };
-        app.load_text(DEMO_PDB, ImportFormat::Pdb, "1tii.pdb");
+        app.submit(Command::demo());
         app
     }
 
@@ -178,30 +184,25 @@ impl AxmolApp {
         }
     }
 
+    #[cfg(test)]
     fn load_text(&mut self, text: &str, format: ImportFormat, name: &str) {
-        match axmol_io::import_text(format, text)
-            .map_err(|error| error.to_string())
-            .and_then(|result| self.load_result(result, name.to_owned()))
-        {
-            Ok(()) => {}
-            Err(error) => self.say(format!("load failed: {error}")),
-        }
+        self.submit(Command::LoadText { text, format, name });
     }
 
-    fn load_path(&mut self, path: &str) -> Result<(), String> {
-        let pb = PathBuf::from(path);
-        if session::is_session_path(&pb) {
-            return self.session_command(session::SessionCommand::Open(&pb));
+    fn load_path(&mut self, path: &Path) -> Result<(), String> {
+        if session::is_session_path(path) {
+            return self.session_command(session::SessionCommand::Open(path));
         }
-        if trajectory_format(&pb).is_some() {
+        if trajectory_format(path).is_some() {
             return Err("open the matching GRO or PDB, then use Attach trajectory".into());
         }
-        if pb
+        if path
             .extension()
             .and_then(|ext| ext.to_str())
             .is_some_and(|ext| ext.eq_ignore_ascii_case("dx"))
         {
-            let volume = Volume::load(&pb).map_err(|error| format!("{path}: {error}"))?;
+            let volume =
+                Volume::load(path).map_err(|error| format!("{}: {error}", path.display()))?;
             self.say(volume.description());
             self.volume = Some(volume);
             self.fit_volume();
@@ -211,13 +212,31 @@ impl AxmolApp {
             }
             return Ok(());
         }
-        let result = axmol_io::import_file(&pb).map_err(|error| format!("{path}: {error}"))?;
-        let name = pb
+        let result =
+            axmol_io::import_file(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let name = path
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or("molecule")
             .to_string();
         self.load_result(result, name)
+    }
+
+    fn open_dropped_files(&mut self, ctx: &egui::Context) {
+        let files = ctx.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
+        let mut opened = false;
+        for file in files {
+            let path = file.path();
+            let command = if opened {
+                Command::Append(path)
+            } else {
+                Command::Load(path)
+            };
+            match self.execute(command) {
+                Ok(()) => opened = true,
+                Err(error) => self.say(error),
+            }
+        }
     }
 
     fn load_result(&mut self, result: ImportResult, name: String) -> Result<(), String> {
@@ -373,10 +392,10 @@ impl AxmolApp {
             .set_object_frame(object, data)
             .map_err(|error| error.to_string())?;
         self.measure_pick = None;
-        if file.active.is_some_and(|(previous, _)| previous == record)
-            && let Some(previous) = self.mol.take()
-        {
+        let same_record = file.active.is_some_and(|(previous, _)| previous == record);
+        if same_record && let Some(previous) = self.mol.take() {
             molecule.color = previous.color;
+            molecule.explicit_color = previous.explicit_color;
             molecule.visible = previous.visible;
             molecule.selected = previous.selected;
             molecule.representation_masks = previous.representation_masks;
@@ -401,6 +420,9 @@ impl AxmolApp {
         file.active = Some((record, frame));
         self.mol = Some(molecule);
         self.backbone = None;
+        if !same_record {
+            self.set_initial_representation();
+        }
         self.invalidate_geometry();
         if let Some(message) = message {
             self.say(message);
@@ -507,40 +529,45 @@ impl AxmolApp {
         }
     }
 
-    fn select_expr(&mut self, expr: &str) {
+    fn select_expr(&mut self, expr: &str) -> Result<(), String> {
         if self.mol.is_none() {
-            self.say("load a molecule first");
-            return;
+            return Err("load a molecule first".into());
         }
         // Normalise the PyMOL shorthand the crate's grammar does not spell out:
         // `elem` → `element`, `/C` → `chain C`, `.12` → `resi 12`.
         let text = normalize_selection(expr);
+        let prior = ["sel", "previous"].map(|name| self.sel_store.get(name).cloned());
         self.refresh_sel();
-        match parse_selection(&text) {
-            Ok(parsed) => {
-                let mol = self.mol.clone().expect("checked above");
-                let mask = selection::eval(&mol, &self.sel_store, &parsed);
-                let n = mask.iter().filter(|b| **b).count();
-                if let Some(mol) = self.mol.as_mut() {
-                    mol.set_selection(mask);
-                }
-                self.say(format!("selected {n} atoms  ({})", text.trim()));
-                self.invalidate_geometry();
+        let result = if let Ok(parsed) = parse_selection(&text) {
+            let mol = self.mol.as_mut().ok_or("load a molecule first")?;
+            let mask = selection::eval(mol, &self.sel_store, &parsed);
+            let n = mask.iter().filter(|b| **b).count();
+            mol.set_selection(mask);
+            self.say(format!("selected {n} atoms  ({})", text.trim()));
+            self.invalidate_geometry();
+            Ok(())
+        } else {
+            // Last resort: treat the line as a list of keyword atoms.
+            let words: Vec<&str> = expr.split_whitespace().collect();
+            if words.is_empty() {
+                Err("usage: select <expr>   (help)".into())
+            } else {
+                self.select_words(&words)
             }
-            Err(e) => {
-                // Last resort: treat the line as a list of keyword atoms.
-                let words: Vec<&str> = expr.split_whitespace().collect();
-                if words.is_empty() {
-                    self.say("usage: select <expr>   (help)");
+        };
+        if result.is_err() {
+            for (name, mask) in ["sel", "previous"].into_iter().zip(prior) {
+                if let Some(mask) = mask {
+                    self.sel_store.define(name, mask);
                 } else {
-                    self.select_words(&words);
-                    let _ = e;
+                    self.sel_store.named.remove(name);
                 }
             }
         }
+        result
     }
 
-    fn select_words(&mut self, words: &[&str]) {
+    fn select_words(&mut self, words: &[&str]) -> Result<(), String> {
         // PyMOL-style atoms: [selection and|or|not] [sele] [atom...]
         // Keywords: /chain | .resi | elem X | element X | name X | resi a-b |
         // protein | polymer | organic | het | solvent | water | all | none
@@ -559,9 +586,7 @@ impl AxmolApp {
             if let Some(o) = op {
                 i += 1;
                 if i < words.len() {
-                    let Some(m) = self.select_atom_mask(&mut i, words) else {
-                        return;
-                    };
+                    let m = self.select_atom_mask(&mut i, words)?;
                     mask = Some(match (mask, o) {
                         (Some(a), "and") => a.into_iter().zip(m).map(|(x, y)| x && y).collect(),
                         (Some(a), "or") => a.into_iter().zip(m).map(|(x, y)| x || y).collect(),
@@ -579,18 +604,13 @@ impl AxmolApp {
                 i += 1;
                 continue;
             }
-            let Some(m) = self.select_atom_mask(&mut i, words) else {
-                return;
-            };
+            let m = self.select_atom_mask(&mut i, words)?;
             mask = Some(match mask {
                 None => m,
                 Some(a) => a.into_iter().zip(m).map(|(x, y)| x && y).collect(),
             });
         }
-        let Some(mut mask) = mask else {
-            self.say("nothing selected");
-            return;
-        };
+        let mut mask = mask.ok_or("nothing selected")?;
         if negate {
             for v in &mut mask {
                 *v = !*v;
@@ -602,14 +622,12 @@ impl AxmolApp {
         }
         self.say(format!("selected {n} atoms"));
         self.invalidate_geometry();
+        Ok(())
     }
 
     /// Parses one simple atom mask starting at `*cursor`, advancing it.
-    fn select_atom_mask(&mut self, cursor: &mut usize, words: &[&str]) -> Option<Vec<bool>> {
-        let Some(mol) = self.mol.clone() else {
-            self.say("load a molecule first");
-            return None;
-        };
+    fn select_atom_mask(&self, cursor: &mut usize, words: &[&str]) -> Result<Vec<bool>, String> {
+        let mol = self.mol.as_ref().ok_or("load a molecule first")?;
         let n = mol.atoms.len();
         let w = words.get(*cursor).copied().unwrap_or("all");
         let lw = w.to_ascii_lowercase();
@@ -670,7 +688,7 @@ impl AxmolApp {
         } else if selection::is_keyword(&lw) {
             // One definition lives in selection.rs (both here and in the crate's
             // `Named` path), so the word means the same thing either way.
-            selection::keyword_mask(&mol, lw.as_str())
+            selection::keyword_mask(mol, lw.as_str())
         } else {
             // Try the crate's grammar; fall back to a named selection.
             let mut rest = vec![w];
@@ -680,20 +698,19 @@ impl AxmolApp {
             let expr = rest.join(" ");
             *cursor = words.len();
             match parse_selection(&expr) {
-                Ok(parsed) => selection::eval(&mol, &self.sel_store, &parsed),
+                Ok(parsed) => selection::eval(mol, &self.sel_store, &parsed),
                 Err(_) => {
                     if let Some(m) = self.sel_store.get(&expr)
                         && m.len() == n
                     {
                         m.clone()
                     } else {
-                        self.say(format!("cannot select {expr}"));
-                        return Some(vec![false; n]);
+                        return Err(format!("cannot select {expr}"));
                     }
                 }
             }
         };
-        Some(out)
+        Ok(out)
     }
 
     fn display_command(&mut self, show: bool, args: &str) -> Result<(), String> {
@@ -752,6 +769,27 @@ impl AxmolApp {
         Ok(())
     }
 
+    fn set_initial_representation(&mut self) {
+        for kind in Representation::ALL {
+            self.style.set_representation(kind, false);
+        }
+        self.style.cartoon = self.viewport.gpu_enabled()
+            && self.active_structure().is_some_and(|structure| {
+                structure
+                    .topology()
+                    .residues()
+                    .iter()
+                    .any(|residue| selection::is_polymer_residue(residue.name()))
+            });
+        self.prepare_backbone();
+        self.style.cartoon = self.backbone.as_ref().is_some_and(|backbone| {
+            backbone.as_ref().is_ok_and(|backbone| {
+                !backbone.bases.is_empty() || backbone.spans.iter().any(|span| !span.trace_only)
+            })
+        });
+        self.style.spheres = !self.style.cartoon;
+    }
+
     fn prepare_backbone(&mut self) {
         if self.backbone.is_some() || !self.viewport.gpu_enabled() {
             return;
@@ -768,7 +806,8 @@ impl AxmolApp {
             .into_iter()
             .any(|kind| kind.is_backbone() && mol.has_representation(&self.style, kind))
         {
-            let backbone = Backbone::build_frame(structure, frame, data, mol);
+            let backbone =
+                Backbone::build_frame(structure, frame, data, mol, self.dssp_assignment());
             if let Err(error) = &backbone {
                 self.say(error);
             }
@@ -790,8 +829,14 @@ impl AxmolApp {
         let Some(cmd) = it.next() else { return };
         let args: Vec<&str> = it.collect();
         let normalized_command = cmd.to_ascii_lowercase();
+        if let Some(command) = Command::parse(&normalized_command, line[cmd.len()..].trim()) {
+            match command {
+                Ok(command) => self.submit(command),
+                Err(error) => self.say(error),
+            }
+            return;
+        }
         match normalized_command.as_str() {
-            "select" => self.select_expr(&args.join(" ")),
             "show" | "hide" => {
                 if let Err(error) =
                     self.display_command(cmd.eq_ignore_ascii_case("show"), &args.join(" "))
@@ -838,85 +883,6 @@ impl AxmolApp {
                 self.style.surface_draw_mode = mode;
                 self.invalidate_geometry();
                 self.say(format!("surface display: {}", mode.name()));
-            }
-            "color" => {
-                // Any comma is just a separator (PyMOL uses "color red, sel").
-                let args: Vec<&str> = args
-                    .iter()
-                    .flat_map(|a| a.split(','))
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .collect();
-                let mode = args.first().copied().unwrap_or("cpk");
-                if let Some(field) = ScalarField::ALL
-                    .into_iter()
-                    .find(|field| field.name() == mode)
-                {
-                    self.scalar_color_command(field, &args[1..]);
-                    return;
-                }
-                let Some(mol) = self.mol.as_mut() else {
-                    self.say("load a molecule first");
-                    return;
-                };
-                let any_sel = mol.selected.iter().any(|s| *s);
-                match mode {
-                    "cpk" | "element" => mol.color_cpk(),
-                    "chain" | "spectrum" => mol.color_chain(),
-                    "all" if args.len() == 1 => {
-                        for c in &mut mol.color {
-                            *c = [0.75, 0.75, 0.75];
-                        }
-                        self.say("coloured all atoms grey");
-                    }
-                    other => {
-                        // Colour a selection: either numbers ("color 0.8 0.2 0.2")
-                        // or a name ("color red"). Applies to the current
-                        // selection, or to everything if nothing is selected.
-                        let rgb = if let Ok(r) = other.parse::<f32>() {
-                            if let (Some(g), Some(b)) = (
-                                args.get(1).and_then(|v| v.parse::<f32>().ok()),
-                                args.get(2).and_then(|v| v.parse::<f32>().ok()),
-                            ) {
-                                [r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0)]
-                            } else {
-                                self.say("colour needs three numbers 0..1");
-                                return;
-                            }
-                        } else if let Some(c) = named_color(other) {
-                            c
-                        } else {
-                            // `color_names()` is the same table the lookup above
-                            // uses, so the hint can never list a name the
-                            // command would then refuse.
-                            let mut near: Vec<&str> = elements::color_names()
-                                .into_iter()
-                                .filter(|c| c.starts_with(&other.to_ascii_lowercase()))
-                                .take(6)
-                                .collect();
-                            if near.is_empty() {
-                                near =
-                                    vec!["carbon", "nitrogen", "oxygen", "yellow", "white", "gray"];
-                            }
-                            self.say(format!("unknown color {other} (try: {})", near.join(", ")));
-                            return;
-                        };
-                        if any_sel {
-                            mol.color_selected(rgb);
-                            let n = mol.selected.iter().filter(|s| **s).count();
-                            self.say(format!(
-                                "coloured {n} selected atoms {other} [{}] [{}] [{}]",
-                                rgb[0], rgb[1], rgb[2]
-                            ));
-                        } else {
-                            for c in &mut mol.color {
-                                *c = rgb;
-                            }
-                            self.say(format!("coloured all atoms {other}"));
-                        }
-                    }
-                }
-                self.invalidate_geometry();
             }
             "angle" | "dihedral" | "measure" | "undo" => {
                 if let Err(error) = self.measurement_command(cmd, &args) {
@@ -1039,27 +1005,6 @@ impl AxmolApp {
                     self.say(format!("{n} atoms; first {shown}: {buf}"));
                 }
             }
-            "unselect" => {
-                if let Some(mol) = self.mol.as_mut() {
-                    let n = mol.atoms.len();
-                    mol.set_selection(vec![false; n]);
-                }
-                self.invalidate_geometry();
-                self.say("selection cleared");
-            }
-            "invert" => {
-                if let Some(mol) = self.mol.as_mut() {
-                    let mut m = mol.selected.clone();
-                    for b in &mut m {
-                        *b = !*b;
-                    }
-                    let n = m.iter().filter(|b| **b).count();
-                    mol.set_selection(m);
-                    self.say(format!("inverted: {n} atoms selected"));
-                }
-                self.invalidate_geometry();
-            }
-            "demo" => self.load_text(DEMO_PDB, ImportFormat::Pdb, "1tii.pdb"),
             "centre" | "center" | "view" => {
                 // `centre` recentres; `view` with a direction also resets the
                 // orbit angles, like the camera buttons in the Display panel.
@@ -1100,28 +1045,20 @@ impl AxmolApp {
                 self.fit_scene();
                 self.dirty = true;
             }
+            "projection" => match args.as_slice() {
+                [] => self.say(format!("projection: {}", self.cam.projection.name())),
+                [mode] if mode.eq_ignore_ascii_case("perspective") => {
+                    self.submit(Command::Projection(ProjectionMode::Perspective));
+                }
+                [mode] if mode.eq_ignore_ascii_case("orthographic") => {
+                    self.submit(Command::Projection(ProjectionMode::Orthographic));
+                }
+                _ => self.say("usage: projection [perspective|orthographic]"),
+            },
             "zoom" => {
                 if let Some(v) = args.first().and_then(|a| a.parse::<f32>().ok()) {
                     self.cam.zoom = v.max(0.05);
                     self.dirty = true;
-                }
-            }
-            "open" | "load" | "append" => {
-                let path = line[cmd.len()..].trim();
-                let path = path
-                    .strip_prefix('"')
-                    .and_then(|value| value.strip_suffix('"'))
-                    .unwrap_or(path);
-                if cmd.eq_ignore_ascii_case("append") {
-                    if let Err(error) = self.append_path(path) {
-                        self.say(format!("append failed: {error}"));
-                    }
-                } else if path == "demo" {
-                    self.load_text(DEMO_PDB, ImportFormat::Pdb, "1tii.pdb");
-                } else if path.is_empty() {
-                    self.say("usage: open <structure, .axmol session or .dx file>");
-                } else if let Err(error) = self.load_path(path) {
-                    self.say(format!("load failed: {error}"));
                 }
             }
             "objects" => self.list_objects(),
@@ -1258,7 +1195,10 @@ impl AxmolApp {
                     "show|hide X      sticks / spheres / lines / cartoon / ribbon / putty / surface",
                     "show X, expr     display on a selection (e.g. chain A or ligand)",
                     "hide everything  disable the display representations",
-                    "color MODE       cpk / chain / sel / red / blue ... ",
+                    "projection [perspective|orthographic]  camera projection",
+                    "dssp [auto|on|file|list]  choose the secondary structure source or list DSSP results",
+                    "color MODE       element / chain / red / blue ...",
+                    "color by element|chain",
                     "color r g b      numbers 0..1, applied to selection",
                     "color FIELD [min max]  b_factor / occupancy / partial_charge",
                     "volume            show the active map and range",
@@ -1375,25 +1315,11 @@ impl AxmolApp {
         }
     }
 
-    fn scalar_color_command(&mut self, field: ScalarField, args: &[&str]) {
-        let limits = match args {
-            [] => None,
-            [min, max] => {
-                let (Ok(min), Ok(max)) = (min.parse::<f64>(), max.parse::<f64>()) else {
-                    self.say("scalar color range needs two finite numbers");
-                    return;
-                };
-                Some([min, max])
-            }
-            _ => {
-                self.say(format!("usage: color {} [minimum maximum]", field.name()));
-                return;
-            }
-        };
-        self.apply_scalar_color(field, limits);
-    }
-
-    fn apply_scalar_color(&mut self, field: ScalarField, limits: Option<[f64; 2]>) {
+    fn apply_scalar_color(
+        &mut self,
+        field: ScalarField,
+        limits: Option<[f64; 2]>,
+    ) -> Result<(), String> {
         let Some((file, (record, _), data)) = self.loaded.as_ref().and_then(|file| {
             let (object, _) = file.identity()?;
             Some((
@@ -1402,27 +1328,21 @@ impl AxmolApp {
                 self.document.object(object).ok()?.frame(),
             ))
         }) else {
-            self.say("load a molecule first");
-            return;
+            return Err("load a molecule first".into());
         };
-        let Some(molecule) = self.mol.as_mut() else {
-            self.say("load a molecule first");
-            return;
-        };
-        let result = field.apply_frame(molecule, &file.result.structures()[record], data, limits);
-        match result {
-            Ok(applied) => {
-                self.invalidate_geometry();
-                self.say(format!(
-                    "colored {} atoms by {} ({} to {})",
-                    applied.count,
-                    field.label(),
-                    applied.min,
-                    applied.max,
-                ));
-            }
-            Err(error) => self.say(format!("color {}: {error}", field.name())),
-        }
+        let molecule = self.mol.as_mut().ok_or("load a molecule first")?;
+        let applied = field
+            .apply_frame(molecule, &file.result.structures()[record], data, limits)
+            .map_err(|error| format!("color {}: {error}", field.name()))?;
+        self.invalidate_geometry();
+        self.say(format!(
+            "colored {} atoms by {} ({} to {})",
+            applied.count,
+            field.label(),
+            applied.min,
+            applied.max,
+        ));
+        Ok(())
     }
 
     fn set_setting(&mut self, args: &[&str]) {
@@ -1642,31 +1562,71 @@ impl AxmolApp {
         }
     }
 
+    fn selection_projection_controls(&mut self, ui: &mut egui::Ui) {
+        ui.menu_button("Selection", |ui| {
+            if ui.button("Select all").clicked() {
+                self.submit(Command::Select(Selection::Expression("all")));
+                ui.close();
+            }
+            if ui.button("Clear").clicked() {
+                self.submit(Command::Select(Selection::Clear));
+                ui.close();
+            }
+            if ui.button("Invert").clicked() {
+                self.submit(Command::Select(Selection::Invert));
+                ui.close();
+            }
+        });
+        egui::ComboBox::from_label("Projection")
+            .selected_text(self.cam.projection.name())
+            .show_ui(ui, |ui| {
+                for mode in [ProjectionMode::Perspective, ProjectionMode::Orthographic] {
+                    if ui
+                        .selectable_label(self.cam.projection == mode, mode.name())
+                        .clicked()
+                    {
+                        self.submit(Command::Projection(mode));
+                    }
+                }
+            });
+    }
+
+    fn representation_visible(&self, kind: Representation) -> bool {
+        self.mol.as_ref().map_or_else(
+            || self.style.representation(kind),
+            |mol| mol.has_representation(&self.style, kind),
+        )
+    }
+
+    fn set_representation(&mut self, kind: Representation, show: bool) {
+        if let Err(error) = self.edit_view(ViewEdit::Representations {
+            kinds: std::slice::from_ref(&kind),
+            show,
+            scope: None,
+        }) {
+            self.say(error);
+        }
+    }
+
     fn display_controls(&mut self, ui: &mut egui::Ui) {
         self.volume_controls(ui);
+        self.selection_projection_controls(ui);
         ui.collapsing("Representation", |ui| {
             for kind in Representation::ALL {
-                let mut visible = self.mol.as_ref().map_or_else(
-                    || self.style.representation(kind),
-                    |mol| mol.has_representation(&self.style, kind),
-                );
+                let mut visible = self.representation_visible(kind);
                 if ui.checkbox(&mut visible, kind.name()).changed() {
-                    let _ = self.edit_view(ViewEdit::Representations {
-                        kinds: std::slice::from_ref(&kind),
-                        show: visible,
-                        scope: None,
-                    });
+                    self.set_representation(kind, visible);
                 }
             }
-            self.surface_type_control(ui);
             ui.menu_button("Color by scalar", |ui| {
                 for field in ScalarField::ALL {
                     if ui.button(field.label()).clicked() {
-                        self.apply_scalar_color(field, None);
+                        self.submit(Command::Color(Color::Scalar(field, None)));
                         ui.close();
                     }
                 }
             });
+            self.surface_type_control(ui);
             let style = &mut self.style;
             let changed = ui
                 .add(egui::Slider::new(&mut style.stick_radius, 0.01..=1.5).text("stick_radius"))
@@ -1814,7 +1774,9 @@ impl AxmolApp {
         let visible = capture::pixel_bounds(rect.intersect(ui.clip_rect()), scale);
         if let Some(request) = &mut self.capture {
             request.update(ui.ctx(), visible);
-        } else if !self.viewport.surface_status_pending()
+        } else if !redraw
+            && !self.viewport.surface_status_pending()
+            && !self.dssp_pending()
             && (!self.viewport_exports.is_empty()
                 || (self.shot.is_some() && self.commands.is_empty() && !self.playback.is_playing()))
         {
@@ -1845,7 +1807,7 @@ impl AxmolApp {
         clippy::cast_precision_loss,
         reason = "viewport pixels fit exactly in f32"
     )]
-    fn on_pick(&mut self, pick: viewport::Pick, w: f32, h: f32) {
+    fn on_pick(&mut self, pick: viewport::Pick, width: f32, height: f32) {
         let exact = match pick.result {
             Ok(hit) => hit,
             Err(error) => {
@@ -1861,7 +1823,16 @@ impl AxmolApp {
             return;
         }
         let pixel = pick.pixel.map(|coord| coord as f32);
-        let hit = exact.or_else(|| self.nearest_object_atom(pixel, [w, h]));
+        let mut hit = exact;
+        if let Some(label) = exact.and_then(|id| self.describe_bond_pick(id)) {
+            if self.measure_pick.is_none() {
+                self.say(format!("pick: {label}"));
+                return;
+            }
+            // Measurement mode still accepts nearby atom endpoints.
+            hit = None;
+        }
+        let hit = hit.or_else(|| self.nearest_object_atom(pixel, [width, height]));
         let Some(hit) = hit.and_then(|id| self.resolve_pick(id)) else {
             return;
         };
@@ -1873,6 +1844,23 @@ impl AxmolApp {
             object.get(),
             instance.get()
         );
+        if let Some(surface) = pick.surface
+            && let Some(molecule) = &self.mol
+        {
+            let [x, y, z] =
+                self.cam
+                    .unproject(pixel, surface.view_depth, molecule.center, [width, height]);
+            let primitive = match surface.primitive {
+                gpu::SurfacePrimitive::Triangle(index) => format!("triangle {index}"),
+                gpu::SurfacePrimitive::Dot(index) => format!("dot {index}"),
+            };
+            self.say(format!(
+                "surface pick: {primitive} at ({x:.3}, {y:.3}, {z:.3}) Å, atom {label}"
+            ));
+            if self.measure_pick.is_none() {
+                return;
+            }
+        }
         if self.loaded.as_ref().and_then(LoadedFile::identity) != Some((object, instance)) {
             self.say(format!("pick: {label}"));
             return;
@@ -1904,9 +1892,11 @@ impl AxmolApp {
         }
     }
 
-    fn save_viewport_png(&mut self, path: &str) {
-        self.viewport_exports.push(PathBuf::from(path));
-        self.start_capture_deadline();
+    fn save_viewport_png(&mut self, path: impl AsRef<Path>) {
+        self.viewport_exports.push(path.as_ref().to_path_buf());
+        if !self.dssp_pending() {
+            self.start_capture_deadline();
+        }
     }
 
     fn start_capture_deadline(&mut self) {
@@ -2016,24 +2006,36 @@ impl eframe::App for AxmolApp {
             self.finish_capture(ctx, Err(error.into()), false);
         }
 
+        self.open_dropped_files(ctx);
+
         // Run scripts in order. Present each saved state before applying the
         // next command, including saves requested before the first layout.
         if self.capture.is_none() && self.viewport_exports.is_empty() {
             self.tick_playback(ctx);
         }
+        self.update_dssp();
         while self.capture.is_none()
             && self.viewport_exports.is_empty()
             && !self.playback.is_playing()
+            && !self.dssp_pending()
         {
             let Some(command) = self.commands.pop_front() else {
                 break;
             };
             self.run_command(&command);
+            self.update_dssp();
             if self.playback.is_playing() {
                 ctx.request_repaint();
             }
         }
-        if self.deadline.is_some() || (self.shot.is_some() && !self.playback.is_playing()) {
+        if self.dssp_job.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(20));
+        }
+        if self.deadline.is_some()
+            || (!self.dssp_pending()
+                && (!self.viewport_exports.is_empty()
+                    || (self.shot.is_some() && !self.playback.is_playing())))
+        {
             self.start_capture_deadline();
             ctx.request_repaint_after(std::time::Duration::from_millis(30));
         }
@@ -2068,6 +2070,7 @@ impl AxmolApp {
                     if enter && (r.lost_focus() || r.has_focus()) && !self.cmd.is_empty() {
                         let command = std::mem::take(&mut self.cmd);
                         self.run_command(&command);
+                        ui.ctx().request_repaint();
                     }
                 });
                 ui.separator();
@@ -2095,12 +2098,42 @@ impl AxmolApp {
                             ui.label(mol.selection_report());
                         }
                         self.record_controls(ui);
+                        self.dssp_controls(ui);
                         self.playback_controls(ui);
                     });
             });
     }
 
     fn load_controls(&mut self, ui: &mut egui::Ui) {
+        self.load_path_controls(ui);
+        self.object_controls(ui);
+        if ui.button("Save session").clicked() {
+            let path = PathBuf::from(self.input_path.trim());
+            if let Err(error) = self.session_command(session::SessionCommand::Save(&path)) {
+                self.say(format!("session save failed: {error}"));
+            }
+        }
+        if self.can_save_linked_session() && ui.button("Save linked session").clicked() {
+            let path = PathBuf::from(self.input_path.trim());
+            if let Err(error) = self.session_command(session::SessionCommand::SaveLinked(&path)) {
+                self.say(format!("session save failed: {error}"));
+            }
+        }
+        self.load_pasted_text(ui);
+        if ui.button("Load demo 1tii.pdb").clicked() {
+            self.submit(Command::demo());
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.text_edit_singleline(&mut self.save_name);
+            if ui.button("Save PNG").clicked() {
+                let name = self.save_name.clone();
+                self.save_viewport_png(name);
+            }
+        });
+    }
+
+    fn load_path_controls(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.input_path)
@@ -2109,15 +2142,11 @@ impl AxmolApp {
             );
             if ui.button("Open").clicked() {
                 let path = self.input_path.trim().to_owned();
-                if let Err(error) = self.load_path(&path) {
-                    self.say(format!("load failed: {error}"));
-                }
+                self.submit(Command::Load(Path::new(&path)));
             }
             if ui.button("Add").clicked() {
                 let path = self.input_path.trim().to_owned();
-                if let Err(error) = self.append_path(&path) {
-                    self.say(format!("append failed: {error}"));
-                }
+                self.submit(Command::Append(Path::new(&path)));
             }
         });
         if ui.button("Attach trajectory").clicked() {
@@ -2126,31 +2155,24 @@ impl AxmolApp {
                 self.say(format!("trajectory attachment failed: {error}"));
             }
         }
-        self.object_controls(ui);
-        if ui.button("Save session").clicked() {
-            let path = PathBuf::from(self.input_path.trim());
-            if let Err(error) = self.session_command(session::SessionCommand::Save(&path)) {
-                self.say(format!("session save failed: {error}"));
-            }
-        }
-        if self.loaded.as_ref().is_some_and(|file| {
+    }
+
+    fn can_save_linked_session(&self) -> bool {
+        self.loaded.as_ref().is_some_and(|file| {
             file.result.structures().iter().any(|structure| {
                 structure
                     .xtc_source()
                     .is_some_and(axmol_io::XtcSource::is_indexed)
             })
-        }) && ui.button("Save linked session").clicked()
-        {
-            let path = PathBuf::from(self.input_path.trim());
-            if let Err(error) = self.session_command(session::SessionCommand::SaveLinked(&path)) {
-                self.say(format!("session save failed: {error}"));
-            }
-        }
+        })
+    }
+
+    fn load_pasted_text(&mut self, ui: &mut egui::Ui) {
         ui.text_edit_singleline(&mut self.input_name);
         ui.add_sized(
             [ui.available_width(), 90.0],
             egui::TextEdit::multiline(&mut self.input_text)
-                .hint_text("Paste PDB, mmCIF, SDF, MOL, MOL2 or GRO"),
+                .hint_text("Paste PDB, mmCIF, SDF, MOL, MOL2, GRO or XYZ"),
         );
         if ui.button("Import text").clicked() && !self.input_text.is_empty() {
             let fmt = axmol_io::detect_text_format(&self.input_text).unwrap_or(ImportFormat::Pdb);
@@ -2160,19 +2182,12 @@ impl AxmolApp {
                 self.input_name.clone()
             };
             let txt = std::mem::take(&mut self.input_text);
-            self.load_text(&txt, fmt, &name);
+            self.submit(Command::LoadText {
+                text: &txt,
+                format: fmt,
+                name: &name,
+            });
         }
-        if ui.button("Load demo 1tii.pdb").clicked() {
-            self.load_text(DEMO_PDB, ImportFormat::Pdb, "1tii.pdb");
-        }
-        ui.separator();
-        ui.horizontal(|ui| {
-            ui.text_edit_singleline(&mut self.save_name);
-            if ui.button("Save PNG").clicked() {
-                let name = self.save_name.clone();
-                self.save_viewport_png(&name);
-            }
-        });
     }
 }
 
@@ -2300,12 +2315,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Ok(viewport) => {
                         app.viewport = viewport;
                         app.say("molecular viewport: wgpu");
+                        if open.is_none() {
+                            app.set_initial_representation();
+                        }
                     }
                     Err(error) => app.say(format!("using CPU viewport: {error}")),
                 }
             }
             if let Some(p) = open {
-                app.load_path(&p)?;
+                app.execute(Command::Load(Path::new(&p)))?;
             }
             Ok(Box::new(app))
         }),
@@ -2320,7 +2338,63 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(test)]
 mod viewport_input_tests {
-    use super::AxmolApp;
+    use super::{AxmolApp, Path, PathBuf};
+
+    #[derive(Debug)]
+    struct DroppedPath(PathBuf);
+
+    impl egui::DroppedFile for DroppedPath {
+        fn path(&self) -> &Path {
+            &self.0
+        }
+
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            std::fs::read(&self.0).map_err(|error| error.to_string())
+        }
+    }
+
+    #[test]
+    fn dropped_files_use_the_desktop_open_and_add_commands() {
+        let mut app = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing.pdb");
+        let first = dir.path().join("带空格 structure.pdb");
+        let second = dir.path().join("second.pdb");
+        let pdb = include_str!("../../axmol-io/tests/fixtures/rcsb/1crn.pdb");
+        std::fs::write(&first, pdb).unwrap();
+        std::fs::write(&second, pdb).unwrap();
+
+        let context = egui::Context::default();
+        let drop_files = |app: &mut AxmolApp, paths: Vec<PathBuf>| {
+            let input = egui::RawInput {
+                dropped_files: paths
+                    .into_iter()
+                    .map(|path| std::sync::Arc::new(DroppedPath(path)) as egui::DroppedFileHandle)
+                    .collect(),
+                ..Default::default()
+            };
+            context
+                .run_ui(input, |ui| {
+                    app.open_dropped_files(ui.ctx());
+                    assert!(ui.ctx().input(|input| input.raw.dropped_files.is_empty()));
+                })
+                .drop_without_applying_deltas();
+        };
+
+        drop_files(&mut app, vec![missing.clone()]);
+        assert_eq!(app.loaded.as_ref().unwrap().name, "1tii.pdb");
+        assert!(app.log.last().unwrap().contains("missing.pdb"));
+
+        drop_files(&mut app, vec![missing, first, second]);
+        assert_eq!(app.loaded.as_ref().unwrap().name, "second.pdb");
+        assert_eq!(app.other_objects.len(), 1);
+        assert!(
+            app.log
+                .iter()
+                .any(|line| line.starts_with("loaded 带空格 structure.pdb"))
+        );
+        assert!(app.log.last().unwrap().starts_with("added second.pdb"));
+    }
 
     #[test]
     fn console_accepts_commands_in_a_small_window_with_a_long_log() {

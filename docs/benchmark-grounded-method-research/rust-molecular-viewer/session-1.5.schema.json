@@ -1,0 +1,480 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AXMol session payload 1.5",
+  "type": "object",
+  "properties": {
+    "schema_major": {"const":1},
+    "schema_minor": {"const":5},
+    "required_features": {
+      "type": "array",
+      "items": {"enum":["named_measurements","gro_records","external_xtc","orthographic_camera","xyz_records","surface_color_overrides"]},
+      "contains": {"const":"surface_color_overrides"},
+      "uniqueItems": true
+    },
+    "source_name": {"type":"string"},
+    "display_bond_policy": {"const":"axmol_v1"},
+    "records": {
+      "type": "array",
+      "items": {"$ref":"#/$defs/record"},
+      "minItems": 1
+    },
+    "external_xtc": {
+      "type": "array",
+      "items": {"$ref":"#/$defs/external_xtc"},
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "active_record": {"type":"string","minLength":1},
+    "active_frame": {"type":"string","minLength":1},
+    "view": {"$ref":"#/$defs/view"}
+  },
+  "required": [
+    "schema_major",
+    "schema_minor",
+    "required_features",
+    "source_name",
+    "display_bond_policy",
+    "records",
+    "active_record",
+    "active_frame",
+    "view"
+  ],
+  "allOf": [
+    {
+      "if": {"properties":{"required_features":{"contains":{"const":"external_xtc"}}}},
+      "then": {"required":["external_xtc"]},
+      "else": {"properties":{"external_xtc":false}}
+    },
+    {
+      "if": {"properties":{"required_features":{"contains":{"const":"named_measurements"}}}},
+      "then": {"properties":{"view":{"required":["named_measurements"]}}},
+      "else": {"properties":{"view":{"properties":{"named_measurements":false}}}}
+    },
+    {
+      "if": {"properties":{"required_features":{"contains":{"const":"gro_records"}}}},
+      "then": {"properties":{"records":{"contains":{"properties":{"format":{"const":"gro"}}}}}},
+      "else": {"properties":{"records":{"items":{"properties":{"format":{"not":{"const":"gro"}}}}}}}
+    },
+    {
+      "if": {"properties":{"required_features":{"contains":{"const":"xyz_records"}}}},
+      "then": {"properties":{"records":{"contains":{"properties":{"format":{"const":"xyz"}}}}}},
+      "else": {"properties":{"records":{"items":{"properties":{"format":{"not":{"const":"xyz"}}}}}}}
+    },
+    {
+      "if": {"properties":{"required_features":{"contains":{"const":"orthographic_camera"}}}},
+      "then": {"properties":{"view":{"properties":{"camera":{"required":["projection"]}}}}},
+      "else": {"properties":{"view":{"properties":{"camera":{"properties":{"projection":false}}}}}}
+    }
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "external_xtc": {
+      "type": "object",
+      "properties": {
+        "record": {"type":"string","minLength":1},
+        "path": {"type":"string","pattern":"^(?!.*(?:^|/)\\.(?:/|$))(?!.*(?:^|/)\\.\\.$)[^/\\\\:\\u0000]+(?:/[^/\\\\:\\u0000]+)*$"},
+        "sha256": {"type":"string","pattern":"^[0-9a-f]{64}$","minLength":64,"maxLength":64},
+        "frame_count": {"type":"integer","minimum":1,"maximum":1000000},
+        "atom_order": {"const":"source_atom_order_v1"}
+      },
+      "required": ["record","path","sha256","frame_count","atom_order"],
+      "additionalProperties": false
+    },
+    "record": {
+      "type": "object",
+      "properties": {
+        "id": {"type":"string","minLength":1},
+        "format": {"enum":["pdb","mmcif","mol","sdf","mol2","gro","xyz"]},
+        "chains": {"type":"array","items":{"$ref":"#/$defs/chain"},"minItems":1},
+        "residues": {"type":"array","items":{"$ref":"#/$defs/residue"},"minItems":1},
+        "atoms": {"type":"array","items":{"$ref":"#/$defs/atom"},"minItems":1},
+        "bonds": {"type":"array","items":{"$ref":"#/$defs/bond"}},
+        "frames": {"type":"array","items":{"$ref":"#/$defs/frame"},"minItems":1},
+        "secondary_structure": {"type":"array","items":{"$ref":"#/$defs/secondary"}},
+        "ligand": {"anyOf":[{"$ref":"#/$defs/ligand"},{"type":"null"}]},
+        "mdl": {"anyOf":[{"$ref":"#/$defs/mdl"},{"type":"null"}]},
+        "mol2_molecule_type": {"anyOf":[{"type":"string"},{"type":"null"}]}
+      },
+      "required": ["id","format","chains","residues","atoms","bonds","frames","secondary_structure"],
+      "additionalProperties": false
+    },
+    "chain": {
+      "type": "object",
+      "properties": {
+        "id": {"type":"string","minLength":1},
+        "auth_asym_id": {"anyOf":[{"type":"string"},{"type":"null"}]},
+        "label_asym_id": {"anyOf":[{"type":"string"},{"type":"null"}]}
+      },
+      "required": ["id"],
+      "additionalProperties": false
+    },
+    "residue": {
+      "type": "object",
+      "properties": {
+        "id": {"type":"string","minLength":1},
+        "chain": {"type":"string","minLength":1},
+        "name": {"type":"string"},
+        "auth_sequence": {"anyOf":[{"$ref":"#/$defs/sequence_number"},{"type":"null"}]},
+        "label_sequence": {"anyOf":[{"$ref":"#/$defs/sequence_number"},{"type":"null"}]},
+        "insertion_code": {"anyOf":[{"type":"string"},{"type":"null"}]}
+      },
+      "required": ["id","chain","name"],
+      "additionalProperties": false
+    },
+    "sequence_number": {
+      "type": "object",
+      "properties": {
+        "raw": {"type":"string"},
+        "numeric": {
+          "anyOf": [{"type":"integer","minimum":-2147483648,"maximum":2147483647},{"type":"null"}]
+        }
+      },
+      "required": ["raw"],
+      "additionalProperties": false
+    },
+    "atom": {
+      "type": "object",
+      "properties": {
+        "id": {"type":"string","minLength":1},
+        "residue": {"type":"string","minLength":1},
+        "name": {"type":"string"},
+        "atomic_number": {"anyOf":[{"type":"integer","minimum":1,"maximum":118},{"type":"null"}]},
+        "alternate_location": {"anyOf":[{"type":"string"},{"type":"null"}]},
+        "formal_charge": {"anyOf":[{"type":"integer","minimum":-128,"maximum":127},{"type":"null"}]},
+        "serial": {
+          "anyOf": [{"type":"integer","minimum":-2147483648,"maximum":2147483647},{"type":"null"}]
+        },
+        "file_atom_id": {"anyOf":[{"type":"string"},{"type":"null"}]},
+        "coordinate_record": {"anyOf":[{"enum":["atom","hetatm","other"]},{"type":"null"}]},
+        "cif_labels": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {"atom":{"type":"string"},"residue":{"type":"string"}},
+              "required": ["atom","residue"],
+              "additionalProperties": false
+            },
+            {"type":"null"}
+          ]
+        },
+        "ligand": {"anyOf":[{"$ref":"#/$defs/ligand_atom"},{"type":"null"}]}
+      },
+      "required": ["id","residue","name"],
+      "additionalProperties": false
+    },
+    "ligand_atom": {
+      "type": "object",
+      "properties": {
+        "partial_charge": {"anyOf":[{"type":"number"},{"type":"null"}]},
+        "source_type": {"anyOf":[{"type":"string"},{"type":"null"}]},
+        "stereo_code": {"anyOf":[{"type":"integer","minimum":0,"maximum":255},{"type":"null"}]},
+        "isotope": {"anyOf":[{"type":"integer","minimum":0,"maximum":65535},{"type":"null"}]}
+      },
+      "additionalProperties": false
+    },
+    "bond": {
+      "type": "object",
+      "properties": {
+        "atoms": {"type":"array","items":{"type":"string","minLength":1},"minItems":2,"maxItems":2},
+        "order": {"enum":["unknown","single","double","triple","aromatic"]},
+        "kind": {"enum":["covalent","coordination"]},
+        "source": {"enum":["explicit_file","component_dictionary","geometry_inferred"]},
+        "ligand": {"anyOf":[{"$ref":"#/$defs/ligand_bond"},{"type":"null"}]}
+      },
+      "required": ["atoms","order","kind","source"],
+      "additionalProperties": false
+    },
+    "ligand_bond": {
+      "type": "object",
+      "properties": {
+        "source_type": {"type":"string"},
+        "stereo_code": {"anyOf":[{"type":"integer","minimum":0,"maximum":255},{"type":"null"}]}
+      },
+      "required": ["source_type"],
+      "additionalProperties": false
+    },
+    "frame": {
+      "type": "object",
+      "properties": {
+        "id": {"type":"string","minLength":1},
+        "model_number": {
+          "anyOf": [{"type":"integer","minimum":-2147483648,"maximum":2147483647},{"type":"null"}]
+        },
+        "positions_angstrom": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
+              {"type":"null"}
+            ]
+          },
+          "minItems": 1
+        },
+        "occupancy": {"type":"array","items":{"anyOf":[{"type":"number"},{"type":"null"}]},"minItems":1},
+        "b_factor": {"type":"array","items":{"anyOf":[{"type":"number"},{"type":"null"}]},"minItems":1},
+        "unit_cell": {"anyOf":[{"$ref":"#/$defs/cell"},{"type":"null"}]},
+        "time_ps": {"anyOf":[{"type":"number"},{"type":"null"}]},
+        "chain_terminations": {"type":"array","items":{"type":"string","minLength":1}}
+      },
+      "required": ["id","positions_angstrom","occupancy","b_factor","chain_terminations"],
+      "additionalProperties": false
+    },
+    "cell": {
+      "type": "object",
+      "properties": {
+        "lengths_angstrom": {
+          "type": "array",
+          "items": {"type":"number","exclusiveMinimum":0},
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "angles_degrees": {
+          "type": "array",
+          "items": {"type":"number","exclusiveMinimum":0,"exclusiveMaximum":180},
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": ["lengths_angstrom","angles_degrees"],
+      "additionalProperties": false
+    },
+    "secondary": {
+      "type": "object",
+      "properties": {
+        "kind": {"enum":["helix","strand"]},
+        "residues": {"type":"array","items":{"type":"string","minLength":1},"minItems":1},
+        "source_line": {"type":"integer","minimum":1}
+      },
+      "required": ["kind","residues","source_line"],
+      "additionalProperties": false
+    },
+    "ligand": {
+      "type": "object",
+      "properties": {
+        "name": {"type":"string"},
+        "dimension": {"anyOf":[{"enum":["two","three"]},{"type":"null"}]},
+        "properties": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [{"type":"string"},{"type":"string"}],
+            "minItems": 2,
+            "items": false
+          }
+        }
+      },
+      "required": ["name","properties"],
+      "additionalProperties": false
+    },
+    "mdl": {
+      "type": "object",
+      "properties": {
+        "version": {"enum":["v2000","v3000"]},
+        "chiral": {"type":"integer","minimum":0,"maximum":255},
+        "first_unsupported_line": {"anyOf":[{"type":"integer","minimum":1},{"type":"null"}]}
+      },
+      "required": ["version","chiral"],
+      "additionalProperties": false
+    },
+    "view": {
+      "type": "object",
+      "properties": {
+        "camera": {"$ref":"#/$defs/camera"},
+        "style": {"$ref":"#/$defs/style"},
+        "atoms": {"type":"array","items":{"$ref":"#/$defs/atom_view"},"minItems":1,"contains":{"required":["explicit_color"]}},
+        "representations": {
+          "type": "object",
+          "properties": {
+            "sticks": {
+              "anyOf": [
+                {"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true},
+                {"type":"null"}
+              ]
+            },
+            "spheres": {
+              "anyOf": [
+                {"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true},
+                {"type":"null"}
+              ]
+            },
+            "lines": {
+              "anyOf": [
+                {"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true},
+                {"type":"null"}
+              ]
+            },
+            "cartoon": {
+              "anyOf": [
+                {"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true},
+                {"type":"null"}
+              ]
+            },
+            "ribbon": {
+              "anyOf": [
+                {"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true},
+                {"type":"null"}
+              ]
+            },
+            "putty": {
+              "anyOf": [
+                {"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true},
+                {"type":"null"}
+              ]
+            },
+            "surface": {
+              "anyOf": [
+                {"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true},
+                {"type":"null"}
+              ]
+            }
+          },
+          "required": ["sticks","spheres","lines","cartoon","ribbon","putty","surface"],
+          "additionalProperties": false
+        },
+        "named_selections": {
+          "type": "object",
+          "propertyNames": {"type":"string","minLength":1},
+          "additionalProperties": {"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true}
+        },
+        "measure": {
+          "type": "array",
+          "items": {"anyOf":[{"type":"string","minLength":1},{"type":"null"}]},
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "named_measurements": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 1024,
+          "propertyNames": {"pattern":"^[A-Za-z0-9_-]{1,64}$"},
+          "additionalProperties": {"$ref":"#/$defs/measurement"}
+        }
+      },
+      "required": ["camera","style","atoms","representations","named_selections","measure"],
+      "additionalProperties": false
+    },
+    "measurement": {
+      "type": "object",
+      "properties": {
+        "kind": {"enum":["distance","angle","dihedral"]},
+        "atoms": {"type":"array","items":{"type":"string","minLength":1}}
+      },
+      "required": ["kind","atoms"],
+      "additionalProperties": false,
+      "allOf": [
+        {"if":{"properties":{"kind":{"const":"distance"}}},"then":{"properties":{"atoms":{"minItems":2,"maxItems":2}}}},
+        {"if":{"properties":{"kind":{"const":"angle"}}},"then":{"properties":{"atoms":{"minItems":3,"maxItems":3}}}},
+        {"if":{"properties":{"kind":{"const":"dihedral"}}},"then":{"properties":{"atoms":{"minItems":4,"maxItems":4}}}}
+      ]
+    },
+    "atom_view": {
+      "type": "object",
+      "properties": {
+        "id": {"type":"string","minLength":1},
+        "color": {
+          "type": "array",
+          "items": {"type":"number","minimum":0,"maximum":1},
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "explicit_color": {"const":true},
+        "visible": {"type":"boolean"},
+        "selected": {"type":"boolean"}
+      },
+      "required": ["id","color","visible","selected"],
+      "additionalProperties": false
+    },
+    "camera": {
+      "type": "object",
+      "properties": {
+        "projection": {"const":"orthographic"},
+        "axes": {
+          "type": "array",
+          "items": {"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "target_angstrom": {
+          "anyOf": [
+            {"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
+            {"type":"null"}
+          ]
+        },
+        "distance_angstrom": {"type":"number","exclusiveMinimum":0},
+        "zoom": {"type":"number","exclusiveMinimum":0},
+        "fov_degrees": {"type":"number","minimum":1,"maximum":120},
+        "pan": {"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2}
+      },
+      "required": ["axes","distance_angstrom","zoom","fov_degrees","pan"],
+      "additionalProperties": false
+    },
+    "style": {
+      "type": "object",
+      "properties": {
+        "sticks": {"type":"boolean"},
+        "spheres": {"type":"boolean"},
+        "lines": {"type":"boolean"},
+        "cartoon": {"type":"boolean"},
+        "ribbon": {"type":"boolean"},
+        "putty": {"type":"boolean"},
+        "surface": {"type":"boolean"},
+        "surface_kind": {"enum":["vdw","sas","ses","gaussian"]},
+        "surface_draw_mode": {"enum":["solid","wireframe","dots"]},
+        "surface_spacing": {"type":"number","exclusiveMinimum":0},
+        "surface_dot_spacing": {"type":"number","exclusiveMinimum":0},
+        "gaussian_radius_scale": {"type":"number","exclusiveMinimum":0},
+        "gaussian_isovalue": {"type":"number","exclusiveMinimum":0},
+        "surface_opacity": {"type":"number","minimum":0,"maximum":1},
+        "stick_radius": {"type":"number"},
+        "sphere_scale": {"type":"number"},
+        "line_width": {"type":"number"},
+        "ambient": {"type":"number"},
+        "direct": {"type":"number"},
+        "reflect": {"type":"number"},
+        "power": {"type":"number"},
+        "shininess": {"type":"number"},
+        "specular": {"type":"number"},
+        "background": {
+          "type": "array",
+          "items": {"type":"number","minimum":0,"maximum":1},
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "selection_color": {
+          "type": "array",
+          "items": {"type":"number","minimum":0,"maximum":1},
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": [
+        "sticks",
+        "spheres",
+        "lines",
+        "cartoon",
+        "ribbon",
+        "putty",
+        "surface",
+        "surface_kind",
+        "surface_draw_mode",
+        "surface_spacing",
+        "surface_dot_spacing",
+        "gaussian_radius_scale",
+        "gaussian_isovalue",
+        "surface_opacity",
+        "stick_radius",
+        "sphere_scale",
+        "line_width",
+        "ambient",
+        "direct",
+        "reflect",
+        "power",
+        "shininess",
+        "specular",
+        "background",
+        "selection_color"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

@@ -6,7 +6,7 @@ fn explicit_empty_bond_table_draws_atoms_without_distance_bonds() {
     let result = axmol_io::import_text(axmol_io::ImportFormat::Sdf, text).unwrap();
     let molecule = Molecule::from_structure(&result.structures()[1], 0, "explicit zero bonds");
     assert_eq!(molecule.bonds.len(), 0);
-    let primitives = crate::render_data::primitives(&molecule, &Style::default());
+    let primitives = crate::render_data::primitives(&molecule, &Style::default(), 0);
     assert_eq!(primitives.len(), 2);
     for (slot, primitive) in primitives.iter().enumerate() {
         assert!(matches!(
@@ -21,6 +21,68 @@ fn junction() -> Molecule {
     let data = axmol_io::import_text(axmol_io::ImportFormat::Pdb, input).unwrap();
     let structure = &data.structures()[0];
     Molecule::from_structure(structure, 0, "junction")
+}
+
+#[test]
+fn wireframe_keeps_bond_order_colours_and_the_visible_half() {
+    use crate::render_data::{Primitive, primitives};
+    use axmol_core::BondOrder;
+
+    let mut mol = junction();
+    mol.bonds.retain(|bond| bond.a == 0 && bond.b == 1);
+    assert_eq!(mol.bonds.len(), 1);
+    mol.atoms[0].pos = [0.0; 3];
+    mol.atoms[1].pos = [2.0, 0.0, 0.0];
+    mol.color[0] = [0.0, 1.0, 0.0];
+    mol.color[1] = [1.0, 0.0, 0.0];
+    let style = Style {
+        sticks: false,
+        lines: true,
+        line_width: 1.0,
+        ..Style::default()
+    };
+    let lines = |mol: &Molecule| {
+        primitives(mol, &style, 2)
+            .into_iter()
+            .filter_map(|primitive| match primitive {
+                Primitive::Line(line) => Some(line),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    for (order, expected_offsets) in [
+        (BondOrder::Double, &[-1.5_f32, 1.5][..]),
+        (BondOrder::Triple, &[-3.0, 0.0, 3.0][..]),
+        (BondOrder::Aromatic, &[-1.5, 1.5, 1.5][..]),
+    ] {
+        mol.bonds[0].order = order;
+        let strokes = lines(&mol);
+        assert_eq!(strokes.len(), 2 * expected_offsets.len());
+        for (half, strokes) in strokes.chunks_exact(expected_offsets.len()).enumerate() {
+            for (stroke, offset) in strokes.iter().zip(expected_offsets) {
+                assert_eq!(stroke.offset_px.to_bits(), offset.to_bits());
+                assert_eq!(
+                    stroke.color.map(f32::to_bits),
+                    mol.color[half].map(f32::to_bits)
+                );
+                assert_eq!(stroke.pick_slot, Some(mol.atoms.len() + 2));
+            }
+            if order == BondOrder::Aromatic {
+                assert!(strokes[1].ends[0][0] > strokes[0].ends[0][0]);
+                assert!(strokes[1].ends[1][0] < strokes[2].ends[0][0]);
+                assert!(strokes[2].ends[1][0] < strokes[0].ends[1][0]);
+            }
+        }
+    }
+    mol.visible[1] = false;
+    let visible = lines(&mol);
+    assert_eq!(visible.len(), 3);
+    assert_eq!(
+        visible[0].ends.map(|point| point.map(f32::to_bits)),
+        [[0.0; 3], [1.0, 0.0, 0.0]].map(|point| point.map(f32::to_bits))
+    );
+    mol.atoms[1].present = false;
+    assert!(lines(&mol).is_empty());
 }
 
 fn camera() -> Camera {

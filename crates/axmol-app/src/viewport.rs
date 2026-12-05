@@ -9,7 +9,7 @@ use crate::{
     gpu, raster,
     render_data::{self, Overlay, Primitive, Sweep},
     representation::Backbone,
-    scene::{Camera, Molecule, Style},
+    scene::{Camera, Molecule, Representation, Style},
     surface::{PreparedSurface, PreparedSurfaceDots, SurfaceDrawMode, SurfaceError},
     volume::Volume,
 };
@@ -237,7 +237,14 @@ impl GpuViewport {
         queue: &wgpu::Queue,
         frame: &Frame<'_>,
     ) -> Result<(), String> {
-        let mut materials = render_data::surface_materials(frame.molecule, frame.style);
+        let mut materials = if frame
+            .molecule
+            .has_representation(frame.style, Representation::Surface)
+        {
+            render_data::surface_materials(frame.molecule, frame.style)
+        } else {
+            Vec::new()
+        };
         if materials.is_empty() && frame.volume.is_some() {
             materials.push([0.0; 4]);
         }
@@ -279,8 +286,9 @@ impl GpuViewport {
                 redraw = true;
                 None
             }
-            Some(Ok(gpu::SurfaceProgress::Ready(spacing))) if spacing > requested_spacing => {
-                Some(format!(
+            Some(Ok(gpu::SurfaceProgress::Ready(spacing))) => {
+                redraw = true;
+                (spacing > requested_spacing).then(|| format!(
                     "surface rendered at {spacing:.3} Å (requested {requested_spacing:.3} Å) to fit the surface budget"
                 ))
             }
@@ -348,8 +356,16 @@ pub struct RenderObject<'a> {
 }
 
 impl RenderObject<'_> {
+    pub fn residue_slots(self) -> usize {
+        self.backbone.map_or(0, |backbone| backbone.anchors.len())
+    }
+
+    pub fn first_bond_slot(self) -> usize {
+        self.molecule.atoms.len() + self.residue_slots()
+    }
+
     pub fn pick_slots(self) -> usize {
-        self.molecule.atoms.len() + self.backbone.map_or(0, |backbone| backbone.anchors.len())
+        self.first_bond_slot() + self.molecule.bonds.len()
     }
 }
 
@@ -368,7 +384,11 @@ impl Frame<'_> {
         let mut offset = 0;
         for view in self.objects() {
             let start = primitives.len();
-            primitives.extend(render_data::primitives(view.molecule, view.style));
+            primitives.extend(render_data::primitives(
+                view.molecule,
+                view.style,
+                view.residue_slots(),
+            ));
             for primitive in &mut primitives[start..] {
                 primitive.offset_pick_slots(offset);
             }
@@ -412,16 +432,23 @@ impl PickQueue {
 
     fn try_get(&mut self) -> Option<Pick> {
         let (pixel, request) = self.requests.front()?;
-        let result = request.try_get()?;
+        let hit = request.try_get_hit()?;
         let pixel = *pixel;
         self.requests.pop_front();
-        Some(Pick { pixel, result })
+        let surface = hit.as_ref().ok().and_then(|hit| hit.as_ref()?.surface);
+        let result = hit.map(|hit| hit.map(|hit| hit.slot));
+        Some(Pick {
+            pixel,
+            result,
+            surface,
+        })
     }
 }
 
 pub struct Pick {
     pub pixel: [u32; 2],
     pub result: Result<Option<usize>, String>,
+    pub surface: Option<gpu::SurfaceHit>,
 }
 
 impl Viewport {
@@ -571,6 +598,7 @@ impl Viewport {
         Some(Pick {
             pixel,
             result: Ok(hit),
+            surface: None,
         })
     }
 
@@ -585,6 +613,7 @@ impl Viewport {
             return Some(Pick {
                 pixel,
                 result: Err(error.to_string()),
+                surface: None,
             });
         }
         if let Some(pick) = self.picks.try_get() {

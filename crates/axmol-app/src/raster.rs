@@ -4,8 +4,8 @@
 mod solids;
 
 use crate::{
-    render_data::{self, Overlay, Primitive},
-    scene::{Camera, Molecule, Style},
+    render_data::{self, Line, Overlay, Primitive},
+    scene::{Camera, Molecule, NEAR, Style},
 };
 use solids::Projection;
 
@@ -15,7 +15,7 @@ pub struct Frame {
     pub height: usize,
     pub rgba: Vec<u8>,
     depth: Vec<f32>,
-    /// Per-pixel atom slot id (-1 for background), for exact click picking.
+    /// Per-pixel pick slot (-1 for background).
     pub pick_id: Vec<i64>,
 }
 
@@ -86,7 +86,7 @@ pub fn render(
         cam,
         style,
         [width, height],
-        render_data::primitives(mol, style)
+        render_data::primitives(mol, style, 0)
             .into_iter()
             .chain(overlays.iter().map(Overlay::line)),
     )
@@ -109,8 +109,8 @@ pub fn render_primitives(
     let view = cam.view_transform(center);
     for primitive in primitives {
         match primitive {
-            Primitive::Line { ends, width, color } => {
-                draw_line(&mut fr, cam, center, ends, line_size, width, color);
+            Primitive::Line(line) => {
+                draw_line(&mut fr, cam, center, line_size, line);
             }
             Primitive::Cylinder {
                 ends,
@@ -191,58 +191,71 @@ fn shade(base: [f32; 3], n: [f32; 3], light: &[f32; 3], style: &Style) -> [u8; 3
 
 /// Unlit constant-width line (representation lines, measurements).
 fn draw_line(
-    fr: &mut Frame,
+    frame: &mut Frame,
     cam: &Camera,
     center: [f32; 3],
-    [pa, pb]: [[f32; 3]; 2],
-    [w, h]: [f32; 2],
-    width: f32,
-    col: [f32; 3],
+    [width, height]: [f32; 2],
+    line: Line,
 ) {
-    let Some(s0) = cam.project(pa, center, w, h) else {
+    let Some(s0) = cam.project(line.ends[0], center, width, height) else {
         return;
     };
-    let Some(s1) = cam.project(pb, center, w, h) else {
+    let Some(s1) = cam.project(line.ends[1], center, width, height) else {
         return;
     };
-    let rgb = to_u8(col);
+    let rgb = to_u8(line.color);
     let dx = s1.x - s0.x;
     let dy = s1.y - s0.y;
-    let len = (dx * dx + dy * dy).max(1e-3).sqrt();
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "clamped line length yields a whole sample count in 1..=6000"
-    )]
-    let steps = len.clamp(1.0, 6000.0) as u16;
-    let ux = dx / len;
-    let uy = dy / len;
-    let nx = -uy;
-    let ny = ux;
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "line offsets use whole pixels"
-    )]
-    let half = (width * 0.5).max(0.5) as i64;
-    for s in 0..=steps {
-        let t = f32::from(s) / f32::from(steps);
-        let cx = s0.x + dx * t;
-        let cy = s0.y + dy * t;
-        let depth = (s0.depth + (s1.depth - s0.depth) * t) - 1e-3;
-        for o in -half..=half {
-            #[expect(
-                clippy::cast_precision_loss,
-                reason = "line interpolation uses f32 pixels"
-            )]
-            let offset = o as f32;
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "projected samples truncate to pixel coordinates before clipping"
-            )]
-            let [px, py] = [cx + nx * offset, cy + ny * offset].map(|pixel| pixel as i64);
-            fr.write(px, py, depth, rgb, -1);
+    let len2 = dx * dx + dy * dy;
+    let offset = line.offset_px / len2.sqrt().max(1e-3);
+    let [x0, x1] = [s0.x - dy * offset, s1.x - dy * offset];
+    let [y0, y1] = [s0.y + dx * offset, s1.y + dx * offset];
+    let radius = (line.width * 0.5).floor().max(0.0) + 0.5;
+    let pick = line
+        .pick_slot
+        .and_then(|id| i64::try_from(id).ok())
+        .unwrap_or(-1);
+    // Bound the inner loop along the line to keep long diagonals inexpensive.
+    let (x0, x1, y0, dx, dy, width, height, transposed) = if dy.abs() > dx.abs() {
+        (y0, y1, x0, dy, dx, height, width, true)
+    } else {
+        (x0, x1, y0, dx, dy, width, height, false)
+    };
+    let outer = pixel_range(x0.min(x1) - radius, x0.max(x1) + radius, width);
+    for x in outer {
+        let along = pixel_coordinate(x) - x0;
+        let t = if dx.abs() > 1e-3 {
+            (along / dx).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let row = y0 + dy * t;
+        for y in pixel_range(row - 2.0 * radius, row + 2.0 * radius, height) {
+            let cross = pixel_coordinate(y) - y0;
+            let t = ((along * dx + cross * dy) / len2.max(1e-6)).clamp(0.0, 1.0);
+            if (along - dx * t).powi(2) + (cross - dy * t).powi(2) <= radius * radius {
+                let depth = s0.depth + (s1.depth - s0.depth) * t - NEAR;
+                let (x, y) = if transposed { (y, x) } else { (x, y) };
+                frame.write(x, y, depth, rgb, pick);
+            }
         }
     }
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "rounded, clipped viewport pixels"
+)]
+fn pixel_range(low: f32, high: f32, limit: f32) -> std::ops::Range<i64> {
+    (low.ceil().clamp(0.0, limit) as i64)..((high.floor() + 1.0).clamp(0.0, limit) as i64)
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "viewport pixels fit exactly in f32"
+)]
+fn pixel_coordinate(pixel: i64) -> f32 {
+    pixel as f32
 }
 
 /// Nearest visible atom to a screen point, within `max_px` (fallback pick).

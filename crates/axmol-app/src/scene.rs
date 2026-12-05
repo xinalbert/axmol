@@ -5,8 +5,10 @@
 //! existing `axmol-io` parsers; per-atom state (selection/visibility/colour)
 //! lives here, not in the topology.
 
-use axmol_core::{Atom, BondOrder, ResidueKey};
-use axmol_io::ImportedStructure;
+use std::collections::BTreeSet;
+
+use axmol_core::{Atom, BondOrder, BondSource, ResidueKey};
+use axmol_io::{ImportFormat, ImportedStructure};
 
 use crate::{
     elements,
@@ -42,12 +44,11 @@ pub struct AtomView {
 
 /// Bond between two atom slots.
 #[derive(Clone, Copy, Debug)]
-// order is kept for future double-/triple-bond rendering.
-#[allow(dead_code)]
 pub struct BondView {
     pub a: usize,
     pub b: usize,
     pub order: BondOrder,
+    pub source: BondSource,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -96,10 +97,12 @@ pub struct Molecule {
     pub atoms: Vec<AtomView>,
     pub bonds: Vec<BondView>,
     pub explicit_bond_table: bool,
+    pub draw_unbonded_xyz_atoms: bool,
     pub selected: Vec<bool>,
     pub visible: Vec<bool>,
     pub representation_masks: [Option<Vec<bool>>; Representation::ALL.len()],
     pub color: Vec<[f32; 3]>,
+    pub explicit_color: Vec<bool>,
     pub center: [f32; 3],
     pub radius: f32,
 }
@@ -178,6 +181,7 @@ impl Molecule {
                     a: ia,
                     b: ib,
                     order: b.order(),
+                    source: b.source(),
                 })
             })
             .collect();
@@ -187,10 +191,12 @@ impl Molecule {
             atoms,
             bonds,
             explicit_bond_table,
+            draw_unbonded_xyz_atoms: structure.provenance().format() == ImportFormat::Xyz,
             selected: vec![false; n],
             visible: vec![true; n],
             representation_masks: Default::default(),
             color: Vec::new(),
+            explicit_color: vec![false; n],
             center: [0.0; 3],
             radius: 10.0,
         };
@@ -269,25 +275,39 @@ impl Molecule {
         for (i, sel) in self.selected.iter().enumerate() {
             if *sel {
                 self.color[i] = rgb;
+                self.explicit_color[i] = true;
             }
         }
+    }
+
+    pub fn color_all(&mut self, rgb: [f32; 3]) {
+        self.color.fill(rgb);
+        self.explicit_color.fill(true);
     }
 
     pub fn color_cpk(&mut self) {
         for (i, a) in self.atoms.iter().enumerate() {
             self.color[i] = elements::cpk_color(&a.symbol);
         }
+        self.explicit_color.fill(true);
     }
 
     pub fn color_chain(&mut self) {
-        let palette = chain_palette();
-        let mut chains: Vec<char> = self.atoms.iter().map(|a| a.chain).collect();
-        chains.sort_unstable();
-        chains.dedup();
-        for (i, a) in self.atoms.iter().enumerate() {
-            let idx = chains.iter().position(|c| *c == a.chain).unwrap_or(0);
-            self.color[i] = palette[idx % palette.len()];
-        }
+        self.color = self.chain_colors();
+        self.explicit_color.fill(true);
+    }
+
+    pub fn chain_colors(&self) -> Vec<[f32; 3]> {
+        let chains: BTreeSet<_> = self.atoms.iter().map(|a| a.chain_id.as_str()).collect();
+        let palette: std::collections::HashMap<_, _> = chains
+            .into_iter()
+            .enumerate()
+            .map(|(index, chain)| (chain, chain_color(index)))
+            .collect();
+        self.atoms
+            .iter()
+            .map(|atom| palette[atom.chain_id.as_str()])
+            .collect()
     }
 
     pub fn selection_report(&self) -> String {
@@ -301,17 +321,28 @@ impl Molecule {
     }
 }
 
-fn chain_palette() -> Vec<[f32; 3]> {
-    vec![
-        [0.95, 0.35, 0.35],
-        [0.35, 0.75, 0.95],
-        [0.45, 0.85, 0.45],
-        [0.95, 0.75, 0.30],
-        [0.80, 0.45, 0.90],
-        [0.40, 0.85, 0.80],
-        [0.95, 0.55, 0.75],
-        [0.70, 0.75, 0.35],
-    ]
+const CHAIN_PALETTE: [[f32; 3]; 8] = [
+    [0.95, 0.35, 0.35],
+    [0.35, 0.75, 0.95],
+    [0.45, 0.85, 0.45],
+    [0.95, 0.75, 0.30],
+    [0.80, 0.45, 0.90],
+    [0.40, 0.85, 0.80],
+    [0.95, 0.55, 0.75],
+    [0.70, 0.75, 0.35],
+];
+
+fn chain_color(index: usize) -> [f32; 3] {
+    if let Some(&color) = CHAIN_PALETTE.get(index) {
+        return color;
+    }
+    // Space additional hues around the color wheel without repeating the palette.
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+    let hue = ((index as f64 * 0.618_033_988_749_895).fract()) as f32;
+    [0.0, 2.0 / 3.0, 1.0 / 3.0].map(|offset| {
+        let phase = (hue + offset).fract();
+        0.90 - 0.48 * (6.0 * (phase - 0.5).abs() - 1.0).clamp(0.0, 1.0)
+    })
 }
 
 /// Bond capacity of an element, mirroring the clamp the target applies to
@@ -411,6 +442,7 @@ fn infer_bonds(atoms: &[AtomView], source: &[Atom], cutoff: f32) -> Vec<BondView
                     a: i,
                     b: j,
                     order: BondOrder::Single,
+                    source: BondSource::GeometryInferred,
                 });
                 left[i] -= 1;
                 left[j] -= 1;
@@ -537,7 +569,7 @@ impl Default for Style {
             ribbon: false,
             putty: false,
             surface: false,
-            surface_kind: SurfaceKind::Vdw,
+            surface_kind: SurfaceKind::Ses,
             surface_draw_mode: SurfaceDrawMode::Solid,
             surface_spacing: 0.5,
             surface_dot_spacing: 1.0,
@@ -559,6 +591,29 @@ impl Default for Style {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectionMode {
+    #[default]
+    Perspective,
+    Orthographic,
+}
+
+impl ProjectionMode {
+    pub fn is_perspective(self) -> bool {
+        self == Self::Perspective
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Perspective => "perspective",
+            Self::Orthographic => "orthographic",
+        }
+    }
+}
+
+pub(crate) const NEAR: f32 = 1.0e-3;
+
 /// Orbit camera with distance in angstroms.
 #[derive(Clone, Debug)]
 pub struct Camera {
@@ -568,6 +623,7 @@ pub struct Camera {
     pub distance: f32,
     pub zoom: f32,
     pub fov_deg: f32,
+    pub projection: ProjectionMode,
     pub pan: [f32; 2],
 }
 
@@ -579,6 +635,7 @@ impl Default for Camera {
             distance: 60.0,
             zoom: 1.0,
             fov_deg: 20.0,
+            projection: ProjectionMode::Perspective,
             pan: [0.0; 2],
         }
     }
@@ -658,6 +715,23 @@ impl Camera {
         (h * 0.5) / (self.fov_deg.to_radians() * 0.5).tan().max(1e-3) / self.zoom
     }
 
+    /// Orthographic scale matches perspective at the orbit target plane.
+    pub(crate) fn projection_scale(&self, height: f32) -> f32 {
+        let focal = self.focal_px(height);
+        match self.projection {
+            ProjectionMode::Perspective => focal,
+            ProjectionMode::Orthographic => focal / self.distance,
+        }
+    }
+
+    /// A finite clip range keeps orthographic depth linear on the GPU.
+    pub(crate) fn far_clip(&self) -> f32 {
+        match self.projection {
+            ProjectionMode::Perspective => f32::INFINITY,
+            ProjectionMode::Orthographic => (4.0 * self.distance).max(10_000.0),
+        }
+    }
+
     pub(crate) fn view_transform(&self, center: [f32; 3]) -> ViewTransform {
         let center = self.target.unwrap_or(center);
         let [right, up, back] = self.axes;
@@ -671,14 +745,39 @@ impl Camera {
     /// plus view-space depth. Returns None if the point is behind the camera.
     pub fn project(&self, p: [f32; 3], center: [f32; 3], w: f32, h: f32) -> Option<Screen> {
         let [vx, vy, vz] = self.view_transform(center).position(p);
-        if vz <= 1e-3 {
+        if vz <= NEAR || vz >= self.far_clip() {
             return None;
         }
-        let focal = self.focal_px(h);
+        let mut scale = self.projection_scale(h);
+        if self.projection.is_perspective() {
+            scale /= vz;
+        }
         Some(Screen {
-            x: w * 0.5 + focal * vx / vz + self.pan[0],
-            y: h * 0.5 - focal * vy / vz + self.pan[1],
+            x: w * 0.5 + scale * vx + self.pan[0],
+            y: h * 0.5 - scale * vy + self.pan[1],
             depth: vz,
+        })
+    }
+
+    pub(crate) fn unproject(
+        &self,
+        [x, y]: [f32; 2],
+        depth: f32,
+        center: [f32; 3],
+        [w, h]: [f32; 2],
+    ) -> [f32; 3] {
+        let transform = self.view_transform(center);
+        let scale = self.projection_scale(h);
+        let units_per_pixel = if self.projection.is_perspective() {
+            depth
+        } else {
+            1.0
+        } / scale;
+        let [right, up, forward] = transform.basis;
+        let vx = (x - w * 0.5 - self.pan[0]) * units_per_pixel;
+        let vy = (h * 0.5 + self.pan[1] - y) * units_per_pixel;
+        std::array::from_fn(|axis| {
+            transform.eye[axis] + vx * right[axis] + vy * up[axis] + depth * forward[axis]
         })
     }
 }
@@ -718,14 +817,14 @@ fn normalize(v: [f32; 3]) -> [f32; 3] {
     let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).max(1e-9).sqrt();
     [v[0] / l, v[1] / l, v[2] / l]
 }
-fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+pub(crate) fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
         a[0] * b[1] - a[1] * b[0],
     ]
 }
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+pub(crate) fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 

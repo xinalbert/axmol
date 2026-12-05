@@ -655,6 +655,7 @@ mod tests {
         let molecule = molecule();
         let mut style = Style {
             surface: true,
+            surface_kind: SurfaceKind::Vdw,
             ..Style::default()
         };
         let vdw = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
@@ -719,6 +720,44 @@ mod tests {
     }
 
     #[test]
+    fn default_surface_materials_follow_full_chain_ids() {
+        use crate::render_data::surface_materials;
+
+        let mut molecule = molecule();
+        let style = Style::default();
+        let atoms = &mut molecule.atoms;
+        for atom in &mut *atoms {
+            atom.chain_id = "AA".into();
+        }
+        let atom_colors = molecule.color.clone();
+        let single_chain = surface_materials(&molecule, &style);
+        assert!(
+            atom_colors
+                .iter()
+                .any(|color| color.map(f32::to_bits) != atom_colors[0].map(f32::to_bits))
+        );
+        assert!(
+            single_chain
+                .windows(2)
+                .all(|pair| pair[0].map(f32::to_bits) == pair[1].map(f32::to_bits))
+        );
+
+        for (slot, atom) in molecule.atoms.iter_mut().take(10).enumerate() {
+            atom.chain_id = format!("A{slot}");
+        }
+        let multiple_chains = surface_materials(&molecule, &style);
+        let distinct: std::collections::HashSet<_> = multiple_chains[..10]
+            .iter()
+            .map(|color| color.map(f32::to_bits))
+            .collect();
+        assert_eq!(distinct.len(), 10);
+        assert_eq!(
+            molecule.color[0].map(f32::to_bits),
+            atom_colors[0].map(f32::to_bits)
+        );
+    }
+
+    #[test]
     fn surface_cache_key_ignores_color_and_selection_changes() {
         let mut molecule = molecule();
         let mut style = Style {
@@ -740,6 +779,7 @@ mod tests {
         let molecule = molecule();
         let mut style = Style {
             surface: true,
+            surface_kind: SurfaceKind::Vdw,
             surface_dot_spacing: 1.0,
             ..Style::default()
         };
@@ -774,6 +814,7 @@ mod tests {
         let molecule = overlapping_molecule();
         let style = Style {
             surface: true,
+            surface_kind: SurfaceKind::Vdw,
             surface_dot_spacing: 0.5,
             ..Style::default()
         };

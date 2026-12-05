@@ -90,6 +90,7 @@ impl ScalarField {
         let mut count = 0;
         for (slot, value) in values() {
             molecule.color[slot] = ramp_color(value, min, max);
+            molecule.explicit_color[slot] = true;
             count += 1;
         }
         if count == 0 {
