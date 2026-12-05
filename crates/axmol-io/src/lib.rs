@@ -8,26 +8,44 @@
 //! the returned domain model.
 
 mod diagnostic;
+mod dx;
+mod export;
 mod file;
+mod gro;
+mod gromacs;
 mod ligand;
 pub mod mmcif;
 pub mod pdb;
 mod secondary_structure;
+#[cfg(feature = "session")]
+pub mod session;
+mod trajectory;
+mod trr;
+mod xtc;
 
-use std::{error::Error, fmt};
+use std::{error::Error, fmt, sync::Arc};
 
 use axmol_core::{CoordinateFrame, ResidueKey, Topology};
 
 pub use diagnostic::{
     ImportDiagnostic, ImportDiagnosticCode, ImportDiagnosticSeverity, ImportLocation,
 };
+pub use dx::{DX_POINT_LIMIT, DxGrid, import_dx_file, import_dx_text};
+pub use export::{
+    ExportFrames, StructureExportError, export_sdf_records, export_structure_file,
+    export_structure_frames,
+};
 pub use file::{FileImportError, TEXT_BYTE_LIMIT, detect_text_format, import_file};
+pub use gro::{GroImportError, import_gro_text};
 pub use ligand::{
     AtomAnnotation, BondAnnotation, CoordinateDimension, LigandImportError, RecordMetadata,
 };
 pub use mmcif::{MmcifImportError, import_mmcif_reader, import_mmcif_text};
 pub use pdb::{PdbImportError, import_pdb_reader, import_pdb_text};
 pub use secondary_structure::{SecondaryStructureKind, SecondaryStructureSegment};
+pub use trajectory::{MdcrdBox, TrajectoryFormat, TrajectoryImportError, TrajectorySource};
+pub use trajectory::{TrajectoryImportError as XtcImportError, TrajectorySource as XtcSource};
+pub use xtc::XTC_DECODED_BYTE_LIMIT;
 
 /// Source format requested from the format-dispatch entry point.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +60,8 @@ pub enum ImportFormat {
     Sdf,
     /// Tripos MOL2 molecular records.
     Mol2,
+    /// GROMACS coordinate snapshot.
+    Gro,
 }
 
 impl fmt::Display for ImportFormat {
@@ -52,6 +72,7 @@ impl fmt::Display for ImportFormat {
             Self::Mol => formatter.write_str("MOL"),
             Self::Sdf => formatter.write_str("SDF"),
             Self::Mol2 => formatter.write_str("MOL2"),
+            Self::Gro => formatter.write_str("GRO"),
         }
     }
 }
@@ -93,6 +114,24 @@ pub struct ImportedStructure {
     record: Option<RecordMetadata>,
     secondary_structure: Vec<SecondaryStructureSegment>,
     chain_terminations: Vec<Vec<ResidueKey>>,
+    coordinate_records: Vec<CoordinateRecord>,
+    cif_labels: Vec<CifLabels>,
+    mdl: Option<ligand::mdl::MdlMetadata>,
+    mol2_molecule_type: Option<String>,
+    trajectory_source: Option<TrajectorySource>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CoordinateRecord {
+    Atom,
+    Hetatm,
+    Other,
+}
+
+#[derive(Debug, Clone, Default)]
+struct CifLabels {
+    atom: String,
+    residue: String,
 }
 
 impl ImportedStructure {
@@ -108,6 +147,11 @@ impl ImportedStructure {
             record: None,
             secondary_structure: Vec::new(),
             chain_terminations: Vec::new(),
+            coordinate_records: Vec::new(),
+            cif_labels: Vec::new(),
+            mdl: None,
+            mol2_molecule_type: None,
+            trajectory_source: None,
         }
     }
 
@@ -132,10 +176,44 @@ impl ImportedStructure {
         &self.topology
     }
 
-    /// Returns coordinate frames aligned with [`Self::topology`].
+    /// Returns frames stored inline, aligned with [`Self::topology`].
+    /// Use [`Self::load_frame`] to access frames in indexed trajectories.
     #[must_use]
     pub fn frames(&self) -> &[CoordinateFrame] {
         &self.frames
+    }
+
+    /// Counts both inline and indexed frames.
+    #[must_use]
+    pub fn frame_count(&self) -> usize {
+        self.trajectory_source
+            .as_ref()
+            .map_or(self.frames.len(), TrajectorySource::frame_count)
+    }
+
+    /// Loads the zero-based frame aligned with this topology.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid index or an unavailable or invalid indexed frame.
+    pub fn load_frame(&self, index: usize) -> std::io::Result<Arc<CoordinateFrame>> {
+        if let Some(result) = self
+            .trajectory_source
+            .as_ref()
+            .and_then(|source| source.load_indexed_frame(index, &self.topology))
+        {
+            return result.map_err(std::io::Error::other);
+        }
+        self.frames
+            .get(index)
+            .cloned()
+            .map(Arc::new)
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("frame must be 1–{}", self.frame_count()),
+                )
+            })
     }
 
     /// File-declared protein helices and beta strands, in source order.
@@ -147,6 +225,11 @@ impl ImportedStructure {
     /// Residues followed by a source chain termination in the given frame.
     #[must_use]
     pub fn chain_terminations(&self, frame: usize) -> &[ResidueKey] {
+        let frame = if self.trajectory_source.is_some() && frame < self.frame_count() {
+            0
+        } else {
+            frame
+        };
         self.chain_terminations
             .get(frame)
             .map_or(&[], Vec::as_slice)
@@ -156,6 +239,21 @@ impl ImportedStructure {
     #[must_use]
     pub const fn provenance(&self) -> &ImportProvenance {
         &self.provenance
+    }
+
+    /// Describes a trajectory attached by explicit source atom order, when present.
+    #[must_use]
+    pub const fn trajectory_source(&self) -> Option<&TrajectorySource> {
+        self.trajectory_source.as_ref()
+    }
+
+    /// Returns the XTC source when the record has an XTC attachment.
+    #[must_use]
+    pub const fn xtc_source(&self) -> Option<&XtcSource> {
+        match self.trajectory_source() {
+            Some(source) if matches!(source.format(), TrajectoryFormat::Xtc) => Some(source),
+            _ => None,
+        }
     }
 }
 
@@ -201,6 +299,8 @@ pub enum ImportError {
     Pdb(PdbImportError),
     /// MOL/SDF or MOL2 parsing or normalization failed.
     Ligand(LigandImportError),
+    /// GRO parsing or normalization failed.
+    Gro(GroImportError),
 }
 
 impl fmt::Display for ImportError {
@@ -212,6 +312,7 @@ impl fmt::Display for ImportError {
             Self::Mmcif(error) => error.fmt(formatter),
             Self::Pdb(error) => error.fmt(formatter),
             Self::Ligand(error) => error.fmt(formatter),
+            Self::Gro(error) => error.fmt(formatter),
         }
     }
 }
@@ -222,6 +323,7 @@ impl Error for ImportError {
             Self::Mmcif(error) => Some(error),
             Self::Pdb(error) => Some(error),
             Self::Ligand(error) => Some(error),
+            Self::Gro(error) => Some(error),
             Self::UnsupportedFormat(_) => None,
         }
     }
@@ -254,5 +356,6 @@ pub fn import_text(format: ImportFormat, text: &str) -> Result<ImportResult, Imp
             ligand::mdl::import(format, text).map_err(ImportError::Ligand)
         }
         ImportFormat::Mol2 => ligand::mol2::import(text).map_err(ImportError::Ligand),
+        ImportFormat::Gro => import_gro_text(text).map_err(ImportError::Gro),
     }
 }

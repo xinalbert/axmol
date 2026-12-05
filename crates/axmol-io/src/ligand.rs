@@ -95,6 +95,8 @@ struct Record {
     line: usize,
     name: String,
     dimension: Option<CoordinateDimension>,
+    mdl: Option<mdl::MdlMetadata>,
+    mol2_molecule_type: Option<String>,
     properties: Vec<(String, String)>,
     atoms: Vec<Atom>,
     bonds: Vec<Bond>,
@@ -107,6 +109,8 @@ impl Record {
             line,
             name: name.trim().to_owned(),
             dimension: None,
+            mdl: None,
+            mol2_molecule_type: None,
             properties: Vec::new(),
             atoms: Vec::new(),
             bonds: Vec::new(),
@@ -119,6 +123,8 @@ impl Record {
             line,
             name,
             dimension,
+            mdl,
+            mol2_molecule_type,
             properties,
             atoms,
             bonds,
@@ -189,6 +195,8 @@ impl Record {
             vec![frame],
             ImportProvenance::new(format, vec![None]),
         );
+        structure.mdl = mdl;
+        structure.mol2_molecule_type = mol2_molecule_type;
         structure.record = Some(RecordMetadata {
             name,
             dimension,

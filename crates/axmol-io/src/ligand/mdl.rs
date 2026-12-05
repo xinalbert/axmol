@@ -6,7 +6,20 @@ use super::{
     Atom, AtomAnnotation, Bond, BondAnnotation, CoordinateDimension, Line, Record, Result, element,
     fail, parse, position, unsupported,
 };
-use crate::{ImportDiagnostic, ImportFormat, ImportResult};
+use crate::{ImportDiagnostic, ImportDiagnosticCode, ImportFormat, ImportResult};
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum MdlVersion {
+    V2000,
+    V3000,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct MdlMetadata {
+    pub version: MdlVersion,
+    pub chiral: u8,
+    pub first_unsupported_line: Option<usize>,
+}
 
 pub(crate) fn import(format: ImportFormat, text: &str) -> Result<ImportResult> {
     let mut structures = Vec::new();
@@ -61,12 +74,19 @@ fn parse_record(
         return Err(fail(format, *count_line, "missing M  END"));
     };
     let (ctab, ending) = body.split_at(end);
+    let first_diagnostic = diagnostics.len();
     if counts.trim_end().ends_with("V3000") {
         parse_v3000(&mut record, ctab, *count_line, diagnostics)?;
     } else if counts.trim_end().ends_with("V2000") {
         parse_v2000(&mut record, ctab, (*count_line, counts), diagnostics)?;
     } else {
         return Err(fail(format, *count_line, "expected V2000 or V3000"));
+    }
+    if let Some(metadata) = &mut record.mdl {
+        metadata.first_unsupported_line = diagnostics[first_diagnostic..]
+            .iter()
+            .find(|diagnostic| diagnostic.code() == ImportDiagnosticCode::UnsupportedFeature)
+            .map(|diagnostic| diagnostic.location().line());
     }
     let properties = &ending[1..];
     if format == ImportFormat::Sdf {
@@ -125,6 +145,11 @@ fn parse_v2000(
     diagnostics: &mut Vec<ImportDiagnostic>,
 ) -> Result<()> {
     let format = record.format;
+    record.mdl = Some(MdlMetadata {
+        version: MdlVersion::V2000,
+        chiral: chiral_flag(line, field(counts, 12, 15), diagnostics),
+        first_unsupported_line: None,
+    });
     let atom_count: usize = parse(format, line, field(counts, 0, 3), "atom count")?;
     let bond_count: usize = parse(format, line, field(counts, 3, 6), "bond count")?;
     let (atoms, remaining) = body
@@ -230,6 +255,17 @@ fn optional<T: Default + PartialEq + std::str::FromStr>(
     Ok((value != T::default()).then_some(value))
 }
 
+fn chiral_flag(line: usize, value: &str, diagnostics: &mut Vec<ImportDiagnostic>) -> u8 {
+    let value = value.trim();
+    if let Ok(flag @ (0 | 1)) = value.parse::<u8>() {
+        return flag;
+    }
+    if !value.is_empty() {
+        unsupported(diagnostics, line, "MDL chiral flag must be 0 or 1");
+    }
+    0
+}
+
 fn mdl_atom(
     format: ImportFormat,
     line: usize,
@@ -302,6 +338,15 @@ fn parse_v3000(
     let ["COUNTS", atoms, bonds, ..] = counts.as_slice() else {
         return Err(fail(format, count_line, "expected V3000 COUNTS"));
     };
+    record.mdl = Some(MdlMetadata {
+        version: MdlVersion::V3000,
+        chiral: chiral_flag(
+            count_line,
+            counts.get(5).copied().unwrap_or(""),
+            diagnostics,
+        ),
+        first_unsupported_line: None,
+    });
     let atom_count: usize = parse(format, count_line, atoms, "atom count")?;
     let bond_count: usize = parse(format, count_line, bonds, "bond count")?;
     if atom_count > body.len() || bond_count > body.len() {

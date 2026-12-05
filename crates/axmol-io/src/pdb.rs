@@ -263,6 +263,7 @@ struct PdbAtom {
     identity: PdbAtomIdentity,
     serial: Option<i32>,
     element: Element,
+    formal_charge: Option<i8>,
     position: [f64; 3],
     occupancy: Option<f32>,
     b_factor: Option<f32>,
@@ -341,6 +342,14 @@ impl ModelGroup {
         );
         structure.secondary_structure = secondary_structure;
         structure.chain_terminations = self.chain_terminations;
+        structure.coordinate_records =
+            vec![crate::CoordinateRecord::Other; self.identity_slots.len()];
+        for (identity, slot) in self.identity_slots {
+            structure.coordinate_records[slot] = match identity.record {
+                PdbAtomRecord::Atom => crate::CoordinateRecord::Atom,
+                PdbAtomRecord::Hetatm => crate::CoordinateRecord::Hetatm,
+            };
+        }
         structure
     }
 }
@@ -526,6 +535,7 @@ fn parse_atom_record(
     let occupancy = parse_optional_f32(line, 54, 60, line_number, "occupancy", diagnostics);
     let b_factor = parse_optional_f32(line, 60, 66, line_number, "B-factor", diagnostics);
     let element = parse_element(line, line_number, diagnostics);
+    let formal_charge = parse_formal_charge(line, line_number, diagnostics);
 
     Ok(PdbAtom {
         line: line_number,
@@ -542,6 +552,7 @@ fn parse_atom_record(
         },
         serial,
         element,
+        formal_charge,
         position,
         occupancy,
         b_factor,
@@ -680,7 +691,7 @@ fn build_topology(
                 name: row.identity.name.clone(),
                 element: row.element,
                 alternate_location: row.identity.alternate_location.clone(),
-                formal_charge: None,
+                formal_charge: row.formal_charge,
                 source_ids: SourceAtomIdentifiers {
                     serial: row.serial,
                     file_atom_id: None,
@@ -906,6 +917,29 @@ fn parse_optional_f32(
                 ImportDiagnosticCode::InvalidOptionalField,
                 line_number,
                 format!("{field} is invalid and was omitted: {value:?}"),
+            ));
+            None
+        }
+    }
+}
+
+fn parse_formal_charge(
+    line: &str,
+    line_number: usize,
+    diagnostics: &mut Vec<ImportDiagnostic>,
+) -> Option<i8> {
+    let field = fixed_field(line, 78, 80).trim();
+    match field.as_bytes() {
+        [] => None,
+        [magnitude @ b'0'..=b'9', sign @ (b'+' | b'-')] => {
+            let charge = i8::try_from(magnitude - b'0').ok()?;
+            Some(if *sign == b'-' { -charge } else { charge })
+        }
+        _ => {
+            diagnostics.push(ImportDiagnostic::warning(
+                ImportDiagnosticCode::InvalidOptionalField,
+                line_number,
+                format!("PDB formal charge is invalid and was omitted: {field:?}"),
             ));
             None
         }

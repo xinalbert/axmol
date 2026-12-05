@@ -65,6 +65,10 @@ fn parse_record(lines: &[Line<'_>], diagnostics: &mut Vec<ImportDiagnostic>) -> 
         "bond count",
     )?;
     let mut record = Record::new(FORMAT, line, name);
+    record.mol2_molecule_type = header
+        .get(2)
+        .filter(|(_, value)| !value.is_empty())
+        .map(|(_, value)| (*value).to_owned());
     let mut bond_ids = HashSet::new();
     let mut substructures = HashMap::new();
     let mut names = HashSet::new();

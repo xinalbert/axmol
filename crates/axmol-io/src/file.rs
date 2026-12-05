@@ -8,7 +8,7 @@ use std::{
 
 use flate2::bufread::MultiGzDecoder;
 
-use crate::{ImportError, ImportFormat, ImportResult, import_text};
+use crate::{ImportError, ImportFormat, ImportResult, gro, import_text};
 
 /// Initial budget for a text structure file after decompression.
 pub const TEXT_BYTE_LIMIT: usize = 128 * 1024 * 1024;
@@ -85,6 +85,7 @@ pub fn import_file(path: impl AsRef<Path>) -> Result<ImportResult, FileImportErr
         Some("mol") => ImportFormat::Mol,
         Some("sdf") => ImportFormat::Sdf,
         Some("mol2") => ImportFormat::Mol2,
+        Some("gro") => ImportFormat::Gro,
         _ => return Err(FileImportError::UnsupportedExtension),
     };
     let mut reader = BufReader::new(File::open(path).map_err(FileImportError::Read)?);
@@ -131,6 +132,9 @@ fn read_bounded(reader: impl Read, limit: usize) -> Result<Vec<u8>, FileImportEr
 #[must_use]
 pub fn detect_text_format(text: &str) -> Option<ImportFormat> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if gro::has_signature(text) {
+        return Some(ImportFormat::Gro);
+    }
     if text.lines().nth(3).is_some_and(|line| {
         let version = line.trim_end();
         (version.ends_with("V2000") || version.ends_with("V3000"))

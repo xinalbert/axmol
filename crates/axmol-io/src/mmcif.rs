@@ -299,6 +299,10 @@ struct CifToken {
 }
 
 impl CifToken {
+    fn is_missing(&self) -> bool {
+        !self.quoted && matches!(self.value.as_str(), "." | "?")
+    }
+
     fn is_control(&self) -> bool {
         !self.quoted
             && (self.value.eq_ignore_ascii_case("loop_")
@@ -439,8 +443,8 @@ fn parse_secondary_structure<'doc>(document: &'doc CifDocument) -> Vec<Annotatio
         let mut add = |line, get: &dyn Fn(&str) -> Option<&'doc CifToken>| {
             let value = |field: &str| {
                 get(field)
+                    .filter(|token| !token.is_missing())
                     .map(|token| token.value.as_str())
-                    .filter(|value| !is_missing(value))
             };
             let kind = if category == "_struct_conf" {
                 let Some(kind) = value("conf_type_id") else {
@@ -688,11 +692,26 @@ impl ModelGroup {
     }
 
     fn into_structure(self) -> ImportedStructure {
-        ImportedStructure::new(
+        let mut structure = ImportedStructure::new(
             self.topology,
             self.frames,
             ImportProvenance::new(ImportFormat::Mmcif, self.model_numbers),
-        )
+        );
+        structure.coordinate_records =
+            vec![crate::CoordinateRecord::Other; self.identity_slots.len()];
+        structure.cif_labels = vec![crate::CifLabels::default(); self.identity_slots.len()];
+        for (identity, slot) in self.identity_slots {
+            structure.coordinate_records[slot] = match identity.group.as_str() {
+                "ATOM" => crate::CoordinateRecord::Atom,
+                "HETATM" => crate::CoordinateRecord::Hetatm,
+                _ => crate::CoordinateRecord::Other,
+            };
+            structure.cif_labels[slot] = crate::CifLabels {
+                atom: identity.label_name,
+                residue: identity.residue.label_name,
+            };
+        }
+        structure
     }
 }
 
@@ -844,7 +863,7 @@ fn required_atom_text(
     let token = atom_site
         .token(row, tag)
         .ok_or(MmcifImportError::MissingAtomSiteColumn { tag })?;
-    if is_missing(&token.value) {
+    if token.is_missing() {
         return Err(MmcifImportError::MissingAtomSiteValue {
             line: token.line,
             tag,
@@ -856,7 +875,7 @@ fn required_atom_text(
 fn optional_atom_text(atom_site: &CifLoop, row: &[CifToken], tag: &str) -> Option<String> {
     atom_site
         .token(row, tag)
-        .filter(|token| !is_missing(&token.value))
+        .filter(|token| !token.is_missing())
         .map(|token| token.value.clone())
 }
 
@@ -870,7 +889,7 @@ fn required_atom_f64(
         .ok_or(MmcifImportError::MissingAtomSiteColumn { tag })?;
     match token.value.parse::<f64>() {
         Ok(value) if value.is_finite() => Ok(value),
-        _ if is_missing(&token.value) => Err(MmcifImportError::MissingAtomSiteValue {
+        _ if token.is_missing() => Err(MmcifImportError::MissingAtomSiteValue {
             line: token.line,
             tag,
         }),
@@ -889,7 +908,7 @@ fn optional_atom_f32(
     diagnostics: &mut Vec<ImportDiagnostic>,
 ) -> Option<f32> {
     let token = atom_site.token(row, tag)?;
-    if is_missing(&token.value) {
+    if token.is_missing() {
         return None;
     }
     match token.value.parse::<f32>() {
@@ -919,7 +938,7 @@ fn parse_element(
         ));
         return Element::UNKNOWN;
     };
-    if is_missing(&token.value) {
+    if token.is_missing() {
         diagnostics.push(ImportDiagnostic::warning(
             ImportDiagnosticCode::MissingElement,
             token.line,
@@ -999,7 +1018,7 @@ fn parse_unit_cell(
         };
         present[index] = true;
         first_present_line.get_or_insert(token.line);
-        if is_missing(&token.value) {
+        if token.is_missing() {
             diagnostics.push(ImportDiagnostic::warning(
                 ImportDiagnosticCode::InvalidUnitCell,
                 token.line,
@@ -1044,10 +1063,6 @@ fn parse_unit_cell(
     }
 }
 
-fn is_missing(value: &str) -> bool {
-    matches!(value, "." | "?")
-}
-
 fn parse_connections(
     document: &CifDocument,
     diagnostics: &mut Vec<ImportDiagnostic>,
@@ -1075,7 +1090,7 @@ fn parse_connections(
     let mut connections = Vec::new();
     for row in &struct_conn.rows {
         let line = row.first().map_or(0, |token| token.line);
-        let Some(first) = connection_locator(struct_conn, row, "_struct_conn.ptnr1_") else {
+        let Some(first) = connection_locator(struct_conn, row, "ptnr1") else {
             diagnostics.push(ImportDiagnostic::warning(
                 ImportDiagnosticCode::UnresolvedConnection,
                 line,
@@ -1083,7 +1098,7 @@ fn parse_connections(
             ));
             continue;
         };
-        let Some(second) = connection_locator(struct_conn, row, "_struct_conn.ptnr2_") else {
+        let Some(second) = connection_locator(struct_conn, row, "ptnr2") else {
             diagnostics.push(ImportDiagnostic::warning(
                 ImportDiagnosticCode::UnresolvedConnection,
                 line,
@@ -1111,20 +1126,24 @@ fn parse_connections(
 fn connection_locator(
     struct_conn: &CifLoop,
     row: &[CifToken],
-    prefix: &str,
+    partner: &str,
 ) -> Option<CifAtomLocator> {
-    let text = |suffix: &str| {
-        struct_conn
-            .token(row, &format!("{prefix}{suffix}"))
-            .filter(|token| !is_missing(&token.value))
+    let field = |name: &str| struct_conn.token(row, &format!("_struct_conn.{name}"));
+    let value = |token: Option<&CifToken>| {
+        token
+            .filter(|token| !token.is_missing())
             .map(|token| token.value.clone())
     };
+    let text = |suffix: &str| value(field(&format!("{partner}_{suffix}")));
     Some(CifAtomLocator {
         label_asym_id: text("label_asym_id")?,
         label_comp_id: text("label_comp_id")?,
         label_sequence: text("label_seq_id"),
         label_atom_id: text("label_atom_id")?,
-        alternate_location: text("label_alt_id"),
+        alternate_location: value(
+            field(&format!("pdbx_{partner}_label_alt_id"))
+                .or_else(|| field(&format!("{partner}_label_alt_id"))),
+        ),
     })
 }
 
@@ -1444,12 +1463,12 @@ _struct_conn.ptnr1_label_asym_id
 _struct_conn.ptnr1_label_comp_id
 _struct_conn.ptnr1_label_seq_id
 _struct_conn.ptnr1_label_atom_id
-_struct_conn.ptnr1_label_alt_id
+_struct_conn.pdbx_ptnr1_label_alt_id
 _struct_conn.ptnr2_label_asym_id
 _struct_conn.ptnr2_label_comp_id
 _struct_conn.ptnr2_label_seq_id
 _struct_conn.ptnr2_label_atom_id
-_struct_conn.ptnr2_label_alt_id
+_struct_conn.pdbx_ptnr2_label_alt_id
 covale sing AA GLY 42 N B AA GLY 42 CA .
 #
 ",
@@ -1506,6 +1525,60 @@ covale sing AA GLY 42 N B AA GLY 42 CA .
             .collect();
         assert_eq!(positions.get("N"), Some(&[10.0, 0.0, 0.0]));
         assert_eq!(positions.get("CA"), Some(&[20.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn mmcif_export_roundtrips_distinct_author_and_label_ids_across_models() {
+        use crate::{ExportFrames, export_structure_frames, import_file};
+
+        let input = standard_input()
+            .replace(
+                "GLY AA 42 N GLY A 42",
+                "GLY AA 42 'N author' AUTH LongChain_1 -12",
+            )
+            .replace(
+                "GLY AA 42 CA GLY A 42",
+                "GLY AA 42 '?' AUTH LongChain_1 -12",
+            )
+            .replace("covale sing", "metalc doub");
+        let source = import_text(ImportFormat::Mmcif, &input).unwrap();
+        assert_eq!(source.diagnostics(), []);
+        let source = &source.structures()[0];
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("models.cif.gz");
+        assert_eq!(
+            export_structure_frames(source, ExportFrames::All, None, &path).unwrap(),
+            2
+        );
+        let result = import_file(path).unwrap();
+        assert_eq!(result.diagnostics(), []);
+        assert_eq!(result.structures().len(), 1);
+        let roundtrip = &result.structures()[0];
+        assert_eq!(roundtrip.frames().len(), source.frames().len());
+        for (written, original) in roundtrip.frames().iter().zip(source.frames()) {
+            assert!(written.present_positions().eq(original.present_positions()));
+            assert_eq!(written.unit_cell(), original.unit_cell());
+            for (index, _) in original.present_positions() {
+                assert_eq!(written.occupancy(index), original.occupancy(index));
+                assert_eq!(written.b_factor(index), original.b_factor(index));
+            }
+        }
+        assert_eq!(roundtrip.provenance().model_numbers(), &[Some(1), Some(2)]);
+        let topology = roundtrip.topology();
+        assert_eq!(topology.chains()[0].auth_asym_id(), Some("LongChain_1"));
+        assert_eq!(topology.chains()[0].label_asym_id(), Some("AA"));
+        assert_eq!(topology.residues()[0].name(), "AUTH");
+        assert_eq!(topology.residues()[0].auth_sequence().unwrap().raw(), "-12");
+        assert_eq!(topology.residues()[0].label_sequence().unwrap().raw(), "42");
+        assert_eq!(topology.residues()[0].insertion_code(), Some("A"));
+        assert_eq!(topology.atoms()[0].name(), "N author");
+        assert_eq!(topology.atoms()[0].alternate_location(), Some("B"));
+        assert_eq!(topology.atoms()[0].formal_charge(), Some(1));
+        assert_eq!(topology.atoms()[1].name(), "?");
+        assert_eq!(roundtrip.cif_labels[0].atom, "N");
+        assert_eq!(roundtrip.cif_labels[0].residue, "GLY");
+        assert_eq!(topology.bonds().len(), 1);
+        assert_eq!(topology.bonds(), source.topology().bonds());
     }
 
     #[test]
