@@ -132,6 +132,11 @@ impl MolecularObject {
     pub fn topology(&self) -> &Topology {
         &self.topology
     }
+    /// Shares the immutable topology with a background reader.
+    #[must_use]
+    pub fn shared_topology(&self) -> Arc<Topology> {
+        Arc::clone(&self.topology)
+    }
     /// Returns the displayed coordinate frame.
     #[must_use]
     pub fn frame(&self) -> &CoordinateFrame {
@@ -247,7 +252,7 @@ pub enum DistanceMode {
 }
 
 /// Application-owned object/instance scene and named selection store.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Document {
     revision: SceneRevision,
     next_object: u32,
@@ -287,6 +292,50 @@ impl Document {
     #[must_use]
     pub fn objects(&self) -> &[MolecularObject] {
         &self.objects
+    }
+
+    /// Returns the instance created with this object.
+    #[must_use]
+    pub fn identity_instance(&self, object: ObjectKey) -> Option<InstanceKey> {
+        self.instances
+            .iter()
+            .find(|instance| instance.object == object)
+            .map(|instance| instance.key)
+    }
+
+    /// Resolves a topology atom key in an instance.
+    #[must_use]
+    pub fn scene_atom(&self, instance: InstanceKey, atom: AtomKey) -> Option<SceneAtomRef> {
+        let object = self.instance(instance).ok()?.object;
+        self.object(object).ok()?.topology.atom(atom)?;
+        Some(SceneAtomRef {
+            object,
+            instance,
+            atom,
+        })
+    }
+
+    /// Updates the displayed coordinates while retaining object and instance identity.
+    ///
+    /// # Errors
+    ///
+    /// Rejects an unknown object, an incompatible frame, or revision exhaustion.
+    pub fn set_object_frame(
+        &mut self,
+        object: ObjectKey,
+        frame: Arc<CoordinateFrame>,
+    ) -> Result<(), DocumentError> {
+        let index = self
+            .objects
+            .iter()
+            .position(|entry| entry.key == object)
+            .ok_or(DocumentError::UnknownObject { object })?;
+        if !frame.is_compatible_with(&self.objects[index].topology) {
+            return Err(DocumentError::FrameTopologyMismatch);
+        }
+        self.bump_revision()?;
+        self.objects[index].frame = frame;
+        Ok(())
     }
 
     /// Adds an object and its identity instance.
@@ -749,7 +798,11 @@ impl Document {
         }
     }
 
-    fn object(&self, key: ObjectKey) -> Result<&MolecularObject, DocumentError> {
+    /// Returns the object identified by a document-local key.
+    ///
+    /// # Errors
+    /// Returns an error if the object is unavailable.
+    pub fn object(&self, key: ObjectKey) -> Result<&MolecularObject, DocumentError> {
         self.objects
             .iter()
             .find(|object| object.key == key)

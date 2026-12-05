@@ -1,4 +1,6 @@
-//! Protein backbone controls in angstroms. The viewport extrudes these on the GPU.
+//! Polymer backbone controls in angstroms. The viewport extrudes these on the GPU.
+
+mod nucleic;
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -16,6 +18,7 @@ pub struct Ring {
     pub right: Point,
     pub up: Point,
     pub radii: [f32; 2],
+    pub putty_radius: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -23,6 +26,7 @@ pub struct Span {
     pub first_ring: usize,
     pub owner: ResidueKey,
     pub trace_only: bool,
+    pub nucleic: bool,
 }
 
 #[derive(Default)]
@@ -30,6 +34,7 @@ pub struct Backbone {
     pub rings: Vec<Ring>,
     pub spans: Vec<Span>,
     pub anchors: Vec<Option<usize>>,
+    pub bases: Vec<nucleic::Base>,
 }
 
 #[derive(Clone, Copy)]
@@ -55,13 +60,22 @@ struct Annotation {
 }
 
 impl Backbone {
+    #[cfg(test)]
     pub fn build(
         structure: &ImportedStructure,
         frame: usize,
         mol: &Molecule,
     ) -> Result<Self, String> {
+        Self::build_frame(structure, frame, &structure.frames()[frame], mol)
+    }
+
+    pub fn build_frame(
+        structure: &ImportedStructure,
+        frame: usize,
+        frame_data: &CoordinateFrame,
+        mol: &Molecule,
+    ) -> Result<Self, String> {
         let topology = structure.topology();
-        let frame_data = &structure.frames()[frame];
         let mut backbone = Self {
             anchors: vec![None; topology.residues().len()],
             ..Default::default()
@@ -106,32 +120,25 @@ impl Backbone {
             })
             .collect();
         let mut chains = BTreeMap::<_, Vec<_>>::new();
+        let mut guides = vec![None; topology.residues().len()];
         for residue in topology
             .residues()
             .iter()
             .filter(|r| is_protein_residue(r.name()))
         {
+            let slot = index(residue.key());
+            guides[slot] = choose_guide(&atom_slots[slot], frame_data, topology, mol);
+            backbone.anchors[slot] = guides[slot].map(|guide| guide.ca);
             chains.entry(residue.chain()).or_default().push(residue);
         }
+        let putty = putty_anchor_radii(&backbone.anchors, topology, frame_data);
         for residues in chains.values_mut() {
-            let label = residues.iter().all(|r| {
-                r.label_sequence()
-                    .and_then(axmol_core::ResidueNumber::numeric)
-                    .is_some()
-            });
-            if label
-                || residues
-                    .iter()
-                    .all(|residue| sequence(residue, false).0.is_some())
-            {
-                residues.sort_by_key(|residue| sequence(residue, label));
-            }
+            let label = sort_chain(residues);
             let mut run = Vec::new();
             for &residue in residues.iter() {
                 let key = residue.key();
-                let Some(guide) = choose_guide(&atom_slots[index(key)], frame_data, topology, mol)
-                else {
-                    backbone.append_run(&run, mol, &shapes)?;
+                let Some(guide) = guides[index(key)] else {
+                    backbone.append_run(&run, mol, &shapes, &putty)?;
                     run.clear();
                     continue;
                 };
@@ -146,14 +153,21 @@ impl Backbone {
                             mol,
                         ))
                 {
-                    backbone.append_run(&run, mol, &shapes)?;
+                    backbone.append_run(&run, mol, &shapes, &putty)?;
                     run.clear();
                 }
-                backbone.anchors[index(key)] = Some(guide.ca);
                 run.push((residue, guide));
             }
-            backbone.append_run(&run, mol, &shapes)?;
+            backbone.append_run(&run, mol, &shapes, &putty)?;
         }
+        nucleic::append(
+            &mut backbone,
+            topology,
+            frame_data,
+            mol,
+            &terminations,
+            &bonds,
+        )?;
         Ok(backbone)
     }
 
@@ -162,6 +176,7 @@ impl Backbone {
         run: &[(&Residue, Guide<'_>)],
         mol: &Molecule,
         shapes: &[Option<Annotation>],
+        putty: &[f32],
     ) -> Result<(), String> {
         let edges = run.len().saturating_sub(1);
         if edges == 0 {
@@ -187,6 +202,8 @@ impl Backbone {
         for i in 0..edges {
             let start = position(i);
             let end = position(i + 1);
+            let putty_start = putty[index(run[i].0.key())];
+            let putty_end = putty[index(run[i + 1].0.key())];
             let previous = (i > 0).then(|| position(i - 1));
             let next = (i + 2 < run.len()).then(|| position(i + 2));
             let tangents = [
@@ -215,6 +232,7 @@ impl Backbone {
                         first_ring: self.rings.len(),
                         owner: run[owner].0.key(),
                         trace_only: run[owner].1.trace_only(),
+                        nucleic: false,
                     });
                 }
                 self.rings.push(Ring {
@@ -222,6 +240,7 @@ impl Backbone {
                     right,
                     up,
                     radii,
+                    putty_radius: (putty_end - putty_start).mul_add(t, putty_start),
                 });
             }
         }
@@ -229,8 +248,67 @@ impl Backbone {
     }
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "only radii within 0.2 to 0.6 angstroms are converted to f32"
+)]
+fn putty_anchor_radii(
+    anchors: &[Option<usize>],
+    topology: &Topology,
+    frame: &CoordinateFrame,
+) -> Vec<f32> {
+    let values: Vec<_> = anchors
+        .iter()
+        .map(|slot| {
+            slot.and_then(|slot| topology.atom_index(topology.atoms()[slot].key()))
+                .and_then(|atom| frame.b_factor(atom))
+                .filter(|value| value.is_finite())
+                .map(f64::from)
+        })
+        .collect();
+    let (min, max) = values
+        .iter()
+        .flatten()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(min, max), &value| {
+            (min.min(value), max.max(value))
+        });
+    values
+        .into_iter()
+        .map(|value| match value {
+            Some(value) if max > min => (0.2 + 0.4 * (value - min) / (max - min)) as f32,
+            _ => 0.4,
+        })
+        .collect()
+}
+
 pub fn index(key: ResidueKey) -> usize {
     key.get() as usize - 1
+}
+
+fn sort_chain(residues: &mut [&Residue]) -> bool {
+    let label = residues
+        .iter()
+        .all(|residue| sequence(residue, true).0.is_some());
+    if label
+        || residues
+            .iter()
+            .all(|residue| sequence(residue, false).0.is_some())
+    {
+        residues.sort_by_key(|residue| sequence(residue, label));
+    }
+    label
+}
+
+fn adjacent(
+    a_sequence: (Option<i32>, Option<&str>),
+    b_sequence: (Option<i32>, Option<&str>),
+) -> bool {
+    match (a_sequence, b_sequence) {
+        ((Some(a), ins_a), (Some(b), ins_b)) => {
+            (a == b && ins_a < ins_b) || a.checked_add(1) == Some(b)
+        }
+        _ => false,
+    }
 }
 
 fn sequence(residue: &Residue, label: bool) -> (Option<i32>, Option<&str>) {
@@ -313,12 +391,7 @@ fn continuous(
     if !(0.04..=23.04).contains(&distance2(a.ca, b.ca)) {
         return false;
     }
-    let adjacent = match (a_sequence, b_sequence) {
-        ((Some(a), ins_a), (Some(b), ins_b)) => {
-            (a == b && ins_a < ins_b) || a.checked_add(1) == Some(b)
-        }
-        _ => false,
-    };
+    let adjacent = adjacent(a_sequence, b_sequence);
     match (a.c, b.n) {
         (Some(c), Some(n)) => {
             bonds.contains(&(c.min(n), c.max(n)))

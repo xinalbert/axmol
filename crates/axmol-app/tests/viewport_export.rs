@@ -12,6 +12,7 @@ fn run_desktop(mut command: Command, dir: &Path) -> Output {
     let stdout_path = dir.join("desktop.stdout.log");
     let stderr_path = dir.join("desktop.stderr.log");
     command
+        .arg("--capture-foreground")
         .stdout(File::create(&stdout_path).unwrap())
         .stderr(File::create(&stderr_path).unwrap());
     let mut child = command.spawn().unwrap();
@@ -70,6 +71,254 @@ impl Image {
     fn pixel(&self, x: usize, y: usize) -> &[u8] {
         &self.row(y)[x * 4..x * 4 + 4]
     }
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_append_draws_both_objects_and_focus_keeps_the_scene() {
+    let dir = tempfile::tempdir().unwrap();
+    let left = dir.path().join("left.pdb");
+    let right = dir.path().join("right.pdb");
+    std::fs::write(
+        &left,
+        "HETATM    7  C1  LIG A   1      -3.000   0.000   0.000  1.00  0.00           C\nEND\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &right,
+        "HETATM    7  O1  LIG A   1       3.000   0.000   0.000  1.00  0.00           O\nEND\n",
+    )
+    .unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command
+        .current_dir(dir.path())
+        .arg("--open")
+        .arg(&left)
+        .args([
+            "--run",
+            "show spheres",
+            "--run",
+            "append right.pdb",
+            "--run",
+            "show spheres",
+            "--run",
+            "view front",
+            "--run",
+            "objects",
+            "--run",
+            "save both.png",
+            "--run",
+            "object 1",
+            "--run",
+            "save focused.png",
+            "--screenshot",
+            "window.png",
+        ]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    assert!(log.contains("1  left.pdb  (instance 1)"), "{log}");
+    assert!(log.contains("2  right.pdb  (instance 2) [active]"), "{log}");
+    let both = Image::read(&dir.path().join("both.png"));
+    let focused = Image::read(&dir.path().join("focused.png"));
+    assert_eq!(
+        both.rgba
+            .iter()
+            .zip(&focused.rgba)
+            .filter(|(a, b)| a != b)
+            .count(),
+        0,
+        "changing focus altered the rendered scene"
+    );
+    let center_y = both.height / 2;
+    let rgb = |x| &both.pixel(x, center_y)[..3];
+    let background = rgb(0);
+    assert!((0..both.width / 2).any(|x| rgb(x) != background));
+    assert!((both.width / 2..both.width).any(|x| {
+        let [red, green, blue] = rgb(x) else {
+            unreachable!()
+        };
+        *red > green.saturating_add(50) && *red > blue.saturating_add(50)
+    }));
+    assert_viewport_crop(&focused, &Image::read(&dir.path().join("window.png")));
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_session_reopens_without_the_source_and_restores_viewport() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("model file.pdb");
+    std::fs::write(
+        &source,
+        concat!(
+            "MODEL        1\n",
+            "ATOM      1  C1  LIG A   1       0.000   0.000   0.000  1.00  0.00           C\n",
+            "ATOM      2  C2  LIG A   1       1.400   0.000   0.000  1.00  0.00           C\n",
+            "ENDMDL\nMODEL        2\n",
+            "ATOM      2  C2  LIG A   1       2.840   0.000   0.000  1.00  0.00           C\n",
+            "ATOM      1  C1  LIG A   1       0.000   0.000   0.000  1.00  0.00           C\n",
+            "ENDMDL\n",
+        ),
+    )
+    .unwrap();
+    let mut save = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    save.current_dir(dir.path())
+        .arg("--open")
+        .arg(&source)
+        .args([
+            "--run",
+            "frame 2",
+            "--run",
+            "show spheres",
+            "--run",
+            "create carbons, elem C",
+            "--run",
+            "color green",
+            "--run",
+            "view top",
+            "--run",
+            "zoom 1.25",
+            "--run",
+            "dist 0 1",
+            "--run",
+            "save_session \"active session.axmol\"",
+            "--run",
+            "save before.png",
+            "--screenshot",
+            "before-window.png",
+        ]);
+    let output = run_desktop(save, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && log.contains("saved session"),
+        "{log}"
+    );
+    assert!(log.contains("dist 0..1 = 2.84 A"), "{log}");
+    std::fs::rename(source, dir.path().join("moved.pdb")).unwrap();
+
+    let mut reopen = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    reopen.current_dir(dir.path()).args([
+        "--run",
+        "open_session \"active session.axmol\"",
+        "--run",
+        "save after.png",
+        "--run",
+        "select carbons",
+        "--run",
+        "dist 0 1",
+        "--screenshot",
+        "after-window.png",
+    ]);
+    let output = run_desktop(reopen, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && log.contains("molecular viewport: wgpu"),
+        "{log}"
+    );
+    assert!(
+        log.contains("record 1/1, frame 2/2") && log.contains("dist 0..1 = 2.84 A"),
+        "{log}"
+    );
+    assert!(log.contains("selected 2"), "{log}");
+    let before = Image::read(&dir.path().join("before.png"));
+    let after = Image::read(&dir.path().join("after.png"));
+    assert_eq!((before.width, before.height), (after.width, after.height));
+    assert!(
+        before.rgba == after.rgba,
+        "reopened viewport differs from saved view"
+    );
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_restores_named_measurements_and_view_after_undo() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("measurements.pdb"),
+        include_bytes!("fixtures/measurements.pdb"),
+    )
+    .unwrap();
+    let desktop = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+        command.current_dir(dir.path());
+        command
+    };
+    let mut save = desktop();
+    save.args([
+        "--open",
+        "measurements.pdb",
+        "--run",
+        "measure bend angle 0 1 2",
+        "--run",
+        "measure torsion dihedral 0 1 2 3",
+        "--run",
+        "frame 2",
+        "--run",
+        "show spheres, name C1",
+        "--run",
+        "undo",
+        "--run",
+        "save_session measurements.axmol",
+        "--run",
+        "save before.png",
+        "--screenshot",
+        "before-window.png",
+    ]);
+    let output = run_desktop(save, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && log.contains("saved session"),
+        "{log}"
+    );
+    assert!(
+        log.contains("torsion = -90.00") && log.contains("undid last view edit"),
+        "{log}"
+    );
+    std::fs::rename(
+        dir.path().join("measurements.pdb"),
+        dir.path().join("moved.pdb"),
+    )
+    .unwrap();
+
+    let mut reopen = desktop();
+    reopen.args([
+        "--open",
+        "measurements.axmol",
+        "--run",
+        "measure list",
+        "--run",
+        "save after.png",
+        "--screenshot",
+        "after-window.png",
+    ]);
+    let output = run_desktop(reopen, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && log.contains("molecular viewport: wgpu"),
+        "{log}"
+    );
+    assert!(
+        log.contains("record 1/1, frame 2/2")
+            && log.contains("bend = 90.00")
+            && log.contains("torsion = 90.00"),
+        "{log}"
+    );
+    let before = Image::read(&dir.path().join("before.png"));
+    let after = Image::read(&dir.path().join("after.png"));
+    assert_eq!((before.width, before.height), (after.width, after.height));
+    assert!(
+        before.rgba == after.rgba,
+        "reopened viewport differs from saved view"
+    );
+    assert_viewport_crop(&after, &Image::read(&dir.path().join("after-window.png")));
+    assert!(
+        after
+            .rgba
+            .chunks_exact(4)
+            .any(|pixel| pixel[0] >= 228 && pixel[1] >= 210 && (100..=145).contains(&pixel[2])),
+        "named measurement overlay is absent"
+    );
 }
 
 #[test]
@@ -176,6 +425,304 @@ fn desktop_opens_and_switches_molecular_records() {
             .iter()
             .any(|pixel| *pixel != [0, 0, 0, 255])
     );
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_opens_gro_and_restores_the_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let snapshot = dir.path().join("snapshot.gro");
+    std::fs::write(
+        &snapshot,
+        include_str!("../../axmol-io/tests/fixtures/snapshot.gro"),
+    )
+    .unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command.current_dir(dir.path()).args([
+        "--open",
+        "snapshot.gro",
+        "--run",
+        "dist 0 1",
+        "--run",
+        "save_session snapshot.axmol",
+        "--run",
+        "save before.png",
+        "--run",
+        "open_session snapshot.axmol",
+        "--run",
+        "save after.png",
+        "--screenshot",
+        "window.png",
+    ]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    assert!(log.contains("GRO velocities are not retained"), "{log}");
+    assert!(log.contains("dist 0..1 = 1.50 A"), "{log}");
+    assert!(log.contains("saved session snapshot.axmol"), "{log}");
+    assert!(log.contains("opened session snapshot.axmol"), "{log}");
+    let before = Image::read(&dir.path().join("before.png"));
+    let after = Image::read(&dir.path().join("after.png"));
+    let window = Image::read(&dir.path().join("window.png"));
+    assert!(before.rgba == after.rgba, "session changed viewport pixels");
+    assert_viewport_crop(&after, &window);
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_attaches_xtc_and_restores_the_active_frame() {
+    let dir = tempfile::tempdir().unwrap();
+    let topology = dir.path().join("water.gro");
+    std::fs::write(
+        &topology,
+        include_bytes!("../../axmol-io/tests/fixtures/water-topology.gro"),
+    )
+    .unwrap();
+    let packed = include_bytes!("../../axmol-io/tests/fixtures/water-trajectory.xtc");
+    std::fs::write(dir.path().join("water trajectory.xtc"), packed).unwrap();
+    std::fs::write(
+        dir.path().join("truncated.xtc"),
+        &packed[..packed.len() - 1],
+    )
+    .unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command
+        .current_dir(dir.path())
+        .arg("--open")
+        .arg(topology)
+        .args([
+            "--run",
+            "attach_xtc \"water trajectory.xtc\"",
+            "--run",
+            "dist 0 1",
+            "--run",
+            "save first.png",
+            "--run",
+            "frame 2",
+            "--run",
+            "attach_xtc truncated.xtc",
+            "--run",
+            "dist 0 1",
+            "--run",
+            "save second.png",
+            "--run",
+            "save_session water.axmol",
+            "--run",
+            "save_session --external-xtc \"linked session.axmol\"",
+            "--run",
+            "open_session water.axmol",
+            "--run",
+            "dist 0 1",
+            "--run",
+            "save restored.png",
+            "--run",
+            "open_session \"linked session.axmol\"",
+            "--run",
+            "save linked.png",
+            "--screenshot",
+            "window.png",
+        ]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    assert!(log.contains("by source atom order (3 frames)"), "{log}");
+    assert!(log.contains("dist 0..1 = 1.00 A"), "{log}");
+    assert!(
+        log.contains("XTC attachment failed: truncated.xtc frame 3"),
+        "{log}"
+    );
+    assert_eq!(log.matches("dist 0..1 = 2.00 A").count(), 2, "{log}");
+    assert!(log.contains("opened session water.axmol"), "{log}");
+    assert!(
+        log.contains("opened session linked session.axmol: record 1/1, frame 2/3"),
+        "{log}"
+    );
+    let first = Image::read(&dir.path().join("first.png"));
+    let second = Image::read(&dir.path().join("second.png"));
+    let restored = Image::read(&dir.path().join("restored.png"));
+    assert!(
+        first.rgba != second.rgba,
+        "switching frames left the viewport unchanged"
+    );
+    assert!(
+        second.rgba == restored.rgba,
+        "session changed viewport pixels"
+    );
+    assert!(
+        second.rgba == Image::read(&dir.path().join("linked.png")).rgba,
+        "linked session changed viewport pixels"
+    );
+    assert_viewport_crop(&restored, &Image::read(&dir.path().join("window.png")));
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_plays_xtc_to_the_last_frame_before_the_next_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let topology = dir.path().join("water.gro");
+    std::fs::write(
+        &topology,
+        include_bytes!("../../axmol-io/tests/fixtures/water-topology.gro"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("water.xtc"),
+        include_bytes!("../../axmol-io/tests/fixtures/water-trajectory.xtc"),
+    )
+    .unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command
+        .current_dir(dir.path())
+        .arg("--open")
+        .arg(topology)
+        .args([
+            "--run",
+            "attach_xtc water.xtc",
+            "--run",
+            "save first.png",
+            "--run",
+            "play 12",
+            "--run",
+            "save played.png",
+            "--run",
+            "frame 1",
+            "--run",
+            "frame 3",
+            "--run",
+            "save last.png",
+            "--screenshot",
+            "window.png",
+        ]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    let finished = log.find("XTC playback finished at frame 3").unwrap();
+    assert!(finished < log.find("> save played.png").unwrap(), "{log}");
+    let first = Image::read(&dir.path().join("first.png"));
+    let played = Image::read(&dir.path().join("played.png"));
+    let last = Image::read(&dir.path().join("last.png"));
+    assert_ne!(played.rgba, first.rgba);
+    assert_eq!(played.rgba, last.rgba);
+    assert_viewport_crop(&played, &Image::read(&dir.path().join("window.png")));
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_plays_trr_and_reopens_the_active_frame_from_an_inline_session() {
+    check_inline_trajectory(
+        "trr",
+        "TRR",
+        "attach_trr",
+        include_bytes!("../../axmol-io/tests/fixtures/water-trajectory.trr"),
+    );
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_plays_dcd_and_reopens_the_active_frame_from_an_inline_session() {
+    check_inline_trajectory(
+        "dcd",
+        "DCD",
+        "attach_dcd",
+        include_bytes!("../../axmol-io/tests/fixtures/water-trajectory.dcd"),
+    );
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_plays_amber_netcdf_and_reopens_the_active_frame_from_an_inline_session() {
+    check_inline_trajectory(
+        "nc",
+        "AMBER NetCDF",
+        "attach_netcdf",
+        include_bytes!("../../axmol-io/tests/fixtures/water-trajectory.nc"),
+    );
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_plays_amber_ascii_and_reopens_the_active_frame_from_an_inline_session() {
+    check_inline_trajectory(
+        "mdcrd",
+        "AMBER ASCII",
+        "attach_mdcrd --box lengths",
+        include_bytes!("../../axmol-io/tests/fixtures/water-trajectory.mdcrd"),
+    );
+}
+
+fn check_inline_trajectory(extension: &str, format: &str, attach_command: &str, data: &[u8]) {
+    let name = format!("water trajectory.{extension}");
+    let attach = format!("{attach_command} \"{name}\"");
+    let dir = tempfile::tempdir().unwrap();
+    let topology = dir.path().join("water.gro");
+    std::fs::write(
+        &topology,
+        include_bytes!("../../axmol-io/tests/fixtures/water-topology.gro"),
+    )
+    .unwrap();
+    std::fs::write(dir.path().join(&name), data).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command
+        .current_dir(dir.path())
+        .arg("--open")
+        .arg(topology)
+        .args([
+            "--run",
+            &attach,
+            "--run",
+            "save first.png",
+            "--run",
+            "frame 2",
+            "--run",
+            "dist 0 1",
+            "--run",
+            "play 12",
+            "--run",
+            "dist 0 1",
+            "--run",
+            "save played.png",
+            "--run",
+            "save_session water.axmol",
+            "--run",
+            "frame 1",
+            "--run",
+            "open_session water.axmol",
+            "--run",
+            "dist 0 1",
+            "--run",
+            "save restored.png",
+            "--screenshot",
+            "window.png",
+        ]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    assert!(
+        log.contains(&format!(
+            "attached {format} {name} by source atom order (3 frames)"
+        )),
+        "{log}"
+    );
+    assert!(log.contains("dist 0..1 = 2.00 A"), "{log}");
+    assert_eq!(log.matches("dist 0..1 = 3.20 A").count(), 2, "{log}");
+    let finished = log
+        .find(&format!("{format} playback finished at frame 3"))
+        .unwrap();
+    assert!(finished < log.find("> save played.png").unwrap(), "{log}");
+    assert!(
+        log.contains("opened session water.axmol: record 1/1, frame 3/3"),
+        "{log}"
+    );
+    let first = Image::read(&dir.path().join("first.png"));
+    let played = Image::read(&dir.path().join("played.png"));
+    let restored = Image::read(&dir.path().join("restored.png"));
+    assert_ne!(played.rgba, first.rgba);
+    assert_eq!(played.rgba, restored.rgba);
+    assert_viewport_crop(&restored, &Image::read(&dir.path().join("window.png")));
 }
 
 fn check_viewport(viewport_args: &[&str], gpu: bool) {
@@ -308,6 +855,9 @@ fn desktop_composes_cartoon_ribbon_and_scoped_ligand_sticks() {
         "hide cartoon",
         "show ribbon, chain A",
         "save ribbon.png",
+        "show putty, chain A",
+        "save putty.png",
+        "hide putty",
         "hide ribbon",
         "show cartoon, chain A",
         "show sticks, ligand",
@@ -325,6 +875,7 @@ fn desktop_composes_cartoon_ribbon_and_scoped_ligand_sticks() {
     let read = |path| Image::read(&dir.path().join(path));
     let cartoon = read("cartoon.png");
     let ribbon = read("ribbon.png");
+    let putty = read("putty.png");
     let mixed = read("mixed.png");
     let black = [0, 0, 0, 255];
     let coverage = |image: &Image| {
@@ -338,6 +889,8 @@ fn desktop_composes_cartoon_ribbon_and_scoped_ligand_sticks() {
     };
     assert!(coverage(&cartoon) > coverage(&ribbon));
     assert!(coverage(&ribbon) > 0);
+    assert!(coverage(&putty) > coverage(&ribbon));
+    assert_ne!(putty.rgba, cartoon.rgba);
     assert_eq!((cartoon.width, cartoon.height), (mixed.width, mixed.height));
     let (mut ligand_pixels, mut cartoon_pixels) = (0, 0);
     for (base, displayed) in cartoon
@@ -356,6 +909,44 @@ fn desktop_composes_cartoon_ribbon_and_scoped_ligand_sticks() {
     assert!(ligand_pixels > 0);
     assert!(cartoon_pixels > ligand_pixels);
     assert_viewport_crop(&mixed, &read("window.png"));
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_exports_scoped_dna_cartoon() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/1bna.pdb");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command.current_dir(dir.path()).arg("--open").arg(fixture);
+    for action in [
+        "hide everything",
+        "show cartoon, chain A",
+        "save chain_a.png",
+        "show cartoon, chain B",
+        "save duplex.png",
+    ] {
+        command.args(["--run", action]);
+    }
+    command.args(["--screenshot", "window.png"]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    assert!(!log.contains("selection matches no atoms"), "{log}");
+    let chain = Image::read(&dir.path().join("chain_a.png"));
+    let duplex = Image::read(&dir.path().join("duplex.png"));
+    let nonblack = |image: &Image| {
+        image
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|&&pixel| pixel != [0, 0, 0, 255])
+            .count()
+    };
+    assert!(nonblack(&chain) > 0);
+    assert!(nonblack(&duplex) > nonblack(&chain));
+    assert_viewport_crop(&duplex, &Image::read(&dir.path().join("window.png")));
 }
 
 #[test]
@@ -419,6 +1010,50 @@ fn desktop_renders_and_exports_sas_and_ses_surfaces() {
     assert!(coverage(&ses_wireframe) > 0, "{log}");
     assert_ne!(ses.rgba, ses_wireframe.rgba);
     assert_viewport_crop(&ses_wireframe, &window);
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_exports_gaussian_isovalues() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../axmol-io/tests/fixtures/rcsb/1crn.pdb");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command.current_dir(dir.path()).arg("--open").arg(fixture);
+    for action in [
+        "hide everything",
+        "show surface, chain A",
+        "surface_display dots",
+        "surface_mode gaussian",
+        "set gaussian_radius_scale 0.65",
+        "save broad.png",
+        "set gaussian_isovalue 0.65",
+        "save narrow.png",
+    ] {
+        command.args(["--run", action]);
+    }
+    command.args(["--screenshot", "window.png"]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    assert!(log.contains("surface display: solid (GAUSSIAN)"), "{log}");
+    assert!(log.contains("set gaussian_radius_scale = 0.65"), "{log}");
+    assert!(log.contains("set gaussian_isovalue = 0.65"), "{log}");
+    let broad = Image::read(&dir.path().join("broad.png"));
+    let narrow = Image::read(&dir.path().join("narrow.png"));
+    let coverage = |image: &Image| {
+        image
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|&&pixel| pixel != [0, 0, 0, 255])
+            .count()
+    };
+    assert!(coverage(&narrow) > 0);
+    assert!(coverage(&narrow) < coverage(&broad));
+    assert_viewport_crop(&narrow, &Image::read(&dir.path().join("window.png")));
 }
 
 #[test]
@@ -492,4 +1127,44 @@ fn desktop_exports_scoped_surface_styles_and_transparency() {
     assert!(coverage(&transparent) > 0);
     assert_ne!(solid.rgba, transparent.rgba);
     assert_viewport_crop(&transparent, &read("window.png"));
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_exports_opendx_volume_at_two_levels() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linear.dx");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command
+        .current_dir(dir.path())
+        .arg("--open")
+        .arg(fixture)
+        .args([
+            "--run",
+            "hide everything",
+            "--run",
+            "volume unit arbitrary units",
+            "--run",
+            "volume level 5.5",
+            "--run",
+            "save first.png",
+            "--run",
+            "volume level 7.5",
+            "--run",
+            "save second.png",
+            "--screenshot",
+            "window.png",
+        ]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    assert!(log.contains("isovalue 7.5 arbitrary units"), "{log}");
+    let first = Image::read(&dir.path().join("first.png"));
+    let second = Image::read(&dir.path().join("second.png"));
+    for image in [&first, &second] {
+        assert!(image.rgba.as_chunks::<4>().0.iter().any(|p| p[2] > p[0]));
+    }
+    assert_ne!(first.rgba, second.rgba);
+    assert_viewport_crop(&second, &Image::read(&dir.path().join("window.png")));
 }

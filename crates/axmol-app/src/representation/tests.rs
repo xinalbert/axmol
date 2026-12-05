@@ -3,6 +3,122 @@ use axmol_io::{ImportFormat, import_text};
 
 const CRAMBIN_PDB: &str = include_str!("../../../axmol-io/tests/fixtures/rcsb/1crn.pdb");
 const CRAMBIN_CIF: &str = include_str!("../../../axmol-io/tests/fixtures/rcsb/1crn.cif");
+const DNA: &str = include_str!("../../tests/fixtures/1bna.pdb");
+
+#[test]
+fn dna_cartoon_uses_chain_runs_and_orients_each_base() {
+    let (backbone, mol) = trace(DNA);
+    let edge = usize::from(SAMPLES);
+    assert_eq!(backbone.spans.len(), 22 * edge);
+    assert_eq!(backbone.rings.len(), 22 * edge + 2);
+    assert_eq!(backbone.bases.len(), 24);
+    assert!(backbone.spans.iter().all(|span| span.nucleic));
+    assert_ne!(
+        backbone.spans[11 * edge - 1].first_ring + 1,
+        backbone.spans[11 * edge].first_ring
+    );
+    for base in &backbone.bases {
+        let anchor = backbone.anchors[index(base.owner)].unwrap();
+        let [stem_start, stem_end] = base.stem.unwrap();
+        let [bottom, top] = base.plate.unwrap();
+        assert_eq!(mol.atoms[anchor].name, "C4'");
+        let delta = sub(stem_start.center, mol.atoms[anchor].pos);
+        assert!(dot(delta, delta) < 1e-10);
+        let glycosidic = mol
+            .atoms
+            .iter()
+            .find(|atom| {
+                atom.residue_key == base.owner
+                    && atom.name
+                        == if matches!(atom.residue_name.as_str(), "DA" | "DG") {
+                            "N9"
+                        } else {
+                            "N1"
+                        }
+            })
+            .unwrap();
+        let delta = sub(stem_end.center, glycosidic.pos);
+        assert!(dot(delta, delta) < 1e-10);
+        let normal = unit(sub(top.center, bottom.center)).unwrap();
+        let center = scale(add(bottom.center, top.center), 0.5);
+        assert!(dot(bottom.right, sub(center, stem_end.center)) > 0.0);
+        assert!(dot(normal, cross(bottom.right, bottom.up)) > 0.999);
+        for atom in mol.atoms.iter().filter(|atom| {
+            atom.residue_key == base.owner
+                && matches!(atom.name.as_str(), "N1" | "C4" | "C5" | "C6")
+        }) {
+            assert!(dot(normal, sub(atom.pos, center)).abs() < 0.3);
+        }
+    }
+}
+
+#[test]
+fn dna_base_plate_does_not_mix_alternate_conformers() {
+    let mut input = String::new();
+    for line in DNA.lines() {
+        let mut row = line.to_owned();
+        if row.starts_with("ATOM  ")
+            && &row[21..26] == "A   1"
+            && matches!(row[12..16].trim(), "N1" | "C2" | "N3" | "C4" | "C5" | "C6")
+        {
+            let alt = if row[12..16].trim() == "C6" { "B" } else { "A" };
+            row.replace_range(16..17, alt);
+        }
+        input.push_str(&row);
+        input.push('\n');
+    }
+    let (backbone, _) = trace(&input);
+    let first = &backbone.bases[0];
+    assert_eq!(first.owner.get(), 1);
+    assert!(first.stem.is_some());
+    assert!(first.plate.is_none());
+    assert_eq!(
+        backbone
+            .bases
+            .iter()
+            .filter(|base| base.plate.is_some())
+            .count(),
+        23
+    );
+}
+
+#[test]
+fn sparse_nucleic_cartoon_prefers_sugar_and_does_not_cross_ter_or_numbering_gaps() {
+    use std::fmt::Write as _;
+
+    let mut input = String::new();
+    for (serial, name, element, residue, x) in [
+        (1, "P", "P", 1, -2.0),
+        (2, "C4*", "C", 1, 0.0),
+        (3, "P", "P", 2, 5.0),
+        (4, "C4'", "C", 3, 10.0),
+        (5, "C4'", "C", 5, 15.0),
+        (6, "C4'", "C", 6, 20.0),
+    ] {
+        if serial == 4 {
+            input.push_str("TER\n");
+        }
+        writeln!(
+            input,
+            "ATOM  {serial:5} {name:^4}   A A{residue:4}    {x:8.3}{:8.3}{:8.3}  1.00 10.00          {element:>2}",
+            0.0, 0.0
+        ).unwrap();
+    }
+    let (backbone, mol) = trace(&input);
+    assert_eq!(backbone.anchors[0], Some(1));
+    assert_eq!(backbone.anchors[1], Some(2));
+    let edge = usize::from(SAMPLES);
+    assert_eq!(backbone.spans.len(), 2 * edge);
+    let style = crate::scene::Style {
+        cartoon: true,
+        ..Default::default()
+    };
+    let sweeps = crate::render_data::sweeps(&backbone, &mol, &style).unwrap();
+    assert_eq!(sweeps[edge - 1].caps, 2);
+    assert_eq!(sweeps[edge].caps, 1);
+    assert_eq!(sweeps.len(), 2 * edge);
+    assert!(backbone.bases.is_empty());
+}
 
 #[test]
 fn crambin_uses_file_ranges_and_a_continuous_frame() {
@@ -23,6 +139,8 @@ fn crambin_uses_file_ranges_and_a_continuous_frame() {
             .map(|span| span.owner.get())
             .collect();
         assert_eq!(arrows, [4, 35]);
+        assert!(backbone.rings.iter().any(|ring| ring.putty_radius < 0.3));
+        assert!(backbone.rings.iter().any(|ring| ring.putty_radius > 0.5));
         for ring in &backbone.rings {
             assert!(dot(ring.right, ring.up).abs() < 1e-5);
             assert!((dot(ring.right, ring.right) - 1.0).abs() < 1e-5);
@@ -153,4 +271,74 @@ fn absent_alpha_carbon_breaks_the_peptide_path() {
             .iter()
             .all(|span| span.owner.get() > 3)
     );
+}
+
+#[test]
+fn putty_radii_use_active_frame_and_respect_missing_values_and_chain_breaks() {
+    use crate::{render_data::sweeps, scene::Style};
+
+    let models = [
+        [Some("  0.00"), None, Some(" 80.00"), Some(" 40.00")],
+        [Some(" 80.00"), None, Some("  0.00"), Some(" 40.00")],
+        [Some(" 10.00"); 4],
+        [None; 4],
+    ];
+    let mut input = String::new();
+    for (model, values) in (1..).zip(models) {
+        use std::fmt::Write as _;
+        writeln!(input, "MODEL     {model:4}").unwrap();
+        for (i, (number, x, value)) in (1..)
+            .zip([0.0, 3.8, 7.6, 11.4])
+            .zip(values)
+            .map(|((number, x), value)| (number, x, value))
+            .enumerate()
+        {
+            if number == 3 {
+                input.push_str("TER\n");
+            }
+            let mut row = atom(i + 1, number, ' ', "CA", ' ', x);
+            row.replace_range(60..66, value.unwrap_or("      "));
+            input.push_str(&row);
+        }
+        input.push_str("ENDMDL\n");
+    }
+    let import = import_text(ImportFormat::Pdb, &input).unwrap();
+    let structure = &import.structures()[0];
+    for (frame, expected) in [
+        [0.2, 0.4, 0.6, 0.4],
+        [0.6, 0.4, 0.2, 0.4],
+        [0.4; 4],
+        [0.4; 4],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mol = Molecule::from_structure(structure, frame, "putty trace");
+        let backbone = Backbone::build(structure, frame, &mol).unwrap();
+        let style = Style {
+            cartoon: true,
+            ribbon: true,
+            putty: true,
+            ..Style::default()
+        };
+        let spans = sweeps(&backbone, &mol, &style).unwrap();
+        let edge = usize::from(SAMPLES);
+        assert_eq!(spans.len(), 2 * edge);
+        assert_eq!(spans[edge - 1].caps, 2);
+        assert_eq!(spans[edge].caps, 1);
+        for (ring, expected) in [
+            spans[0].rings[0],
+            spans[edge - 1].rings[1],
+            spans[edge].rings[0],
+            spans[2 * edge - 1].rings[1],
+        ]
+        .into_iter()
+        .zip(expected)
+        {
+            assert!(ring.radii.iter().all(|r| (r - expected).abs() < 1e-6));
+        }
+        let middle = spans[edge / 2].rings[0].radii[0];
+        assert!((middle - f32::midpoint(expected[0], expected[1])).abs() < 1e-6);
+        assert_eq!([spans[0].id, spans[edge].id], [5, 7]);
+    }
 }

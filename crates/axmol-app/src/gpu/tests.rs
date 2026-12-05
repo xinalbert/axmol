@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 const JUNCTION: &str = include_str!("../../tests/fixtures/stick_junction.pdb");
 const CRAMBIN: &str = include_str!("../../../axmol-io/tests/fixtures/rcsb/1crn.pdb");
+const DNA: &str = include_str!("../../tests/fixtures/1bna.pdb");
 
 fn molecule(input: &str) -> Molecule {
     let data = axmol_io::import_text(axmol_io::ImportFormat::Pdb, input).unwrap();
@@ -417,6 +418,7 @@ fn swept_triangles_and_atom_solids_share_depth_and_pick_ids() {
             right: [0.0, 1.0, 0.0],
             up: [0.0, 0.0, 1.0],
             radii: [0.7, 0.2],
+            ..Ring::default()
         };
         renderer
             .upload_sweeps(
@@ -513,4 +515,137 @@ fn crambin_cartoon_ids_cover_helix_strand_and_loop() {
             "CA"
         );
     }
+}
+
+#[test]
+#[ignore = "requires a native wgpu adapter"]
+fn putty_taper_changes_pixel_width_and_preserves_residue_picks() {
+    use crate::representation::Backbone;
+
+    let input = concat!(
+        "ATOM      1  CA  ALA A   1      -1.900   0.000   0.000  1.00 10.00           C\n",
+        "ATOM      2  CA  ALA A   2       1.900   0.000   0.000  1.00 50.00           C\n",
+        "END\n",
+    );
+    let imported = axmol_io::import_text(axmol_io::ImportFormat::Pdb, input).unwrap();
+    let structure = &imported.structures()[0];
+    let mol = Molecule::from_structure(structure, 0, "putty");
+    let backbone = Backbone::build(structure, 0, &mol).unwrap();
+    let style = Style {
+        sticks: false,
+        putty: true,
+        ..Style::default()
+    };
+
+    let (adapter, device, queue) = device();
+    let mut renderer = Renderer::new(&adapter, &device).unwrap();
+    let mut targets = Targets::new(&device, [256, 192]).unwrap();
+    renderer
+        .upload_sweeps(
+            &device,
+            &queue,
+            &render_data::sweeps(&backbone, &mol, &style).unwrap(),
+        )
+        .unwrap();
+    let mut camera = Camera::default();
+    camera.distance = 8.0;
+    camera.set_angles(0.0, 0.0);
+    renderer
+        .prepare_frame(&queue, &targets, &camera, mol.center, &style, None)
+        .unwrap();
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    renderer.encode(&device, &mut encoder, &mut targets, &style, None);
+    queue.submit([encoder.finish()]);
+
+    let ids = pixels(&device, &queue, &targets.id, targets.size);
+    let widths = [3_u32, 4_u32].map(|id| {
+        let mut rows = [false; 192];
+        for (i, pixel) in ids.as_chunks::<4>().0.iter().enumerate() {
+            if *pixel == id.to_le_bytes() {
+                rows[i / 256] = true;
+            }
+        }
+        rows.into_iter().filter(|&covered| covered).count()
+    });
+    assert!(widths[0] > 0 && widths[1] > widths[0], "{widths:?}");
+    for expected in [3_u32, 4_u32] {
+        let pixel = ids
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .position(|&p| p == expected.to_le_bytes())
+            .unwrap();
+        let pixel = [
+            u32::try_from(pixel % 256).unwrap(),
+            u32::try_from(pixel / 256).unwrap(),
+        ];
+        let pick = targets.request_pick(&device, &queue, pixel);
+        wait(&device);
+        assert_eq!(
+            pick.try_get().unwrap().unwrap(),
+            Some(expected as usize - 1)
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires a native wgpu adapter"]
+fn dna_cartoon_base_plates_pick_only_the_displayed_chain() {
+    use crate::{representation::Backbone, scene::Representation};
+
+    let imported = axmol_io::import_text(axmol_io::ImportFormat::Pdb, DNA).unwrap();
+    let structure = &imported.structures()[0];
+    let mut mol = Molecule::from_structure(structure, 0, "1BNA");
+    mol.representation_masks[Representation::Cartoon as usize] =
+        Some(mol.atoms.iter().map(|atom| atom.chain_id == "A").collect());
+    let backbone = Backbone::build(structure, 0, &mol).unwrap();
+    let style = Style {
+        sticks: false,
+        ..Style::default()
+    };
+    let (adapter, device, queue) = device();
+    let mut renderer = Renderer::new(&adapter, &device).unwrap();
+    let mut targets = Targets::new(&device, [640, 480]).unwrap();
+    let mut camera = Camera::default();
+    camera.fit(mol.radius);
+    let sweeps = render_data::sweeps(&backbone, &mol, &style).unwrap();
+    assert_eq!(sweeps.len(), 11 * 8 + 12 * 2);
+    let plates: Vec<_> = sweeps
+        .into_iter()
+        .filter(|sweep| sweep.rings[0].radii[0] > 0.5)
+        .collect();
+    assert_eq!(plates.len(), 12);
+    renderer.upload_sweeps(&device, &queue, &plates).unwrap();
+    renderer
+        .prepare_frame(&queue, &targets, &camera, mol.center, &style, None)
+        .unwrap();
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    renderer.encode(&device, &mut encoder, &mut targets, &style, None);
+    queue.submit([encoder.finish()]);
+    let ids = pixels(&device, &queue, &targets.id, targets.size);
+    let mut visible = std::collections::BTreeSet::new();
+    let mut sample = None;
+    for (pixel, &bytes) in ids.as_chunks::<4>().0.iter().enumerate() {
+        let id = u32::from_le_bytes(bytes) as usize;
+        if id == 0 {
+            continue;
+        }
+        let residue = id - mol.atoms.len() - 1;
+        let slot = backbone.anchors[residue].unwrap();
+        assert_eq!(mol.atoms[slot].chain_id, "A");
+        visible.insert(residue);
+        sample.get_or_insert((pixel, id - 1));
+    }
+    assert!(visible.len() >= 8, "{visible:?}");
+    let (pixel, id) = sample.unwrap();
+    let pick = targets.request_pick(
+        &device,
+        &queue,
+        [
+            u32::try_from(pixel % 640).unwrap(),
+            u32::try_from(pixel / 640).unwrap(),
+        ],
+    );
+    wait(&device);
+    assert_eq!(pick.try_get().unwrap().unwrap(), Some(id));
 }

@@ -14,18 +14,23 @@ required-features = ["desktop"]
 default = ["desktop"]
 desktop = [
     "dep:axmol-io", "dep:bytemuck", "dep:eframe", "dep:egui", "dep:png",
-    "dep:pollster", "dep:winit",
+    "dep:pollster", "dep:winit", "dep:flate2", "dep:serde", "dep:serde_json",
+    "dep:tempfile",
 ]
 
 [dependencies]
 axmol-core = { path = "../axmol-core" }
 axmol-select = { path = "../axmol-select" }
-axmol-io = { path = "../axmol-io", optional = true }
+axmol-io = { path = "../axmol-io", features = ["session"], optional = true }
 bytemuck = { version = "1", features = ["derive"], optional = true }
 eframe = { version = "0.36.2", optional = true }
 egui = { version = "0.36", optional = true }
+flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs"], optional = true }
 png = { version = "0.17", optional = true }
 pollster = { version = "1", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", features = ["float_roundtrip"], optional = true }
+tempfile = { version = "3", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 winit = { version = "0.30", default-features = false, optional = true }

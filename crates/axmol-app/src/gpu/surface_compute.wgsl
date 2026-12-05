@@ -3,6 +3,8 @@ struct SurfaceParams {
     cells: vec4u,
     bins: vec4u,
     ses: vec4f,
+    gaussian: vec4f,
+    volume_spacing: vec4f,
 }
 
 struct SurfaceAtom {
@@ -76,9 +78,13 @@ fn point_coordinate(index: u32, point_dims: vec3u) -> vec3u {
     );
 }
 
-fn sample_expanded(point: vec3u) -> FieldSample {
+fn point_bin(point: vec3u) -> u32 {
     let bin_coord = min(point / params.bins.w, params.bins.xyz - vec3u(1u));
-    let bin_index = (bin_coord.z * params.bins.y + bin_coord.y) * params.bins.x + bin_coord.x;
+    return flatten_point(bin_coord, params.bins.xyz);
+}
+
+fn sample_expanded(point: vec3u) -> FieldSample {
+    let bin_index = point_bin(point);
     let start = bin_offsets[bin_index];
     let finish = bin_offsets[bin_index + 1u];
     let world = params.origin_spacing.xyz + vec3f(point) * params.origin_spacing.w;
@@ -97,6 +103,30 @@ fn sample_expanded(point: vec3u) -> FieldSample {
     return FieldSample(best_distance, best_atom);
 }
 
+fn sample_gaussian(point: vec3u) -> FieldSample {
+    let bin = point_bin(point);
+    let world = params.origin_spacing.xyz + vec3f(point) * params.origin_spacing.w;
+    let cutoff = exp(-8.0);
+    var density = 0.0;
+    var strongest = 0.0;
+    var owner = 0u;
+    for (var candidate = bin_offsets[bin]; candidate < bin_offsets[bin + 1u]; candidate += 1u) {
+        let atom_index = bin_atoms[candidate];
+        let atom = atoms[atom_index];
+        let delta = (world - atom.center_radius.xyz) / (atom.center_radius.w * params.gaussian.x);
+        let distance_squared = dot(delta, delta);
+        if distance_squared < 16.0 {
+            let contribution = (exp(-0.5 * distance_squared) - cutoff) / (1.0 - cutoff);
+            density += contribution;
+            if contribution > strongest {
+                strongest = contribution;
+                owner = atom_index;
+            }
+        }
+    }
+    return FieldSample(params.gaussian.y - density, owner);
+}
+
 fn assembly_distance(value: f32, index: u32) -> f32 {
     if value == 0.0 {
         let tie_offset = params.origin_spacing.w * 1e-4;
@@ -112,7 +142,13 @@ fn main_field(@builtin(global_invocation_id) global_id: vec3u) {
     if index >= dims.x * dims.y * dims.z {
         return;
     }
-    let sample = sample_expanded(point_coordinate(index, dims));
+    let point = point_coordinate(index, dims);
+    var sample: FieldSample;
+    if params.gaussian.x > 0.0 {
+        sample = sample_gaussian(point);
+    } else {
+        sample = sample_expanded(point);
+    }
     field[index] = FieldSample(assembly_distance(sample.distance, index), sample.atom);
 }
 
@@ -180,6 +216,11 @@ fn field_gradient(point: vec3u, dims: vec3u) -> vec3f {
         lo[axis] = max(point[axis], 1u) - 1u;
         hi[axis] = min(point[axis] + 1u, dims[axis] - 1u);
         gradient[axis] = field[field_index(hi, dims)].distance - field[field_index(lo, dims)].distance;
+        if params.volume_spacing.w > 0.0 {
+            let spacing = params.volume_spacing.xyz;
+            let shortest = min(spacing.x, min(spacing.y, spacing.z));
+            gradient[axis] *= (shortest / spacing[axis]) / f32(hi[axis] - lo[axis]);
+        }
     }
     return gradient;
 }
@@ -196,15 +237,26 @@ fn interpolate_edge(first_point: vec3u, second_point: vec3u, point_dims: vec3u) 
     let second = field[field_index(point_b, point_dims)];
     let difference = second.distance - first.distance;
     var fraction = 0.5;
-    if abs(difference) > 1e-7 {
+    let min_difference = select(1e-7, 0.0, params.volume_spacing.w > 0.0);
+    if abs(difference) > min_difference {
         fraction = clamp(-first.distance / difference, 0.0, 1.0);
     }
-    let first_world = params.origin_spacing.xyz + vec3f(point_a) * params.origin_spacing.w;
-    let second_world = params.origin_spacing.xyz + vec3f(point_b) * params.origin_spacing.w;
+    let spacing = select(vec3f(params.origin_spacing.w), params.volume_spacing.xyz, params.volume_spacing.w > 0.0);
+    let first_world = params.origin_spacing.xyz + vec3f(point_a) * spacing;
+    let second_world = params.origin_spacing.xyz + vec3f(point_b) * spacing;
     let atom_index = select(second.atom, first.atom, first.distance < 0.0);
     let world = mix(first_world, second_world, fraction);
-    var direction = world - atoms[atom_index].center_radius.xyz;
-    if params.ses.x > 0.0 {
+    var direction = vec3f(0.0);
+    if params.volume_spacing.w > 0.0 {
+        let gradient = mix(field_gradient(point_a, point_dims), field_gradient(point_b, point_dims), fraction);
+        let largest = max(abs(gradient.x), max(abs(gradient.y), abs(gradient.z)));
+        if largest > 0.0 {
+            direction = gradient / largest;
+        }
+    } else {
+        direction = world - atoms[atom_index].center_radius.xyz;
+    }
+    if params.ses.x > 0.0 || params.gaussian.x > 0.0 {
         let gradient = mix(field_gradient(point_a, point_dims), field_gradient(point_b, point_dims), fraction);
         if dot(gradient, gradient) > 1e-12 {
             direction = gradient;
@@ -226,11 +278,15 @@ fn write_vertex(index: u32, vertex: EdgeVertex, triangle_owner: u32) {
     } else {
         barycentric.z = 1.0;
     }
+    var owner = 0xffffffffu;
+    if params.volume_spacing.w == 0.0 {
+        owner = atoms[triangle_owner].owner;
+    }
     vertices[index] = SurfaceVertex(
         vec4f(vertex.position, 1.0),
         vec4f(vertex.normal, 0.0),
         barycentric,
-        atoms[triangle_owner].owner,
+        owner,
         0u,
         0u,
         0u

@@ -1,0 +1,363 @@
+//! Desktop projection of Document objects and their per-object view state.
+
+use std::{collections::BTreeMap, path::Path, sync::Arc};
+
+use axmol_app::{Document, InstanceKey, ObjectKey, SceneAtomRef};
+use axmol_io::ImportResult;
+
+use crate::{
+    AxmolApp, LoadedFile, Measure, Measurement, Molecule, Style, representation::Backbone,
+    selection::SelStore, view_edit::History, viewport::RenderObject,
+};
+
+impl LoadedFile {
+    pub(super) fn register(
+        document: &mut Document,
+        name: String,
+        result: ImportResult,
+    ) -> Result<Self, String> {
+        let mut identities = Vec::with_capacity(result.structures().len());
+        for structure in result.structures() {
+            if structure.frame_count() == 0 {
+                identities.push(None);
+                continue;
+            }
+            let frame = structure.load_frame(0).map_err(|error| error.to_string())?;
+            let base = Self::molecule_name(structure, &name);
+            let mut unique = base.to_owned();
+            let mut suffix = 2;
+            while document
+                .objects()
+                .iter()
+                .any(|object| object.name() == unique)
+            {
+                unique = format!("{base} ({suffix})");
+                suffix += 1;
+            }
+            let key = document
+                .add_object(unique, Arc::new(structure.topology().clone()), frame)
+                .map_err(|error| error.to_string())?;
+            let instance = document
+                .identity_instance(key)
+                .ok_or("missing identity instance")?;
+            identities.push(Some((key, instance)));
+        }
+        Ok(Self {
+            name,
+            result,
+            active: None,
+            identities,
+            session: None,
+        })
+    }
+
+    pub(super) fn identity(&self) -> Option<(ObjectKey, InstanceKey)> {
+        self.identities.get(self.active?.0).copied().flatten()
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+pub(super) struct ObjectWorkspace {
+    file: LoadedFile,
+    molecule: Molecule,
+    style: Style,
+    backbone: Option<Result<Backbone, String>>,
+    measure: Measure,
+    measurements: BTreeMap<String, Measurement>,
+    history: History,
+    selections: SelStore,
+}
+
+impl ObjectWorkspace {
+    pub(super) fn render_object(&self) -> RenderObject<'_> {
+        RenderObject {
+            molecule: &self.molecule,
+            style: &self.style,
+            backbone: self
+                .backbone
+                .as_ref()
+                .and_then(|result| result.as_ref().ok()),
+        }
+    }
+}
+
+pub(super) struct ObjectPick {
+    pub identity: SceneAtomRef,
+    pub slot: usize,
+    pub label: String,
+}
+
+impl AxmolApp {
+    pub(super) fn append_path(&mut self, path: &str) -> Result<(), String> {
+        if path.is_empty() {
+            return Err("usage: append <structure file>".into());
+        }
+        let path = Path::new(path);
+        let result =
+            axmol_io::import_file(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("molecule");
+        self.append_result(result, name.to_owned())
+    }
+
+    fn append_result(&mut self, result: ImportResult, name: String) -> Result<(), String> {
+        let structure = result
+            .structures()
+            .first()
+            .filter(|structure| !structure.frames().is_empty())
+            .ok_or_else(|| format!("{name}: no structure with coordinates"))?;
+        let molecule =
+            Molecule::from_structure(structure, 0, LoadedFile::molecule_name(structure, &name));
+        let mut document = self.document.clone();
+        let mut file = LoadedFile::register(&mut document, name, result)?;
+        file.active = Some((0, 0));
+        let (object, instance) = file.identity().ok_or("missing object identity")?;
+        for diagnostic in file.result.diagnostics() {
+            self.say(format!(
+                "{}:{}: {}",
+                file.name,
+                diagnostic.location().line(),
+                diagnostic.message()
+            ));
+        }
+        self.prepare_backbone();
+        if let Some(previous) = self.take_object() {
+            self.other_objects.push(previous);
+        }
+        let message = format!(
+            "added {} (object {}, instance {})",
+            file.name,
+            object.get(),
+            instance.get()
+        );
+        self.document = document;
+        self.loaded = Some(file);
+        self.mol = Some(molecule);
+        self.style = Style::default();
+        self.fit_scene();
+        self.invalidate_geometry();
+        self.say(message);
+        Ok(())
+    }
+
+    fn take_object(&mut self) -> Option<ObjectWorkspace> {
+        let file = self.loaded.take()?;
+        let molecule = self.mol.take()?;
+        self.playback.pause();
+        self.measure_pick = None;
+        Some(ObjectWorkspace {
+            file,
+            molecule,
+            style: std::mem::take(&mut self.style),
+            backbone: self.backbone.take(),
+            measure: std::mem::take(&mut self.measure),
+            measurements: std::mem::take(&mut self.named_measurements),
+            history: std::mem::take(&mut self.history),
+            selections: std::mem::take(&mut self.sel_store),
+        })
+    }
+
+    pub(super) fn focus_object(&mut self, argument: Option<&str>) -> Result<(), String> {
+        let id = argument
+            .and_then(|value| value.parse::<u32>().ok())
+            .ok_or("usage: object <ID from objects>")?;
+        if self
+            .loaded
+            .as_ref()
+            .and_then(LoadedFile::identity)
+            .is_some_and(|(object, _)| object.get() == id)
+        {
+            return Ok(());
+        }
+        let index = self
+            .other_objects
+            .iter()
+            .position(|entry| {
+                entry
+                    .file
+                    .identity()
+                    .is_some_and(|(object, _)| object.get() == id)
+            })
+            .ok_or_else(|| format!("no displayed object with ID {id}"))?;
+        self.prepare_backbone();
+        let next = self.other_objects.remove(index);
+        if let Some(previous) = self.take_object() {
+            self.other_objects.insert(index, previous);
+        }
+        self.loaded = Some(next.file);
+        self.mol = Some(next.molecule);
+        self.style = next.style;
+        self.backbone = next.backbone;
+        self.measure = next.measure;
+        self.named_measurements = next.measurements;
+        self.history = next.history;
+        self.sel_store = next.selections;
+        self.invalidate_geometry();
+        self.say(format!("active object {id}"));
+        Ok(())
+    }
+
+    fn displayed_objects(&self) -> impl Iterator<Item = (&LoadedFile, RenderObject<'_>)> {
+        self.loaded
+            .as_ref()
+            .zip(self.mol.as_ref())
+            .map(|(file, molecule)| {
+                (
+                    file,
+                    RenderObject {
+                        molecule,
+                        style: &self.style,
+                        backbone: self
+                            .backbone
+                            .as_ref()
+                            .and_then(|result| result.as_ref().ok()),
+                    },
+                )
+            })
+            .into_iter()
+            .chain(
+                self.other_objects
+                    .iter()
+                    .map(|entry| (&entry.file, entry.render_object())),
+            )
+    }
+
+    fn object_rows(&self) -> Vec<(u32, String, bool)> {
+        let mut rows: Vec<_> = self
+            .displayed_objects()
+            .enumerate()
+            .filter_map(|(index, (file, _))| {
+                let (key, instance) = file.identity()?;
+                let definition = self
+                    .document
+                    .objects()
+                    .iter()
+                    .find(|object| object.key() == key)?;
+                Some((
+                    key.get(),
+                    format!(
+                        "{}  {}  (instance {})",
+                        key.get(),
+                        definition.name(),
+                        instance.get()
+                    ),
+                    index == 0,
+                ))
+            })
+            .collect();
+        rows.sort_by_key(|row| row.0);
+        rows
+    }
+
+    pub(super) fn list_objects(&mut self) {
+        for (_, label, active) in self.object_rows() {
+            self.say(if active {
+                format!("{label} [active]")
+            } else {
+                label
+            });
+        }
+    }
+
+    pub(super) fn object_controls(&mut self, ui: &mut egui::Ui) {
+        for (id, label, active) in self.object_rows() {
+            if ui.selectable_label(active, label).clicked()
+                && let Err(error) = self.focus_object(Some(&id.to_string()))
+            {
+                self.say(error);
+            }
+        }
+    }
+
+    pub(super) fn fit_scene(&mut self) {
+        let Some(molecule) = &self.mol else { return };
+        if self.other_objects.is_empty() {
+            self.cam.fit(molecule.radius);
+            return;
+        }
+        let mut lo = [f32::INFINITY; 3];
+        let mut hi = [f32::NEG_INFINITY; 3];
+        for (_, view) in self.displayed_objects() {
+            for atom in view.molecule.atoms.iter().filter(|atom| atom.present) {
+                for axis in 0..3 {
+                    lo[axis] = lo[axis].min(atom.pos[axis] - atom.radius);
+                    hi[axis] = hi[axis].max(atom.pos[axis] + atom.radius);
+                }
+            }
+        }
+        if lo.iter().chain(&hi).all(|value| value.is_finite()) {
+            let center = std::array::from_fn(|axis| lo[axis].midpoint(hi[axis]));
+            let radius = (0..3)
+                .map(|axis| (hi[axis] - center[axis]).powi(2))
+                .sum::<f32>()
+                .sqrt();
+            self.cam.fit_at(center, radius);
+        }
+    }
+
+    pub(super) fn resolve_pick(&self, mut id: usize) -> Option<ObjectPick> {
+        for (file, view) in self.displayed_objects() {
+            let count = view.pick_slots();
+            if id >= count {
+                id -= count;
+                continue;
+            }
+            let residue = id.checked_sub(view.molecule.atoms.len());
+            let slot = match residue {
+                Some(index) => view.backbone?.anchors.get(index).copied().flatten()?,
+                None => id,
+            };
+            let atom = view.molecule.atoms.get(slot).filter(|atom| atom.present)?;
+            let (record, _) = file.active?;
+            let topology = file.result.structures().get(record)?.topology();
+            let stable_key = topology.atoms().get(slot)?.key();
+            let (_, instance) = file.identity()?;
+            let identity = self.document.scene_atom(instance, stable_key)?;
+            let label = if residue.is_some() {
+                let residue = topology.residue(atom.residue_key)?;
+                let sequence = residue
+                    .auth_sequence()
+                    .or(residue.label_sequence())
+                    .map_or("?", axmol_core::ResidueNumber::raw);
+                format!(
+                    "residue /{}/{}/{}{} ({})",
+                    atom.chain_id,
+                    residue.name(),
+                    sequence,
+                    residue.insertion_code().unwrap_or(""),
+                    atom.name
+                )
+            } else {
+                crate::raster::describe_atom(view.molecule, slot)
+            };
+            return Some(ObjectPick {
+                identity,
+                slot,
+                label,
+            });
+        }
+        None
+    }
+
+    pub(super) fn nearest_object_atom(&self, pixel: [f32; 2], size: [f32; 2]) -> Option<usize> {
+        let mut offset = 0;
+        let mut best = None;
+        for (_, view) in self.displayed_objects() {
+            if let Some((distance, slot)) = crate::raster::nearest_atom(
+                view.molecule,
+                &self.cam,
+                pixel,
+                size,
+                best.map_or(12.0, |(distance, _)| distance),
+            ) {
+                best = Some((distance, offset + slot));
+            }
+            offset += view.pick_slots();
+        }
+        best.map(|(_, slot)| slot)
+    }
+}

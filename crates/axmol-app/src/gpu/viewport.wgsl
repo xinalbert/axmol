@@ -294,6 +294,9 @@ struct SurfaceVertexInput {
 
 @vertex
 fn vs_surface(input: SurfaceVertexInput) -> TriangleFragment {
+    if input.owner == 0xffffffffu {
+        return triangle_vertex(input.position.xyz, input.normal.xyz, vec3f(0.39, 0.73, 0.89), 0xffffffffu);
+    }
     let material = surface_materials[input.owner];
     var fragment = triangle_vertex(
         input.position.xyz,

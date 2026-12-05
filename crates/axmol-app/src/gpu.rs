@@ -310,6 +310,8 @@ impl Targets {
     }
 }
 
+pub const VOLUME_PICK_SLOT: usize = u32::MAX as usize - 1;
+
 pub struct PickReadback {
     buffer: wgpu::Buffer,
     ready: std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
@@ -348,6 +350,7 @@ pub struct Renderer {
     surface_material_buffer: Option<wgpu::Buffer>,
     surface_material_group: Option<wgpu::BindGroup>,
     surface: surface::SurfaceRenderer,
+    volume: Option<surface::SurfaceRenderer>,
     sweeps: Option<wgpu::Buffer>,
     sweep_count: u32,
     uniforms: wgpu::Buffer,
@@ -484,6 +487,7 @@ impl Renderer {
             surface_material_buffer: None,
             surface_material_group: None,
             surface: surface::SurfaceRenderer::new(device),
+            volume: None,
             sweeps: None,
             sweep_count: 0,
             uniforms,
@@ -583,6 +587,22 @@ impl Renderer {
         self.surface.upload_dots(device, prepared)
     }
 
+    pub fn upload_volume(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        volume: Option<(&axmol_io::DxGrid, f32)>,
+    ) -> Result<(), String> {
+        if let Some((grid, level)) = volume {
+            self.volume
+                .get_or_insert_with(|| surface::SurfaceRenderer::new(device))
+                .prepare_volume(device, queue, grid, level)?;
+        } else {
+            self.volume = None;
+        }
+        Ok(())
+    }
+
     pub fn supports_surface_transparency(&self) -> bool {
         self.surface_transparency.is_some()
     }
@@ -594,7 +614,9 @@ impl Renderer {
         colors: &[[f32; 4]],
     ) -> Result<(), String> {
         if colors.is_empty()
-            || (self.surface.draw_buffers().is_none() && self.surface.dot_buffer().is_none())
+            || (self.surface.draw_buffers().is_none()
+                && self.surface.dot_buffer().is_none()
+                && self.volume.is_none())
         {
             return Ok(());
         }
@@ -646,10 +668,15 @@ impl Renderer {
         self.transparency_issue
             .take()
             .or_else(|| self.surface.poll_issue(device))
+            .or_else(|| self.volume.as_mut()?.poll_issue(device))
     }
 
     pub fn surface_status_pending(&self) -> bool {
         self.surface.status_pending()
+            || self
+                .volume
+                .as_ref()
+                .is_some_and(surface::SurfaceRenderer::status_pending)
     }
 
     pub fn clear_scene(&mut self) {
@@ -659,6 +686,7 @@ impl Renderer {
         self.sweep_count = 0;
         self.overlay_visible = false;
         self.surface.clear();
+        self.volume = None;
         self.surface_material_group = None;
         self.surface_material_buffer = None;
     }
@@ -697,6 +725,9 @@ impl Renderer {
         timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
     ) {
         self.surface.encode_compute(encoder);
+        if let Some(volume) = &mut self.volume {
+            volume.encode_compute(encoder);
+        }
         let use_transparency = self.prepare_surface_transparency(device, targets, style);
         self.encode_opaque(encoder, targets, style, timestamps, !use_transparency);
         if use_transparency {
@@ -791,6 +822,17 @@ impl Renderer {
             pass.set_pipeline(&self.triangles);
             pass.set_vertex_buffer(0, sweeps.slice(..));
             pass.draw(0..SweepInstance::VERTICES, 0..self.sweep_count);
+        }
+        if let Some(materials) = self.surface_material_group.as_ref()
+            && let Some((vertices, control)) = self
+                .volume
+                .as_ref()
+                .and_then(surface::SurfaceRenderer::draw_buffers)
+        {
+            pass.set_pipeline(&self.surface_pipeline);
+            pass.set_bind_group(1, materials, &[]);
+            pass.set_vertex_buffer(0, vertices.slice(..));
+            pass.draw_indirect(control, 0);
         }
         if let Some(materials) = self.surface_material_group.as_ref()
             && draw_surface

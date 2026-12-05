@@ -1,16 +1,17 @@
 //! Composes the GPU viewport with egui and keeps pick requests tied to its frame.
 
-use std::collections::VecDeque;
+use std::{collections::VecDeque, sync::Arc};
 
 use eframe::{egui_wgpu::RenderState, wgpu};
 use egui::{Color32, Pos2, Rect, TextureHandle, TextureId, TextureOptions};
 
 use crate::{
     gpu, raster,
-    render_data::{self, Overlay},
+    render_data::{self, Overlay, Primitive, Sweep},
     representation::Backbone,
     scene::{Camera, Molecule, Style},
     surface::{PreparedSurface, PreparedSurfaceDots, SurfaceDrawMode},
+    volume::Volume,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -78,6 +79,7 @@ struct GpuViewport {
     surface_key: Option<u64>,
     surface_dots_key: Option<u64>,
     surface_issue: Option<String>,
+    volume_key: Option<(Arc<axmol_io::DxGrid>, u32)>,
 }
 
 impl GpuViewport {
@@ -90,6 +92,7 @@ impl GpuViewport {
         self.surface_key = None;
         self.surface_dots_key = None;
         self.surface_issue = None;
+        self.volume_key = None;
     }
 
     fn render(&mut self, frame: &Frame<'_>, geometry_changed: bool) -> Result<(), String> {
@@ -98,6 +101,7 @@ impl GpuViewport {
         if geometry_changed || self.texture.is_none() {
             self.upload_geometry(&device, &queue, frame)?;
             self.upload_surface_geometry(&device, &queue, frame)?;
+            self.upload_volume_geometry(&device, &queue, frame.volume);
             self.upload_surface_materials(&device, &queue, frame)?;
         }
         if self
@@ -147,12 +151,8 @@ impl GpuViewport {
         queue: &wgpu::Queue,
         frame: &Frame<'_>,
     ) -> Result<(), String> {
-        let primitives = render_data::primitives(frame.molecule, frame.style);
+        let (primitives, sweeps) = frame.geometry()?;
         self.renderer.upload(device, queue, &primitives)?;
-        let sweeps = frame.backbone.map_or_else(
-            || Ok(Vec::new()),
-            |backbone| render_data::sweeps(backbone, frame.molecule, frame.style),
-        )?;
         self.renderer.upload_sweeps(device, queue, &sweeps)
     }
 
@@ -221,22 +221,42 @@ impl GpuViewport {
         queue: &wgpu::Queue,
         frame: &Frame<'_>,
     ) -> Result<(), String> {
-        let materials: Vec<_> = frame
-            .molecule
-            .color
-            .iter()
-            .enumerate()
-            .map(|(slot, color)| {
-                let color = if frame.molecule.selected[slot] {
-                    frame.style.selection_color
-                } else {
-                    *color
-                };
-                [color[0], color[1], color[2], 1.0]
-            })
-            .collect();
+        let mut materials = render_data::surface_materials(frame.molecule, frame.style);
+        if materials.is_empty() && frame.volume.is_some() {
+            materials.push([0.0; 4]);
+        }
         self.renderer
             .upload_surface_materials(device, queue, &materials)
+    }
+
+    fn upload_volume_geometry(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        volume: Option<&Volume>,
+    ) {
+        let Some(volume) = volume else {
+            if self.volume_key.take().is_some() {
+                let _ = self.renderer.upload_volume(device, queue, None);
+            }
+            return;
+        };
+        let level = volume.level.to_bits();
+        if self
+            .volume_key
+            .as_ref()
+            .is_some_and(|(grid, old_level)| Arc::ptr_eq(grid, &volume.grid) && *old_level == level)
+        {
+            return;
+        }
+        if let Err(error) =
+            self.renderer
+                .upload_volume(device, queue, Some((&volume.grid, volume.level)))
+        {
+            let _ = self.renderer.upload_volume(device, queue, None);
+            self.surface_issue = Some(error);
+        }
+        self.volume_key = Some((Arc::clone(&volume.grid), level));
     }
 
     fn take_surface_issue(&mut self) -> Option<String> {
@@ -267,6 +287,66 @@ pub struct Frame<'a> {
     pub size: [u32; 2],
     pub overlay: Option<&'a Overlay>,
     pub backbone: Option<&'a Backbone>,
+    pub volume: Option<&'a Volume>,
+    pub additional: &'a [RenderObject<'a>],
+}
+
+#[derive(Clone, Copy)]
+pub struct RenderObject<'a> {
+    pub molecule: &'a Molecule,
+    pub style: &'a Style,
+    pub backbone: Option<&'a Backbone>,
+}
+
+impl RenderObject<'_> {
+    pub fn pick_slots(self) -> usize {
+        self.molecule.atoms.len() + self.backbone.map_or(0, |backbone| backbone.anchors.len())
+    }
+}
+
+impl Frame<'_> {
+    fn objects(&self) -> impl Iterator<Item = RenderObject<'_>> {
+        std::iter::once(RenderObject {
+            molecule: self.molecule,
+            style: self.style,
+            backbone: self.backbone,
+        })
+        .chain(self.additional.iter().copied())
+    }
+
+    fn primitives(&self) -> Vec<Primitive> {
+        let mut primitives = Vec::new();
+        let mut offset = 0;
+        for view in self.objects() {
+            let start = primitives.len();
+            primitives.extend(render_data::primitives(view.molecule, view.style));
+            for primitive in &mut primitives[start..] {
+                primitive.offset_pick_slots(offset);
+            }
+            offset += view.pick_slots();
+        }
+        primitives
+    }
+
+    pub(super) fn geometry(&self) -> Result<(Vec<Primitive>, Vec<Sweep>), String> {
+        let mut sweeps = Vec::new();
+        let mut offset = 0;
+        for view in self.objects() {
+            let base = u32::try_from(offset).map_err(|_| "scene exceeds GPU pick capacity")?;
+            offset += view.pick_slots();
+            if offset > gpu::VOLUME_PICK_SLOT {
+                return Err("scene exceeds GPU pick capacity".into());
+            }
+            if let Some(backbone) = view.backbone {
+                let start = sweeps.len();
+                sweeps.extend(render_data::sweeps(backbone, view.molecule, view.style)?);
+                for sweep in &mut sweeps[start..] {
+                    sweep.id += base;
+                }
+            }
+        }
+        Ok((self.primitives(), sweeps))
+    }
 }
 
 #[derive(Default)]
@@ -316,6 +396,7 @@ impl Viewport {
                 texture: None,
                 surface_key: None,
                 surface_dots_key: None,
+                volume_key: None,
                 surface_issue: None,
             }),
             ..Default::default()
@@ -365,13 +446,15 @@ impl Viewport {
         } else {
             None
         };
-        let mut cpu = raster::render(
-            frame.molecule,
+        let mut cpu = raster::render_primitives(
+            frame.molecule.center,
             frame.camera,
             frame.style,
-            frame.size[0],
-            frame.size[1],
-            frame.overlay.map_or(&[], std::slice::from_ref),
+            frame.size,
+            frame
+                .primitives()
+                .into_iter()
+                .chain(frame.overlay.map(Overlay::line)),
         );
         self.cpu_picks = std::mem::take(&mut cpu.pick_id);
         let image = cpu.to_color_image();

@@ -58,16 +58,18 @@ pub enum Representation {
     Cartoon,
     Ribbon,
     Surface,
+    Putty,
 }
 
 impl Representation {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Sticks,
         Self::Spheres,
         Self::Lines,
         Self::Cartoon,
         Self::Ribbon,
         Self::Surface,
+        Self::Putty,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -78,11 +80,12 @@ impl Representation {
             Self::Cartoon => "cartoon",
             Self::Ribbon => "ribbon",
             Self::Surface => "surface",
+            Self::Putty => "putty",
         }
     }
 
     pub const fn is_backbone(self) -> bool {
-        matches!(self, Self::Cartoon | Self::Ribbon)
+        matches!(self, Self::Cartoon | Self::Ribbon | Self::Putty)
     }
 }
 
@@ -120,10 +123,18 @@ impl Molecule {
     /// Projects a topology + one frame into renderable form.
     #[must_use]
     pub fn from_structure(structure: &ImportedStructure, frame: usize, name: &str) -> Self {
+        Self::from_frame(structure, structure.frames().get(frame), name)
+    }
+
+    pub fn from_frame(
+        structure: &ImportedStructure,
+        frame: Option<&axmol_core::CoordinateFrame>,
+        name: &str,
+    ) -> Self {
         let topo = structure.topology();
         let n = topo.atoms().len();
         let mut positions = vec![None; n];
-        if let Some(fr) = structure.frames().get(frame) {
+        if let Some(fr) = frame {
             for (idx, p) in fr.present_positions() {
                 let s = idx.get();
                 if s < n {
@@ -440,11 +451,14 @@ pub struct Style {
     pub lines: bool,
     pub cartoon: bool,
     pub ribbon: bool,
+    pub putty: bool,
     pub surface: bool,
     pub surface_kind: SurfaceKind,
     pub surface_draw_mode: SurfaceDrawMode,
     pub surface_spacing: f32,
     pub surface_dot_spacing: f32,
+    pub gaussian_radius_scale: f32,
+    pub gaussian_isovalue: f32,
     pub surface_opacity: f32,
     pub stick_radius: f32,
     pub sphere_scale: f32,
@@ -474,6 +488,7 @@ impl Style {
             Representation::Lines => self.lines,
             Representation::Cartoon => self.cartoon,
             Representation::Ribbon => self.ribbon,
+            Representation::Putty => self.putty,
             Representation::Surface => self.surface,
         }
     }
@@ -485,6 +500,7 @@ impl Style {
             Representation::Lines => self.lines = visible,
             Representation::Cartoon => self.cartoon = visible,
             Representation::Ribbon => self.ribbon = visible,
+            Representation::Putty => self.putty = visible,
             Representation::Surface => self.surface = visible,
         }
     }
@@ -505,11 +521,14 @@ impl Default for Style {
             lines: false,
             cartoon: false,
             ribbon: false,
+            putty: false,
             surface: false,
             surface_kind: SurfaceKind::Vdw,
             surface_draw_mode: SurfaceDrawMode::Solid,
             surface_spacing: 0.5,
             surface_dot_spacing: 1.0,
+            gaussian_radius_scale: 0.60,
+            gaussian_isovalue: 0.20,
             surface_opacity: 1.0,
             stick_radius: 0.25,
             sphere_scale: 1.0,
@@ -526,11 +545,12 @@ impl Default for Style {
     }
 }
 
-/// Orbit camera around `Molecule::center`, with distance in angstroms.
+/// Orbit camera with distance in angstroms.
 #[derive(Clone, Debug)]
 pub struct Camera {
     /// Camera right, up and backward axes in model space.
-    axes: [[f32; 3]; 3],
+    pub(super) axes: [[f32; 3]; 3],
+    pub(super) target: Option<[f32; 3]>,
     pub distance: f32,
     pub zoom: f32,
     pub fov_deg: f32,
@@ -541,6 +561,7 @@ impl Default for Camera {
     fn default() -> Self {
         Self {
             axes: Self::axes_from_angles(0.0, 0.2),
+            target: None,
             distance: 60.0,
             zoom: 1.0,
             fov_deg: 20.0,
@@ -551,9 +572,15 @@ impl Default for Camera {
 
 impl Camera {
     pub fn fit(&mut self, radius: f32) {
+        self.target = None;
         self.distance = (radius / (self.fov_deg.to_radians() * 0.5).tan()).max(10.0);
         self.zoom = 1.0;
         self.pan = [0.0; 2];
+    }
+
+    pub fn fit_at(&mut self, center: [f32; 3], radius: f32) {
+        self.fit(radius);
+        self.target = Some(center);
     }
 
     pub fn set_angles(&mut self, yaw: f32, pitch: f32) {
@@ -618,6 +645,7 @@ impl Camera {
     }
 
     pub(crate) fn view_transform(&self, center: [f32; 3]) -> ViewTransform {
+        let center = self.target.unwrap_or(center);
         let [right, up, back] = self.axes;
         ViewTransform {
             eye: std::array::from_fn(|i| center[i] + self.distance * back[i]),

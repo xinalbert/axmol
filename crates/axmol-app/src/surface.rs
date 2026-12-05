@@ -15,28 +15,39 @@ pub(crate) const BIN_CELLS: u32 = 8;
 const BIN_CELLS_AS_F32: f32 = 8.0;
 const SAS_PROBE_RADIUS: f32 = 1.4;
 const GRID_PADDING_CELLS: f32 = 2.0;
+pub const GAUSSIAN_SCALE_RANGE: std::ops::RangeInclusive<f32> = 0.25..=1.0;
+pub const GAUSSIAN_ISO_RANGE: std::ops::RangeInclusive<f32> = 0.05..=0.95;
+const GAUSSIAN_CUTOFF: f32 = 4.0;
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub enum SurfaceKind {
     Vdw,
     Sas,
     Ses,
+    Gaussian,
 }
 
 impl SurfaceKind {
+    pub const ALL: [Self; 4] = [Self::Vdw, Self::Sas, Self::Ses, Self::Gaussian];
+
     pub const fn name(self) -> &'static str {
         match self {
             Self::Vdw => "vdw",
             Self::Sas => "sas",
             Self::Ses => "ses",
+            Self::Gaussian => "gaussian",
         }
     }
 
     const fn probe_radius(self) -> f32 {
         match self {
-            Self::Vdw => 0.0,
+            Self::Vdw | Self::Gaussian => 0.0,
             Self::Sas | Self::Ses => SAS_PROBE_RADIUS,
         }
+    }
+
+    pub const fn supports_dots(self) -> bool {
+        matches!(self, Self::Vdw | Self::Sas)
     }
 }
 
@@ -66,6 +77,12 @@ pub struct SurfaceAtom {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub(super) struct GaussianField {
+    pub radius_scale: f32,
+    pub isovalue: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
 pub struct SurfaceGrid {
     pub origin: [f32; 3],
     pub spacing: f32,
@@ -80,6 +97,7 @@ pub struct PreparedSurface {
     pub bin_offsets: Vec<u32>,
     pub bin_atom_indices: Vec<u32>,
     pub(super) ses: Option<SesSeeds>,
+    pub(super) gaussian: Option<GaussianField>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -102,10 +120,13 @@ impl PreparedSurfaceDots {
     }
 
     pub fn build(molecule: &Molecule, style: &Style) -> Result<Option<Self>, String> {
-        if style.surface_kind == SurfaceKind::Ses
+        if !style.surface_kind.supports_dots()
             && molecule.has_representation(style, Representation::Surface)
         {
-            return Err("SES supports solid and wireframe surface display".into());
+            return Err(format!(
+                "{} supports solid and wireframe surface display",
+                style.surface_kind.name()
+            ));
         }
         let spacing = style.surface_dot_spacing;
         if !spacing.is_finite() || !(0.5..=4.0).contains(&spacing) {
@@ -185,6 +206,10 @@ impl PreparedSurface {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         style.surface_kind.hash(&mut hasher);
         style.surface_spacing.to_bits().hash(&mut hasher);
+        if style.surface_kind == SurfaceKind::Gaussian {
+            style.gaussian_radius_scale.to_bits().hash(&mut hasher);
+            style.gaussian_isovalue.to_bits().hash(&mut hasher);
+        }
         for (slot, atom) in molecule.atoms.iter().enumerate() {
             let included = atom.present
                 && molecule.visible[slot]
@@ -230,7 +255,7 @@ impl PreparedSurface {
                 // Closing an isolated sphere by a spherical probe preserves its radius.
                 let atom_slot = atom.atom_slot as usize;
                 atom.radius = molecule.atoms[atom_slot].vdw;
-                let (offsets, indices) = atom_bins(&prepared.atoms, prepared.grid)?;
+                let (offsets, indices) = atom_bins(&prepared.atoms, prepared.grid, 1.0)?;
                 prepared.bin_offsets = offsets;
                 prepared.bin_atom_indices = indices;
             } else {
@@ -264,6 +289,20 @@ impl PreparedSurface {
 
         let kind = style.surface_kind;
         let probe = kind.probe_radius();
+        let gaussian = if kind == SurfaceKind::Gaussian {
+            if !GAUSSIAN_SCALE_RANGE.contains(&style.gaussian_radius_scale) {
+                return Err("Gaussian radius scale must be between 0.25 and 1.0".into());
+            }
+            if !GAUSSIAN_ISO_RANGE.contains(&style.gaussian_isovalue) {
+                return Err("Gaussian isovalue must be between 0.05 and 0.95".into());
+            }
+            Some(GaussianField {
+                radius_scale: style.gaussian_radius_scale,
+                isovalue: style.gaussian_isovalue,
+            })
+        } else {
+            None
+        };
         let mut atoms = Vec::new();
         for (slot, atom) in molecule.atoms.iter().enumerate() {
             if !atom.present
@@ -291,14 +330,16 @@ impl PreparedSurface {
             return Err("surface selection has no present atoms with known radii".into());
         }
 
-        let grid = grid_for_atoms(&atoms, spacing, enforce_field_budget)?;
-        let bin_offsets_and_indices = atom_bins(&atoms, grid)?;
+        let support_scale = gaussian.map_or(1.0, |field| GAUSSIAN_CUTOFF * field.radius_scale);
+        let grid = grid_for_atoms(&atoms, spacing, enforce_field_budget, support_scale)?;
+        let bin_offsets_and_indices = atom_bins(&atoms, grid, support_scale)?;
         Ok(Some(Self {
             grid,
             atoms,
             bin_offsets: bin_offsets_and_indices.0,
             bin_atom_indices: bin_offsets_and_indices.1,
             ses: None,
+            gaussian,
         }))
     }
 
@@ -362,13 +403,15 @@ fn grid_for_atoms(
     atoms: &[SurfaceAtom],
     spacing: f32,
     enforce_field_budget: bool,
+    support_scale: f32,
 ) -> Result<SurfaceGrid, String> {
     let mut minimum = [f32::INFINITY; 3];
     let mut maximum = [f32::NEG_INFINITY; 3];
     for atom in atoms {
+        let support = atom.radius * support_scale;
         for axis in 0..3 {
-            minimum[axis] = minimum[axis].min(atom.center[axis] - atom.radius);
-            maximum[axis] = maximum[axis].max(atom.center[axis] + atom.radius);
+            minimum[axis] = minimum[axis].min(atom.center[axis] - support);
+            maximum[axis] = maximum[axis].max(atom.center[axis] + support);
         }
     }
 
@@ -427,7 +470,11 @@ fn grid_for_atoms(
     })
 }
 
-fn atom_bins(atoms: &[SurfaceAtom], grid: SurfaceGrid) -> Result<(Vec<u32>, Vec<u32>), String> {
+fn atom_bins(
+    atoms: &[SurfaceAtom],
+    grid: SurfaceGrid,
+    support_scale: f32,
+) -> Result<(Vec<u32>, Vec<u32>), String> {
     let bin_width = grid.spacing * BIN_CELLS_AS_F32;
     let margin = 1.732_050_8 * grid.spacing;
     let bin_count = grid
@@ -444,9 +491,9 @@ fn atom_bins(atoms: &[SurfaceAtom], grid: SurfaceGrid) -> Result<(Vec<u32>, Vec<
 
     let mut reference_count = 0_usize;
     for (atom_index, atom) in atoms.iter().enumerate() {
+        let support = atom.radius * support_scale;
         let lower: [u32; 3] = std::array::from_fn(|axis| {
-            let position = ((atom.center[axis] - atom.radius - margin - grid.origin[axis])
-                / bin_width)
+            let position = ((atom.center[axis] - support - margin - grid.origin[axis]) / bin_width)
                 .floor()
                 .max(0.0);
             #[expect(
@@ -458,8 +505,7 @@ fn atom_bins(atoms: &[SurfaceAtom], grid: SurfaceGrid) -> Result<(Vec<u32>, Vec<
             coordinate.min(grid.bins[axis] - 1)
         });
         let upper: [u32; 3] = std::array::from_fn(|axis| {
-            let position = ((atom.center[axis] + atom.radius + margin - grid.origin[axis])
-                / bin_width)
+            let position = ((atom.center[axis] + support + margin - grid.origin[axis]) / bin_width)
                 .floor()
                 .max(0.0);
             #[expect(
@@ -542,6 +588,39 @@ mod tests {
         molecule.visible[0] = true;
         molecule.visible[1] = true;
         molecule
+    }
+
+    #[test]
+    fn gaussian_parameters_validate_and_only_affect_gaussian_cache_keys() {
+        let molecule = overlapping_molecule();
+        let mut style = Style {
+            surface: true,
+            ..Style::default()
+        };
+        let vdw = PreparedSurface::cache_key(&molecule, &style);
+        style.gaussian_radius_scale = 0.75;
+        assert_eq!(vdw, PreparedSurface::cache_key(&molecule, &style));
+        style.surface_kind = SurfaceKind::Gaussian;
+        let gaussian = PreparedSurface::cache_key(&molecule, &style);
+        style.gaussian_isovalue = 0.40;
+        let raised = PreparedSurface::cache_key(&molecule, &style);
+        assert_ne!(gaussian, raised);
+        style.gaussian_radius_scale = 0.50;
+        assert_ne!(raised, PreparedSurface::cache_key(&molecule, &style));
+        assert!(PreparedSurfaceDots::build(&molecule, &style).is_err());
+        style.gaussian_radius_scale = f32::NAN;
+        assert!(
+            PreparedSurface::build(&molecule, &style)
+                .unwrap_err()
+                .contains("radius scale")
+        );
+        style.gaussian_radius_scale = 0.60;
+        style.gaussian_isovalue = 0.0;
+        assert!(
+            PreparedSurface::build(&molecule, &style)
+                .unwrap_err()
+                .contains("isovalue")
+        );
     }
 
     #[test]

@@ -9,27 +9,35 @@
 //!   render, capture the framebuffer to a PNG, then exit.
 //! * `axmol-desktop-app --open file.pdb`       → start with a given file.
 //!
-//! In screenshot mode the window is created non-activating (and on macOS the
-//! winit event loop is told to ignore other apps) to preserve keyboard focus.
+//! Screenshot mode preserves keyboard focus by default. Pass
+//! `--capture-foreground` to activate the window for capture.
 
 #![forbid(unsafe_code)]
 #![deny(rust_2018_idioms)]
 
 mod capture;
+mod desktop_scene;
 mod elements;
+mod export_structure;
 mod gpu;
+mod measurement;
+mod playback;
 mod raster;
 mod render_data;
 mod representation;
+mod scalar_color;
 mod scene;
 mod selection;
 mod selftest;
+mod session;
 mod sheet;
 mod surface;
+mod view_edit;
 mod viewport;
+mod volume;
 
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     path::PathBuf,
     sync::{
         Arc,
@@ -40,13 +48,18 @@ use std::{
 
 use egui::{Color32, ViewportCommand};
 
-use axmol_io::{ImportFormat, ImportResult, ImportedStructure};
+use axmol_app::{Document, InstanceKey, ObjectKey};
+use axmol_io::{ImportFormat, ImportResult, ImportedStructure, MdcrdBox, TrajectoryFormat};
 use axmol_select::parse_selection;
 
 use crate::{
+    measurement::Measurement,
     representation::Backbone,
+    scalar_color::ScalarField,
     scene::{Camera, Molecule, Representation, Style},
-    surface::{SurfaceDrawMode, SurfaceKind},
+    surface::{GAUSSIAN_ISO_RANGE, GAUSSIAN_SCALE_RANGE, SurfaceDrawMode, SurfaceKind},
+    view_edit::{History, ViewEdit},
+    volume::Volume,
 };
 
 const DEMO_PDB: &str = include_str!("../assets/1tii.pdb");
@@ -61,11 +74,25 @@ struct LoadedFile {
     name: String,
     result: ImportResult,
     active: Option<(usize, usize)>,
+    identities: Vec<Option<(ObjectKey, InstanceKey)>>,
+    session: Option<session::SessionState>,
+}
+
+impl LoadedFile {
+    fn molecule_name<'a>(structure: &'a ImportedStructure, fallback: &'a str) -> &'a str {
+        structure
+            .record()
+            .filter(|metadata| !metadata.name.is_empty())
+            .map_or(fallback, |metadata| &metadata.name)
+    }
 }
 
 struct AxmolApp {
     mol: Option<Molecule>,
     loaded: Option<LoadedFile>,
+    document: Document,
+    other_objects: Vec<desktop_scene::ObjectWorkspace>,
+    volume: Option<Volume>,
     style: Style,
     backbone: Option<Result<Backbone, String>>,
     cam: Camera,
@@ -75,6 +102,12 @@ struct AxmolApp {
     input_text: String,
     input_name: String,
     measure: Measure,
+    named_measurements: BTreeMap<String, Measurement>,
+    measure_pick: Option<measurement::PickDraft>,
+    measure_name: String,
+    measure_kind: measurement::Kind,
+    history: History,
+    playback: playback::Playback,
     viewport: viewport::Viewport,
     shot: Option<PathBuf>,
     commands: VecDeque<String>,
@@ -100,6 +133,9 @@ impl AxmolApp {
         let mut app = AxmolApp {
             mol: None,
             loaded: None,
+            document: Document::default(),
+            other_objects: Vec::new(),
+            volume: None,
             style: Style::default(),
             backbone: None,
             cam: Camera::default(),
@@ -109,6 +145,12 @@ impl AxmolApp {
             input_text: String::new(),
             input_name: String::new(),
             measure: Measure::default(),
+            named_measurements: BTreeMap::new(),
+            measure_pick: None,
+            measure_name: String::new(),
+            measure_kind: measurement::Kind::default(),
+            history: History::default(),
+            playback: playback::Playback::default(),
             viewport: viewport::Viewport::default(),
             deadline: None,
             occluded_frames,
@@ -148,6 +190,27 @@ impl AxmolApp {
 
     fn load_path(&mut self, path: &str) -> Result<(), String> {
         let pb = PathBuf::from(path);
+        if session::is_session_path(&pb) {
+            return self.session_command(session::SessionCommand::Open(&pb));
+        }
+        if trajectory_format(&pb).is_some() {
+            return Err("open the matching GRO or PDB, then use Attach trajectory".into());
+        }
+        if pb
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("dx"))
+        {
+            let volume = Volume::load(&pb).map_err(|error| format!("{path}: {error}"))?;
+            self.say(volume.description());
+            self.volume = Some(volume);
+            self.fit_volume();
+            self.invalidate_geometry();
+            if !self.viewport.gpu_enabled() {
+                self.say("volume display needs the wgpu viewport");
+            }
+            return Ok(());
+        }
         let result = axmol_io::import_file(&pb).map_err(|error| format!("{path}: {error}"))?;
         let name = pb
             .file_name()
@@ -172,11 +235,12 @@ impl AxmolApp {
                 diagnostic.message()
             ));
         }
-        self.loaded = Some(LoadedFile {
-            name,
-            result,
-            active: None,
-        });
+        let mut document = Document::default();
+        let file = LoadedFile::register(&mut document, name, result)?;
+        self.playback.pause();
+        self.document = document;
+        self.other_objects.clear();
+        self.loaded = Some(file);
         self.activate_record(0, 0)
     }
 
@@ -185,24 +249,130 @@ impl AxmolApp {
         file.result.structures().get(file.active?.0)
     }
 
+    fn active_frame(&self) -> Option<&axmol_core::CoordinateFrame> {
+        let (object, _) = self.loaded.as_ref()?.identity()?;
+        Some(self.document.object(object).ok()?.frame())
+    }
+
     fn activate_record(&mut self, record: usize, frame: usize) -> Result<(), String> {
-        let file = self.loaded.as_mut().ok_or("load a molecule first")?;
+        self.playback.pause();
+        if self.loaded.as_ref().and_then(|file| file.active) == Some((record, frame)) {
+            return Ok(());
+        }
+        self.refresh_record(record, frame)
+    }
+
+    fn attach_trajectory(&mut self, path: &std::path::Path) -> Result<(), String> {
+        let format = trajectory_format(path)
+            .ok_or("expected an .xtc, .trr, .dcd, .nc or .mdcrd trajectory")?;
+        self.attach_trajectory_as(path, format, MdcrdBox::Auto)
+    }
+
+    fn attach_trajectory_as(
+        &mut self,
+        path: &std::path::Path,
+        format: TrajectoryFormat,
+        box_mode: MdcrdBox,
+    ) -> Result<(), String> {
+        let file = self
+            .loaded
+            .as_mut()
+            .ok_or("open the matching GRO or PDB first")?;
+        let (record, _) = file.active.ok_or("no active topology")?;
+        if file.session.is_some() {
+            return Err(format!(
+                "open the original GRO or PDB to bind {format} by source atom order"
+            ));
+        }
+        let first = if format == TrajectoryFormat::AmberAscii {
+            file.result.attach_indexed_mdcrd(record, path, box_mode)
+        } else {
+            file.result.attach_indexed_trajectory(record, path, format)
+        }
+        .map_err(|error| error.to_string())?;
+        let structure = &file.result.structures()[record];
+        let count = structure.frame_count();
+        let notes = structure
+            .trajectory_source()
+            .map_or_else(Vec::new, |source| source.notes().to_vec());
+        self.playback.pause();
+        self.apply_record_frame(record, 0, first, true)?;
+        self.say(format!(
+            "attached {format} {} by source atom order ({count} frames)",
+            path.display()
+        ));
+        for note in notes {
+            self.say(note);
+        }
+        Ok(())
+    }
+
+    fn trajectory_console(&mut self, command: &str, argument: &str) {
+        let (format, usage) = match command {
+            "attach_trr" => (TrajectoryFormat::Trr, "<trajectory.trr>"),
+            "attach_dcd" => (TrajectoryFormat::Dcd, "<trajectory.dcd>"),
+            "attach_netcdf" => (TrajectoryFormat::AmberNetcdf, "<trajectory.nc>"),
+            "attach_mdcrd" => (
+                TrajectoryFormat::AmberAscii,
+                "[--box none|lengths|lengths-angles] <trajectory.mdcrd>",
+            ),
+            _ => (TrajectoryFormat::Xtc, "<trajectory.xtc>"),
+        };
+        let (box_mode, argument) = if format == TrajectoryFormat::AmberAscii {
+            match mdcrd_attachment_arguments(argument) {
+                Ok(parsed) => parsed,
+                Err(error) => {
+                    self.say(error);
+                    self.say(format!("usage: {command} {usage}"));
+                    return;
+                }
+            }
+        } else {
+            (MdcrdBox::Auto, argument)
+        };
+        let path = argument
+            .strip_prefix('"')
+            .and_then(|path| path.strip_suffix('"'))
+            .unwrap_or(argument);
+        if path.is_empty() {
+            self.say(format!("usage: {command} {usage}"));
+        } else if let Err(error) =
+            self.attach_trajectory_as(std::path::Path::new(path), format, box_mode)
+        {
+            self.say(format!("{format} attachment failed: {error}"));
+        }
+    }
+
+    fn refresh_record(&mut self, record: usize, frame: usize) -> Result<(), String> {
+        let file = self.loaded.as_ref().ok_or("load a molecule first")?;
         let structures = file.result.structures();
         let structure = structures
             .get(record)
             .ok_or_else(|| format!("record must be 1–{}", structures.len()))?;
-        let frames = structure.frames().len();
-        if frame >= frames {
-            return Err(format!("frame must be 1–{frames}"));
-        }
-        if file.active == Some((record, frame)) {
-            return Ok(());
-        }
-        let name = structure
-            .record()
-            .filter(|metadata| !metadata.name.is_empty())
-            .map_or(&file.name, |metadata| &metadata.name);
-        let mut molecule = Molecule::from_structure(structure, frame, name);
+        let data = structure
+            .load_frame(frame)
+            .map_err(|error| error.to_string())?;
+        self.apply_record_frame(record, frame, data, true)
+    }
+
+    fn apply_record_frame(
+        &mut self,
+        record: usize,
+        frame: usize,
+        data: Arc<axmol_core::CoordinateFrame>,
+        announce: bool,
+    ) -> Result<(), String> {
+        let file = self.loaded.as_mut().ok_or("load a molecule first")?;
+        let structures = file.result.structures();
+        let structure = &structures[record];
+        let frames = structure.frame_count();
+        let (object, _) = file.identities[record].ok_or("record has no coordinate frame")?;
+        let name = LoadedFile::molecule_name(structure, &file.name);
+        let mut molecule = Molecule::from_frame(structure, Some(&data), name);
+        self.document
+            .set_object_frame(object, data)
+            .map_err(|error| error.to_string())?;
+        self.measure_pick = None;
         if file.active.is_some_and(|(previous, _)| previous == record)
             && let Some(previous) = self.mol.take()
         {
@@ -211,22 +381,30 @@ impl AxmolApp {
             molecule.selected = previous.selected;
             molecule.representation_masks = previous.representation_masks;
         } else {
-            self.cam.fit(molecule.radius);
+            if self.other_objects.is_empty() {
+                self.cam.fit(molecule.radius);
+            }
             self.sel_store = selection::SelStore::default();
             self.measure = Measure::default();
+            self.named_measurements.clear();
+            self.history = History::default();
         }
-        let message = format!(
-            "loaded {name}: record {}/{}, frame {}/{frames} | {}",
-            record + 1,
-            structures.len(),
-            frame + 1,
-            molecule.selection_report(),
-        );
+        let message = announce.then(|| {
+            format!(
+                "loaded {name}: record {}/{}, frame {}/{frames} | {}",
+                record + 1,
+                structures.len(),
+                frame + 1,
+                molecule.selection_report(),
+            )
+        });
         file.active = Some((record, frame));
         self.mol = Some(molecule);
         self.backbone = None;
         self.invalidate_geometry();
-        self.say(message);
+        if let Some(message) = message {
+            self.say(message);
+        }
         Ok(())
     }
 
@@ -268,13 +446,30 @@ impl AxmolApp {
                     .suffix(format!(" / {}", structures.len())),
             );
         }
-        if structure.frames().len() > 1 {
+        if structure.frame_count() > 1 {
             ui.add(
                 egui::DragValue::new(&mut frame_number)
-                    .range(1..=structure.frames().len())
+                    .range(1..=structure.frame_count())
                     .prefix("Frame ")
-                    .suffix(format!(" / {}", structure.frames().len())),
+                    .suffix(format!(" / {}", structure.frame_count())),
             );
+        }
+        let time = self
+            .active_frame()
+            .and_then(axmol_core::CoordinateFrame::time_ps);
+        if let Some(source) = structure.trajectory_source() {
+            let label = match (source.steps().get(frame), time) {
+                (Some(step), Some(time)) => Some(format!("Step {step} · {time:.3} ps")),
+                (Some(step), None) => Some(format!("Step {step}")),
+                (None, Some(time)) => Some(format!("{time:.3} ps")),
+                (None, None) => None,
+            };
+            if let Some(label) = label {
+                ui.label(label)
+                    .on_hover_text(source.path().display().to_string());
+            }
+        } else if let Some(time) = time {
+            ui.label(format!("{time:.3} ps"));
         }
         if let Some(metadata) = structure.record() {
             if metadata.dimension == Some(axmol_io::CoordinateDimension::Two) {
@@ -502,32 +697,6 @@ impl AxmolApp {
         Some(out)
     }
 
-    fn set_representation(&mut self, kind: Representation, show: bool, scope: Option<&[bool]>) {
-        if let Some(scope) = scope {
-            if let Some(mol) = &mut self.mol {
-                let mask = mol.representation_masks[kind as usize]
-                    .get_or_insert_with(|| vec![self.style.representation(kind); scope.len()]);
-                for (included, visible) in scope.iter().zip(mask) {
-                    if *included {
-                        *visible = show;
-                    }
-                }
-            }
-        } else {
-            self.style.set_representation(kind, show);
-            if let Some(mol) = &mut self.mol {
-                mol.representation_masks[kind as usize] = None;
-            }
-        }
-        if show
-            && (kind.is_backbone() || kind == Representation::Surface)
-            && !self.viewport.gpu_enabled()
-        {
-            self.say(format!("{} needs the wgpu viewport", kind.name()));
-        }
-        self.invalidate_geometry();
-    }
-
     fn display_command(&mut self, show: bool, args: &str) -> Result<(), String> {
         let (name, scope) = args.split_once(',').map_or((args, None), |(name, scope)| {
             (name.trim(), Some(scope.trim()))
@@ -559,11 +728,17 @@ impl AxmolApp {
             } else {
                 None
             };
-            self.set_representation(kind, show, mask.as_deref());
+            self.edit_view(ViewEdit::Representations {
+                kinds: std::slice::from_ref(&kind),
+                show,
+                scope: mask.as_deref(),
+            })?;
         } else if name == "everything" && !show && scope.is_none() {
-            for kind in Representation::ALL {
-                self.set_representation(kind, false, None);
-            }
+            self.edit_view(ViewEdit::Representations {
+                kinds: &Representation::ALL,
+                show: false,
+                scope: None,
+            })?;
         } else if scope.is_some() {
             return Err(format!("unknown representation: {name}"));
         } else if let Some(mol) = &mut self.mol {
@@ -582,18 +757,19 @@ impl AxmolApp {
         if self.backbone.is_some() || !self.viewport.gpu_enabled() {
             return;
         }
-        let (Some(mol), Some(structure), Some((_, frame))) = (
+        let (Some(mol), Some(structure), Some((_, frame)), Some(data)) = (
             self.mol.as_ref(),
             self.active_structure(),
             self.loaded.as_ref().and_then(|file| file.active),
+            self.active_frame(),
         ) else {
             return;
         };
-        if [Representation::Cartoon, Representation::Ribbon]
+        if Representation::ALL
             .into_iter()
-            .any(|kind| mol.has_representation(&self.style, kind))
+            .any(|kind| kind.is_backbone() && mol.has_representation(&self.style, kind))
         {
-            let backbone = Backbone::build(structure, frame, mol);
+            let backbone = Backbone::build_frame(structure, frame, data, mol);
             if let Err(error) = &backbone {
                 self.say(error);
             }
@@ -610,7 +786,8 @@ impl AxmolApp {
         let mut it = line.split_whitespace();
         let Some(cmd) = it.next() else { return };
         let args: Vec<&str> = it.collect();
-        match cmd.to_ascii_lowercase().as_str() {
+        let normalized_command = cmd.to_ascii_lowercase();
+        match normalized_command.as_str() {
             "select" => self.select_expr(&args.join(" ")),
             "show" | "hide" => {
                 if let Err(error) =
@@ -621,17 +798,15 @@ impl AxmolApp {
             }
             "surface_mode" => {
                 let Some(mode) = args.first().copied() else {
-                    self.say("usage: surface_mode vdw|sas|ses");
+                    self.say("usage: surface_mode vdw|sas|ses|gaussian");
                     return;
                 };
-                let kind = match mode.to_ascii_lowercase().as_str() {
-                    "vdw" => SurfaceKind::Vdw,
-                    "sas" => SurfaceKind::Sas,
-                    "ses" => SurfaceKind::Ses,
-                    _ => {
-                        self.say("usage: surface_mode vdw|sas|ses");
-                        return;
-                    }
+                let Some(kind) = SurfaceKind::ALL
+                    .into_iter()
+                    .find(|kind| mode.eq_ignore_ascii_case(kind.name()))
+                else {
+                    self.say("usage: surface_mode vdw|sas|ses|gaussian");
+                    return;
                 };
                 self.set_surface_kind(kind);
                 self.say(format!("surface mode: {}", self.style.surface_kind.name()));
@@ -650,8 +825,11 @@ impl AxmolApp {
                         return;
                     }
                 };
-                if mode == SurfaceDrawMode::Dots && self.style.surface_kind == SurfaceKind::Ses {
-                    self.say("SES supports solid and wireframe surface display");
+                if mode == SurfaceDrawMode::Dots && !self.style.surface_kind.supports_dots() {
+                    self.say(format!(
+                        "{} supports solid and wireframe surface display",
+                        self.style.surface_kind.name()
+                    ));
                     return;
                 }
                 self.style.surface_draw_mode = mode;
@@ -659,10 +837,6 @@ impl AxmolApp {
                 self.say(format!("surface display: {}", mode.name()));
             }
             "color" => {
-                let Some(mol) = self.mol.as_mut() else {
-                    self.say("load a molecule first");
-                    return;
-                };
                 // Any comma is just a separator (PyMOL uses "color red, sel").
                 let args: Vec<&str> = args
                     .iter()
@@ -671,6 +845,17 @@ impl AxmolApp {
                     .filter(|s| !s.is_empty())
                     .collect();
                 let mode = args.first().copied().unwrap_or("cpk");
+                if let Some(field) = ScalarField::ALL
+                    .into_iter()
+                    .find(|field| field.name() == mode)
+                {
+                    self.scalar_color_command(field, &args[1..]);
+                    return;
+                }
+                let Some(mol) = self.mol.as_mut() else {
+                    self.say("load a molecule first");
+                    return;
+                };
                 let any_sel = mol.selected.iter().any(|s| *s);
                 match mode {
                     "cpk" | "element" => mol.color_cpk(),
@@ -730,6 +915,11 @@ impl AxmolApp {
                 }
                 self.invalidate_geometry();
             }
+            "angle" | "dihedral" | "measure" | "undo" => {
+                if let Err(error) = self.measurement_command(cmd, &args) {
+                    self.say(error);
+                }
+            }
             "dist" | "distance" => {
                 let (Some(a), Some(b)) = (
                     args.first().and_then(|v| v.parse::<usize>().ok()),
@@ -742,8 +932,8 @@ impl AxmolApp {
                     self.say("load a molecule first");
                     return;
                 };
-                match raster::atom_distance(mol, a, b) {
-                    Some(d) => {
+                match self.measurement_value(Measurement::Distance([a, b])) {
+                    Ok(d) => {
                         self.say(format!(
                             "dist {}..{} = {d:.2} A  ({} {} → {} {})",
                             a,
@@ -757,9 +947,7 @@ impl AxmolApp {
                         self.measure.b = Some(b);
                         self.dirty = true;
                     }
-                    None => {
-                        self.say("atom index out of range or coordinates missing in this frame");
-                    }
+                    Err(error) => self.say(error),
                 }
             }
             "create" => {
@@ -886,9 +1074,7 @@ impl AxmolApp {
                 } else if let Some(&(_, y, p)) = presets.iter().find(|(k, _, _)| *k == dir) {
                     self.cam.set_angles(y, p);
                     self.cam.pan = [0.0, 0.0];
-                    if let Some(mol) = self.mol.as_ref() {
-                        self.cam.fit(mol.radius);
-                    }
+                    self.fit_scene();
                 } else {
                     self.say("usage: view front|rear|left|right|top|bottom");
                     return;
@@ -908,9 +1094,7 @@ impl AxmolApp {
             }
             "reset" => {
                 self.cam = Camera::default();
-                if let Some(mol) = self.mol.as_ref() {
-                    self.cam.fit(mol.radius);
-                }
+                self.fit_scene();
                 self.dirty = true;
             }
             "zoom" => {
@@ -919,24 +1103,75 @@ impl AxmolApp {
                     self.dirty = true;
                 }
             }
-            "open" | "load" => {
+            "open" | "load" | "append" => {
                 let path = line[cmd.len()..].trim();
                 let path = path
                     .strip_prefix('"')
                     .and_then(|value| value.strip_suffix('"'))
                     .unwrap_or(path);
-                if path == "demo" {
+                if cmd.eq_ignore_ascii_case("append") {
+                    if let Err(error) = self.append_path(path) {
+                        self.say(format!("append failed: {error}"));
+                    }
+                } else if path == "demo" {
                     self.load_text(DEMO_PDB, ImportFormat::Pdb, "1tii.pdb");
                 } else if path.is_empty() {
-                    self.say("usage: open <structure file>");
+                    self.say("usage: open <structure, .axmol session or .dx file>");
                 } else if let Err(error) = self.load_path(path) {
                     self.say(format!("load failed: {error}"));
                 }
+            }
+            "objects" => self.list_objects(),
+            "object" => {
+                if let Err(error) = self.focus_object(args.first().copied()) {
+                    self.say(error);
+                }
+            }
+            "save_session" | "open_session" => {
+                let path = line[cmd.len()..].trim();
+                let saving = cmd.eq_ignore_ascii_case("save_session");
+                let (link_xtc, path) = if saving {
+                    match path.strip_prefix("--external-xtc") {
+                        Some(rest) if rest.is_empty() || rest.starts_with(char::is_whitespace) => {
+                            (true, rest.trim())
+                        }
+                        _ => (false, path),
+                    }
+                } else {
+                    (false, path)
+                };
+                let path = path
+                    .strip_prefix('"')
+                    .and_then(|value| value.strip_suffix('"'))
+                    .unwrap_or(path);
+                if path.is_empty() {
+                    let option = if saving { " [--external-xtc]" } else { "" };
+                    self.say(format!("usage: {cmd}{option} <path.axmol>"));
+                } else {
+                    let path = std::path::Path::new(path);
+                    let command = match (saving, link_xtc) {
+                        (true, true) => session::SessionCommand::SaveLinked(path),
+                        (true, false) => session::SessionCommand::Save(path),
+                        (false, _) => session::SessionCommand::Open(path),
+                    };
+                    if let Err(error) = self.session_command(command) {
+                        self.say(format!("session command failed: {error}"));
+                    }
+                }
+            }
+            "volume" => self.volume_command(line[cmd.len()..].trim()),
+            "attach_xtc" | "attach_trr" | "attach_dcd" | "attach_netcdf" | "attach_mdcrd" => {
+                self.trajectory_console(&normalized_command, line[cmd.len()..].trim());
             }
             "record" | "frame" => {
                 if let Err(error) =
                     self.handle_record_command(&cmd.to_ascii_lowercase(), args.first().copied())
                 {
+                    self.say(error);
+                }
+            }
+            "play" | "pause" => {
+                if let Err(error) = self.playback_console(cmd.eq_ignore_ascii_case("play"), &args) {
                     self.say(error);
                 }
             }
@@ -959,13 +1194,24 @@ impl AxmolApp {
                 let p = args.first().copied().unwrap_or("axmol_view.png");
                 self.save_viewport_png(p);
             }
+            "export_structure" => {
+                let message = self
+                    .export_structure(line[cmd.len()..].trim())
+                    .unwrap_or_else(|error| format!("structure export failed: {error}"));
+                self.say(message);
+            }
             "clear" => self.log.clear(),
             "delete" | "remove" => {
                 if args.is_empty() {
+                    self.playback.pause();
                     self.mol = None;
                     self.loaded = None;
+                    self.document = Document::default();
+                    self.other_objects.clear();
+                    self.backbone = None;
                     self.sel_store = selection::SelStore::default();
                     self.measure = Measure::default();
+                    self.clear_measurement_workspace();
                     self.invalidate_geometry();
                 }
             }
@@ -1003,21 +1249,42 @@ impl AxmolApp {
                     "                 within 4 of sel / chain A around 5 / byres name CA",
                     "create N,EXPR    save a selection under a name; select N",
                     "unselect|invert  selection",
-                    "show|hide X      sticks / spheres / lines / cartoon / ribbon / surface",
+                    "dist A B | angle A B C | dihedral A B C D   atom indices start at 0",
+                    "measure NAME distance|angle|dihedral A B [C D]",
+                    "measure list | measure delete NAME | undo",
+                    "show|hide X      sticks / spheres / lines / cartoon / ribbon / putty / surface",
                     "show X, expr     display on a selection (e.g. chain A or ligand)",
                     "hide everything  disable the display representations",
                     "color MODE       cpk / chain / sel / red / blue ... ",
                     "color r g b      numbers 0..1, applied to selection",
+                    "color FIELD [min max]  b_factor / occupancy / partial_charge",
+                    "volume            show the active map and range",
+                    "volume level N    set the map isovalue",
+                    "volume name TEXT / volume unit TEXT / volume fit / volume close",
+                    "attach_xtc PATH   bind an XTC to the current GRO/PDB by source atom order",
+                    "attach_trr PATH   bind a TRR to the current GRO/PDB by source atom order",
+                    "attach_dcd PATH   bind a DCD to the current GRO/PDB by source atom order",
+                    "attach_netcdf PATH   bind an AMBER .nc to the current GRO/PDB by source atom order",
+                    "attach_mdcrd [--box none|lengths|lengths-angles] PATH",
+                    "play [FPS] | pause   play the attached trajectory or hold the current frame",
                     "set NAME VALUE   stick_radius sphere_scale line_width",
                     "                 surface_spacing (0.25–1.0 Å)",
                     "                 surface_opacity (0.05–1.0), surface_dot_spacing (0.5–4.0 Å)",
                     "                 ambient direct reflect power specular shininess fov",
-                    "surface_mode     vdw / sas / ses (SAS and SES probe radius 1.4 Å)",
+                    "surface_mode     vdw / sas / ses / gaussian (SAS and SES probe radius 1.4 Å)",
+                    "set gaussian_radius_scale (0.25–1.0), gaussian_isovalue (0.05–0.95)",
                     "surface_display  solid / wireframe / dots",
-                    "open FILE        load PDB/mmCIF, SDF/MOL, MOL2; .gz is supported",
+                    "open FILE        load a structure, .axmol session or OpenDX map (.dx)",
+                    "append FILE      add a structure to the current viewport",
+                    "objects          list displayed objects and their instance IDs",
+                    "object N         make the displayed object with ID N active",
+                    "                 .gz is supported for structure files",
+                    "save_session [--external-xtc] FILE.axmol / open_session FILE.axmol",
                     "record N        choose a molecular record; frame N chooses a model",
                     "properties      show SDF data fields; atoms lists source atom fields",
                     "save FILE.png    write the viewport to a PNG",
+                    export_structure::EXPORT_STRUCTURE_USAGE,
+                    export_structure::EXPORT_RECORDS_USAGE,
                     "view DIR|centre  front/rear/left/right/top/bottom; centre recentres",
                     "reset zoom N     camera;   log   print the log;   clear   help",
                     "values           mechanics.json rows vs this build's numbers",
@@ -1030,6 +1297,131 @@ impl AxmolApp {
         }
     }
 
+    fn volume_command(&mut self, args: &str) {
+        let Some(volume) = self.volume.as_mut() else {
+            self.say("open an OpenDX map first");
+            return;
+        };
+        let (action, value) = args
+            .split_once(char::is_whitespace)
+            .map_or((args, ""), |(action, value)| (action, value.trim()));
+        match (action, value) {
+            ("", "") => {
+                let description = volume.description();
+                self.say(description);
+            }
+            ("level", value) => {
+                if let Some(level) = value.parse::<f32>().ok().filter(|level| level.is_finite()) {
+                    volume.level = level;
+                    let description = volume.description();
+                    self.invalidate_geometry();
+                    self.say(description);
+                } else {
+                    self.say("usage: volume level <finite number>");
+                }
+            }
+            ("name", name) if !name.is_empty() => name.clone_into(&mut volume.name),
+            ("unit", unit) if !unit.is_empty() => unit.clone_into(&mut volume.unit),
+            ("fit", "") => self.fit_volume(),
+            ("close", "") => {
+                self.volume = None;
+                self.fit_scene();
+                self.invalidate_geometry();
+            }
+            _ => self.say("usage: volume [level <value>|name <text>|unit <text>|fit|close]"),
+        }
+    }
+
+    fn fit_volume(&mut self) {
+        if let Some(volume) = &self.volume {
+            let (center, radius) = volume.bounds();
+            self.cam.fit_at(center, radius);
+            self.dirty = true;
+        }
+    }
+
+    fn volume_controls(&mut self, ui: &mut egui::Ui) {
+        let Some(volume) = self.volume.as_ref() else {
+            return;
+        };
+        let mut level = volume.level;
+        let action = ui.collapsing("Volume", |ui| {
+            ui.label(&volume.name);
+            let [min, max] = volume.grid.range();
+            ui.label(format!("{min} to {max} {}", volume.unit));
+            let changed = ui
+                .add(
+                    egui::DragValue::new(&mut level)
+                        .speed(((f64::from(max) - f64::from(min)) / 100.0).max(f64::MIN_POSITIVE))
+                        .prefix("Isovalue "),
+                )
+                .changed();
+            ui.horizontal(|ui| {
+                if ui.button("Fit").clicked() {
+                    Some("fit".to_owned())
+                } else if ui.button("Close").clicked() {
+                    Some("close".to_owned())
+                } else {
+                    changed.then(|| format!("level {level}"))
+                }
+            })
+            .inner
+        });
+        if let Some(Some(action)) = action.body_returned {
+            self.volume_command(&action);
+        }
+    }
+
+    fn scalar_color_command(&mut self, field: ScalarField, args: &[&str]) {
+        let limits = match args {
+            [] => None,
+            [min, max] => {
+                let (Ok(min), Ok(max)) = (min.parse::<f64>(), max.parse::<f64>()) else {
+                    self.say("scalar color range needs two finite numbers");
+                    return;
+                };
+                Some([min, max])
+            }
+            _ => {
+                self.say(format!("usage: color {} [minimum maximum]", field.name()));
+                return;
+            }
+        };
+        self.apply_scalar_color(field, limits);
+    }
+
+    fn apply_scalar_color(&mut self, field: ScalarField, limits: Option<[f64; 2]>) {
+        let Some((file, (record, _), data)) = self.loaded.as_ref().and_then(|file| {
+            let (object, _) = file.identity()?;
+            Some((
+                file,
+                file.active?,
+                self.document.object(object).ok()?.frame(),
+            ))
+        }) else {
+            self.say("load a molecule first");
+            return;
+        };
+        let Some(molecule) = self.mol.as_mut() else {
+            self.say("load a molecule first");
+            return;
+        };
+        let result = field.apply_frame(molecule, &file.result.structures()[record], data, limits);
+        match result {
+            Ok(applied) => {
+                self.invalidate_geometry();
+                self.say(format!(
+                    "colored {} atoms by {} ({} to {})",
+                    applied.count,
+                    field.label(),
+                    applied.min,
+                    applied.max,
+                ));
+            }
+            Err(error) => self.say(format!("color {}: {error}", field.name())),
+        }
+    }
+
     fn set_setting(&mut self, args: &[&str]) {
         let (Some(name), Some(value)) = (args.first(), args.get(1)) else {
             self.say("usage: set <name> <value>");
@@ -1039,6 +1431,9 @@ impl AxmolApp {
             self.say(format!("set {name}: expected a finite number"));
             return;
         };
+        if self.set_surface_geometry_setting(name, v) {
+            return;
+        }
         let known = match *name {
             "stick_radius" => {
                 self.style.stick_radius = v;
@@ -1080,22 +1475,6 @@ impl AxmolApp {
                 self.cam.fov_deg = v.clamp(1.0, 120.0);
                 true
             }
-            "surface_spacing" => {
-                if !(0.25..=1.0).contains(&v) {
-                    self.say("set surface_spacing: expected 0.25..=1.0 Å");
-                    return;
-                }
-                self.style.surface_spacing = v;
-                true
-            }
-            "surface_dot_spacing" => {
-                if !(0.5..=4.0).contains(&v) {
-                    self.say("set surface_dot_spacing: expected 0.5..=4.0 Å");
-                    return;
-                }
-                self.style.surface_dot_spacing = v;
-                true
-            }
             "surface_opacity" => {
                 if !(0.05..=1.0).contains(&v) {
                     self.say("set surface_opacity: expected 0.05..=1.0");
@@ -1112,14 +1491,7 @@ impl AxmolApp {
         };
         if known {
             self.say(format!("set {name} = {v}"));
-            if matches!(
-                *name,
-                "stick_radius"
-                    | "sphere_scale"
-                    | "line_width"
-                    | "surface_spacing"
-                    | "surface_dot_spacing"
-            ) {
+            if matches!(*name, "stick_radius" | "sphere_scale" | "line_width") {
                 self.invalidate_geometry();
             } else {
                 self.dirty = true;
@@ -1127,6 +1499,36 @@ impl AxmolApp {
         } else {
             self.say(format!("unknown setting: {name}"));
         }
+    }
+
+    fn set_surface_geometry_setting(&mut self, name: &str, value: f32) -> bool {
+        let (setting, range, expected) = match name {
+            "surface_spacing" => (&mut self.style.surface_spacing, 0.25..=1.0, "0.25..=1.0 Å"),
+            "surface_dot_spacing" => (
+                &mut self.style.surface_dot_spacing,
+                0.5..=4.0,
+                "0.5..=4.0 Å",
+            ),
+            "gaussian_radius_scale" => (
+                &mut self.style.gaussian_radius_scale,
+                GAUSSIAN_SCALE_RANGE,
+                "0.25..=1.0",
+            ),
+            "gaussian_isovalue" => (
+                &mut self.style.gaussian_isovalue,
+                GAUSSIAN_ISO_RANGE,
+                "0.05..=0.95",
+            ),
+            _ => return false,
+        };
+        if range.contains(&value) {
+            *setting = value;
+            self.say(format!("set {name} = {value}"));
+            self.invalidate_geometry();
+        } else {
+            self.say(format!("set {name}: expected {expected}"));
+        }
+        true
     }
 
     fn invalidate_geometry(&mut self) {
@@ -1137,7 +1539,7 @@ impl AxmolApp {
     fn overlay(&self) -> Option<render_data::Overlay> {
         let mol = self.mol.as_ref()?;
         let (a, b) = (self.measure.a?, self.measure.b?);
-        let d = raster::atom_distance(mol, a, b)?;
+        let d = self.measurement_value(Measurement::Distance([a, b])).ok()?;
         Some(render_data::Overlay {
             a: mol.atoms[a].pos,
             b: mol.atoms[b].pos,
@@ -1149,9 +1551,12 @@ impl AxmolApp {
 
     fn set_surface_kind(&mut self, kind: SurfaceKind) {
         self.style.surface_kind = kind;
-        if kind == SurfaceKind::Ses && self.style.surface_draw_mode == SurfaceDrawMode::Dots {
+        if !kind.supports_dots() && self.style.surface_draw_mode == SurfaceDrawMode::Dots {
             self.style.surface_draw_mode = SurfaceDrawMode::Solid;
-            self.say("surface display: solid (SES)");
+            self.say(format!(
+                "surface display: solid ({})",
+                kind.name().to_ascii_uppercase()
+            ));
         }
         self.invalidate_geometry();
     }
@@ -1161,12 +1566,29 @@ impl AxmolApp {
         egui::ComboBox::from_label("Surface type")
             .selected_text(surface_kind.name())
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut surface_kind, SurfaceKind::Vdw, "vdw");
-                ui.selectable_value(&mut surface_kind, SurfaceKind::Sas, "sas");
-                ui.selectable_value(&mut surface_kind, SurfaceKind::Ses, "ses");
+                for kind in SurfaceKind::ALL {
+                    ui.selectable_value(&mut surface_kind, kind, kind.name());
+                }
             });
         if surface_kind != self.style.surface_kind {
             self.set_surface_kind(surface_kind);
+        }
+        if surface_kind == SurfaceKind::Gaussian {
+            let scale_changed = ui
+                .add(
+                    egui::Slider::new(&mut self.style.gaussian_radius_scale, GAUSSIAN_SCALE_RANGE)
+                        .text("Radius scale"),
+                )
+                .changed();
+            let isovalue_changed = ui
+                .add(
+                    egui::Slider::new(&mut self.style.gaussian_isovalue, GAUSSIAN_ISO_RANGE)
+                        .text("Isovalue"),
+                )
+                .changed();
+            if scale_changed || isovalue_changed {
+                self.invalidate_geometry();
+            }
         }
         let mut spacing = self.style.surface_spacing;
         if ui
@@ -1182,7 +1604,7 @@ impl AxmolApp {
             .show_ui(ui, |ui| {
                 ui.selectable_value(&mut draw_mode, SurfaceDrawMode::Solid, "solid");
                 ui.selectable_value(&mut draw_mode, SurfaceDrawMode::Wireframe, "wireframe");
-                if self.style.surface_kind != SurfaceKind::Ses {
+                if self.style.surface_kind.supports_dots() {
                     ui.selectable_value(&mut draw_mode, SurfaceDrawMode::Dots, "dots");
                 }
             });
@@ -1218,6 +1640,7 @@ impl AxmolApp {
     }
 
     fn display_controls(&mut self, ui: &mut egui::Ui) {
+        self.volume_controls(ui);
         ui.collapsing("Representation", |ui| {
             for kind in Representation::ALL {
                 let mut visible = self.mol.as_ref().map_or_else(
@@ -1225,10 +1648,22 @@ impl AxmolApp {
                     |mol| mol.has_representation(&self.style, kind),
                 );
                 if ui.checkbox(&mut visible, kind.name()).changed() {
-                    self.set_representation(kind, visible, None);
+                    let _ = self.edit_view(ViewEdit::Representations {
+                        kinds: std::slice::from_ref(&kind),
+                        show: visible,
+                        scope: None,
+                    });
                 }
             }
             self.surface_type_control(ui);
+            ui.menu_button("Color by scalar", |ui| {
+                for field in ScalarField::ALL {
+                    if ui.button(field.label()).clicked() {
+                        self.apply_scalar_color(field, None);
+                        ui.close();
+                    }
+                }
+            });
             let style = &mut self.style;
             let changed = ui
                 .add(egui::Slider::new(&mut style.stick_radius, 0.01..=1.5).text("stick_radius"))
@@ -1300,21 +1735,32 @@ impl AxmolApp {
             self.dirty = true;
         }
         if resp.secondary_clicked() {
-            self.measure = Measure::default();
             self.dirty = true;
-            self.say("cleared measurement");
+            if self.measure_pick.take().is_some() {
+                self.say("cancelled measurement picks");
+            } else {
+                self.measure = Measure::default();
+                self.say("cleared measurement");
+            }
         }
 
         let overlay = self.overlay();
         if self.dirty || changed {
             self.prepare_backbone();
             if let Some(molecule) = &self.mol {
+                let additional: Vec<_> = self
+                    .other_objects
+                    .iter()
+                    .map(desktop_scene::ObjectWorkspace::render_object)
+                    .collect();
                 let frame = viewport::Frame {
                     molecule,
                     camera: &self.cam,
                     style: &self.style,
                     size: layout.size,
                     overlay: overlay.as_ref(),
+                    volume: self.volume.as_ref(),
+                    additional: &additional,
                     backbone: self
                         .backbone
                         .as_ref()
@@ -1335,6 +1781,7 @@ impl AxmolApp {
         }
 
         self.viewport.paint(ui.painter(), rect);
+        self.paint_named_measurements(&ui.painter().with_clip_rect(rect), rect, w, h, scale);
         if let (Some(ov), Some(mol)) = (&overlay, &self.mol) {
             let mid = std::array::from_fn(|axis| ov.a[axis].midpoint(ov.b[axis]));
             if let Some(s) = self.cam.project(mid, mol.center, w, h) {
@@ -1361,9 +1808,9 @@ impl AxmolApp {
         if let Some(request) = &mut self.capture {
             request.update(ui.ctx(), visible);
         } else if !self.viewport_exports.is_empty()
-            || (self.shot.is_some() && self.commands.is_empty())
+            || (self.shot.is_some() && self.commands.is_empty() && !self.playback.is_playing())
         {
-            let window = if self.commands.is_empty() {
+            let window = if self.commands.is_empty() && !self.playback.is_playing() {
                 self.shot.take()
             } else {
                 None
@@ -1398,40 +1845,34 @@ impl AxmolApp {
                 None
             }
         };
-        let Some(mol) = self.mol.as_ref() else {
+        if exact == Some(gpu::VOLUME_PICK_SLOT) {
+            if let Some(volume) = &self.volume {
+                let description = volume.description();
+                self.say(description);
+            }
+            return;
+        }
+        let pixel = pick.pixel.map(|coord| coord as f32);
+        let hit = exact.or_else(|| self.nearest_object_atom(pixel, [w, h]));
+        let Some(hit) = hit.and_then(|id| self.resolve_pick(id)) else {
             return;
         };
-        let [x, y] = pick.pixel.map(|coord| coord as f32);
-        let residue = exact.and_then(|id| id.checked_sub(mol.atoms.len()));
-        let slot = if let Some(residue) = residue {
-            self.backbone
-                .as_ref()
-                .and_then(|result| result.as_ref().ok())
-                .and_then(|backbone| backbone.anchors.get(residue).copied().flatten())
-        } else {
-            exact.or_else(|| raster::nearest_atom(mol, &self.cam, x, y, w, h, 12.0))
-        };
-        let Some(slot) = slot else { return };
-        let label = if residue.is_some() {
-            self.active_structure()
-                .and_then(|structure| {
-                    let residue = structure.topology().residue(mol.atoms[slot].residue_key)?;
-                    let sequence = residue
-                        .auth_sequence()
-                        .or(residue.label_sequence())
-                        .map_or("?", axmol_core::ResidueNumber::raw);
-                    Some(format!(
-                        "residue /{}/{}/{}{} (CA)",
-                        mol.atoms[slot].chain_id,
-                        residue.name(),
-                        sequence,
-                        residue.insertion_code().unwrap_or("")
-                    ))
-                })
-                .unwrap_or_else(|| raster::describe_atom(mol, slot))
-        } else {
-            raster::describe_atom(mol, slot)
-        };
+        let object = hit.identity.object();
+        let instance = hit.identity.instance();
+        let label = format!(
+            "{} [object {}, instance {}]",
+            hit.label,
+            object.get(),
+            instance.get()
+        );
+        if self.loaded.as_ref().and_then(LoadedFile::identity) != Some((object, instance)) {
+            self.say(format!("pick: {label}"));
+            return;
+        }
+        let slot = hit.slot;
+        if self.pick_measurement_atom(slot, &label) {
+            return;
+        }
         let had_overlay = self.measure.a.is_some() && self.measure.b.is_some();
         if self.measure.a.is_none() {
             self.measure.a = Some(slot);
@@ -1439,7 +1880,7 @@ impl AxmolApp {
         } else if self.measure.b.is_none() {
             self.measure.b = Some(slot);
             if let (Some(a), Some(b)) = (self.measure.a, self.measure.b)
-                && let Some(d) = raster::atom_distance(mol, a, b)
+                && let Ok(d) = self.measurement_value(Measurement::Distance([a, b]))
             {
                 self.say(format!("distance = {d:.2} A"));
             }
@@ -1569,13 +2010,22 @@ impl eframe::App for AxmolApp {
 
         // Run scripts in order. Present each saved state before applying the
         // next command, including saves requested before the first layout.
-        while self.capture.is_none() && self.viewport_exports.is_empty() {
+        if self.capture.is_none() && self.viewport_exports.is_empty() {
+            self.tick_playback(ctx);
+        }
+        while self.capture.is_none()
+            && self.viewport_exports.is_empty()
+            && !self.playback.is_playing()
+        {
             let Some(command) = self.commands.pop_front() else {
                 break;
             };
             self.run_command(&command);
+            if self.playback.is_playing() {
+                ctx.request_repaint();
+            }
         }
-        if self.deadline.is_some() || self.shot.is_some() {
+        if self.deadline.is_some() || (self.shot.is_some() && !self.playback.is_playing()) {
             self.start_capture_deadline();
             ctx.request_repaint_after(std::time::Duration::from_millis(30));
         }
@@ -1631,11 +2081,12 @@ impl AxmolApp {
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         self.display_controls(ui);
+                        self.measurement_controls(ui);
                         ui.collapsing("Load", |ui| {
                             ui.horizontal(|ui| {
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.input_path)
-                                        .hint_text("Structure file path")
+                                        .hint_text("Structure, session, map or trajectory path")
                                         .desired_width(160.0),
                                 );
                                 if ui.button("Open").clicked() {
@@ -1644,12 +2095,48 @@ impl AxmolApp {
                                         self.say(format!("load failed: {error}"));
                                     }
                                 }
+                                if ui.button("Add").clicked() {
+                                    let path = self.input_path.trim().to_owned();
+                                    if let Err(error) = self.append_path(&path) {
+                                        self.say(format!("append failed: {error}"));
+                                    }
+                                }
                             });
+                            if ui.button("Attach trajectory").clicked() {
+                                let path = PathBuf::from(self.input_path.trim());
+                                if let Err(error) = self.attach_trajectory(&path) {
+                                    self.say(format!("trajectory attachment failed: {error}"));
+                                }
+                            }
+                            self.object_controls(ui);
+                            if ui.button("Save session").clicked() {
+                                let path = PathBuf::from(self.input_path.trim());
+                                if let Err(error) =
+                                    self.session_command(session::SessionCommand::Save(&path))
+                                {
+                                    self.say(format!("session save failed: {error}"));
+                                }
+                            }
+                            if self.loaded.as_ref().is_some_and(|file| {
+                                file.result.structures().iter().any(|structure| {
+                                    structure
+                                        .xtc_source()
+                                        .is_some_and(axmol_io::XtcSource::is_indexed)
+                                })
+                            }) && ui.button("Save linked session").clicked()
+                            {
+                                let path = PathBuf::from(self.input_path.trim());
+                                if let Err(error) =
+                                    self.session_command(session::SessionCommand::SaveLinked(&path))
+                                {
+                                    self.say(format!("session save failed: {error}"));
+                                }
+                            }
                             ui.text_edit_singleline(&mut self.input_name);
                             ui.add_sized(
                                 [ui.available_width(), 90.0],
                                 egui::TextEdit::multiline(&mut self.input_text)
-                                    .hint_text("Paste PDB, mmCIF, SDF, MOL or MOL2"),
+                                    .hint_text("Paste PDB, mmCIF, SDF, MOL, MOL2 or GRO"),
                             );
                             if ui.button("Import text").clicked() && !self.input_text.is_empty() {
                                 let fmt = axmol_io::detect_text_format(&self.input_text)
@@ -1680,9 +2167,44 @@ impl AxmolApp {
                             ui.label(mol.selection_report());
                         }
                         self.record_controls(ui);
+                        self.playback_controls(ui);
                     });
             });
     }
+}
+
+fn trajectory_format(path: &std::path::Path) -> Option<TrajectoryFormat> {
+    let extension = path.extension()?;
+    if extension.eq_ignore_ascii_case("xtc") {
+        Some(TrajectoryFormat::Xtc)
+    } else if extension.eq_ignore_ascii_case("trr") {
+        Some(TrajectoryFormat::Trr)
+    } else if extension.eq_ignore_ascii_case("dcd") {
+        Some(TrajectoryFormat::Dcd)
+    } else if extension.eq_ignore_ascii_case("nc") {
+        Some(TrajectoryFormat::AmberNetcdf)
+    } else if extension.eq_ignore_ascii_case("mdcrd") {
+        Some(TrajectoryFormat::AmberAscii)
+    } else {
+        None
+    }
+}
+
+fn mdcrd_attachment_arguments(argument: &str) -> Result<(MdcrdBox, &str), &'static str> {
+    let mut tokens = argument.splitn(2, char::is_whitespace);
+    if tokens.next() != Some("--box") {
+        return Ok((MdcrdBox::Auto, argument));
+    }
+    let options = tokens.next().unwrap_or_default().trim_start();
+    let mut tokens = options.splitn(2, char::is_whitespace);
+    let mode = match tokens.next() {
+        Some("none") => MdcrdBox::None,
+        Some("lengths") => MdcrdBox::Lengths,
+        Some("lengths-angles") => MdcrdBox::LengthsAndAngles,
+        _ => return Err("AMBER ASCII box layout must be none, lengths or lengths-angles"),
+    };
+    let path = tokens.next().unwrap_or_default().trim_start();
+    Ok((mode, path))
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -1691,12 +2213,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut open: Option<String> = None;
     let mut run: Vec<String> = Vec::new();
     let mut cpu_viewport = false;
+    let mut capture_foreground = false;
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
             "--screenshot" if i + 1 < args.len() => {
                 shot = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
+            }
+            "--capture-foreground" => {
+                capture_foreground = true;
+                i += 1;
             }
             "--open" if i + 1 < args.len() => {
                 open = Some(args[i + 1].clone());
@@ -1736,7 +2263,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ..Default::default()
     };
     let occluded_frames = capture::observe_occlusion(&mut opts.wgpu_options);
-    if shot.is_some() {
+    if shot.is_some() && !capture_foreground {
         // Capture mode: create the window without stealing focus.
         opts.viewport.active = Some(false);
         #[cfg(target_os = "macos")]

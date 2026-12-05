@@ -78,6 +78,24 @@ pub fn render(
     height: u32,
     overlays: &[Overlay],
 ) -> Frame {
+    render_primitives(
+        mol.center,
+        cam,
+        style,
+        [width, height],
+        render_data::primitives(mol, style)
+            .into_iter()
+            .chain(overlays.iter().map(Overlay::line)),
+    )
+}
+
+pub fn render_primitives(
+    center: [f32; 3],
+    cam: &Camera,
+    style: &Style,
+    [width, height]: [u32; 2],
+    primitives: impl IntoIterator<Item = Primitive>,
+) -> Frame {
     let bg = to_u8(style.background);
     let mut fr = Frame::blank(width, height, bg);
     let w = width as f32;
@@ -85,14 +103,11 @@ pub fn render(
     let light = normalize([0.4, 0.6, 0.7]);
 
     let projection = Projection::new(cam, w, h);
-    let view = cam.view_transform(mol.center);
-    for primitive in render_data::primitives(mol, style)
-        .into_iter()
-        .chain(overlays.iter().map(Overlay::line))
-    {
+    let view = cam.view_transform(center);
+    for primitive in primitives {
         match primitive {
             Primitive::Line { ends, width, color } => {
-                draw_line(&mut fr, cam, mol, ends[0], ends[1], width, color);
+                draw_line(&mut fr, cam, center, ends[0], ends[1], width, color);
             }
             Primitive::Cylinder {
                 ends,
@@ -166,7 +181,7 @@ fn shade(base: [f32; 3], n: [f32; 3], light: &[f32; 3], style: &Style) -> [u8; 3
 fn draw_line(
     fr: &mut Frame,
     cam: &Camera,
-    mol: &Molecule,
+    center: [f32; 3],
     pa: [f32; 3],
     pb: [f32; 3],
     width: f32,
@@ -174,10 +189,10 @@ fn draw_line(
 ) {
     let w = fr.width as f32;
     let h = fr.height as f32;
-    let Some(s0) = cam.project(pa, mol.center, w, h) else {
+    let Some(s0) = cam.project(pa, center, w, h) else {
         return;
     };
-    let Some(s1) = cam.project(pb, mol.center, w, h) else {
+    let Some(s1) = cam.project(pb, center, w, h) else {
         return;
     };
     let rgb = to_u8(col);
@@ -208,26 +223,24 @@ fn draw_line(
 pub fn nearest_atom(
     mol: &Molecule,
     cam: &Camera,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
+    pixel: [f32; 2],
+    size: [f32; 2],
     max_px: f32,
-) -> Option<usize> {
+) -> Option<(f32, usize)> {
     let mut best: Option<(f32, usize)> = None;
-    for (i, a) in mol.atoms.iter().enumerate() {
-        if !mol.visible[i] || !a.present {
+    for (slot, atom) in mol.atoms.iter().enumerate() {
+        if !mol.visible[slot] || !atom.present {
             continue;
         }
-        let Some(s) = cam.project(a.pos, mol.center, w, h) else {
+        let Some(projected) = cam.project(atom.pos, mol.center, size[0], size[1]) else {
             continue;
         };
-        let d = ((s.x - x).powi(2) + (s.y - y).powi(2)).sqrt();
-        if d <= max_px && best.is_none_or(|(bd, _)| d < bd) {
-            best = Some((d, i));
+        let distance = (projected.x - pixel[0]).hypot(projected.y - pixel[1]);
+        if distance <= max_px && best.is_none_or(|(closest, _)| distance < closest) {
+            best = Some((distance, slot));
         }
     }
-    best.map(|(_, i)| i)
+    best
 }
 
 /// Distance in angstroms between two atoms.

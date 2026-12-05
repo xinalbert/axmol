@@ -20,7 +20,7 @@ use crate::scene::Molecule;
 /// Selections the app remembers by name (`create mysel, <expr>`).
 #[derive(Default)]
 pub struct SelStore {
-    named: HashMap<String, Vec<bool>>,
+    pub(super) named: HashMap<String, Vec<bool>>,
 }
 
 impl SelStore {

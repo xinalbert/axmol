@@ -32,6 +32,20 @@ pub enum Primitive {
     },
 }
 
+impl Primitive {
+    pub fn offset_pick_slots(&mut self, offset: usize) {
+        match self {
+            Self::Line { .. } => {}
+            Self::Cylinder { materials, .. } => {
+                for material in materials {
+                    material.slot += offset;
+                }
+            }
+            Self::Sphere { material, .. } => material.slot += offset,
+        }
+    }
+}
+
 pub struct Overlay {
     pub a: Point,
     pub b: Point,
@@ -47,57 +61,101 @@ pub struct Sweep {
     pub caps: u32,
 }
 
+pub fn surface_materials(molecule: &Molecule, style: &Style) -> Vec<[f32; 4]> {
+    molecule
+        .color
+        .iter()
+        .zip(&molecule.selected)
+        .map(|(&color, &selected)| {
+            let [r, g, b] = if selected {
+                style.selection_color
+            } else {
+                color
+            };
+            [r, g, b, 1.0]
+        })
+        .collect()
+}
+
 pub fn sweeps(backbone: &Backbone, mol: &Molecule, style: &Style) -> Result<Vec<Sweep>, String> {
-    if !mol.has_representation(style, Representation::Cartoon)
-        && !mol.has_representation(style, Representation::Ribbon)
+    if !Representation::ALL
+        .into_iter()
+        .any(|kind| kind.is_backbone() && mol.has_representation(style, kind))
     {
         return Ok(Vec::new());
     }
-    let mut visibility = vec![[false; 3]; backbone.anchors.len()];
+    let mut visibility = vec![[false; 4]; backbone.anchors.len()];
     for (slot, atom) in mol.atoms.iter().enumerate() {
         if atom.present && mol.visible[slot] {
             let flags = &mut visibility[representation::index(atom.residue_key)];
             flags[0] |= mol.representation_at(style, Representation::Cartoon, slot);
             flags[1] |= mol.representation_at(style, Representation::Ribbon, slot);
-            flags[2] |= mol.selected[slot];
+            flags[2] |= mol.representation_at(style, Representation::Putty, slot);
+            flags[3] |= mol.selected[slot];
         }
     }
     let mut sweeps: Vec<Sweep> = Vec::new();
+    let residue_material = |owner: axmol_core::ResidueKey| {
+        let index = representation::index(owner);
+        let anchor = backbone.anchors[index].expect("visible polymer geometry has an anchor");
+        let id = u32::try_from(mol.atoms.len())
+            .ok()
+            .and_then(|offset| offset.checked_add(owner.get()))
+            .ok_or("residue exceeds the GPU pick ID range")?;
+        let color = if visibility[index][3] {
+            style.selection_color
+        } else {
+            mol.color[anchor]
+        };
+        Ok::<_, &str>((color, id))
+    };
     let mut previous = None;
     for span in &backbone.spans {
         let index = representation::index(span.owner);
-        let [cartoon, ribbon, selected] = visibility[index];
-        let cartoon = cartoon && !span.trace_only;
-        if !cartoon && !ribbon {
+        let [cartoon, ribbon, putty, _] = visibility[index];
+        let kind = if putty && !span.nucleic {
+            Representation::Putty
+        } else if cartoon && !span.trace_only {
+            Representation::Cartoon
+        } else if ribbon {
+            Representation::Ribbon
+        } else {
             continue;
-        }
+        };
         let first = span.first_ring;
-        let contiguous = previous == Some((first, cartoon));
+        let contiguous = previous == Some((first, kind));
         if contiguous && let Some(prior) = sweeps.last_mut() {
             prior.caps &= !2;
         }
         let mut rings = [backbone.rings[first], backbone.rings[first + 1]];
-        if !cartoon {
-            for ring in &mut rings {
-                ring.radii = [0.15, 0.15];
-            }
+        for ring in &mut rings {
+            ring.radii = match kind {
+                Representation::Putty => [ring.putty_radius; 2],
+                Representation::Ribbon => [0.15; 2],
+                _ => ring.radii,
+            };
         }
-        let anchor = backbone.anchors[index].expect("visible spans have a backbone anchor");
-        let id = u32::try_from(mol.atoms.len())
-            .ok()
-            .and_then(|offset| offset.checked_add(span.owner.get()))
-            .ok_or("residue exceeds the GPU pick ID range")?;
+        let (color, id) = residue_material(span.owner)?;
         sweeps.push(Sweep {
             rings,
-            color: if selected {
-                style.selection_color
-            } else {
-                mol.color[anchor]
-            },
+            color,
             id,
             caps: if contiguous { 2 } else { 3 },
         });
-        previous = Some((first + 1, cartoon));
+        previous = Some((first + 1, kind));
+    }
+    for base in &backbone.bases {
+        if visibility[representation::index(base.owner)][0] {
+            let (color, id) = residue_material(base.owner)?;
+            for rings in [base.stem, base.plate].into_iter().flatten() {
+                sweeps.push(Sweep {
+                    rings,
+                    color,
+                    id,
+                    caps: 3,
+                });
+            }
+        }
     }
     Ok(sweeps)
 }
