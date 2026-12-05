@@ -146,6 +146,8 @@ struct AxmolApp {
     playback: playback::Playback,
     dssp_job: Option<dssp_job::Job>,
     viewport: viewport::Viewport,
+    viewport_drag_position: Option<egui::Pos2>,
+    viewport_scrolling: bool,
     shot: Option<PathBuf>,
     commands: VecDeque<String>,
     viewport_exports: Vec<PathBuf>,
@@ -196,6 +198,8 @@ impl AxmolApp {
             playback: playback::Playback::default(),
             dssp_job: None,
             viewport: viewport::Viewport::default(),
+            viewport_drag_position: None,
+            viewport_scrolling: false,
             deadline: None,
             occluded_frames,
             shot,
@@ -1709,30 +1713,16 @@ impl AxmolApp {
         let layout = viewport::Layout::new(bounds, scale);
         let changed = self.viewport.set_layout(layout);
         if layout.size.contains(&0) {
+            self.viewport_drag_position = None;
+            self.viewport_scrolling = false;
             return;
         }
         let rect = layout.rect();
+        let visible_rect = rect.intersect(ui.clip_rect());
         let [w, h] = layout.size.map(|dim| dim as f32);
-
-        if resp.dragged()
-            && let Some(pointer) = resp.interact_pointer_pos()
-        {
-            let radius = 0.45 * rect.width().min(rect.height());
-            let delta = if resp.drag_started() {
-                resp.total_drag_delta().unwrap_or_else(|| resp.drag_delta())
-            } else {
-                resp.drag_delta()
-            };
-            let position = (pointer - rect.center()) / radius;
-            let previous = position - delta / radius;
-            self.dirty |= self.cam.orbit(previous.into(), position.into());
-        }
-        let scroll = ui.input(|i| i.smooth_scroll_delta.y);
-        if scroll.abs() > f32::EPSILON {
-            self.cam.zoom = (self.cam.zoom * (1.0 + scroll * 0.002)).clamp(0.05, 50.0);
-            self.dirty = true;
-        }
-        if resp.secondary_clicked() {
+        let pointer_on_viewport = resp.contains_pointer() && ui.rect_contains_pointer(visible_rect);
+        self.move_viewport_camera(ui, &resp, visible_rect, pointer_on_viewport);
+        if pointer_on_viewport && resp.secondary_clicked() {
             self.dirty = true;
             if self.measure_pick.take().is_some() {
                 self.say("cancelled measurement picks");
@@ -1797,7 +1787,8 @@ impl AxmolApp {
             }
         }
 
-        if resp.clicked()
+        if pointer_on_viewport
+            && resp.clicked_by(egui::PointerButton::Primary)
             && let Some(pos) = resp.interact_pointer_pos()
             && let Some(pick) = self.viewport.click(layout, pos)
         {
@@ -1806,7 +1797,7 @@ impl AxmolApp {
         while let Some(pick) = self.viewport.poll_pick(ui.ctx()) {
             self.on_pick(pick, w, h);
         }
-        let visible = capture::pixel_bounds(rect.intersect(ui.clip_rect()), scale);
+        let visible = capture::pixel_bounds(visible_rect, scale);
         if let Some(request) = &mut self.capture {
             request.update(ui.ctx(), visible);
         } else if !redraw
@@ -1835,6 +1826,65 @@ impl AxmolApp {
         } else if self.capture.is_some() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(30));
+        }
+    }
+
+    fn move_viewport_camera(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        visible_rect: egui::Rect,
+        pointer_on_viewport: bool,
+    ) {
+        let (has_pointer, wheel_moved, scroll) = ui.input(|input| {
+            let wheel_moved = input.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::MouseWheel {
+                        phase: egui::TouchPhase::Move,
+                        ..
+                    }
+                )
+            });
+            (
+                input.pointer.has_pointer(),
+                wheel_moved,
+                input.smooth_scroll_delta().y,
+            )
+        });
+        let pointer_on_viewport = pointer_on_viewport && has_pointer;
+        let previous = self.viewport_drag_position.take();
+        if pointer_on_viewport
+            && response.dragged()
+            && let Some(pointer) = response.interact_pointer_pos()
+        {
+            self.viewport_drag_position = Some(pointer);
+            let previous = if response.drag_started() {
+                // Account for the movement before egui recognized a drag.
+                response.total_drag_delta().map(|delta| pointer - delta)
+            } else {
+                previous
+            };
+            if let Some(previous) = previous.filter(|&previous| {
+                visible_rect.contains(previous)
+                    && ui.ctx().layer_id_at(previous) == Some(response.layer_id)
+            }) {
+                let rect = response.rect;
+                let center = rect.center();
+                let radius = 0.45 * rect.width().min(rect.height());
+                self.dirty |= self.cam.orbit(
+                    ((previous - center) / radius).into(),
+                    ((pointer - center) / radius).into(),
+                );
+            }
+        }
+
+        // egui smooths wheel input over several frames. Do not pick up a tail from the log
+        // after the pointer moves into the viewport.
+        self.viewport_scrolling = pointer_on_viewport && (wheel_moved || self.viewport_scrolling);
+        if self.viewport_scrolling && response.hovered() && scroll.abs() > f32::EPSILON {
+            self.cam.zoom = (self.cam.zoom * (1.0 + scroll * 0.002)).clamp(0.05, 50.0);
+            self.dirty = true;
         }
     }
 
@@ -2673,5 +2723,89 @@ mod viewport_input_tests {
         assert!(after.x > before.x && after.y > before.y);
         let stationary = draw(Vec::new());
         assert!((stationary.x - after.x).abs() < 1e-4 && (stationary.y - after.y).abs() < 1e-4);
+    }
+
+    #[test]
+    fn sidebar_and_overlaid_controls_do_not_move_the_viewport_camera() {
+        let mut app = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
+        app.mol = None;
+        let context = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 600.0));
+        let sidebar = egui::pos2(180.0, 300.0);
+        let viewport = egui::pos2(390.0, 300.0);
+        let settings = egui::Id::new("settings");
+        let mut draw = |events| {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            context
+                .run_ui(input, |ui| {
+                    app.draw_sidebar(ui);
+                    egui::CentralPanel::default().show(ui, |ui| app.draw_viewport(ui));
+                    egui::Window::new("Settings")
+                        .id(settings)
+                        .fixed_rect(egui::Rect::from_min_size(
+                            egui::pos2(700.0, 140.0),
+                            egui::vec2(140.0, 125.0),
+                        ))
+                        .show(ui.ctx(), |ui| ui.label("Settings panel"));
+                })
+                .drop_without_applying_deltas();
+            (
+                app.cam.zoom.to_bits(),
+                app.cam.axes.map(|axis| axis.map(f32::to_bits)),
+            )
+        };
+        let moved = egui::Event::PointerMoved;
+        let wheel = || egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, 1.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let press = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+
+        draw(Vec::new());
+        draw(Vec::new());
+        let covered = context
+            .memory(|memory| memory.area_rect(settings))
+            .unwrap()
+            .center();
+        assert!(covered.x > viewport.x);
+        let initial = draw(vec![moved(sidebar)]);
+        assert_eq!(draw(vec![wheel()]), initial);
+        assert_eq!(draw(vec![moved(viewport)]), initial);
+        assert_eq!(draw(vec![moved(covered), wheel()]), initial);
+        assert_eq!(draw(vec![moved(viewport)]), initial);
+        let zoomed = draw(vec![wheel()]);
+        assert!(f32::from_bits(zoomed.0) > f32::from_bits(initial.0));
+
+        let at_sidebar = draw(vec![moved(sidebar)]);
+        draw(vec![press(sidebar, true)]);
+        assert_eq!(draw(vec![moved(viewport)]), at_sidebar);
+        draw(vec![press(viewport, false)]);
+        draw(vec![moved(sidebar)]);
+        draw(vec![moved(viewport)]);
+        let pressed = draw(vec![press(viewport, true)]);
+        let rotated = draw(vec![moved(viewport + egui::vec2(30.0, 8.0))]);
+        assert_ne!(rotated.1, pressed.1);
+        assert_eq!(draw(vec![moved(sidebar)]).1, rotated.1);
+        assert_eq!(draw(vec![moved(viewport)]).1, rotated.1);
+        assert_ne!(
+            draw(vec![moved(viewport + egui::vec2(15.0, 0.0))]).1,
+            rotated.1
+        );
+        let overlaid = draw(vec![moved(covered)]);
+        assert_eq!(
+            draw(vec![moved(covered + egui::vec2(10.0, 0.0)), wheel()]),
+            overlaid
+        );
     }
 }

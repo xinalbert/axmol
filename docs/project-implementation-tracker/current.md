@@ -106,6 +106,7 @@
 - 周期空间选择使用最短镜像距离并拒绝退化晶胞。桌面距离推断跳过同一残基内不同 altloc 的原子对，保留文件显式键。
 - 分子表面在初始顶点容量不足时读取实际顶点数，按 GPU 预算扩容并复用标量场。仍超出预算时逐步调粗采样间距并报告实际值，PNG 等网格完成或报错后开始捕获。 [GPU 表示计划](../benchmark-grounded-method-research/rust-molecular-viewer/gpu-representation-plan.md)
 - 左栏命令框固定在底部，日志占用其余空间并独立滚动。启动时命令框自动聚焦，回车提交后可继续输入，上下方向键浏览当前运行期间的命令历史。
+- 旋转、滚动缩放和鼠标拾取限定在未被浮窗遮挡的分子视口内。旋转拖出视口时暂停，移入时从当前指针位置继续。
 - `Save linked session` 或 `save_session --external-xtc` 保存链接 XTC 的会话 1.3。会话内嵌拓扑与首帧，重开使用相对路径和 SHA-256 恢复活动帧、模拟步号及持久原子引用。 [JSON Schema 1.3](../benchmark-grounded-method-research/rust-molecular-viewer/session-1.3.schema.json)
 - 多帧 XTC、TRR、DCD、AMBER NetCDF 和 AMBER ASCII 支持通过场景面板播放和暂停，也可使用 `play [FPS]` 与 `pause`。默认 10 FPS，在 1–60 FPS 内逐帧播放到末帧。后台仅保留一个在途读取。暂停、跳帧和切换对象后，过期结果不会覆盖显示。
 - XTC、TRR、DCD、AMBER NetCDF 和 AMBER ASCII 的受支持变体可显式绑定到 GRO 或 PDB 的活动记录。桌面使用 `Attach trajectory`，控制台使用 `attach_xtc`、`attach_trr`、`attach_dcd`、`attach_netcdf` 或 `attach_mdcrd`。切帧、导出和保存会话共用磁盘偏移索引及按需解码缓存。TRR 保留单、双精度坐标和晶胞、时间及步号，跳过无坐标帧，并报告省略的速度、力、virial 和压力。
@@ -126,6 +127,7 @@
 
 ## 验证
 
+- 视口输入回归覆盖侧栏、浮窗与拖动越界后重新进入。macOS 原生窗口中，滚动左栏前后的视口 PNG 逐像素一致，滚动右侧视口后结构缩放。130 项应用测试通过，含 22 项 macOS 原生窗口测试。macOS 与 Windows x64 MSVC 严格 Clippy 通过。
 - 底部控制台通过 720 × 480 长日志、启动自动聚焦、连续提交、历史草稿恢复及输入焦点切换回归。macOS 原生窗口通过键盘提交、方向键回调历史、场景菜单操作与整窗截图核对。应用共 129 项测试通过，含 22 项 macOS 原生窗口回归，跳过性能基准。macOS 和 Windows x64 MSVC 均通过严格 Clippy，Windows 窗口交互待实机验收。
 - 内置 Rust DSSP 的 546 个残基原码与 PDB-REDO 4.6.1 参考结果一致，另核对 3/4/5-turn 标记与 104 个 β 配对的方向。macOS Metal 上 129 项应用测试通过，含双帧 PNG 与 22 项原生窗口回归。1HQ3 在外部 DSSP 路径无效时完成 755 个残基赋值和 PNG 导出。Windows x64 MSVC 交叉严格 Clippy 通过。 [样本和复跑命令](../../crates/axmol-app/tests/fixtures/dssp/README.md)
 - 按需侧栏通过 egui 交互回归。全 workspace 通过 210 项测试，含 22 项 macOS 原生窗口回归，跳过性能基准。macOS AppKit 菜单操作及 Windows x64 MSVC 严格 Clippy 复测通过。
