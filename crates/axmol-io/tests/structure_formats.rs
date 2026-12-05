@@ -328,7 +328,7 @@ fn imported_compressed_structures_equal_plain_input() {
 #[test]
 fn reports_mismatched_and_damaged_files() {
     let directory = tempfile::tempdir().unwrap();
-    let unknown = directory.path().join("molecule.xyz");
+    let unknown = directory.path().join("molecule.unsupported");
     let wrong_type = directory.path().join("structure.pdb");
     let wrong_wrapper = directory.path().join("plain.pdb.gz");
     let damaged = directory.path().join("damaged.pdb.gz");

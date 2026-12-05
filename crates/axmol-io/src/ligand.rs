@@ -11,8 +11,9 @@ use crate::{
 
 pub(super) mod mdl;
 pub(super) mod mol2;
+pub(super) mod xyz;
 
-/// Source-declared coordinate dimension of an MDL record.
+/// Coordinate dimension supplied by a molecular record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CoordinateDimension {
     Two,

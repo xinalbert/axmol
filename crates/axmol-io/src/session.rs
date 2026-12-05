@@ -40,7 +40,7 @@ macro_rules! wire_enum {
     };
 }
 
-wire_enum!(Format, ImportFormat, Pdb, Mmcif, Mol, Sdf, Mol2, Gro);
+wire_enum!(Format, ImportFormat, Pdb, Mmcif, Mol, Sdf, Mol2, Gro, Xyz);
 wire_enum!(Order, BondOrder, Unknown, Single, Double, Triple, Aromatic);
 wire_enum!(Kind, BondKind, Covalent, Coordination);
 wire_enum!(

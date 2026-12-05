@@ -86,6 +86,7 @@ pub fn import_file(path: impl AsRef<Path>) -> Result<ImportResult, FileImportErr
         Some("sdf") => ImportFormat::Sdf,
         Some("mol2") => ImportFormat::Mol2,
         Some("gro") => ImportFormat::Gro,
+        Some("xyz") => ImportFormat::Xyz,
         _ => return Err(FileImportError::UnsupportedExtension),
     };
     let mut reader = BufReader::new(File::open(path).map_err(FileImportError::Read)?);
@@ -134,6 +135,9 @@ pub fn detect_text_format(text: &str) -> Option<ImportFormat> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     if gro::has_signature(text) {
         return Some(ImportFormat::Gro);
+    }
+    if crate::ligand::xyz::has_signature(text) {
+        return Some(ImportFormat::Xyz);
     }
     if text.lines().nth(3).is_some_and(|line| {
         let version = line.trim_end();

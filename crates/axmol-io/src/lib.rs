@@ -37,6 +37,7 @@ pub use export::{
 };
 pub use file::{FileImportError, TEXT_BYTE_LIMIT, detect_text_format, import_file};
 pub use gro::{GroImportError, import_gro_text};
+pub use ligand::xyz::import_xyz_text;
 pub use ligand::{
     AtomAnnotation, BondAnnotation, CoordinateDimension, LigandImportError, RecordMetadata,
 };
@@ -62,6 +63,8 @@ pub enum ImportFormat {
     Mol2,
     /// GROMACS coordinate snapshot.
     Gro,
+    /// Plain XYZ Cartesian coordinates in angstroms.
+    Xyz,
 }
 
 impl fmt::Display for ImportFormat {
@@ -73,6 +76,7 @@ impl fmt::Display for ImportFormat {
             Self::Sdf => formatter.write_str("SDF"),
             Self::Mol2 => formatter.write_str("MOL2"),
             Self::Gro => formatter.write_str("GRO"),
+            Self::Xyz => formatter.write_str("XYZ"),
         }
     }
 }
@@ -303,7 +307,7 @@ pub enum ImportError {
     Mmcif(MmcifImportError),
     /// PDB parsing or normalization failed.
     Pdb(PdbImportError),
-    /// MOL/SDF or MOL2 parsing or normalization failed.
+    /// MOL/SDF, MOL2 or XYZ parsing or normalization failed.
     Ligand(LigandImportError),
     /// GRO parsing or normalization failed.
     Gro(GroImportError),
@@ -363,5 +367,6 @@ pub fn import_text(format: ImportFormat, text: &str) -> Result<ImportResult, Imp
         }
         ImportFormat::Mol2 => ligand::mol2::import(text).map_err(ImportError::Ligand),
         ImportFormat::Gro => import_gro_text(text).map_err(ImportError::Gro),
+        ImportFormat::Xyz => import_xyz_text(text).map_err(ImportError::Ligand),
     }
 }
