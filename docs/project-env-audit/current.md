@@ -22,7 +22,7 @@
 - 领域库测试：`cargo test --locked -p axmol-app --no-default-features --lib`。
 - 严格 lint：`cargo clippy --locked --workspace --all-targets -- -D warnings`。
 - CI：在根目录可见的 workflow、Makefile、Taskfile 和 rust-toolchain 配置中未发现 CI 命令。
-- 最近验证：格式检查通过。workspace 默认测试 140 项通过、37 项默认忽略。Apple M1 Pro Metal 的桌面二进制测试 80 项通过，跳过性能基准。原生窗口测试 19 项、无桌面 feature 领域测试 4 项和严格 I/O Clippy 通过。严格 app Clippy 仍报告 84 项桌面目标和 96 项测试目标既有诊断。
+- 最近验证：表面容量修复通过格式检查和 67 项 app 默认测试。Apple M1 Pro Metal 上 81 项桌面二进制测试和 20 项原生窗口测试通过，跳过性能基准。严格 app Clippy 与原提交均报告 84 项桌面目标和 96 项测试目标诊断。
 - TRR、DCD 和 AMBER ASCII 样本使用 MDTraj 1.11.1.post1 写入和回读。AMBER NetCDF 样本使用 MDTraj 1.11.1.post1 和 SciPy 1.18.1 核验。项目运行和测试使用仓库内样本。
 
 ## 关键命令
@@ -48,4 +48,4 @@
 
 ## 最后确认时间
 
-- 2026-12-05 14:38 +0800
+- 2026-12-05 15:37 +0800

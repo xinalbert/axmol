@@ -66,7 +66,7 @@
 | `crates/axmol-app/src/scalar_color.rs` | 原子标量到颜色的映射 | `ScalarField`、选区极值、缺值和色阶 | B-factor、占有率与部分电荷着色 |
 | `crates/axmol-app/src/volume.rs` | 独立体数据状态 | `Volume`、地图范围、名称、单位、等值与面板输入回归 | OpenDX 地图及桌面交互 |
 | `crates/axmol-app/src/gpu.rs` | wgpu 分子渲染器 | 离屏附件、绘制、WBOIT、ID 读回 | 分子颜色、球棒与表面遮挡、浮点混合能力和整数拾取 |
-| `crates/axmol-app/src/gpu/surface.rs`、`surface_compute.wgsl` | GPU 表面场与三角网格 | 有限距离搜索、Gaussian 密度、六四面体提取、间接绘制 | GPU 表面场、容量、显示样式和拾取回归 |
+| `crates/axmol-app/src/gpu/surface.rs`、`surface_compute.wgsl` | GPU 表面场与三角网格 | 有限距离搜索、Gaussian 密度、六四面体提取、间接绘制、网格扩容 | GPU 表面场、容量、显示样式和拾取回归 |
 | `crates/axmol-app/tests/viewport_export.rs` | 桌面窗口和 PNG 回归 | GPU/CPU 视口、表面输出、整窗裁剪 | 原生窗口截图失败或超时 |
 | `crates/axmol-app/src/viewport.rs` | 桌面渲染适配 | 原生纹理、CPU 回退与拾取队列 | resize、DPI 和拾取失效 |
 | `crates/axmol-app/src/capture.rs` | 视口与整窗 PNG | 设备像素、截图事件、裁剪、编码与窗口遮挡诊断 | 修改导出范围、定位超时或核对屏幕一致性 |
@@ -90,8 +90,8 @@
 ## 刷新规则
 
 - 刷新触发：源码入口、crate 路径、skill 路由或文档位置发生变化。
-- 最近依据：19 项原生窗口回归与 79 项桌面二进制测试通过，覆盖 XTC、TRR、DCD、AMBER NetCDF 和 AMBER ASCII 播放、切帧、会话及既有渲染功能。macOS 原生鼠标验收待完成。 [当前进度](current.md) · [GPU 表示计划](../benchmark-grounded-method-research/rust-molecular-viewer/gpu-representation-plan.md)
+- 最近依据：20 项原生窗口回归与 81 项桌面二进制测试通过，覆盖表面扩容、采样间距回退、PNG 导出、既有渲染和轨迹工作流。macOS 原生鼠标验收待完成。 [当前进度](current.md) · [GPU 表示计划](../benchmark-grounded-method-research/rust-molecular-viewer/gpu-representation-plan.md)
 
 ## 最后更新时间
 
-- 2026-12-05 14:27 +0800
+- 2026-12-05 15:37 +0800
