@@ -724,13 +724,12 @@ mod tests {
         use crate::render_data::surface_materials;
 
         let mut molecule = molecule();
-        let style = Style::default();
         let atoms = &mut molecule.atoms;
         for atom in &mut *atoms {
             atom.chain_id = "AA".into();
         }
         let atom_colors = molecule.color.clone();
-        let single_chain = surface_materials(&molecule, &style);
+        let single_chain = surface_materials(&molecule);
         assert!(
             atom_colors
                 .iter()
@@ -745,7 +744,7 @@ mod tests {
         for (slot, atom) in molecule.atoms.iter_mut().take(10).enumerate() {
             atom.chain_id = format!("A{slot}");
         }
-        let multiple_chains = surface_materials(&molecule, &style);
+        let multiple_chains = surface_materials(&molecule);
         let distinct: std::collections::HashSet<_> = multiple_chains[..10]
             .iter()
             .map(|color| color.map(f32::to_bits))

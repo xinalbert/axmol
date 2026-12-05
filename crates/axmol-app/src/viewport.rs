@@ -97,10 +97,16 @@ impl GpuViewport {
         self.volume_key = None;
     }
 
-    fn render(&mut self, frame: &Frame<'_>, geometry_changed: bool) -> Result<(), String> {
+    fn render(
+        &mut self,
+        frame: &Frame<'_>,
+        geometry_changed: bool,
+        selection_changed: bool,
+    ) -> Result<(), String> {
         let device = self.state.device.clone();
         let queue = self.state.queue.clone();
-        if geometry_changed || self.texture.is_none() {
+        let upload_geometry = geometry_changed || self.texture.is_none();
+        if upload_geometry {
             self.upload_geometry(&device, &queue, frame)?;
             self.upload_surface_geometry(&device, frame);
             self.upload_volume_geometry(&device, frame.volume);
@@ -108,6 +114,10 @@ impl GpuViewport {
         } else if let Some(spacing) = self.surface_retry_spacing.take() {
             self.build_surface(&device, frame, spacing);
             self.upload_surface_materials(&device, &queue, frame)?;
+        }
+        if upload_geometry || selection_changed {
+            self.renderer
+                .upload_selection(&device, &frame.selection_slots())?;
         }
         if self
             .targets
@@ -251,7 +261,7 @@ impl GpuViewport {
                 .molecule
                 .has_representation(frame.style, Representation::Surface)
         {
-            render_data::surface_materials(frame.molecule, frame.style)
+            render_data::surface_materials(frame.molecule)
         } else {
             Vec::new()
         };
@@ -392,6 +402,20 @@ impl Frame<'_> {
             .chain(self.additional.iter().copied())
     }
 
+    fn selection_slots(&self) -> Vec<u32> {
+        if !self
+            .objects()
+            .any(|view| view.molecule.highlight_selection && view.molecule.selected.contains(&true))
+        {
+            return Vec::new();
+        }
+        let mut slots = Vec::new();
+        for view in self.objects() {
+            render_data::append_selection_slots(&mut slots, view.molecule, view.residue_slots());
+        }
+        slots
+    }
+
     fn primitives(&self) -> Vec<Primitive> {
         let mut primitives = Vec::new();
         let mut offset = 0;
@@ -516,6 +540,7 @@ impl Viewport {
         ctx: &egui::Context,
         frame: &Frame<'_>,
         geometry_changed: bool,
+        selection_changed: bool,
         invalidate_picks: bool,
     ) -> Option<String> {
         // Selection-only redraws preserve the slot mapping of copies already submitted.
@@ -523,7 +548,7 @@ impl Viewport {
             self.picks.invalidate();
         }
         let error = if let Some(gpu) = &mut self.gpu {
-            match gpu.render(frame, geometry_changed) {
+            match gpu.render(frame, geometry_changed, selection_changed) {
                 Ok(()) => {
                     self.cpu_texture = None;
                     self.cpu_picks = Vec::new();
@@ -551,6 +576,7 @@ impl Viewport {
                 .into_iter()
                 .chain(frame.overlay.map(Overlay::line)),
         );
+        cpu.outline_selection(&frame.selection_slots(), frame.style.selection_color);
         self.cpu_picks = std::mem::take(&mut cpu.pick_id);
         let image = cpu.to_color_image();
         if let Some(texture) = &mut self.cpu_texture {

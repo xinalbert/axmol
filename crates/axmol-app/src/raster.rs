@@ -59,6 +59,43 @@ impl Frame {
         }
     }
 
+    pub fn outline_selection(&mut self, slots: &[u32], color: [f32; 3]) {
+        if !slots.contains(&1) {
+            return;
+        }
+        let is_selected = |id| {
+            usize::try_from(id)
+                .ok()
+                .and_then(|slot| slots.get(slot))
+                .is_some_and(|&flag| flag != 0)
+        };
+        let color = to_u8(color);
+        for (index, &center) in self.pick_id.iter().enumerate() {
+            let center_selected = is_selected(center);
+            if center >= 0 && !center_selected {
+                continue;
+            }
+            let x = index % self.width;
+            let y = index / self.width;
+            let edge = (y.saturating_sub(1)..=(y + 1).min(self.height - 1)).any(|row| {
+                (x.saturating_sub(1)..=(x + 1).min(self.width - 1)).any(|column| {
+                    let neighbor = self.pick_id[row * self.width + column];
+                    if neighbor == center {
+                        return false;
+                    }
+                    if center_selected {
+                        neighbor >= 0 && !is_selected(neighbor)
+                    } else {
+                        is_selected(neighbor)
+                    }
+                })
+            });
+            if edge {
+                self.rgba[index * 4..index * 4 + 3].copy_from_slice(&color);
+            }
+        }
+    }
+
     /// Reads the frame back as an egui image.
     #[must_use]
     pub fn to_color_image(&self) -> egui::ColorImage {

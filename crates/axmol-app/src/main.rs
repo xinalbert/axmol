@@ -1799,7 +1799,8 @@ impl AxmolApp {
                 if let Some(error) = self.viewport.render(
                     ui.ctx(),
                     &frame,
-                    self.geometry_dirty || self.sele.needs_redraw,
+                    self.geometry_dirty,
+                    self.sele.needs_redraw,
                     frame_changed,
                 ) {
                     self.say(format!("using CPU viewport: {error}"));

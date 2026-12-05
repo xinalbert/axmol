@@ -10,11 +10,15 @@ use crate::{
     surface::{PreparedSurface, PreparedSurfaceDots, SurfaceDrawMode, SurfaceError},
 };
 
+mod outline;
 mod surface;
 pub use surface::SurfaceProgress;
 
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const ID: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Uint;
+const ID_USAGES: wgpu::TextureUsages = wgpu::TextureUsages::RENDER_ATTACHMENT
+    .union(wgpu::TextureUsages::COPY_SRC)
+    .union(wgpu::TextureUsages::TEXTURE_BINDING);
 const PICK_BYTES_PER_PIXEL: u32 = 16;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const OIT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -204,7 +208,7 @@ impl Targets {
             COLOR,
             wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
         );
-        let id = texture("AXMol viewport IDs", ID, wgpu::TextureUsages::COPY_SRC);
+        let id = texture("AXMol viewport IDs", ID, ID_USAGES);
         let depth = texture("AXMol viewport depth", DEPTH, wgpu::TextureUsages::empty());
         Ok(Self {
             size,
@@ -386,6 +390,7 @@ impl PickReadback {
 }
 
 pub struct Renderer {
+    outline: outline::Outline,
     pipeline: wgpu::RenderPipeline,
     triangles: wgpu::RenderPipeline,
     surface_pipeline: wgpu::RenderPipeline,
@@ -425,13 +430,12 @@ impl Renderer {
         reason = "create the mutually compatible renderer pipelines and shared resources within one validation scope"
     )]
     pub fn new(adapter: &wgpu::Adapter, device: &wgpu::Device) -> Result<Self, String> {
-        let id_usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
         if !adapter
             .get_texture_format_features(ID)
             .allowed_usages
-            .contains(id_usage)
+            .contains(ID_USAGES)
         {
-            return Err("adapter cannot render and copy Rgba32Uint pick data".into());
+            return Err("adapter cannot render, sample and copy Rgba32Uint pick data".into());
         }
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let shader = device.create_shader_module(wgpu::include_wgsl!("gpu/viewport.wgsl"));
@@ -502,6 +506,7 @@ impl Renderer {
                 &surface_material_layout,
             )
         });
+        let outline = outline::Outline::new(device);
         if let Some(error) = pollster::block_on(scope.pop()) {
             return Err(error.to_string());
         }
@@ -525,6 +530,7 @@ impl Renderer {
             mapped_at_creation: false,
         });
         Ok(Self {
+            outline,
             pipeline,
             triangles,
             surface_pipeline,
@@ -747,7 +753,12 @@ impl Renderer {
                 .is_some_and(surface::SurfaceRenderer::status_pending)
     }
 
+    pub fn upload_selection(&mut self, device: &wgpu::Device, slots: &[u32]) -> Result<(), String> {
+        self.outline.upload(device, slots)
+    }
+
     pub fn clear_scene(&mut self) {
+        self.outline.clear();
         self.scene = None;
         self.sweeps = None;
         self.instance_count = 0;
@@ -780,6 +791,7 @@ impl Renderer {
                 bytemuck::bytes_of(&Instance::new(overlay)?),
             );
         }
+        self.outline.prepare(queue, style.selection_color);
         self.overlay_visible = overlay.is_some();
         Ok(())
     }
@@ -801,6 +813,7 @@ impl Renderer {
         if use_transparency {
             self.encode_weighted_transparency(device, encoder, targets, style);
         }
+        self.outline.encode(device, encoder, targets);
     }
 
     fn prepare_surface_transparency(

@@ -91,6 +91,93 @@ pub(super) fn pixels(
 
 #[test]
 #[ignore = "requires a native wgpu adapter"]
+fn selection_outline_preserves_materials_occluders_and_pick_ids() {
+    let (adapter, device, queue) = device();
+    let mut renderer = Renderer::new(&adapter, &device).unwrap();
+    let mut camera = Camera {
+        distance: 12.0,
+        ..Camera::default()
+    };
+    camera.set_angles(0.0, 0.0);
+    let style = Style {
+        ambient: 1.0,
+        direct: 0.0,
+        specular: 0.0,
+        selection_color: [1.0, 1.0, 0.0],
+        ..Style::default()
+    };
+    let size = [160, 96];
+    let mut targets = Targets::new(&device, size).unwrap();
+    let primitives = [
+        Primitive::Sphere {
+            center: [0.0, 0.0, -1.0],
+            radius: 2.0,
+            material: Material {
+                color: [1.0, 0.0, 1.0],
+                slot: 0,
+            },
+        },
+        Primitive::Sphere {
+            center: [1.0, 0.0, 1.0],
+            radius: 1.2,
+            material: Material {
+                color: [0.0, 1.0, 0.0],
+                slot: 1,
+            },
+        },
+    ];
+    renderer.upload(&device, &queue, &primitives).unwrap();
+    let mut draw = |slots: &[u32]| {
+        renderer.upload_selection(&device, slots).unwrap();
+        renderer
+            .prepare_frame(&queue, &targets, &camera, [0.0; 3], &style, None)
+            .unwrap();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer.encode(&device, &mut encoder, &mut targets, &style, None);
+        queue.submit([encoder.finish()]);
+        (
+            pixels(&device, &queue, &targets.color, size),
+            pixels(&device, &queue, &targets.id, size),
+        )
+    };
+    let (base, ids) = draw(&[]);
+    let (marked, marked_ids) = draw(&[1, 0]);
+    assert_eq!(marked_ids, ids);
+    assert_eq!(draw(&[]), (base.clone(), ids.clone()));
+
+    let mut cpu = raster::Frame::blank(size[0], size[1], [0; 3]);
+    cpu.rgba.copy_from_slice(&base);
+    for (pick, id) in cpu.pick_id.iter_mut().zip(ids.as_chunks::<4>().0) {
+        *pick = i64::from(u32::from_le_bytes(*id)) - 1;
+    }
+    cpu.outline_selection(&[1, 0], style.selection_color);
+    assert_eq!(cpu.rgba, marked);
+
+    let mut background_edge = 0;
+    let mut occlusion_edge = 0;
+    let mut selected_interior = 0;
+    let mut foreground = 0;
+    for (index, &pick) in cpu.pick_id.iter().enumerate() {
+        let offset = index * 4;
+        let pixel = &marked[offset..offset + 4];
+        let original = &base[offset..offset + 4];
+        if pick == 1 {
+            assert_eq!(pixel, original);
+            foreground += 1;
+        } else if pixel != original {
+            assert_eq!(pixel, [255, 255, 0, 255]);
+            background_edge += usize::from(pick == -1);
+            occlusion_edge += usize::from(pick == 0);
+        } else if pick == 0 {
+            assert_eq!(pixel, [255, 0, 255, 255]);
+            selected_interior += 1;
+        }
+    }
+    assert!(background_edge > 0 && occlusion_edge > 0 && selected_interior > 0 && foreground > 0);
+}
+
+#[test]
+#[ignore = "requires a native wgpu adapter"]
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,

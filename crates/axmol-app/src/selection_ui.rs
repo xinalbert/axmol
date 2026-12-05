@@ -184,7 +184,8 @@ impl AxmolApp {
             "sele count | sele mode atom|residue (default: residue)",
             "select sele, EXPR   replace (sele) across the scene",
             "show|hide sticks, sele | color red, sele",
-            "sele highlight show|hide | sele label show|hide",
+            "sele highlight show|hide   toggle the selection outline",
+            "sele label show|hide   toggle atom names",
             "measure pick NAME distance|angle|dihedral   measure via clicks",
         ] {
             self.say(line);

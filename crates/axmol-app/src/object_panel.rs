@@ -868,7 +868,7 @@ impl AxmolApp {
                         .small()
                         .truncate(),
                     )
-                    .on_hover_text(format!("{count} atoms selected · toggle highlight"))
+                    .on_hover_text(format!("{count} atoms selected · toggle outline"))
                     .clicked()
                 {
                     self.submit(Command::Select(Selection::Highlight(!active)));

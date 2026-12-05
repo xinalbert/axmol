@@ -1642,7 +1642,7 @@ mod tests {
             .upload_surface_materials(
                 &device,
                 &queue,
-                &crate::render_data::surface_materials(&molecule, &style),
+                &crate::render_data::surface_materials(&molecule),
             )
             .unwrap();
         let mut camera = Camera {
@@ -1700,7 +1700,7 @@ mod tests {
         };
         let mut targets = Targets::new(&device, [64, 64]).unwrap();
         let mut draw = |molecule: &Molecule, builds_mesh: bool| {
-            let materials = crate::render_data::surface_materials(molecule, &style);
+            let materials = crate::render_data::surface_materials(molecule);
             renderer
                 .upload_surface_materials(&device, &queue, &materials)
                 .unwrap();

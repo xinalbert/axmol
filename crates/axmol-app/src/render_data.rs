@@ -72,15 +72,13 @@ pub struct Sweep {
     pub caps: u32,
 }
 
-pub fn surface_materials(molecule: &Molecule, style: &Style) -> Vec<[f32; 4]> {
+pub fn surface_materials(molecule: &Molecule) -> Vec<[f32; 4]> {
     molecule
         .chain_colors()
         .into_iter()
         .enumerate()
         .map(|(slot, chain_color)| {
-            let [r, g, b] = if molecule.highlighted(slot) {
-                style.selection_color
-            } else if molecule.explicit_color[slot] {
+            let [r, g, b] = if molecule.explicit_color[slot] {
                 molecule.color[slot]
             } else {
                 chain_color
@@ -90,6 +88,28 @@ pub fn surface_materials(molecule: &Molecule, style: &Style) -> Vec<[f32; 4]> {
         .collect()
 }
 
+/// Append flags in the same atom, residue, and bond order as the pick slots.
+pub fn append_selection_slots(slots: &mut Vec<u32>, mol: &Molecule, residue_slots: usize) {
+    let start = slots.len();
+    let first_residue = start + mol.atoms.len();
+    let first_bond = first_residue + residue_slots;
+    slots.resize(first_bond + mol.bonds.len(), 0);
+    if !mol.highlight_selection {
+        return;
+    }
+    for (slot, atom) in mol.atoms.iter().enumerate() {
+        if mol.highlighted(slot) && mol.visible[slot] && atom.present {
+            slots[start + slot] = 1;
+            if residue_slots != 0 {
+                slots[first_residue + representation::index(atom.residue_key)] = 1;
+            }
+        }
+    }
+    for (index, bond) in mol.bonds.iter().enumerate() {
+        slots[first_bond + index] = slots[start + bond.a] | slots[start + bond.b];
+    }
+}
+
 pub fn sweeps(backbone: &Backbone, mol: &Molecule, style: &Style) -> Result<Vec<Sweep>, String> {
     if !Representation::ALL
         .into_iter()
@@ -97,14 +117,13 @@ pub fn sweeps(backbone: &Backbone, mol: &Molecule, style: &Style) -> Result<Vec<
     {
         return Ok(Vec::new());
     }
-    let mut visibility = vec![[false; 4]; backbone.anchors.len()];
+    let mut visibility = vec![[false; 3]; backbone.anchors.len()];
     for (slot, atom) in mol.atoms.iter().enumerate() {
         if atom.present && mol.visible[slot] {
             let flags = &mut visibility[representation::index(atom.residue_key)];
             flags[0] |= mol.representation_at(style, Representation::Cartoon, slot);
             flags[1] |= mol.representation_at(style, Representation::Ribbon, slot);
             flags[2] |= mol.representation_at(style, Representation::Putty, slot);
-            flags[3] |= mol.highlighted(slot);
         }
     }
     let mut sweeps: Vec<Sweep> = Vec::new();
@@ -115,17 +134,12 @@ pub fn sweeps(backbone: &Backbone, mol: &Molecule, style: &Style) -> Result<Vec<
             .ok()
             .and_then(|offset| offset.checked_add(owner.get()))
             .ok_or("residue exceeds the GPU pick ID range")?;
-        let color = if visibility[index][3] {
-            style.selection_color
-        } else {
-            mol.color[anchor]
-        };
-        Ok::<_, &str>((color, id))
+        Ok::<_, &str>((mol.color[anchor], id))
     };
     let mut previous = None;
     for span in &backbone.spans {
         let index = representation::index(span.owner);
-        let [cartoon, ribbon, putty, _] = visibility[index];
+        let [cartoon, ribbon, putty] = visibility[index];
         let kind = if putty && !span.nucleic {
             Representation::Putty
         } else if cartoon && !span.trace_only {
@@ -206,20 +220,12 @@ pub fn primitives(mol: &Molecule, style: &Style, residue_slots: usize) -> Vec<Pr
     if mol.has_representation(style, Representation::Sticks) {
         for bond in visible_bonds(Representation::Sticks) {
             let slots = [bond.a, bond.b];
-            let selected = mol.highlighted(bond.a) || mol.highlighted(bond.b);
             let materials = slots.map(|slot| Material {
-                color: if selected {
-                    style.selection_color
-                } else {
-                    mol.color[slot]
-                },
+                color: mol.color[slot],
                 slot,
             });
             for material in materials {
-                let joint = &mut joints[material.slot];
-                if selected || joint.is_none() {
-                    *joint = Some(material);
-                }
+                joints[material.slot] = Some(material);
             }
             out.push(Primitive::Cylinder {
                 ends: slots.map(|slot| mol.atoms[slot].pos),
@@ -234,8 +240,6 @@ pub fn primitives(mol: &Molecule, style: &Style, residue_slots: usize) -> Vec<Pr
         }
         let ball_radius = if mol.representation_at(style, Representation::Spheres, slot) {
             atom.vdw * style.sphere_scale.max(0.02)
-        } else if mol.highlighted(slot) {
-            style.stick_radius.max(0.25) * 1.2
         } else if (mol.draw_unbonded_xyz_atoms
             && joints[slot].is_none()
             && mol.representation_at(style, Representation::Sticks, slot))
@@ -263,11 +267,7 @@ pub fn primitives(mol: &Molecule, style: &Style, residue_slots: usize) -> Vec<Pr
                 center: atom.pos,
                 radius: ball_radius,
                 material: Material {
-                    color: if mol.highlighted(slot) {
-                        style.selection_color
-                    } else {
-                        mol.color[slot]
-                    },
+                    color: mol.color[slot],
                     slot,
                 },
             });
@@ -295,11 +295,7 @@ fn append_bond_lines(out: &mut Vec<Primitive>, mol: &Molecule, style: &Style, fi
             if !mol.visible[slot] || !mol.representation_at(style, Representation::Lines, slot) {
                 continue;
             }
-            let color = if mol.highlighted(slot) {
-                style.selection_color
-            } else {
-                mol.color[slot]
-            };
+            let color = mol.color[slot];
             let [start, end] = if half == 0 { [0.0, 0.5] } else { [0.5, 1.0] };
             for &offset in offsets {
                 let mut draw = |range: [f32; 2]| {

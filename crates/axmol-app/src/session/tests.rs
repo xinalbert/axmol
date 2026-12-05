@@ -38,8 +38,7 @@ fn surface_color_overrides_survive_session_restore_and_frame_changes() {
     let path = dir.path().join("surface-colors.axmol");
     let mut viewer = app();
     viewer.load_text(MODELS, ImportFormat::Pdb, "models.pdb");
-    let materials =
-        |viewer: &AxmolApp| surface_materials(viewer.mol.as_ref().unwrap(), &viewer.style);
+    let materials = |viewer: &AxmolApp| surface_materials(viewer.mol.as_ref().unwrap());
     let defaults = materials(&viewer);
     viewer.save_session(&path, false).unwrap();
     let mut legacy = payload(&path);

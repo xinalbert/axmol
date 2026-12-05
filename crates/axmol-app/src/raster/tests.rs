@@ -196,3 +196,30 @@ fn end_on_stick_has_a_round_pickable_near_end() {
     let hidden = render(&mol, &cam, &Style::default(), 160, 160, &[]);
     assert!(hidden.pick_id.iter().all(|&id| id == -1));
 }
+
+#[test]
+fn selection_slots_track_visible_atoms_residues_and_bonds() {
+    let mut molecule = junction();
+    molecule.highlight_selection = true;
+    molecule.selected[0] = true;
+    let residue = crate::representation::index(molecule.atoms[0].residue_key);
+    let residue_slots = 1 + molecule
+        .atoms
+        .iter()
+        .map(|atom| crate::representation::index(atom.residue_key))
+        .max()
+        .unwrap();
+    let atom_count = molecule.atoms.len();
+    let mut slots = vec![0, 1];
+    crate::render_data::append_selection_slots(&mut slots, &molecule, residue_slots);
+    assert_eq!(slots[2], 1);
+    assert_eq!(slots[2 + atom_count + residue], 1);
+    let bonds = &slots[2 + atom_count + residue_slots..];
+    for (flag, bond) in bonds.iter().zip(&molecule.bonds) {
+        assert_eq!(*flag, u32::from(bond.a == 0 || bond.b == 0));
+    }
+    molecule.visible[0] = false;
+    slots.clear();
+    crate::render_data::append_selection_slots(&mut slots, &molecule, residue_slots);
+    assert!(slots.iter().all(|&flag| flag == 0));
+}
