@@ -42,10 +42,13 @@ impl Frame {
 
     #[inline]
     fn write(&mut self, x: i64, y: i64, depth: f32, rgb: [u8; 3], pick: i64) {
-        if x < 0 || y < 0 || x >= self.width as i64 || y >= self.height as i64 {
+        let (Ok(x), Ok(y)) = (usize::try_from(x), usize::try_from(y)) else {
+            return;
+        };
+        if x >= self.width || y >= self.height {
             return;
         }
-        let idx = (y as usize) * self.width + x as usize;
+        let idx = y * self.width + x;
         if depth < self.depth[idx] {
             self.depth[idx] = depth;
             let p = idx * 4;
@@ -93,13 +96,13 @@ pub fn render_primitives(
     center: [f32; 3],
     cam: &Camera,
     style: &Style,
-    [width, height]: [u32; 2],
+    size: [u32; 2],
     primitives: impl IntoIterator<Item = Primitive>,
 ) -> Frame {
     let bg = to_u8(style.background);
-    let mut fr = Frame::blank(width, height, bg);
-    let w = width as f32;
-    let h = height as f32;
+    let mut fr = Frame::blank(size[0], size[1], bg);
+    let [w, h] = projection_size(size);
+    let line_size = projection_size(size.map(|edge| edge.max(1)));
     let light = normalize([0.4, 0.6, 0.7]);
 
     let projection = Projection::new(cam, w, h);
@@ -107,7 +110,7 @@ pub fn render_primitives(
     for primitive in primitives {
         match primitive {
             Primitive::Line { ends, width, color } => {
-                draw_line(&mut fr, cam, center, ends[0], ends[1], width, color);
+                draw_line(&mut fr, cam, center, ends, line_size, width, color);
             }
             Primitive::Cylinder {
                 ends,
@@ -142,12 +145,25 @@ pub fn render_primitives(
     fr
 }
 
-pub(crate) fn to_u8(c: [f32; 3]) -> [u8; 3] {
-    [
-        (c[0].clamp(0.0, 1.0) * 255.0) as u8,
-        (c[1].clamp(0.0, 1.0) * 255.0) as u8,
-        (c[2].clamp(0.0, 1.0) * 255.0) as u8,
-    ]
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "screen projection uses f32 dimensions"
+)]
+fn projection_size(size: [u32; 2]) -> [f32; 2] {
+    size.map(|edge| edge as f32)
+}
+
+pub(crate) fn to_u8(color: [f32; 3]) -> [u8; 3] {
+    color.map(|channel| channel_byte(channel.clamp(0.0, 1.0) * 255.0))
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "clamped color channels are quantized to RGBA8 by truncation"
+)]
+fn channel_byte(value: f32) -> u8 {
+    value.clamp(0.0, 255.0) as u8
 }
 
 fn normalize(v: [f32; 3]) -> [f32; 3] {
@@ -170,11 +186,7 @@ fn shade(base: [f32; 3], n: [f32; 3], light: &[f32; 3], style: &Style) -> [u8; 3
     // label: observed).  An earlier build hardcoded 48.0, which was estimated.
     let spec = dot(n, halfway).max(0.0).powf(style.shininess) * style.specular;
     let v = style.ambient + style.direct * lambert;
-    [
-        (base[0] * v * 255.0 + spec * style.reflect * 255.0).clamp(0.0, 255.0) as u8,
-        (base[1] * v * 255.0 + spec * style.reflect * 255.0).clamp(0.0, 255.0) as u8,
-        (base[2] * v * 255.0 + spec * style.reflect * 255.0).clamp(0.0, 255.0) as u8,
-    ]
+    base.map(|channel| channel_byte(channel * v * 255.0 + spec * style.reflect * 255.0))
 }
 
 /// Unlit constant-width line (representation lines, measurements).
@@ -182,13 +194,11 @@ fn draw_line(
     fr: &mut Frame,
     cam: &Camera,
     center: [f32; 3],
-    pa: [f32; 3],
-    pb: [f32; 3],
+    [pa, pb]: [[f32; 3]; 2],
+    [w, h]: [f32; 2],
     width: f32,
     col: [f32; 3],
 ) {
-    let w = fr.width as f32;
-    let h = fr.height as f32;
     let Some(s0) = cam.project(pa, center, w, h) else {
         return;
     };
@@ -199,20 +209,37 @@ fn draw_line(
     let dx = s1.x - s0.x;
     let dy = s1.y - s0.y;
     let len = (dx * dx + dy * dy).max(1e-3).sqrt();
-    let steps = (len as usize).clamp(1, 6000);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "clamped line length yields a whole sample count in 1..=6000"
+    )]
+    let steps = len.clamp(1.0, 6000.0) as u16;
     let ux = dx / len;
     let uy = dy / len;
     let nx = -uy;
     let ny = ux;
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "line offsets use whole pixels"
+    )]
     let half = (width * 0.5).max(0.5) as i64;
     for s in 0..=steps {
-        let t = s as f32 / steps as f32;
+        let t = f32::from(s) / f32::from(steps);
         let cx = s0.x + dx * t;
         let cy = s0.y + dy * t;
         let depth = (s0.depth + (s1.depth - s0.depth) * t) - 1e-3;
         for o in -half..=half {
-            let px = (cx + nx * o as f32) as i64;
-            let py = (cy + ny * o as f32) as i64;
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "line interpolation uses f32 pixels"
+            )]
+            let offset = o as f32;
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "projected samples truncate to pixel coordinates before clipping"
+            )]
+            let [px, py] = [cx + nx * offset, cy + ny * offset].map(|pixel| pixel as i64);
             fr.write(px, py, depth, rgb, -1);
         }
     }

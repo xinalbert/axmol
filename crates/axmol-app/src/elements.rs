@@ -328,7 +328,7 @@ pub const NAMED_COLORS: &[(&str, [f32; 3])] = &[    ("red", [1.0f32, 0.0f32, 0.0
 /// Label: observed.
 /// Water residue names, read off the character trie in
 /// `AtomInfoKnownWaterResName` @0x1ab420 (75 instructions, evidence
-/// ev_4e79406e230763aa2ba043e1e8a045de1ff20d00bee6ff17085e4d8e146904f8).
+/// `ev_4e79406e230763aa2ba043e1e8a045de1ff20d00bee6ff17085e4d8e146904f8`).
 /// The T-branch is a bit-mask, not a string compare: `s[1]-'3'` must be <= 0x16
 /// and survive `and #0x7fffff` / `and #0xffc00003`, leaving bits 0,1,22, i.e.
 /// only '3', '4' and 'I' - and it then requires `s[2]=='P'`. So the accepted
@@ -336,7 +336,7 @@ pub const NAMED_COLORS: &[(&str, [f32; 3])] = &[    ("red", [1.0f32, 0.0f32, 0.0
 /// "TIP3"/"TIP4" was wrong (those are 4 characters, and the third must be P).
 /// The H-branch accepts both HOH and HOD for the same reason (0x1ab490 falls
 /// through to the 'D' compare at 0x1ab50c). All compares are uppercase
-/// immediates, so the target is case-sensitive; AXMol matches uppercased input.
+/// immediates, so the target is case-sensitive; `AXMol` matches uppercased input.
 pub const WATER_RESIDUES: &[&str] = &[
     "DOD", "HOD", "H2O", "HOH", "SPC", "SOL", "T3P", "T4P", "TIP", "WAT",
 ];
@@ -371,10 +371,10 @@ pub fn cpk_color(symbol: &str) -> [f32; 3] {
             .map(|e| e.0),
     };
     let _ = z;
-    if let Some(e) = ELEMENTS.iter().find(|e| e.1.eq_ignore_ascii_case(symbol)) {
-        if let Some(c) = named_color(e.2) {
-            return c;
-        }
+    if let Some(e) = ELEMENTS.iter().find(|e| e.1.eq_ignore_ascii_case(symbol))
+        && let Some(c) = named_color(e.2)
+    {
+        return c;
     }
     named_color("carbon").unwrap_or([0.2, 1.0, 0.2])
 }
@@ -428,7 +428,7 @@ pub const EXPECTED_VALENCE: &[(u8, i8)] = &[    (1, 1),
 /// `ObjectMoleculeConnect` @0x24bfb8). Label: observed.
 pub fn max_bonds(z: u8) -> u8 {
     match EXPECTED_VALENCE.iter().find(|e| e.0 == z) {
-        Some((_, v)) if *v > 0 => (*v).min(6) as u8,
+        Some((_, v)) if *v > 0 => u8::try_from(*v).unwrap_or(6).min(6),
         _ => 6,
     }
 }

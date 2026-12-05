@@ -24,8 +24,10 @@ fn junction() -> Molecule {
 }
 
 fn camera() -> Camera {
-    let mut camera = Camera::default();
-    camera.distance = 12.0;
+    let mut camera = Camera {
+        distance: 12.0,
+        ..Camera::default()
+    };
     camera.set_angles(0.0, 0.0);
     camera
 }

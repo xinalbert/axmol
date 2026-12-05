@@ -494,7 +494,7 @@ impl AxmolApp {
         }
     }
 
-    /// PyMOL's `sel` names the selection that is current *before* a new one
+    /// `PyMOL`'s `sel` names the selection that is current *before* a new one
     /// replaces it, so define it (and `previous`) from the live mask before
     /// evaluating any expression.
     fn refresh_sel(&mut self) {
@@ -563,10 +563,9 @@ impl AxmolApp {
                         return;
                     };
                     mask = Some(match (mask, o) {
-                        (None, _) => m,
                         (Some(a), "and") => a.into_iter().zip(m).map(|(x, y)| x && y).collect(),
                         (Some(a), "or") => a.into_iter().zip(m).map(|(x, y)| x || y).collect(),
-                        (_, _) => m,
+                        _ => m,
                     });
                 }
                 continue;
@@ -777,6 +776,10 @@ impl AxmolApp {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the console dispatcher keeps command aliases and argument handling together"
+    )]
     fn run_command(&mut self, raw: &str) {
         let line = raw.trim();
         if line.is_empty() {
@@ -841,7 +844,7 @@ impl AxmolApp {
                 let args: Vec<&str> = args
                     .iter()
                     .flat_map(|a| a.split(','))
-                    .map(|s| s.trim())
+                    .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .collect();
                 let mode = args.first().copied().unwrap_or("cpk");
@@ -861,7 +864,7 @@ impl AxmolApp {
                     "cpk" | "element" => mol.color_cpk(),
                     "chain" | "spectrum" => mol.color_chain(),
                     "all" if args.len() == 1 => {
-                        for c in mol.color.iter_mut() {
+                        for c in &mut mol.color {
                             *c = [0.75, 0.75, 0.75];
                         }
                         self.say("coloured all atoms grey");
@@ -906,7 +909,7 @@ impl AxmolApp {
                                 rgb[0], rgb[1], rgb[2]
                             ));
                         } else {
-                            for c in mol.color.iter_mut() {
+                            for c in &mut mol.color {
                                 *c = rgb;
                             }
                             self.say(format!("coloured all atoms {other}"));
@@ -1047,7 +1050,7 @@ impl AxmolApp {
             "invert" => {
                 if let Some(mol) = self.mol.as_mut() {
                     let mut m = mol.selected.clone();
-                    for b in m.iter_mut() {
+                    for b in &mut m {
                         *b = !*b;
                     }
                     let n = m.iter().filter(|b| **b).count();
@@ -1950,7 +1953,7 @@ fn named_color(name: &str) -> Option<[f32; 3]> {
     elements::named_color(&c)
 }
 
-/// Normalises PyMOL selection shorthand into the grammar the crate parses:
+/// Normalises `PyMOL` selection shorthand into the grammar the crate parses:
 /// `elem` → `element`, `/C` → `chain C`, `.12` / `.10-20` → `resi …`.
 fn normalize_selection(expr: &str) -> String {
     let mut out = String::with_capacity(expr.len() + 8);
@@ -2062,11 +2065,9 @@ impl AxmolApp {
                             .hint_text("command — help"),
                     );
                     let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    if (r.lost_focus() && enter) || enter && r.has_focus() {
-                        if !self.cmd.is_empty() {
-                            let c = std::mem::take(&mut self.cmd);
-                            self.run_command(&c);
-                        }
+                    if enter && (r.lost_focus() || r.has_focus()) && !self.cmd.is_empty() {
+                        let command = std::mem::take(&mut self.cmd);
+                        self.run_command(&command);
                     }
                 });
                 ui.separator();
@@ -2087,85 +2088,7 @@ impl AxmolApp {
                     .show(ui, |ui| {
                         self.display_controls(ui);
                         self.measurement_controls(ui);
-                        ui.collapsing("Load", |ui| {
-                            ui.horizontal(|ui| {
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut self.input_path)
-                                        .hint_text("Structure, session, map or trajectory path")
-                                        .desired_width(160.0),
-                                );
-                                if ui.button("Open").clicked() {
-                                    let path = self.input_path.trim().to_owned();
-                                    if let Err(error) = self.load_path(&path) {
-                                        self.say(format!("load failed: {error}"));
-                                    }
-                                }
-                                if ui.button("Add").clicked() {
-                                    let path = self.input_path.trim().to_owned();
-                                    if let Err(error) = self.append_path(&path) {
-                                        self.say(format!("append failed: {error}"));
-                                    }
-                                }
-                            });
-                            if ui.button("Attach trajectory").clicked() {
-                                let path = PathBuf::from(self.input_path.trim());
-                                if let Err(error) = self.attach_trajectory(&path) {
-                                    self.say(format!("trajectory attachment failed: {error}"));
-                                }
-                            }
-                            self.object_controls(ui);
-                            if ui.button("Save session").clicked() {
-                                let path = PathBuf::from(self.input_path.trim());
-                                if let Err(error) =
-                                    self.session_command(session::SessionCommand::Save(&path))
-                                {
-                                    self.say(format!("session save failed: {error}"));
-                                }
-                            }
-                            if self.loaded.as_ref().is_some_and(|file| {
-                                file.result.structures().iter().any(|structure| {
-                                    structure
-                                        .xtc_source()
-                                        .is_some_and(axmol_io::XtcSource::is_indexed)
-                                })
-                            }) && ui.button("Save linked session").clicked()
-                            {
-                                let path = PathBuf::from(self.input_path.trim());
-                                if let Err(error) =
-                                    self.session_command(session::SessionCommand::SaveLinked(&path))
-                                {
-                                    self.say(format!("session save failed: {error}"));
-                                }
-                            }
-                            ui.text_edit_singleline(&mut self.input_name);
-                            ui.add_sized(
-                                [ui.available_width(), 90.0],
-                                egui::TextEdit::multiline(&mut self.input_text)
-                                    .hint_text("Paste PDB, mmCIF, SDF, MOL, MOL2 or GRO"),
-                            );
-                            if ui.button("Import text").clicked() && !self.input_text.is_empty() {
-                                let fmt = axmol_io::detect_text_format(&self.input_text)
-                                    .unwrap_or(ImportFormat::Pdb);
-                                let name = if self.input_name.is_empty() {
-                                    "pasted".to_string()
-                                } else {
-                                    self.input_name.clone()
-                                };
-                                let txt = std::mem::take(&mut self.input_text);
-                                self.load_text(&txt, fmt, &name);
-                            }
-                            if ui.button("Load demo 1tii.pdb").clicked() {
-                                self.load_text(DEMO_PDB, ImportFormat::Pdb, "1tii.pdb");
-                            }
-                            ui.separator();
-                            ui.horizontal(|ui| {
-                                ui.text_edit_singleline(&mut self.save_name);
-                                if ui.button("Save PNG").clicked() {
-                                    let name = self.save_name.clone();
-                                    self.save_viewport_png(&name);
-                                }
-                            });
-                        });
+                        ui.collapsing("Load", |ui| self.load_controls(ui));
                         if let Some(mol) = self.mol.as_ref() {
                             ui.separator();
                             ui.label(mol.name.clone());
@@ -2175,6 +2098,81 @@ impl AxmolApp {
                         self.playback_controls(ui);
                     });
             });
+    }
+
+    fn load_controls(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.input_path)
+                    .hint_text("Structure, session, map or trajectory path")
+                    .desired_width(160.0),
+            );
+            if ui.button("Open").clicked() {
+                let path = self.input_path.trim().to_owned();
+                if let Err(error) = self.load_path(&path) {
+                    self.say(format!("load failed: {error}"));
+                }
+            }
+            if ui.button("Add").clicked() {
+                let path = self.input_path.trim().to_owned();
+                if let Err(error) = self.append_path(&path) {
+                    self.say(format!("append failed: {error}"));
+                }
+            }
+        });
+        if ui.button("Attach trajectory").clicked() {
+            let path = PathBuf::from(self.input_path.trim());
+            if let Err(error) = self.attach_trajectory(&path) {
+                self.say(format!("trajectory attachment failed: {error}"));
+            }
+        }
+        self.object_controls(ui);
+        if ui.button("Save session").clicked() {
+            let path = PathBuf::from(self.input_path.trim());
+            if let Err(error) = self.session_command(session::SessionCommand::Save(&path)) {
+                self.say(format!("session save failed: {error}"));
+            }
+        }
+        if self.loaded.as_ref().is_some_and(|file| {
+            file.result.structures().iter().any(|structure| {
+                structure
+                    .xtc_source()
+                    .is_some_and(axmol_io::XtcSource::is_indexed)
+            })
+        }) && ui.button("Save linked session").clicked()
+        {
+            let path = PathBuf::from(self.input_path.trim());
+            if let Err(error) = self.session_command(session::SessionCommand::SaveLinked(&path)) {
+                self.say(format!("session save failed: {error}"));
+            }
+        }
+        ui.text_edit_singleline(&mut self.input_name);
+        ui.add_sized(
+            [ui.available_width(), 90.0],
+            egui::TextEdit::multiline(&mut self.input_text)
+                .hint_text("Paste PDB, mmCIF, SDF, MOL, MOL2 or GRO"),
+        );
+        if ui.button("Import text").clicked() && !self.input_text.is_empty() {
+            let fmt = axmol_io::detect_text_format(&self.input_text).unwrap_or(ImportFormat::Pdb);
+            let name = if self.input_name.is_empty() {
+                "pasted".to_string()
+            } else {
+                self.input_name.clone()
+            };
+            let txt = std::mem::take(&mut self.input_text);
+            self.load_text(&txt, fmt, &name);
+        }
+        if ui.button("Load demo 1tii.pdb").clicked() {
+            self.load_text(DEMO_PDB, ImportFormat::Pdb, "1tii.pdb");
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.text_edit_singleline(&mut self.save_name);
+            if ui.button("Save PNG").clicked() {
+                let name = self.save_name.clone();
+                self.save_viewport_png(&name);
+            }
+        });
     }
 }
 
@@ -2252,7 +2250,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .iter()
                     .filter(|c| c.status == selftest::Status::Fail)
                     .count();
-                std::process::exit(if failed == 0 { 0 } else { 1 });
+                std::process::exit(i32::from(failed != 0));
             }
             _ => i += 1,
         }

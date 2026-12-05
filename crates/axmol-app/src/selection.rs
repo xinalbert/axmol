@@ -35,25 +35,25 @@ impl SelStore {
 
 /// Evaluates `expr` against the render view `mol`.
 pub fn eval(mol: &Molecule, store: &SelStore, expr: &SelectionExpr) -> Vec<bool> {
-    let n = mol.atoms.len();
+    let atom_count = mol.atoms.len();
     let atoms = &mol.atoms;
     match expr {
-        SelectionExpr::All => vec![true; n],
-        SelectionExpr::None => vec![false; n],
-        SelectionExpr::AuthorChain(id) => map(atoms, n, |a| a.chain_id.eq_ignore_ascii_case(id)),
+        SelectionExpr::All | SelectionExpr::Instance(_) => vec![true; atom_count],
+        SelectionExpr::None => vec![false; atom_count],
+        SelectionExpr::AuthorChain(id) => {
+            map(atoms, atom_count, |a| a.chain_id.eq_ignore_ascii_case(id))
+        }
         SelectionExpr::AuthorResidue(r) | SelectionExpr::LabelResidue(r) => {
             let (lo, hi) = (r.start(), r.end());
-            map(atoms, n, |a| a.residue >= lo && a.residue <= hi)
+            map(atoms, atom_count, |a| a.residue >= lo && a.residue <= hi)
         }
-        SelectionExpr::AtomName(name) => map(atoms, n, |a| a.name.eq_ignore_ascii_case(name)),
+        SelectionExpr::AtomName(name) => {
+            map(atoms, atom_count, |a| a.name.eq_ignore_ascii_case(name))
+        }
         SelectionExpr::Element(e) => {
-            let z = e.atomic_number().unwrap_or(0);
-            if z == 0 {
-                // Unknown element: match atoms the loader could not identify.
-                map(atoms, n, move |a| a.z == 0)
-            } else {
-                map(atoms, n, move |a| a.z == z)
-            }
+            // The loader stores unrecognized elements with atomic number zero.
+            let atomic_number = e.atomic_number().unwrap_or(0);
+            map(atoms, atom_count, |atom| atom.z == atomic_number)
         }
         SelectionExpr::Not(inner) => {
             let mut out = eval(mol, store, inner);
@@ -62,38 +62,36 @@ pub fn eval(mol: &Molecule, store: &SelStore, expr: &SelectionExpr) -> Vec<bool>
             }
             out
         }
-        SelectionExpr::And(l, r) => {
-            let mut a = eval(mol, store, l);
-            let b = eval(mol, store, r);
-            for (x, y) in a.iter_mut().zip(&b) {
-                *x &= *y;
+        SelectionExpr::And(left, right) => {
+            let mut mask = eval(mol, store, left);
+            for (selected, other) in mask.iter_mut().zip(eval(mol, store, right)) {
+                *selected &= other;
             }
-            a
+            mask
         }
-        SelectionExpr::Or(l, r) => {
-            let mut a = eval(mol, store, l);
-            let b = eval(mol, store, r);
-            for (x, y) in a.iter_mut().zip(&b) {
-                *x |= *y;
+        SelectionExpr::Or(left, right) => {
+            let mut mask = eval(mol, store, left);
+            for (selected, other) in mask.iter_mut().zip(eval(mol, store, right)) {
+                *selected |= other;
             }
-            a
+            mask
         }
         SelectionExpr::Within {
             subject,
             distance_angstrom,
             target,
         } => {
-            let s = eval(mol, store, subject);
-            let t = eval(mol, store, target);
-            let d2 = (*distance_angstrom) as f32 * (*distance_angstrom) as f32;
+            let subject_mask = eval(mol, store, subject);
+            let target_mask = eval(mol, store, target);
+            let cutoff = cutoff_squared(*distance_angstrom);
             // Atoms of the subject that lie within the cutoff of any target atom.
-            let mut out = vec![false; n];
-            for i in 0..n {
-                if !s[i] || !atoms[i].present {
+            let mut out = vec![false; atom_count];
+            for i in 0..atom_count {
+                if !subject_mask[i] || !atoms[i].present {
                     continue;
                 }
-                for j in 0..n {
-                    if t[j] && atoms[j].present && dist2(atoms, i, j) <= d2 {
+                for j in 0..atom_count {
+                    if target_mask[j] && atoms[j].present && dist2(atoms, i, j) <= cutoff {
                         out[i] = true;
                         break;
                     }
@@ -105,15 +103,15 @@ pub fn eval(mol: &Molecule, store: &SelStore, expr: &SelectionExpr) -> Vec<bool>
             source,
             distance_angstrom,
         } => {
-            let s = eval(mol, store, source);
-            let d2 = (*distance_angstrom) as f32 * (*distance_angstrom) as f32;
-            let mut out = vec![false; n];
-            for i in 0..n {
-                if s[i] || !atoms[i].present {
+            let source_mask = eval(mol, store, source);
+            let cutoff = cutoff_squared(*distance_angstrom);
+            let mut out = vec![false; atom_count];
+            for i in 0..atom_count {
+                if source_mask[i] || !atoms[i].present {
                     continue;
                 }
-                for j in 0..n {
-                    if s[j] && atoms[j].present && dist2(atoms, i, j) <= d2 {
+                for j in 0..atom_count {
+                    if source_mask[j] && atoms[j].present && dist2(atoms, i, j) <= cutoff {
                         out[i] = true;
                         break;
                     }
@@ -129,12 +127,11 @@ pub fn eval(mol: &Molecule, store: &SelStore, expr: &SelectionExpr) -> Vec<bool>
         SelectionExpr::Object(name) => {
             // The rebuild keeps one molecule per loaded name.
             if name.eq_ignore_ascii_case(&mol.name) {
-                vec![true; n]
+                vec![true; atom_count]
             } else {
-                vec![false; n]
+                vec![false; atom_count]
             }
         }
-        SelectionExpr::Instance(_) => vec![true; n],
         SelectionExpr::Named(name) => named(mol, store, name),
     }
 }
@@ -173,6 +170,15 @@ fn map(
     }
     out.resize(n, false);
     out
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the cutoff uses the same f32 precision as desktop atom positions"
+)]
+fn cutoff_squared(distance_angstrom: f64) -> f32 {
+    let distance = distance_angstrom as f32;
+    distance * distance
 }
 
 fn dist2(atoms: &[crate::scene::AtomView], i: usize, j: usize) -> f32 {
@@ -312,7 +318,6 @@ pub fn keyword_mask(mol: &Molecule, lw: &str) -> Vec<bool> {
     let solvent = |a: &crate::scene::AtomView| is_water_residue(&a.residue_name);
     match lw {
         "all" => vec![true; n],
-        "none" => vec![false; n],
         "protein" | "polymer.protein" => {
             map(&mol.atoms, n, |a| is_protein_residue(&a.residue_name))
         }

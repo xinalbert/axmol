@@ -1549,8 +1549,10 @@ mod tests {
         renderer
             .upload_surface_materials(&device, &queue, &materials)
             .unwrap();
-        let mut camera = Camera::default();
-        camera.distance = 8.0;
+        let camera = Camera {
+            distance: 8.0,
+            ..Camera::default()
+        };
         let mut targets = Targets::new(&device, [64, 64]).unwrap();
         renderer
             .prepare_frame(&queue, &targets, &camera, center, &style, None)
@@ -1591,8 +1593,10 @@ mod tests {
         let key = PreparedSurface::cache_key(&molecule, &style);
         let prepared = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
         renderer.upload_surface(&device, &prepared).unwrap();
-        let mut camera = Camera::default();
-        camera.distance = 8.0;
+        let camera = Camera {
+            distance: 8.0,
+            ..Camera::default()
+        };
         let mut targets = Targets::new(&device, [64, 64]).unwrap();
         let mut draw = |molecule: &Molecule, builds_mesh: bool| {
             let materials = crate::render_data::surface_materials(molecule, &style);
@@ -1648,8 +1652,10 @@ mod tests {
             ..Style::default()
         };
         let mut targets = Targets::new(&device, [64, 64]).unwrap();
-        let mut camera = Camera::default();
-        camera.distance = 8.0;
+        let camera = Camera {
+            distance: 8.0,
+            ..Camera::default()
+        };
         renderer.upload(&device, &queue, &[]).unwrap();
         let materials: Vec<_> = molecule
             .color
@@ -1720,8 +1726,10 @@ mod tests {
             .iter()
             .map(|color| [color[0], color[1], color[2], 1.0])
             .collect();
-        let mut camera = Camera::default();
-        camera.distance = molecule.radius * 3.0;
+        let camera = Camera {
+            distance: molecule.radius * 3.0,
+            ..Camera::default()
+        };
         let mut targets = Targets::new(&device, [128, 128]).unwrap();
         let samples = [
             (SurfaceKind::Sas, SurfaceDrawMode::Solid, 1.0, 0.20),
@@ -1780,8 +1788,10 @@ mod tests {
         center: [f32; 3],
         style: &Style,
     ) {
-        let mut camera = Camera::default();
-        camera.distance = 8.0;
+        let mut camera = Camera {
+            distance: 8.0,
+            ..Camera::default()
+        };
         camera.set_angles(0.0, 0.0);
         renderer
             .upload(
@@ -1844,8 +1854,10 @@ mod tests {
         renderer
             .upload_surface_materials(&device, &queue, &materials)
             .unwrap();
-        let mut camera = Camera::default();
-        camera.distance = 8.0;
+        let camera = Camera {
+            distance: 8.0,
+            ..Camera::default()
+        };
 
         let mut opaque_targets = Targets::new(&device, [64, 64]).unwrap();
         renderer

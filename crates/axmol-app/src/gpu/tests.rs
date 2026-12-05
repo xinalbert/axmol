@@ -101,8 +101,10 @@ fn molecular_pixels_and_async_pick_match_cpu() {
     let mut mol = molecule(JUNCTION);
     mol.color[0] = [1., 0., 0.];
     mol.color[1] = [0., 0., 1.];
-    let mut cam = Camera::default();
-    cam.distance = 12.0;
+    let mut cam = Camera {
+        distance: 12.0,
+        ..Camera::default()
+    };
     cam.set_angles(0.0, 0.0);
     let mut style = Style {
         ambient: 1.,
@@ -227,8 +229,10 @@ fn sphere_crossing_the_near_plane_occludes_farther_geometry() {
     // and depth must select the nearer of the two collinear spheres.
     let mut targets = Targets::new(&device, [160, 160]).unwrap();
     let center = [0.; 3];
-    let mut cam = Camera::default();
-    cam.distance = 1.0;
+    let mut cam = Camera {
+        distance: 1.0,
+        ..Camera::default()
+    };
     cam.set_angles(0.0, 0.0);
     let solids = [
         Primitive::Sphere {
@@ -403,8 +407,10 @@ fn swept_triangles_and_atom_solids_share_depth_and_pick_ids() {
     let (adapter, device, queue) = device();
     let mut renderer = Renderer::new(&adapter, &device).unwrap();
     let mut targets = Targets::new(&device, [192, 160]).unwrap();
-    let mut camera = Camera::default();
-    camera.distance = 10.0;
+    let mut camera = Camera {
+        distance: 10.0,
+        ..Camera::default()
+    };
     camera.set_angles(0.0, 0.0);
     let style = Style {
         ambient: 1.0,
@@ -547,8 +553,10 @@ fn putty_taper_changes_pixel_width_and_preserves_residue_picks() {
             &render_data::sweeps(&backbone, &mol, &style).unwrap(),
         )
         .unwrap();
-    let mut camera = Camera::default();
-    camera.distance = 8.0;
+    let mut camera = Camera {
+        distance: 8.0,
+        ..Camera::default()
+    };
     camera.set_angles(0.0, 0.0);
     renderer
         .prepare_frame(&queue, &targets, &camera, mol.center, &style, None)

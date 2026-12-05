@@ -13,7 +13,7 @@ use crate::{
     surface::{SurfaceDrawMode, SurfaceKind},
 };
 
-/// The target's `connect_cutoff` default, read out of the CSettingInfo table
+/// The target's `connect_cutoff` default, read out of the `CSettingInfo` table
 /// built by `___cxx_global_var_init` (row 182 = setting index 0xb6, `w0_f32`
 /// 0.35) and confirmed as the value `_SettingGetIf(0xb6)` fetches inside
 /// `ObjectMoleculeConnect` @0x24c054. The shipped `setting_help.csv` prints 0.4
@@ -133,22 +133,7 @@ impl Molecule {
     ) -> Self {
         let topo = structure.topology();
         let n = topo.atoms().len();
-        let mut positions = vec![None; n];
-        if let Some(fr) = frame {
-            for (idx, p) in fr.present_positions() {
-                let s = idx.get();
-                if s < n {
-                    #[expect(
-                        clippy::cast_possible_truncation,
-                        reason = "the viewport uses f32; non-finite results are excluded"
-                    )]
-                    let pos = [p[0] as f32, p[1] as f32, p[2] as f32];
-                    if pos.iter().all(|value| value.is_finite()) {
-                        positions[s] = Some(pos);
-                    }
-                }
-            }
-        }
+        let positions = viewport_positions(frame, n);
         let mut atoms = Vec::with_capacity(n);
         for (slot, atom) in topo.atoms().iter().enumerate() {
             let z = atom.element().atomic_number().unwrap_or(0);
@@ -160,7 +145,7 @@ impl Molecule {
             let res = topo.residue(atom.residue());
             let residue_number = res
                 .and_then(|r| r.auth_sequence().or(r.label_sequence()))
-                .and_then(|sn| sn.numeric())
+                .and_then(axmol_core::ResidueNumber::numeric)
                 .unwrap_or(0);
             let residue_name = res.map(|r| r.name().to_string()).unwrap_or_default();
             let chain_id = res
@@ -338,6 +323,28 @@ fn max_bonds(z: u8) -> u8 {
     elements::max_bonds(z)
 }
 
+fn viewport_positions(
+    frame: Option<&axmol_core::CoordinateFrame>,
+    atom_count: usize,
+) -> Vec<Option<[f32; 3]>> {
+    let mut positions = vec![None; atom_count];
+    if let Some(frame) = frame {
+        for (index, position) in frame.present_positions() {
+            if let Some(slot) = positions.get_mut(index.get()) {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "the viewport uses f32 and excludes non-finite results"
+                )]
+                let position = position.map(|coordinate| coordinate as f32);
+                if position.iter().all(|value| value.is_finite()) {
+                    *slot = Some(position);
+                }
+            }
+        }
+    }
+    positions
+}
+
 /// Distance-based bonding, using the target's own rule.
 ///
 /// `ObjectMoleculeConnect` @0x24bfb8 accepts a pair when
@@ -422,8 +429,8 @@ fn infer_bonds(atoms: &[AtomView], source: &[Atom], cutoff: f32) -> Vec<BondView
 ///   other side rejects the pair outright (0x24c4ac-0x24c4b4, so no H-H bond).
 /// * otherwise `s1` starts at `connect_cutoff`, plus 0.2 if *j* is sulfur
 ///   (0x24c4c0-0x24c4d4), replaced by `s9 = connect_cutoff + 0.2` if *i* is
-///   sulfur (0x24c4d8-0x24c4dc), and finally replaced by `s11 = connect_cutoff
-///   - 0.2` if *j* is hydrogen (0x24c4e0-0x24c4e4) - the last select wins, so
+///   sulfur (0x24c4d8-0x24c4dc), and finally replaced by
+///   `s11 = connect_cutoff - 0.2` if *j* is hydrogen (0x24c4e0-0x24c4e4), so
 ///   hydrogen beats sulfur.
 ///
 /// Label: observed (the 0.2 offsets are the literal immediates 0x3e4ccccd,
@@ -515,7 +522,7 @@ impl Style {
 
 impl Default for Style {
     /// Every numeric default below is the value stored in the target's
-    /// CSettingInfo table by `___cxx_global_var_init` (0x19adac..0x1a0a00);
+    /// `CSettingInfo` table by `___cxx_global_var_init` (0x19adac..0x1a0a00);
     /// the row number is the setting index. Evidence
     /// `ev_979b4b54d7faf5244ec8f8fc2507e10994fdabc78b94510746cf5109fee308a0`;
     /// label: observed. `solvent_radius` (index 5) is the base for the `dots`
@@ -743,7 +750,10 @@ mod camera_tests {
                     delta.signum()
                 }
             };
-            assert_eq!([direction(dx), direction(dy)], pointer.map(direction));
+            assert_eq!(
+                [dx, dy].map(|delta| direction(delta).to_bits()),
+                pointer.map(|delta| direction(delta).to_bits())
+            );
         }
 
         camera.set_angles(0.0, 0.0);

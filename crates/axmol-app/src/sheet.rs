@@ -156,8 +156,8 @@ pub fn parse_sheet(text: &str) -> Result<Vec<Row>, String> {
             skip_ws(b, &mut i);
             let v = read_value(b, &mut i)?;
             match key.as_str() {
-                "name" => row.name = v.as_text().unwrap_or("").to_owned(),
-                "group" => row.group = v.as_text().unwrap_or("").to_owned(),
+                "name" => v.as_text().unwrap_or("").clone_into(&mut row.name),
+                "group" => v.as_text().unwrap_or("").clone_into(&mut row.group),
                 "value" => row.value = v,
                 "estimated" => row.estimated = v.as_bool().unwrap_or(false),
                 _ => {}
@@ -181,10 +181,7 @@ pub fn parse_sheet(text: &str) -> Result<Vec<Row>, String> {
 }
 
 fn skip_ws(b: &[u8], i: &mut usize) {
-    while matches!(
-        b.get(*i),
-        Some(&b' ') | Some(&b'\n') | Some(&b'\t') | Some(&b'\r')
-    ) {
+    while matches!(b.get(*i), Some(&b' ' | &b'\n' | &b'\t' | &b'\r')) {
         *i += 1;
     }
 }

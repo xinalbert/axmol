@@ -13,9 +13,11 @@
 //! a rule that ignored the radii, the cutoff or a per-element margin would fail
 //! rather than pass by accident.
 //!
-//! Everything measured here is AXMol's own behaviour. Nothing runs the
+//! Everything measured here is `AXMol`'s own behaviour. Nothing runs the
 //! reference program; the labels (observed / derived / estimated) live in the
 //! sheet and in MECHANICS.md.
+
+use std::fmt::Write as _;
 
 use crate::elements;
 use crate::raster;
@@ -27,9 +29,6 @@ use axmol_io::ImportFormat;
 /// How many rows this module binds. A new row must add a check or the run
 /// fails, which is what keeps the sheet and the code from drifting apart.
 const BOUND_ROWS: usize = 53;
-
-/// The compiled-in sheet, so a headless run checks the very file the reader
-/// parses and cannot be pointed at a stale copy.
 
 const FIX_NEAR: &str = include_str!("../assets/near.pdb");
 const FIX_HH: &str = include_str!("../assets/hh.pdb");
@@ -90,7 +89,7 @@ impl Check {
 /// excluded by a same-residue rule: element symbol in columns 77-78 so no
 /// symbol-from-coordinate fallback is exercised; coordinates in the columns the
 /// reader parses.
-fn atom_line(serial: u32, z: u8, pos: [f64; 3], resi: u32) -> String {
+fn atom_line(serial: usize, z: u8, pos: [f64; 3], resi: usize) -> String {
     let symbol = elements::by_atomic_number(z).0;
     format!(
         "ATOM  {:>5} {:<4} {:<3} {:<1}{:>4}    {:>8.3}{:>8.3}{:>8.3}{:>6.2}{:>6.2}          {:>2}\n",
@@ -101,7 +100,7 @@ fn atom_line(serial: u32, z: u8, pos: [f64; 3], resi: u32) -> String {
 fn pdb(atoms: &[(u8, [f64; 3])]) -> String {
     let mut s = String::from("HEADER    SELFTEST\n");
     for (k, (z, p)) in atoms.iter().enumerate() {
-        s.push_str(&atom_line(k as u32 + 1, *z, *p, k as u32 + 1));
+        s.push_str(&atom_line(k + 1, *z, *p, k + 1));
     }
     s.push_str("END\n");
     s
@@ -117,25 +116,25 @@ fn two_atoms(z_a: u8, z_b: u8, d: f64) -> String {
 /// slots: a triangle (2.60r apart at n=3), a tetrahedron (1.63r at n=4), a
 /// trigonal bipyramid (1.41r at n=5), an octahedron (1.41r at n=6), a cube's
 /// corners (1.15r at n=7 or 8).
-fn spread(n: usize, r: f64) -> Vec<[f64; 3]> {
-    let t = 1.0 / 3f64.sqrt();
-    match n {
+fn spread(count: usize, r: f64) -> Vec<[f64; 3]> {
+    let corner_scale = 1.0 / 3f64.sqrt();
+    match count {
         0 => Vec::new(),
         3 => (0..3)
             .map(|k| {
-                let a = std::f64::consts::PI * 2.0 * (k as f64) / 3.0;
-                [r * a.cos(), r * a.sin(), 0.0]
+                let angle = std::f64::consts::PI * 2.0 * f64::from(k) / 3.0;
+                [r * angle.cos(), r * angle.sin(), 0.0]
             })
             .collect(),
-        4 => vec![[r, r, r], [r, -r, -r], [-r, r, -r], [-r, -r, r]]
-            .iter()
-            .map(|p| [p[0] * t, p[1] * t, p[2] * t])
+        4 => [[r, r, r], [r, -r, -r], [-r, r, -r], [-r, -r, r]]
+            .into_iter()
+            .map(|point| point.map(|coordinate| coordinate * corner_scale))
             .collect(),
         5 => {
-            let mut v = spread(3, r);
-            v.push([0.0, 0.0, r]);
-            v.push([0.0, 0.0, -r]);
-            v
+            let mut points = spread(3, r);
+            points.push([0.0, 0.0, r]);
+            points.push([0.0, 0.0, -r]);
+            points
         }
         6 => vec![
             [r, 0.0, 0.0],
@@ -146,18 +145,18 @@ fn spread(n: usize, r: f64) -> Vec<[f64; 3]> {
             [0.0, 0.0, -r],
         ],
         7 | 8 => {
-            let a = r * t;
-            let mut v = Vec::new();
-            for sx in [-a, a] {
-                for sy in [-a, a] {
-                    for sz in [-a, a] {
-                        if v.len() < n {
-                            v.push([sx, sy, sz]);
+            let edge = r * corner_scale;
+            let mut points = Vec::new();
+            for sx in [-edge, edge] {
+                for sy in [-edge, edge] {
+                    for sz in [-edge, edge] {
+                        if points.len() < count {
+                            points.push([sx, sy, sz]);
                         }
                     }
                 }
             }
-            v
+            points
         }
         _ => spread(3, r),
     }
@@ -193,7 +192,10 @@ fn margin_for(z_a: u8, z_b: u8) -> f64 {
 
 /// The half-sum of the two tabulated van der Waals radii.
 fn half_sum(z_a: u8, z_b: u8) -> f64 {
-    (f64::from(elements::vdw_radius(z_a)) + f64::from(elements::vdw_radius(z_b))) / 2.0
+    f64::midpoint(
+        f64::from(elements::vdw_radius(z_a)),
+        f64::from(elements::vdw_radius(z_b)),
+    )
 }
 
 /// The centre-to-centre distance at which a pair stops bonding.
@@ -215,9 +217,9 @@ fn bonds_at_the_edge(z_a: u8, z_b: u8) -> bool {
 
 /// How many bonds touch the centre atom of a generated cluster.
 fn centre_bonds(z_centre: u8, z_n: u8, n: usize, r: f64) -> usize {
-    load(&cluster(z_centre, z_n, n, r))
-        .map(|m| m.bonds.iter().filter(|b| b.a == 0 || b.b == 0).count())
-        .unwrap_or(usize::MAX)
+    load(&cluster(z_centre, z_n, n, r)).map_or(usize::MAX, |m| {
+        m.bonds.iter().filter(|b| b.a == 0 || b.b == 0).count()
+    })
 }
 
 /// How many pixels a CPU render lifts off the background, on a camera framed
@@ -226,11 +228,7 @@ fn lit_pixels(mol: &Molecule, style: &Style, width: u32, height: u32) -> usize {
     let mut cam = Camera::default();
     cam.fit(mol.radius);
     let frame = raster::render(mol, &cam, style, width, height, &[]);
-    let bg = [
-        (style.background[0] * 255.0) as i32,
-        (style.background[1] * 255.0) as i32,
-        (style.background[2] * 255.0) as i32,
-    ];
+    let bg = raster::to_u8(style.background).map(i32::from);
     frame
         .rgba
         .chunks_exact(4)
@@ -337,7 +335,7 @@ fn check_row(row: &Row, style: &Style) -> Check {
         let table = elements::EXPECTED_VALENCE
             .iter()
             .find(|e| e.0 == z)
-            .map(|e| i64::from(e.1));
+            .map(|e| f64::from(e.1));
         // One element that is not this one, plenty of neighbours, spaced so they
         // cannot bond to each other: the centre must stop at its own capacity.
         let (z_n, count) = if z == 1 { (6u8, 4usize) } else { (7u8, 8usize) };
@@ -347,10 +345,10 @@ fn check_row(row: &Row, style: &Style) -> Check {
         let want = row.value.numbers().first().copied();
         return match want {
             Some(want)
-                if table == Some(want as i64)
+                if table == Some(want)
                     && got == allowed
                     && got <= count
-                    && (z != 1 || want == 1.0) =>
+                    && (z != 1 || matches!(want, 1.0)) =>
             {
                 Check::pass(
                     row,
@@ -445,7 +443,7 @@ fn check_row(row: &Row, style: &Style) -> Check {
             let full = 2.0 * f64::from(elements::vdw_radius(6));
             let not_full_sum = !bonded(6, 6, full);
             let h_limit = limit_for(1, 6);
-            let moves_with_element = h_limit != limit_for(6, 6)
+            let moves_with_element = h_limit.to_bits() != limit_for(6, 6).to_bits()
                 && bonded(1, 6, h_limit - 0.01)
                 && !bonded(1, 6, h_limit + 0.01);
             if row_number(row) == Some(0.5) && not_full_sum && moves_with_element {
@@ -595,6 +593,11 @@ fn check_row(row: &Row, style: &Style) -> Check {
         }
         "named colours with a decoded triple" => {
             let shipped = elements::NAMED_COLORS.len();
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "the sheet count uses whole palette rows and is checked against the palette length"
+            )]
             let decoded = row_number(row).unwrap_or(0.0) as usize;
             if decoded > 0 && shipped >= decoded {
                 Check::pass(
@@ -624,7 +627,7 @@ fn check_row(row: &Row, style: &Style) -> Check {
             let bad: Vec<String> = listed
                 .iter()
                 .copied()
-                .filter(|c| elements::named_color(c).is_none() || !offered.iter().any(|w| *w == *c))
+                .filter(|c| elements::named_color(c).is_none() || !offered.contains(c))
                 .map(str::to_owned)
                 .collect();
             // And the drawing path must really use them: carbon, nitrogen,
@@ -963,17 +966,17 @@ pub fn report(checks: &[Check]) -> String {
             Status::Fail => "FAIL",
         };
         let tag = if c.estimated { " [estimated]" } else { "" };
-        s.push_str(&format!(
-            "{mark} {}/{}{}: {}\n",
-            c.group, c.name, tag, c.detail
-        ));
+        writeln!(s, "{mark} {}/{}{}: {}", c.group, c.name, tag, c.detail)
+            .expect("writing to a String cannot fail");
     }
-    s.push_str(&format!(
-        "selftest: {} of {} checks pass, {} fail\n",
+    writeln!(
+        s,
+        "selftest: {} of {} checks pass, {} fail",
         pass,
         checks.len(),
         checks.len() - pass
-    ));
+    )
+    .expect("writing to a String cannot fail");
     s
 }
 
