@@ -31,6 +31,7 @@
 | DSSP1 | completed | `mkdssp` 逐帧计算、来源切换和 cartoon 接入 | 1CRN 的 46 个原码全部吻合，缺失主链和旧任务失效回归及 Metal 双帧 PNG 通过 | 参考版本 4.6.1，保留原文件注释 |
 | DSSP2 | completed | 无二级结构注释的蛋白记录默认计算 DSSP | 文件注释优先、配体跳过、默认逐帧 PNG、命令切换 | 使用已有后台计算 |
 | DSSP3 | completed | 5b、5c 的独立 DSSP 边界样本与断链修复 | 500 个残基、104 个 β 配对与公开 4.6.1 结果一致。链断点、供体及双帧 PNG 回归通过 | [样本和复跑命令](../../crates/axmol-app/tests/fixtures/dssp/README.md) |
+| DSSP4 | completed | 内置 Rust DSSP，接入桌面 Auto 与 `dssp on` | 546 个残基原码与 4.6.1 一致。turn、104 个 β 配对、断链与 Metal 双帧 PNG 通过 | 1HQ3 内置计算赋值 755 个残基，无需外部程序 |
 | CMD2 | completed | 支持按链和元素的 `color by` 写法，补充缺少 `mkdssp` 时的配置提示 | 应用测试、严格 Clippy、1HQ3 原生窗口复跑通过 | 在 DSSP 4.6.1 环境中赋值 755 个残基 |
 | REPR1 | completed | 桌面新结构默认 cartoon | 1CRN 混合场景和 1HQ3 的默认与显式 cartoon 的 Metal PNG 一致，22 项原生窗口回归通过 | 无可绘制 cartoon 时用 spheres |
 | DOC1 | pending | 多对象会话、表面和测量 | 多对象状态和历史会话回读 | 保存稳定身份 |
@@ -96,7 +97,7 @@
 - 桌面载入、选择、着色与投影共用类型化命令。透视为默认，可从 View 菜单或 `projection orthographic` 切换正交。正交相机和 XYZ 使用会话 1.4。 [命令速查](../user-guide/desktop-commands.md) · [JSON Schema 1.4](../benchmark-grounded-method-research/rust-molecular-viewer/session-1.4.schema.json)
 - macOS 在系统菜单栏显示 AXMol 菜单，Windows 在窗口顶部显示菜单。文件、选择、投影和表示开关由菜单提供。表示参数、光照、测量和导入通过菜单按需打开，每次显示一个侧栏面板。 [桌面菜单](../user-guide/desktop-commands.md#桌面菜单)
 - 线框按键级显示，支持端点分色、单端可见的半键与键拾取。拾取日志标明来源、键级、两端原子及对象和实例。
-- 桌面默认用文件注释绘制蛋白 cartoon。活动蛋白记录缺少注释时，自动后台计算该帧的 DSSP。`dssp on` 强制计算，`dssp file` 只用文件注释，`dssp auto` 恢复默认。`dssp list` 显示残基编号、原码和可用的 altloc。切帧和切换对象会使旧任务失效。 [使用方法](../user-guide/desktop-commands.md#按帧计算蛋白二级结构)
+- 桌面默认用文件注释绘制蛋白 cartoon。活动蛋白记录缺少注释时，内置 Rust DSSP 在后台计算该帧。`dssp on` 强制计算，`dssp file` 只用文件注释，`dssp auto` 恢复默认。`dssp list` 显示残基编号、原码和可用的 altloc。切帧和切换对象会使旧任务失效。 [使用方法](../user-guide/desktop-commands.md#按帧计算蛋白二级结构)
 - 分子表面 GPU 拾取返回三角形或点编号和 Å 坐标，并另外报告关联原子。实体、线框、点和透明表面使用相同的命中契约。 [GPU 表示计划](../benchmark-grounded-method-research/rust-molecular-viewer/gpu-representation-plan.md)
 - 新视图的 `show surface` 默认生成 SES 并按链着色。混有水和其他原子的结构默认排除水。VdW 和 SAS 使用场梯度插值法线。 [桌面命令速查](../user-guide/desktop-commands.md)
 - 普通 `.xyz`、`.xyz.gz` 和 XYZ 文本粘贴已接入。按块载入独立记录，保持元素、标题和 Å 坐标。
@@ -124,6 +125,7 @@
 
 ## 验证
 
+- 内置 Rust DSSP 的 546 个残基原码与 PDB-REDO 4.6.1 参考结果一致，另核对 3/4/5-turn 标记与 104 个 β 配对的方向。macOS Metal 上 129 项应用测试通过，含双帧 PNG 与 22 项原生窗口回归。1HQ3 在外部 DSSP 路径无效时完成 755 个残基赋值和 PNG 导出。Windows x64 MSVC 交叉严格 Clippy 通过。 [样本和复跑命令](../../crates/axmol-app/tests/fixtures/dssp/README.md)
 - 按需侧栏通过 egui 交互回归。全 workspace 通过 210 项测试，含 22 项 macOS 原生窗口回归，跳过性能基准。macOS AppKit 菜单操作及 Windows x64 MSVC 严格 Clippy 复测通过。
 - macOS AppKit 自动操作菜单，核对实际菜单层级、全选、投影及 Cartoon 勾选同步，验证原生打开对话框弹出、取消及取消后菜单继续响应。129 项应用测试通过，含 22 项 macOS 原生窗口回归。格式检查、macOS 严格 Clippy、Windows x64 MSVC 交叉检查及严格 Clippy、无桌面 feature 领域测试通过。
 - 使用 `mkdssp 4.6.1` 复算 1CRN，A 链的 46 个原码与上游公开结果逐残基一致。Metal 双帧回归中，移开部分主链后 THR 2 从 E 变为 coil，两个帧的导出均反映各自的计算结果。恢复文件模式并回到首帧后，PNG 与首帧初始画面逐像素一致。 [1CRN 上游记录](https://pdb-redo.eu/dssp/db/pdb_00001crn/legacy)
@@ -151,7 +153,7 @@
 
 ## 验收边界
 
-- DSSP 调用外部 `mkdssp`。每个载入源缓存最近一次活动记录与帧的结果。计算使用当前帧的 N、Cα、C、O，按 PDB 坐标精度 0.001 Å 写入，使用笛卡尔距离。计算模式和派生结果在当前桌面会话内生效。5b、5c 的独立样本固定在 4.6.1。
+- 内置 DSSP 使用当前帧 N、Cα、C、O 的双精度笛卡尔 Å 坐标，不使用周期镜像。缺失主链、TER 和肽键断点切段，跨链 β 桥可正常识别。每个载入源缓存最近一次活动记录与帧的结果。计算模式和派生结果在当前桌面会话内生效。兼容对照固定为 4.6.1，覆盖二级结构赋值，溶剂可及性未纳入。
 - 周期距离搜索遇到极端斜晶胞的遍历超限或数值问题时返回错误。替代构象的成键校验限同一残基。
 - 分子网格自动回退最多至 1.0 Å，仍超过预算时提示缩小目标集合。OpenDX 固定网格保留原顶点上限。
 - 轨迹按用户提供的原子行序绑定，校验轨迹记录长度以及可用的原子数；`.mdcrd` 按配套结构的原子数检查行宽。轨迹索引上限为 100 万源帧，解码缓存上限为 256 MiB 和 64 帧。建索引和手动跳帧同步执行，播放读帧在后台执行。TRR、DCD、AMBER NetCDF 和 AMBER ASCII 会话使用内嵌保存，在 128 MiB 解压 JSON 预算内保存坐标、晶胞、可用时间和活动帧。

@@ -73,11 +73,11 @@ cargo run --locked -p axmol-app -- \
 
 ## 按帧计算蛋白二级结构
 
-侧栏 **Secondary structure** 默认设为 **Auto**。有二级结构注释的记录使用文件注释。蛋白记录缺少注释时，AXMol 调用 `mkdssp` 计算活动帧，切帧时自动更新。可用 `dssp on` 强制计算，`dssp file` 仅使用文件注释，或 `dssp auto` 恢复自动模式。
+侧栏 **Secondary structure** 默认设为 **Auto**。有二级结构注释的记录使用文件注释。蛋白记录缺少注释时，AXMol 使用内置 Rust DSSP 在后台计算活动帧，切帧时自动更新。可用 `dssp on` 强制计算，`dssp file` 仅使用文件注释，或 `dssp auto` 恢复自动模式。
 
-`dssp list` 显示残基的 DSSP 原码。`coil` 是有效的空白状态，`missing backbone` 表示缺少计算所需的主链原子，`unassigned` 表示上游未返回赋值。
+`dssp list` 显示残基的 DSSP 原码。`coil` 是有效的空白状态，`missing backbone` 表示缺少计算所需的主链原子 N、Cα、C 或 O。
 
-从含 `mkdssp` 的环境启动 AXMol，也可用 `AXMOL_MKDSSP` 指定可执行文件的绝对路径。已验证版本为 4.6.1。使用 conda-forge 安装时，激活对应环境后启动 AXMol，使 `mkdssp` 能找到其数据文件。计算失败时，日志显示诊断，cartoon 使用可用的文件注释或主链轨迹。 [mkdssp 使用说明](https://github.com/PDB-REDO/dssp/blob/v4.6.1/doc/mkdssp.md)
+内置计算无需安装 `mkdssp` 或设置 `AXMOL_MKDSSP`。计算失败时，日志显示诊断，cartoon 使用可用的文件注释或主链轨迹。
 
 脚本会等活动帧计算完成。用 `--run 'dssp list'` 或 `--run 'save molecule.png'` 可查看赋值或导出当前 cartoon。手动选择的模式随当前载入源生效，打开结构或会话时采用自动模式。
 

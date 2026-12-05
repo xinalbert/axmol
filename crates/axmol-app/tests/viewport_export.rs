@@ -335,7 +335,7 @@ fn cpu_viewport_matches_the_displayed_frame() {
 }
 
 #[test]
-#[ignore = "opens a native desktop window and requires mkdssp 4.6.1"]
+#[ignore = "opens a native desktop window"]
 fn desktop_auto_dssp_recalculates_after_switching_frames_and_updates_png() {
     let dir = tempfile::tempdir().unwrap();
     let source = include_str!("../../axmol-io/tests/fixtures/rcsb/1crn.pdb");
@@ -397,11 +397,11 @@ fn desktop_auto_dssp_recalculates_after_switching_frames_and_updates_png() {
     assert!(log.contains("molecular viewport: wgpu"), "{log}");
     assert!(!log.contains("DSSP failed"), "{log}");
     assert!(
-        log.contains("DSSP 4.6.1: record 1, frame 1, 46 assigned residues"),
+        log.contains("DSSP Rust: record 1, frame 1, 46 assigned residues"),
         "{log}"
     );
     let (first, second) = log
-        .split_once("DSSP 4.6.1: record 1, frame 2, 46 assigned residues")
+        .split_once("DSSP Rust: record 1, frame 2, 46 assigned residues")
         .unwrap_or_else(|| panic!("{log}"));
     assert!(
         first

@@ -83,7 +83,7 @@ M5 的 `API1` 从 CMD1 的类型化命令入手，分步交付无窗口 Python �
 
 5b、5c 已使用 1UBQ、1TTA 和 1FHA 验证。AXMol 用 `mkdssp 4.6.1` 复算，500 个残基的原码、3/4/5-turn 标记及 104 个 β 配对的伙伴与方向和公开结果一致。另用 `TER` 断链变体验证 α 螺旋在断点截断，并确认下一段首个残基仍正常赋值。缺失主链与只有 Cα 的情况由独立测试覆盖。 [样本和复跑命令](../../../crates/axmol-app/tests/fixtures/dssp/README.md)
 
-桌面默认按记录选择来源。有文件注释时直接使用，蛋白记录没有注释时自动调用 `mkdssp`。`dssp on`、`dssp file` 和 `dssp auto` 可切换来源。
+桌面默认按记录选择来源。存在文件注释时直接使用，蛋白记录没有注释时由内置 Rust DSSP 按活动帧计算。`dssp on`、`dssp file` 和 `dssp auto` 可切换来源。内置实现直接使用 Å 坐标，覆盖螺旋、β 桥与 β 链、turn、bend 和 PPII 的逐残基赋值。
 
 <a id="file-format-expansion"></a>
 

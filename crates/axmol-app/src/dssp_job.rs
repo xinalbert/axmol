@@ -1,7 +1,6 @@
 //! Desktop lifecycle for secondary structure derived from the active frame.
 
 use std::{
-    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -279,8 +278,6 @@ impl AxmolApp {
             let topology = document_object.shared_topology();
             let frame = Arc::clone(&target.frame);
             let terminated = structure.chain_terminations(index).to_vec();
-            let program = std::env::var_os("AXMOL_MKDSSP")
-                .map_or_else(|| PathBuf::from("mkdssp"), PathBuf::from);
             let cancel = Arc::new(AtomicBool::new(false));
             let worker_cancel = Arc::clone(&cancel);
             let (sender, result) = mpsc::channel();
@@ -288,7 +285,6 @@ impl AxmolApp {
                 .name("axmol-dssp".into())
                 .spawn(move || {
                     let _ = sender.send(dssp::calculate(
-                        &program,
                         &topology,
                         &frame,
                         &terminated,

@@ -62,7 +62,8 @@
 | `crates/axmol-app/src/session/trajectory.rs` | 会话外部 XTC 引用 | 相对路径、帧数和 SHA-256 验证 | 复用已索引文件和源原子顺序 |
 | `crates/axmol-io/src/session.rs` | 会话结构快照 | 持久 ID、拓扑、帧与导入注释 | `session` feature，归一化结构重建 |
 | `crates/axmol-app/src/representation.rs` | 主链表示数据 | `Backbone`、分段、采样、截面及 B-factor 半径 | 蛋白 cartoon、ribbon 和 Putty |
-| `crates/axmol-app/src/representation/dssp.rs` | DSSP 输入输出适配 | `Assignment`、主链构象、外部 `mkdssp` | 残基身份映射、缺失主链和样式映射 |
+| `crates/axmol-app/src/representation/dssp.rs` | 内置 DSSP 与 cartoon 衔接 | `Assignment`、主链构象、连续段 | 残基身份映射、缺失主链和样式映射 |
+| `crates/axmol-app/src/representation/dssp/rules.rs` | 帧内 DSSP 赋值 | 氢键、β 梯状配对、螺旋、turn、bend、PPII | 当前帧的 Å 坐标、可取消计算 |
 | `crates/axmol-app/tests/fixtures/dssp/` | 独立 DSSP 边界样本 | 1UBQ、1TTA、1FHA 主链坐标与公开 4.6.1 参考表 | 螺旋起止、孤立和跨链 β 配对、断链首残基 |
 | `crates/axmol-app/src/representation/nucleic.rs` | 核酸表示几何 | C4′/P 锚点、链断点、支杆与碱基底板 | 核酸 cartoon 和残基归属 |
 | `crates/axmol-app/src/surface.rs` | 表面场前置数据 | 半径、探针、Gaussian 参数、网格预算、空间分桶、缓存键 | VdW/SAS/SES/Gaussian 网格输入或科学边界变化 |

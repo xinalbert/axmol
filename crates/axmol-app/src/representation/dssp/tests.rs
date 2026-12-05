@@ -1,3 +1,5 @@
+use std::{collections::BTreeMap, fmt::Write as _};
+
 use super::*;
 use axmol_io::{ImportFormat, import_text};
 
@@ -8,66 +10,7 @@ const UBIQUITIN: &str = include_str!("../../../tests/fixtures/dssp/1ubq.pdb");
 const REFERENCE: &[u8] = b" EE SSHHHHHHHHHHHTTT  HHHHHHHHS EE SSS   GGG  ";
 
 #[test]
-fn missing_mkdssp_error_names_the_configured_path_and_resolution() {
-    let dir = tempfile::tempdir().unwrap();
-    let program = dir.path().join("mkdssp");
-    let error = run_mkdssp(&program, "", &AtomicBool::new(false)).unwrap_err();
-    assert!(error.contains(&program.display().to_string()));
-    assert!(error.contains("PATH"));
-    assert!(error.contains("AXMOL_MKDSSP"));
-}
-
-#[test]
-fn legacy_rows_keep_raw_codes_and_reject_duplicate_sites() {
-    let imported = import_text(ImportFormat::Pdb, PDB).unwrap();
-    let structure = &imported.structures()[0];
-    let input = || Input::new(structure.topology(), &structure.frames()[0], &[]).unwrap();
-    let rows = [
-        "==== DSSP version 4.6.1 ====",
-        "  #  RESIDUE AA STRUCTURE",
-        "    1    1 A T              ",
-        "    2    2 A T  B           ",
-        "    3    3 A C  P           ",
-        "    4        !              ",
-    ]
-    .join("\n");
-    let result = input().read_result(&rows).unwrap();
-    assert_eq!(result.version, "4.6.1");
-    assert_eq!(result.assigned_count(), 3);
-    assert!(matches!(
-        result.states[0],
-        ResidueState::Complete {
-            code: Some(Code(b' ')),
-            ..
-        }
-    ));
-    assert!(matches!(
-        result.states[1],
-        ResidueState::Complete {
-            code: Some(Code(b'B')),
-            ..
-        }
-    ));
-    assert!(matches!(
-        result.states[2],
-        ResidueState::Complete {
-            code: Some(Code(b'P')),
-            ..
-        }
-    ));
-    assert!(matches!(
-        result.states[3],
-        ResidueState::Complete { code: None, .. }
-    ));
-    assert!(
-        input()
-            .read_result(&format!("{rows}\n    5    1 A T  H"))
-            .is_err()
-    );
-}
-
-#[test]
-fn missing_oxygen_breaks_a_segment_and_ca_only_needs_no_executable() {
+fn missing_oxygen_breaks_a_segment_and_ca_only_is_unassigned() {
     let imported = import_text(ImportFormat::Pdb, PDB).unwrap();
     let structure = &imported.structures()[0];
     let topology = structure.topology();
@@ -89,24 +32,12 @@ fn missing_oxygen_breaks_a_segment_and_ca_only_needs_no_executable() {
         .unwrap()
     };
     let missing = frame(&|atom| index(atom.residue()) != 4 || atom.name() != "O");
-    let input = Input::new(topology, &missing, &[]).unwrap();
+    let input = Input::new(topology, &missing, &[], &AtomicBool::new(false)).unwrap();
     assert!(matches!(input.states[4], ResidueState::MissingBackbone));
     assert_eq!(input.segments[0], vec![0, 1, 2, 3]);
     assert_eq!(input.segments[1][0], 5);
-    assert!(
-        input
-            .pdb
-            .contains("\nTER      17      CYS A   4\nATOM     18")
-    );
     let ca_only = frame(&|atom| atom.name() == "CA");
-    let result = calculate(
-        Path::new("unavailable-mkdssp"),
-        topology,
-        &ca_only,
-        &[],
-        &AtomicBool::new(false),
-    )
-    .unwrap();
+    let result = calculate(topology, &ca_only, &[], &AtomicBool::new(false)).unwrap();
     assert_eq!(result.assigned_count(), 0);
     assert!(
         result
@@ -117,29 +48,25 @@ fn missing_oxygen_breaks_a_segment_and_ca_only_needs_no_executable() {
 }
 
 #[test]
-#[ignore = "requires mkdssp 4.6.1 via AXMOL_MKDSSP or PATH"]
-fn mkdssp_matches_all_reference_residues_and_shapes() {
-    let program = reference_program();
+fn rust_dssp_matches_all_reference_residues_and_shapes() {
     let imported = import_text(ImportFormat::Pdb, PDB).unwrap();
     let structure = &imported.structures()[0];
     let frame = &structure.frames()[0];
     let assignment = calculate(
-        &program,
         structure.topology(),
         frame,
         structure.chain_terminations(0),
         &AtomicBool::new(false),
     )
     .unwrap();
-    assert_eq!(assignment.version, "4.6.1");
+    assert_eq!(assignment.version, "Rust");
     assert_eq!(assignment.assigned_count(), 46);
     let actual: Vec<_> = assignment
         .states
         .iter()
         .map(|state| match state {
             ResidueState::Complete {
-                code: Some(Code(code)),
-                ..
+                code: Code(code), ..
             } => *code,
             other => panic!("unexpected residue state {other:?}"),
         })
@@ -158,8 +85,7 @@ fn mkdssp_matches_all_reference_residues_and_shapes() {
 }
 
 #[test]
-#[ignore = "requires mkdssp 4.6.1 via AXMOL_MKDSSP or PATH"]
-fn mkdssp_matches_public_helix_turns_and_beta_bridge_partners() {
+fn rust_dssp_matches_public_helix_turns_and_beta_bridge_partners() {
     for (name, pdb, reference) in [
         (
             "1UBQ",
@@ -180,26 +106,18 @@ fn mkdssp_matches_public_helix_turns_and_beta_bridge_partners() {
         let imported = import_text(ImportFormat::Pdb, pdb).unwrap();
         let structure = &imported.structures()[0];
         let topology = structure.topology();
+        let cancelled = AtomicBool::new(false);
         let input = Input::new(
             topology,
             &structure.frames()[0],
             structure.chain_terminations(0),
+            &cancelled,
         )
         .unwrap();
-        let output = run_mkdssp(&reference_program(), &input.pdb, &AtomicBool::new(false))
-            .unwrap_or_else(|error| panic!("{name}: {error}"));
-
         let sites = author_sites(topology);
-        let mut rows = BTreeMap::new();
-        for row in residue_rows(&output) {
-            let number: usize = row[..5].trim().parse().unwrap();
-            let sequence = row[5..10].trim().parse().unwrap();
-            let slot = input.residues[&(row.as_bytes()[11], sequence)];
-            assert!(rows.insert(number, (slot, row)).is_none());
-        }
-
-        let assignment = input.read_result(&output).unwrap();
-        assert_eq!(assignment.version, "4.6.1", "{name}");
+        let slots: Vec<_> = input.segments.iter().flatten().copied().collect();
+        let classification = rules::classify(&input.backbone, &cancelled).unwrap();
+        let assignment = input.assignment(classification.codes);
         let mut shapes = vec![None; sites.len()];
         assignment.annotate(&mut shapes);
         let mut remaining: BTreeMap<_, _> = reference
@@ -207,24 +125,38 @@ fn mkdssp_matches_public_helix_turns_and_beta_bridge_partners() {
             .filter(|line| !line.starts_with('#'))
             .map(|line| line.split_once('\t').unwrap())
             .collect();
-        for &(slot, row) in rows.values() {
+        for (i, &slot) in slots.iter().enumerate() {
             let site = &sites[slot];
             let expected = remaining
                 .remove(site.as_str())
                 .unwrap_or_else(|| panic!("{name} unexpected residue {site}"));
             let code = match assignment.states[slot] {
                 ResidueState::Complete {
-                    code: Some(Code(b' ')),
-                    ..
+                    code: Code(b' '), ..
                 } => '.',
                 ResidueState::Complete {
-                    code: Some(Code(code)),
-                    ..
+                    code: Code(code), ..
                 } => char::from(code),
                 ref other => panic!("{name} {site}: {other:?}"),
             };
-            let turns = row[18..21].replace(' ', ".");
-            let partners = reference_bridge_partners(row, &rows, &sites);
+            let turns = std::str::from_utf8(&classification.turns[i]).unwrap();
+            let mut partners: Vec<_> = classification.partners[i]
+                .iter()
+                .flatten()
+                .map(|&(j, direction)| {
+                    let direction = match direction {
+                        rules::Direction::Parallel => "parallel",
+                        rules::Direction::Antiparallel => "antiparallel",
+                    };
+                    format!("{}/{direction}", sites[slots[j]])
+                })
+                .collect();
+            partners.sort_unstable();
+            let partners = if partners.is_empty() {
+                "-".to_owned()
+            } else {
+                partners.join(",")
+            };
             assert_eq!(
                 format!("{code}\t{turns}\t{partners}"),
                 expected,
@@ -240,14 +172,6 @@ fn mkdssp_matches_public_helix_turns_and_beta_bridge_partners() {
                 expected_shape,
                 "{name} {site}"
             );
-
-            if name == "1UBQ" && site == "A:37" {
-                // Pro37 accepts a hydrogen bond for the isolated 4-turn and cannot donate one.
-                assert_eq!(&row[13..14], "P");
-                assert_eq!(row[39..50].trim(), "0, 0.0");
-                assert_eq!(row[61..72].trim(), "0, 0.0");
-                assert_eq!(row[72..83].trim(), "4,-0.6");
-            }
         }
         assert!(
             remaining.is_empty(),
@@ -257,8 +181,7 @@ fn mkdssp_matches_public_helix_turns_and_beta_bridge_partners() {
 }
 
 #[test]
-#[ignore = "requires mkdssp 4.6.1 via AXMOL_MKDSSP or PATH"]
-fn mkdssp_does_not_extend_alpha_helix_across_a_ter_record() {
+fn rust_dssp_does_not_extend_alpha_helix_across_a_ter_record() {
     let mut with_break = String::new();
     for line in UBIQUITIN.lines() {
         writeln!(with_break, "{line}").unwrap();
@@ -273,14 +196,13 @@ fn mkdssp_does_not_extend_alpha_helix_across_a_ter_record() {
         let structure = &imported.structures()[0];
         let topology = structure.topology();
         let assignment = calculate(
-            &reference_program(),
             topology,
             &structure.frames()[0],
             structure.chain_terminations(0),
             &AtomicBool::new(false),
         )
         .unwrap();
-        assert_eq!(assignment.version, "4.6.1");
+        assert_eq!(assignment.version, "Rust");
         assert_eq!(assignment.assigned_count(), 76);
         author_sites(topology)
             .into_iter()
@@ -301,10 +223,17 @@ fn mkdssp_does_not_extend_alpha_helix_across_a_ter_record() {
     assert_eq!(broken["A:29"], "H");
 }
 
-fn reference_program() -> std::path::PathBuf {
-    std::env::var_os("AXMOL_MKDSSP")
-        .unwrap_or_else(|| "mkdssp".into())
-        .into()
+#[test]
+fn cancelled_assignment_returns_an_error() {
+    let imported = import_text(ImportFormat::Pdb, PDB).unwrap();
+    let structure = &imported.structures()[0];
+    let result = calculate(
+        structure.topology(),
+        &structure.frames()[0],
+        &[],
+        &AtomicBool::new(true),
+    );
+    assert!(matches!(result, Err(error) if error == "DSSP cancelled"));
 }
 
 fn author_sites(topology: &Topology) -> Vec<String> {
@@ -322,37 +251,4 @@ fn author_sites(topology: &Topology) -> Vec<String> {
             format!("{chain}:{number}{insertion}")
         })
         .collect()
-}
-
-fn residue_rows(output: &str) -> impl Iterator<Item = &str> {
-    output
-        .lines()
-        .skip_while(|line| !line.trim_start().starts_with("#  RESIDUE AA STRUCTURE"))
-        .skip(1)
-        .filter(|line| !line.trim().is_empty() && line.as_bytes()[13] != b'!')
-}
-
-fn reference_bridge_partners(
-    row: &str,
-    rows: &BTreeMap<usize, (usize, &str)>,
-    sites: &[String],
-) -> String {
-    let mut partners = Vec::new();
-    for (label, number) in row[23..25].bytes().zip([&row[25..29], &row[29..33]]) {
-        let number = number.trim().parse::<usize>().unwrap();
-        if number != 0 {
-            let direction = match label {
-                b'a'..=b'z' => "parallel",
-                b'A'..=b'Z' => "antiparallel",
-                _ => panic!("invalid bridge label in {row}"),
-            };
-            partners.push(format!("{}/{direction}", sites[rows[&number].0]));
-        }
-    }
-    partners.sort_unstable();
-    if partners.is_empty() {
-        "-".into()
-    } else {
-        partners.join(",")
-    }
 }

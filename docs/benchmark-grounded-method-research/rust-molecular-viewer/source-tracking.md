@@ -120,6 +120,7 @@
 - **β 折叠。** 两个候选残基及其各自前后邻居形成两个局部三肽窗口。上游检查四种双氢键模式，分别对应平行、反平行 β 桥。孤立桥标 B，相邻桥可组成 ladder，并进一步归并至 sheet。E 表示参与延伸 β 链段的残基。[桥配对](https://github.com/PDB-REDO/dssp/blob/v4.6.1/libdssp/src/dssp.cpp#L836-L858) · [梯形配对与赋值](https://github.com/PDB-REDO/dssp/blob/v4.6.1/libdssp/src/dssp.cpp#L872-L1107)
 - **输出与样本。** CLI 支持带注释的 mmCIF 与传统逐残基格式。核查的 1CRN 公开结果文件头为 DSSP 4.6.1、2026-04-21。读取 A 链的全部 46 行，按 STRUCTURE 列汇总并与仓库 PDB 的 HELIX/SHEET 区间对照。用 conda-forge 的 `mkdssp 4.6.1` 从仓库 1CRN 的主链坐标复算，按残基对齐的全部 46 个原码与公开输出吻合。 [命令说明](https://github.com/PDB-REDO/dssp/blob/v4.6.1/doc/mkdssp.md) · [1CRN 公开计算结果](https://pdb-redo.eu/dssp/db/pdb_00001crn/legacy) · [实施与验收](implementation-plan.md#dssp-assignment)
 - **边界回归。** 2026-12-05 下载 1UBQ、1TTA 和 1FHA 坐标及 PDB-REDO 的 4.6.1 参考表。核查 `ResidueToDSSPLine` 的 3/4/5-turn、BP1/BP2 和桥标签列，将内部行号映射回作者链、编号和插入码。通过 1TTA A/B 链复现简写 `TER` 导致下一段首个残基丢失，写为 PDB 3.3 完整记录后通过复验。 [样本与摘要](../../../crates/axmol-app/tests/fixtures/dssp/README.md) · [传统格式源码](https://github.com/PDB-REDO/dssp/blob/v4.6.1/libdssp/src/dssp-io.cpp) · [PDB TER 定义](https://www.wwpdb.org/documentation/file-format-content/format33/sect9.html#TER)
+- **内置 Rust 实现。** 以 v4.6.1 为参考，核对 Cα 9 Å 的候选范围、N–H 重建、氢键能量阈值及供体的两个受体、β bulge 合并、H/G/I 的覆盖顺序和 PPII 默认连续三残基。AXMol 沿用其构象选择和断链规则，断点首个残基不跨段重建供体，直接使用当前帧的双精度 Å 坐标。比较逐残基赋值、3/4/5-turn 标记和 β 桥的伙伴及方向。 [v4.6.1 计算规则](https://github.com/PDB-REDO/dssp/blob/v4.6.1/libdssp/src/dssp.cpp) · [v4.6.1 默认参数](https://github.com/PDB-REDO/dssp/blob/v4.6.1/src/mkdssp.cpp#L63-L69)
 
 <a id="file-format-sources"></a>
 
