@@ -1582,27 +1582,29 @@ impl eframe::App for AxmolApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.draw_sidebar(ui);
+
+        egui::CentralPanel::default().show(ui, |ui| {
+            self.draw_viewport(ui);
+        });
+    }
+}
+
+impl AxmolApp {
+    fn draw_sidebar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::left("console")
             .resizable(true)
             .default_size(330.0)
             .show(ui, |ui| {
                 ui.heading("AXMol");
                 ui.separator();
-                egui::ScrollArea::vertical()
-                    .id_salt("log")
-                    .auto_shrink([false, false])
-                    .stick_to_bottom(true)
-                    .show(ui, |ui| {
-                        for line in &self.log {
-                            ui.label(line);
-                        }
-                    });
-                ui.separator();
                 ui.horizontal(|ui| {
                     ui.label(">");
                     let r = ui.add_sized(
                         [ui.available_width(), 22.0],
-                        egui::TextEdit::singleline(&mut self.cmd).hint_text("command — help"),
+                        egui::TextEdit::singleline(&mut self.cmd)
+                            .id(egui::Id::new("console_command"))
+                            .hint_text("command — help"),
                     );
                     let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
                     if (r.lost_focus() && enter) || enter && r.has_focus() {
@@ -1612,6 +1614,17 @@ impl eframe::App for AxmolApp {
                         }
                     }
                 });
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .id_salt("log")
+                    .max_height(ui.available_height() / 3.0)
+                    .auto_shrink([false, true])
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        for line in &self.log {
+                            ui.label(line);
+                        }
+                    });
                 ui.separator();
                 egui::ScrollArea::vertical()
                     .id_salt("panels")
@@ -1661,18 +1674,14 @@ impl eframe::App for AxmolApp {
                                 }
                             });
                         });
+                        if let Some(mol) = self.mol.as_ref() {
+                            ui.separator();
+                            ui.label(mol.name.clone());
+                            ui.label(mol.selection_report());
+                        }
+                        self.record_controls(ui);
                     });
-                if let Some(mol) = self.mol.as_ref() {
-                    ui.separator();
-                    ui.label(mol.name.clone());
-                    ui.label(mol.selection_report());
-                }
-                self.record_controls(ui);
             });
-
-        egui::CentralPanel::default().show(ui, |ui| {
-            self.draw_viewport(ui);
-        });
     }
 }
 
@@ -1782,6 +1791,49 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod viewport_input_tests {
     use super::AxmolApp;
+
+    #[test]
+    fn console_accepts_commands_in_a_small_window_with_a_long_log() {
+        let mut app = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
+        app.log
+            .extend((0..80).map(|index| format!("Log line {index}")));
+        let context = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(720.0, 480.0));
+        let mut draw = |events| {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            context
+                .run_ui(input, |ui| app.draw_sidebar(ui))
+                .drop_without_applying_deltas();
+            context
+                .read_response(egui::Id::new("console_command"))
+                .unwrap()
+        };
+        let response = draw(Vec::new());
+        assert!(screen.contains_rect(response.rect));
+        let position = response.rect.center();
+        let click = |pressed| egui::Event::PointerButton {
+            pos: position,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        draw(vec![egui::Event::PointerMoved(position), click(true)]);
+        draw(vec![click(false)]);
+        draw(vec![egui::Event::Text("help".into())]);
+        draw(vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        assert!(app.cmd.is_empty());
+        assert!(app.log.iter().any(|line| line == "> help"));
+    }
 
     #[test]
     fn pointer_drag_rotates_the_viewport_in_the_drag_direction() {
