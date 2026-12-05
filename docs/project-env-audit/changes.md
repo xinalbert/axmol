@@ -223,3 +223,8 @@
 
 - AMBER ASCII 使用现有 Rust 文件读取、轨迹索引和缓存。固定样本由 MDTraj 1.11.1.post1 写出并回读。
 - 格式、工作区默认 139 项、无桌面 feature 领域测试 4 项、Metal 桌面二进制 79 项、原生窗口 19 项及严格 I/O Clippy 通过。严格 app Clippy 仍报告既有诊断。
+
+## 2026-12-05 16:02 +0800 桌面严格 Clippy
+
+- Rust 1.97.1 下，`cargo clippy --locked --workspace --all-targets -- -D warnings` 通过，覆盖桌面二进制和测试目标。
+- 格式检查、147 项工作区默认测试、54 项桌面自检、82 项 Apple M1 Pro Metal 桌面测试和 20 项原生窗口测试通过，跳过性能基准。

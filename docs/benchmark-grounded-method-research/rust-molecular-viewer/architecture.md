@@ -131,7 +131,7 @@ pub struct AtomRef {
 ### 5.1 身份与索引
 
 - 文件 serial、文件 atom id、作者残基号、Vec 下标、GPU picking ID 是不同概念。
-- `AtomKey` 是拓扑内稳定身份；`AtomIndex` 是当前紧凑数组的位置。仅在拓扑不可变时可以稳定映射，不能向外暴露裸下标作为永久身份。
+- `AtomKey`、`ResidueKey` 和 `ChainKey` 包含所属拓扑的运行时身份与局部单基编号。构建器和拓扑查找会拒绝外部键。`AtomIndex` 表示当前拓扑紧凑数组中的位置，会话继续使用持久标识重建引用。
 - `ObjectKey` 建议使用带代数的运行时句柄；会话使用持久 Object UUID 和可序列化 atom key，并在加载时重建运行时映射。
 - 多个对象可以共享 `Arc<Topology>`；每个场景实例另有 transform 和 InstanceId。
 - 内部 frame/state 从 0 开始；面向用户的状态编号从 1 开始，命令边界统一转换。
@@ -144,6 +144,8 @@ pub struct AtomRef {
 
 固定拓扑轨迹可以复用拓扑；每帧携带 `TopologyId` 和 `TopologyRevision`，两者共同校验兼容性。多个 MODEL 不保证原子集合和顺序相同。导入器先按化学身份匹配，再选择共享拓扑加缺失掩码，或拆成独立结构；不得只按行号叠帧。PyMOL 的测试已有不同 model 原子数不同的案例。[P5]
 
+导入记录与桌面 Document 通过 `Arc<Topology>` 共享同一份不可变拓扑。
+
 ### 5.3 元数据和化学语义
 
 残基需要同时保存内部 ID、`auth_seq_id`、`label_seq_id`、插入码；链保存 `auth_asym_id` 和 `label_asym_id`。字符串编号和缺失值应原样保留，数值范围比较使用可解析的数值投影。不要把所有 chain 压成一个 char。[P6]
@@ -151,6 +153,8 @@ pub struct AtomRef {
 建议把反复出现的 atom name、residue name、chain name 做字符串池化；坐标、颜色、半径和掩码保持连续数组。首期不追求所有字段完全 SoA，避免 accessor 复杂度超过收益。
 
 altloc 必须保留，并给出明确活动构象策略。同一残基关联原子的构象选择应保持一致，不能逐原子挑最高 occupancy 后拼出不存在的混合构象。显式兼容的空白 altloc 原子可与选定构象共用；推断键必须遵守构象兼容规则。
+
+桌面距离成键跳过同一残基内各自带有不同 altloc 标签的原子对。空白 altloc 可以参与成键，文件显式键照常读取。跨残基沿用原有距离规则。
 
 键应至少保存 `order`、`kind` 和 `source`。区分共价键、配位连接，以及未知键级；输入文件、化学组件字典、几何推断的来源不能混为一谈。建议优先采用可靠显式连接和模板，冲突给诊断；距离推断只作为受约束的兜底，使用共价半径与价态/构象规则，不把 VdW 半径直接当成成键半径。PyMOL CIF reader 单独处理组件键和 struct_conn。[P6]
 
@@ -197,7 +201,7 @@ PDB/mmCIF 先做解析器评估。pdbtbx 可作为纯 Rust 候选，但其 READM
 
 建议采用 `tokens -> AST -> query plan -> AtomSet`，先用递归下降或现成 parser 库处理明确的小语法。`AtomSet` 按对象存位图，附 topology revision，不能跨不同原子顺序直接做位运算。
 
-当前 `axmol-select` 已实现 topology-bound `AtomSet`、递归下降 parser 和静态 evaluator；`axmol-app` 实现 document-owned object/instance scene、冻结或显式 live 的 named query、`within`/`around`/`byres` 与 PBC evaluator。已支持 `all`、`none`、`chain`、`resi`、`label_resi`、`name`、`element`、`object`、`instance`、bare named reference、括号和 `not/and/or`，优先级为 `not > and > or`；`chain` 与 `resi` 默认匹配 author 字段，`label_resi` 显式匹配 label 编号。空间计算使用 scene coordinate 和 angstrom；`around` 排除 source，`within` 包含临界值。PBC 必须显式选用，当前仅允许相同、未平移 instance 与相等 unit cell；缺失坐标不参与。没有空间索引、任意矩阵变换或 active-altloc 策略。
+当前 `axmol-select` 已实现 topology-bound `AtomSet`、递归下降 parser 和静态 evaluator；`axmol-app` 实现 document-owned object/instance scene、冻结或显式 live 的 named query、`within`/`around`/`byres` 与 PBC evaluator。已支持 `all`、`none`、`chain`、`resi`、`label_resi`、`name`、`element`、`object`、`instance`、bare named reference、括号和 `not/and/or`，优先级为 `not > and > or`；`chain` 与 `resi` 默认匹配 author 字段，`label_resi` 显式匹配 label 编号。空间计算使用 scene coordinate 和 angstrom；`around` 排除 source，`within` 包含临界值。显式 PBC 仅适用于同一未平移实例，且当前帧须带有晶胞。缺失坐标不参与。没有空间索引、任意矩阵变换或 active-altloc 策略。
 
 最小语义契约：
 
@@ -210,6 +214,8 @@ PDB/mmCIF 先做解析器评估。pdbtbx 可作为纯 Rust 候选，但其 READM
 - 命名表达式引用要检测循环；导入/删除/拓扑变化后不能静默使用过期集合。
 
 空间距离默认使用当前显示状态、应用对象/实例变换后的场景坐标，不启用 PBC minimum-image。PBC 是显式查询模式，需要相容的周期盒；assembly 副本需保留 instance 身份，不能把多个位置无条件折叠为同一个 AtomRef。
+
+启用 PBC 时，core 按晶胞基矢搜索全局最短镜像，正交晶胞直接逐轴取最短距离。斜晶胞按部分笛卡尔位移剪枝，遍历超出 4,096 步或数值无法解析时返回距离计算错误。
 
 第一版先做原子级和残基级选择。assembly 暂只保留数据和实例接口；开放副本选择时扩展结果为 `(object, instance, atom)`，并明确命令是作用于单个实例还是共享结构。
 
