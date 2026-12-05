@@ -60,6 +60,10 @@ M5 的 `API1` 从 CMD1 的类型化命令入手，分步交付无窗口 Python �
 
 第 8 项的桌面对象身份、多源载入和切帧已实施。追加结构保留原始 Å 坐标，切换活动对象保留各源文件的选区与视图编辑状态。GPU 和 CPU 测试验证相同源 serial 的拾取归属。PDB 导入按化学身份对齐重排的 MODEL，原子集合不同的 MODEL 继续作为独立记录。已对齐的帧可用缺失掩码表达缺坐标。连续轨迹播放随第 11 项的 MD 数据入口推进。[桌面对象与拾取](../../../crates/axmol-app/src/desktop_scene.rs) · [实施记录](../../project-implementation-tracker/current.md)
 
+第 9 项的视口对象树与多来源会话已接入。组及对象支持嵌套、排序、显隐和批量显示编辑。右栏操作与控制台、启动脚本共用 `scene` 命令；组隐藏按层级生效，组着色和表示应用到现有后代对象。多对象表面和跨对象测量仍列在后续工作。 [桌面使用与脚本](../../user-guide/desktop-commands.md#右侧对象树与-scene-命令) · [会话格式](session-format.md)
+
+第 9 项同时提供 PyMOL 式当前选区 `(sele)`。视口点选按残基或原子跨对象累积。右栏和控制台共用选区操作，选择成员沿用会话中的稳定原子引用。高亮通过 GPU 合成黄色轮廓，配色、遮挡和拾取沿用各表示。 [点选、表示和配色](../../user-guide/desktop-commands.md#视口点选与-sele)
+
 #### 后续 GPU 表示
 
 蛋白和核酸 cartoon、ribbon、Putty、VdW、SAS、SES 和 Gaussian 已接入共用 GPU 深度与拾取路径。10a–10c 的分子表面以及 7c 的 Putty 和标准核酸 cartoon 已通过 Metal 与 macOS 原生 PNG 验收。10d 的 Gaussian、原子标量着色和规则 OpenDX 等值面已通过 Metal 离屏验收。Gaussian 与 OpenDX 的原生 PNG 待解锁复验。 [实现分工、依赖与验收](gpu-representation-plan.md) · [当前进度](../../project-implementation-tracker/current.md)

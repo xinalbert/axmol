@@ -10,15 +10,85 @@ macOS 在屏幕顶部显示 AXMol 菜单，Windows 在 AXMol 窗口顶部显示�
 
 | 菜单 | 常用操作 |
 | --- | --- |
-| **File** | 打开结构、会话或地图，添加结构，绑定轨迹，保存会话和视口 PNG。**Show Import Panel** 打开对象列表和文本导入。 |
-| **Selection** | 全选、清除或反选活动结构的原子。 |
-| **View** | 切换透视和正交投影，适配场景大小，打开场景和光照面板。 |
+| **File** | 打开结构、会话或地图，添加结构，绑定轨迹，保存会话和视口 PNG。**Show Import Panel** 打开文本导入。 |
+| **Selection** | 全选或反选活动结构的原子，或清除场景当前选区。 |
+| **View** | 切换透视和正交投影，适配场景大小，开关右侧 Objects 树，打开场景和光照面板。 |
 | **Representation** | 开关 Cartoon、Sticks、Surface 等表示，按链、元素或标量着色，打开表示参数面板。 |
 | **Measurements** | 打开测量面板，在视口中拾取原子并查看结果。 |
 
 左栏专用于日志和命令。通过 **View → Show Scene Panel** 可查看活动结构、原子与键数、二级结构来源、记录和轨迹帧。其他面板也从相应菜单按需打开，每次显示一个，点面板标题栏的 × 关闭。原生菜单不可用时，窗口顶部的 **Panels** 菜单提供面板入口。
 
-在右侧分子视口内拖动可旋转、滚动可缩放、点击可拾取。拖动离开视口或经过浮窗时，旋转暂停，移回视口后从当前位置继续。左栏的滚动用于查看日志。
+在中间分子视口内拖动可旋转、滚动可缩放、点击可拾取。拖动离开视口或经过浮窗时，旋转暂停，移回视口后从当前位置继续。左栏的滚动用于查看日志。
+
+## 右侧对象树与 `scene` 命令
+
+**Objects** 位于 3D 视口右侧。点击对象名称切换活动对象，点击组名称或 `+`、`-` 展开和折叠。拖到组名可移入该组，拖到行间可排序。每行直接显示 **A**（重命名、移动、解散组）、**S**（显示对象、组或表示）、**H**（隐藏对象、组或表示）、**L**（视口名称标签）和 **C**（配色）。窄窗口会自动收起右栏，为视口留出空间。
+
+桌面命令框和启动参数 `--run` 使用同一套命令。输入 `help scene` 查看完整用法。`scene list` 同时列出组和对象的节点 ID、层级、有效显隐状态及活动对象。每个载入的来源对应一个对象节点，切换来源内的 record 或 frame 时节点 ID 保持不变。旧命令 `objects` 和 `object` 继续使用 Document 对象 ID。
+
+| 操作 | 命令 |
+| --- | --- |
+| 开关右栏、展开或折叠 | `scene panel show`、`scene panel hide`、`scene expand 3`、`scene collapse 3` |
+| 调整右栏宽度 | `scene panel width 300`，单位为逻辑点，范围为 184–420，实际宽度受窗口大小限制。 |
+| 创建、重命名、解散组 | `scene group "My complex"`、`scene rename 3 Complex`、`scene ungroup 3` |
+| 移动及排序 | `scene move 1 3` 将 1 移入组 3。`scene move 1 root` 移到根层。`scene before 2 1` 将 2 移到 1 所在层并排在它前面。 |
+| 激活对象、取景 | `scene focus 2`、`scene fit` |
+| 显隐对象或组 | `scene show 3`、`scene hide 3` |
+| 着色 | `scene color 3 cyan`、`scene color 2 0.2 0.7 0.9`、`scene color 3 element`、`scene color 3 chain` |
+| 表示 | `scene repr 3 show sticks`、`scene repr 2 hide spheres`。可用 `sticks`、`spheres`、`lines`、`cartoon`、`ribbon` 和 `putty`。 |
+| 对象名称标签 | `scene label 3 show` 或 `scene label 3 hide`，可对对象或组使用。组操作应用到现有后代对象。 |
+| 撤销树或批量样式修改 | `scene undo` |
+
+隐藏组会同时从绘制与拾取中移除组内对象，重新显示组时沿用各子节点原有的显隐设置。组配色和表示操作应用到组内现有的所有层级对象，颜色和表示随对象跨记录保留。`scene repr` 的作用单位是整个对象，同类表示的原子掩码会被清除。单个选区仍可通过 `show`、`hide`、`color` 操作。Surface 和测量使用活动对象，可先 `scene focus ID`，再执行 `show surface` 或测量命令。
+
+从仓库根目录运行下面的示例。新场景中两个来源的 ID 是 1、2，随后创建的组是 3。
+
+```sh
+cargo run --locked -p axmol-app -- \
+  --open crates/axmol-io/tests/fixtures/rcsb/1crn.pdb \
+  --run 'append crates/axmol-io/tests/fixtures/rcsb/1crn.cif' \
+  --run 'scene group Comparison' \
+  --run 'scene move 1 3' \
+  --run 'scene move 2 3' \
+  --run 'scene color 3 cyan' \
+  --run 'scene hide 2' \
+  --run 'scene list' \
+  --run 'save_session comparison.axmol'
+```
+
+组关系、顺序、节点 ID、显隐、配色、表示和对象名称标签保存在 `.axmol` 会话。用 `open_session comparison.axmol` 或下次启动时用 `--open comparison.axmol` 恢复。 [会话格式](../benchmark-grounded-method-research/rust-molecular-viewer/session-format.md)
+
+## 视口点选与 `(sele)`
+
+左键点击 3D 结构会把命中的残基加入当前选区，再点击已完整选中的残基会移除它。点选可跨对象累积，点击视口背景清空选区。用 `sele mode atom` 切换至原子模式。点到键时使用距离鼠标较近的端点，点到 cartoon 时原子模式使用该残基的主链锚点。
+
+选中原子后，右侧 **Objects** 顶部显示 **(sele)** 和原子数。点击 **(sele)** 切换黄色轮廓。**A** 清空选区或切换拾取模式，**S** 与 **H** 调整选中原子的表示，**L** 显隐原子名称，**C** 给选区配色。Cartoon、ribbon 和 putty 的显示范围按残基展开。原子名称最多同时显示 256 个。
+
+默认以黄色描边标记可见选区，保留原子和表示的配色。轮廓随相机和遮挡更新，并进入 PNG 导出。Cartoon、ribbon 和 putty 按残基描边，线框按键描边，任一可见端点选中即可标记该键。隐藏的表示仍可保留选区成员。
+
+| 操作 | 命令 |
+| --- | --- |
+| 用表达式设置整场景选区 | `select sele, chain A and resi 10-20` |
+| 从当前选区保留一部分 | `select sele, sele and name CA` |
+| 查看数量、清空选区 | `sele count`、`unselect` |
+| 切换拾取粒度 | `sele mode atom`、`sele mode residue` |
+| 显示、隐藏选区的表示 | `show sticks, sele`、`hide spheres, sele` |
+| 给选区配色 | `color magenta, sele`、`color by chain, sele`、`color 0.2 0.7 0.9, sele` |
+| 显隐轮廓与原子名称 | `sele highlight show`、`sele highlight hide`、`sele label show`、`sele label hide` |
+| 开始或取消测量拾取 | `measure pick bond distance`、`measure cancel` |
+
+`select EXPR` 和 `create NAME, EXPR` 按活动对象执行。带有 `sele,` 的选择命令会在每个对象的当前记录中求值，`within` 和 `around` 的距离范围也在各对象内计算。坐标帧切换和会话重开按原子身份恢复成员。高亮、原子标签和拾取模式使用当前窗口的设置。
+
+`scene undo` 撤销最近一次选区配色或表示修改。表面仍通过活动对象的 `show surface, sele` 或 `hide surface, sele` 调整，并使用 `undo`。测量拾取只使用活动对象上的原子。
+
+在控制台输入 `help select` 查看命令速查。以下命令也可逐条通过启动参数 `--run` 执行。
+
+```text
+select sele, chain A and resi 10-20
+show sticks, sele
+color magenta, sele
+sele highlight show
+```
 
 ## 从结构到 PNG
 
@@ -59,7 +129,7 @@ cargo run --locked -p axmol-app -- \
 | --- | --- | --- |
 | 载入 | `open "model.pdb"`、`append "ligand.sdf"` | `open` 替换当前结构场景，`append` 添加结构。 |
 | 对象与帧 | `objects`、`object 1`、`record 2`、`frame 2` | `objects` 列出对象 ID，`object` 切换活动对象。记录和帧序号从 1 起计。 |
-| 选择与保存 | `select chain A and name CA`、`create trace, chain A and name CA`、`select trace` | 选择 Cα、保存命名选区并重新调用。`unselect` 清除当前选区高亮。 |
+| 选择与保存 | `select chain A and name CA`、`create trace, chain A and name CA`、`select trace` | 选择 Cα、保存命名选区并重新调用。`unselect` 清空整场景的当前选区。 |
 | 着色 | `color by chain`、`color by element` | 按链或元素着色，也可简写为 `color chain` 或 `color element`。 |
 | 表示与颜色 | `show sticks, ligand`、`hide everything`、`color cyan` | 可给表示指定表达式。`color cyan` 应用于当前选区，空选区时应用到整个活动结构。 |
 | 测量 | `dist 0 1`、`measure bend angle 0 1 2`、`measure list` | 使用活动记录的原子索引，从 0 起计。距离以 Å 显示，角度以度显示。 |
