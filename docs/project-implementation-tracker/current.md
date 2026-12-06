@@ -25,8 +25,10 @@
 | Step | Status | Deliverable | Verification | Notes |
 | --- | --- | --- | --- | --- |
 | CMD1 | completed | Open、Select、Color 的桌面类型化执行入口 | GUI、控制台与启动载入共用执行，载入和选择错误保留当前状态 | 库层共享执行见 API1-CMD |
+| CMD3 | completed | 鼠标操作回显可重放的命令 | 验证旋转、缩放、跨对象点选、序列拖选及面板高度重放。通过 macOS Metal 和原生窗口回归、Windows x64 MSVC 交叉 Clippy | [鼠标操作与命令速查](../user-guide/desktop-commands.md#鼠标操作与命令回显) |
 | DROP1 | completed | 窗口消费 egui 文件拖放事件并执行 Open 或 Add | 通过 egui 拖放事件回归及 3 项原生打开／追加回归。用户的 1HQ3 通过原生 `--open` 载入并导出 PNG | Finder 手势未自动复测 |
 | CAM1 | completed | 透视与正交投影 | CPU、Metal、拾取、原生 PNG 和旧会话兼容通过 | 默认透视，正交状态存入 1.4 |
+| CAM2 | completed | 右键拖动平移场景，左键拖动旋转 | 2× DPI 鼠标手势、视口边界与命令重放，macOS Metal 和 CPU 原生窗口像素对照通过 | `pan X Y` 使用现有会话相机字段 |
 | BOND1 | completed | 线框键级、半键及键拾取 | 双键、三键、芳香虚实线、C–O 分色及相同源原子编号的双对象拾取 | 各线段共享其所属键的拾取身份 |
 | DSSP1 | completed | `mkdssp` 逐帧计算、来源切换和 cartoon 接入 | 1CRN 的 46 个原码全部吻合，缺失主链和旧任务失效回归及 Metal 双帧 PNG 通过 | 参考版本 4.6.1，保留原文件注释 |
 | DSSP2 | completed | 无二级结构注释的蛋白记录默认计算 DSSP | 文件注释优先、配体跳过、默认逐帧 PNG、命令切换 | 使用已有后台计算 |
@@ -38,6 +40,12 @@
 | UI5 | completed | 紧凑对象树与行内 A/S/H/L/C 菜单 | 顶层对象左对齐、组内缩进、184 点按钮布局、菜单操作与原生 PNG 验证通过 | 标签显示对象名称，复用 `scene` 与会话 |
 | SELE1 | completed | 视口点选、右栏 `(sele)` 和控制台共享当前选区 | 跨对象点选、测量模式、会话往返、184 点栏宽交互、Metal 拾取及 1TII 原生截图通过 | 默认残基点选，使用已有会话格式保存选中原子 |
 | SELE2 | completed | 当前选区使用轮廓高亮 | Metal 像素、拾取 ID、CPU 合成对照、23 项原生窗口回归及 1TII PNG 通过 | 复用可见像素 ID，沿用选区高亮命令 |
+| LOOK1 | completed | 柔光、经典、平光预设及视口背景 | 1CRN 和 1TII 同姿态 Metal 截图、GPU/CPU 背景像素、会话与对象切换验证通过 | 柔光关闭镜面反射，复用现有环境光与漫反射 |
+| CONSOLE1 | completed | 控制台语法着色和 Tab 补全 | egui 键盘事件、输入历史、原生帮助截图验证通过 | 补全常用命令和参数 |
+| LOOK2 | completed | 菜单打开独立的 Appearance 浮窗，控制台和脚本可调相同参数 | egui 滑块与命令同步、AppKit 菜单勾选和 1CRN Metal 截图通过 | 浮窗可与 Scene 面板并存 |
+| SELE3 | completed | 视口上方显示活动对象的链、序列和非水小分子，支持单击、拖选和多选 | 插入码、对象切换、egui 手势、命令和 1CRN Metal 高亮通过 | 使用拓扑中的已加载残基，按序列位置选择并支持按需隐藏 |
+| SELE4 | completed | 链名和序列按行对齐，拖动下沿调整序列区高度，支持双向滚动 | egui 拖动分隔线和跨行选区通过，核对 1TII Metal 整窗截图 | 横向滚动时固定链名 |
+| REPR2 | completed | 默认组合 cartoon、小分子 sticks 和独立水氧红点 | macOS 原生窗口像素对照与会话回读通过 | 水点可单独切换，旧会话恢复原有显隐 |
 | DOC1 | pending | 多对象表面和跨对象测量 | GPU 表面与测量的归属、拾取和会话回读 | 多来源会话已纳入 DOC1-TREE |
 | JOB1 | pending | 后台导入与几何任务 | 取消、过期结果、脚本顺序 | 有界队列 |
 | FMT1 | in_progress | 11d、11e、11g、11h 的缺失格式 | 普通 XYZ、gzip、粘贴、错误定位和会话回读通过 | 其余格式与配套拓扑待实施 |
@@ -60,7 +68,7 @@
 | SURF5 | completed | 默认 SES、混合结构表面排除水、插值表面法线 | 1TII 原生 PNG 验证红球消失及显式加水和撤销，Metal 双球法线测试通过 | 探针半径 1.4 Å，支持显式 VdW 和水选区 |
 | UI1 | completed | 固定命令框并限制日志高度 | 720 × 480 下长日志、鼠标聚焦与回车执行通过，原生截图确认左栏可见 | 左栏布局修复，沿用现有命令入口 |
 | UI2 | completed | macOS 系统菜单栏与 Windows 窗口菜单栏 | AppKit 菜单、选择、投影及表示勾选、打开文件对话框通过，Windows x64 交叉检查与严格 Clippy 通过 | Windows 窗口交互待实机验收 |
-| UI3 | completed | 原生菜单按需打开表示参数、光照、测量及导入面板 | egui 回归覆盖初始隐藏、切换、关闭和回退入口 | 一次显示一个，原生菜单不可用时显示折叠入口 |
+| UI3 | completed | 原生菜单按需打开场景、表示参数、测量及导入面板 | egui 回归覆盖初始隐藏、切换、关闭和回退入口 | 设置面板一次显示一个，Appearance 另见 LOOK2 |
 | UI4 | completed | 左栏仅显示日志和底部命令框，启动默认聚焦，支持方向键回调当前运行期间的命令历史 | 720 × 480 长日志、首次及连续键盘提交、历史草稿还原、面板焦点、macOS 原生菜单和截图通过 | 场景面板保留 DSSP 和轨迹帧操作，对象操作位于右栏 |
 | MDCRD1 | completed | ASCII 行布局校验与按需解码 | MDTraj 样本、无盒、三值和六值、截断、歧义及错误拓扑通过 | 三值盒沿用源结构盒角或提示采用 90° |
 | MDCRD2 | completed | 桌面绑定、播放与普通会话 | Metal 原生窗口测距、播放、会话重开和 PNG 回归通过 | 复用通用缓存、帧数与会话 |
@@ -100,7 +108,8 @@
 ## 已完成
 
 - 桌面载入、选择、着色与投影共用类型化命令。透视为默认，可从 View 菜单或 `projection orthographic` 切换正交。正交相机和 XYZ 使用会话 1.4。 [命令速查](../user-guide/desktop-commands.md) · [JSON Schema 1.4](../benchmark-grounded-method-research/rust-molecular-viewer/session-1.4.schema.json)
-- macOS 在系统菜单栏显示 AXMol 菜单，Windows 在窗口顶部显示菜单。文件、选择、投影和表示开关由菜单提供。场景、表示参数、光照、测量和导入通过菜单按需打开，每次显示一个独立面板。 [桌面菜单](../user-guide/desktop-commands.md#桌面菜单)
+- macOS 在系统菜单栏显示 AXMol 菜单，Windows 在窗口顶部显示菜单。文件、选择、投影和表示开关由菜单提供。场景、表示参数、测量和导入面板按需打开。 [桌面菜单](../user-guide/desktop-commands.md#桌面菜单)
+- **View → Appearance** 独立打开光照与背景浮窗。浮窗控件即时应用设置，与控制台和启动脚本共用命令。用 `appearance window show` 或 `appearance window hide` 控制浮窗，原生菜单勾选随窗口同步。 [视口光照与背景](../user-guide/desktop-commands.md#视口光照与背景)
 - 线框按键级显示，支持端点分色、单端可见的半键与键拾取。拾取日志标明来源、键级、两端原子及对象和实例。
 - 桌面默认用文件注释绘制蛋白 cartoon。活动蛋白记录缺少注释时，内置 Rust DSSP 在后台计算该帧。`dssp on` 强制计算，`dssp file` 只用文件注释，`dssp auto` 恢复默认。`dssp list` 显示残基编号、原码和可用的 altloc。切帧和切换对象会使旧任务失效。 [使用方法](../user-guide/desktop-commands.md#按帧计算蛋白二级结构)
 - 分子表面 GPU 拾取返回三角形或点编号和 Å 坐标，并另外报告关联原子。实体、线框、点和透明表面使用相同的命中契约。 [GPU 表示计划](../benchmark-grounded-method-research/rust-molecular-viewer/gpu-representation-plan.md)
@@ -121,6 +130,8 @@
 - 内嵌 GRO 的会话写为 1.2，按 `gro_records` 声明能力。含命名测量时同时声明 `named_measurements`。 [JSON Schema 1.2](../benchmark-grounded-method-research/rust-molecular-viewer/session-1.2.schema.json)
 - 桌面可追加结构文件并切换活动对象。每个文件显示其活动记录及当前帧，保留其选区、表示与测量状态。
 - 3D 视口右侧的 Objects 树提供嵌套分组和拖放，每行显示 A、S、H、L、C。GUI、控制台及启动脚本共用 `scene` 命令。多来源、对象树和对象名称标签通过 `.axmol` 1.6 恢复。 [命令速查](../user-guide/desktop-commands.md#右侧对象树与-scene-命令)
+- 3D 视口上方的序列条按活动对象与记录显示残基和非水配体。链名在左，序列逐链分行，单字母格为 12 点宽。拖动下沿调整高度。序列条支持双向滚动，横向滚动时固定链名。鼠标选择及 `sequence` 命令更新 `(sele)`，序列条、右栏计数和 3D 轮廓反映同一选区。 [序列条用法](../user-guide/desktop-commands.md#视口上方的序列条)
+- 新载入结构默认以 cartoon 显示可生成 cartoon 的聚合物，以 sticks 显示小分子和配体，以半径 0.20 Å 的红点显示水氧。水点为独立表示，可随会话保存。 [桌面命令](../user-guide/desktop-commands.md#常用控制台命令)
 - 桌面拾取结果包含 Document 对象与实例，切换兼容帧保留原子身份。多源文件的球棒与主链显示共用相机和深度缓冲。
 - 11i-1 至 11i-4 已交付 PDB、mmCIF、MOL2、SDF/MOL 写出。
 - 桌面 `--all-records` 可按源文件顺序输出独立的 SDF 分子记录，包含该记录的数据项。
@@ -132,6 +143,8 @@
 
 ## 验证
 
+- 序列条覆盖残基 10 与 10A、跨链拖选、Shift 范围与 Ctrl/⌘ 多选、对象切换和选区命令。1CRN Metal 整窗截图核对序列选区、右栏 63 个原子及 3D 黄色轮廓。103 项默认应用测试、119 项含离屏 Metal 的桌面测试、23 项 macOS 原生窗口回归、macOS 和 Windows x64 MSVC 严格 Clippy 通过。Windows 原生窗口交互尚待实机验证。
+- Appearance 的 egui 回归覆盖命令同步、预设、滑块拖动、背景按钮、关闭和多面板并存。macOS AppKit 验证菜单勾选，1CRN Metal 截图核对当前光照和背景。101 项应用默认测试、23 项 macOS 原生窗口回归、格式检查以及 macOS 和 Windows x64 MSVC 严格 Clippy 通过。
 - egui 在 184 点栏宽显示全部五个行内按钮，点击 H、S、L 可执行显隐和标签命令。95 项应用默认测试、严格 Clippy 及 23 项 macOS 原生窗口回归通过。标签随会话重开像素一致，1CRN 标签会话通过 Schema 校验。
 - 对象树通过小窗口布局、宽度调整、egui 拖放、批量样式撤销及旧会话兼容测试。工作区默认测试、无桌面 feature 库测试、应用严格 Clippy、23 项 macOS 原生窗口回归及一个独立 Metal 拾取回归通过。1CRN 终端脚本完成分组、着色、隐藏、保存及截图，生成的多来源会话通过 JSON Schema 校验。
 - 视口输入回归覆盖侧栏、浮窗与拖动越界后重新进入。macOS 原生窗口中，滚动左栏前后的视口 PNG 逐像素一致，滚动右侧视口后结构缩放。130 项应用测试通过，含 22 项 macOS 原生窗口测试。macOS 与 Windows x64 MSVC 严格 Clippy 通过。
@@ -175,6 +188,7 @@
 ## 风险与阻塞
 
 - Windows 原生菜单和文件对话框尚未在 Windows 上交互验收。
+- macOS 原生窗口复跑中，XTC 播放用例曾在 PNG 写出后的 winit 窗口关闭阶段崩溃。该用例单独复跑通过。
 - GPU 分子表面与桌面测量以活动对象为范围。原生鼠标验收受当前执行进程的 macOS 事件发送权限限制。
 
 ## 下一步
@@ -184,4 +198,4 @@
 
 ## 最后更新时间
 
-- 2026-12-05 22:46 +0800
+- 2026-12-06 07:02 +0800

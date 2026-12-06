@@ -13,6 +13,7 @@
 - workspace 成员位于 `crates/`，各包的 Rust 源码和 WGSL 放在包内 `src/`，集成测试和示例分别放在包内 `tests/` 和 `examples/`；根目录 `Cargo.toml` 是 virtual workspace。路径以 [源码布局](crates/README.md) 为准。
 - 目标依赖边界中，`core` 不依赖其他项目 crate；`io/select` 依赖 `core`；`app` 依赖 `core/io/select`。`axmol-app` 的桌面目标包含 wgpu 分子渲染器和 CPU 回退，eframe 负责合成显示和截图。不得产生循环依赖。
 - GUI 不解析分子文件，不直接修改领域状态；业务修改进入 typed Command。Renderer 不推断化学语义、不查询或修改 Document。
+- 改变场景、相机、表示、测量、播放或面板设置的鼠标操作必须有等价的控制台命令，提交时在左栏以 `> 命令` 回显，整行可复制重放。拖动、滚轮和滑块实时更新，手势结束时记录最终值。悬停、滚动浏览及系统窗口管理属于界面导航。
 - 拓扑、坐标帧、显示配置、派生缓存分开；稳定身份、数组索引、GPU pick ID 分开。
 - 桌面分子渲染默认使用 wgpu。新增表示、视口效果和分子出图以 GPU 路径交付和验收。CPU 光栅仅用于 GPU 分子路径不可用时的回退，也可通过 `--cpu-viewport` 显式复现回退。
 - 表示数据准备可在 CPU 上进行，先放在 `axmol-app` 的 representation 模块，独立于 egui/wgpu。需要独立复用时再拆 crate。

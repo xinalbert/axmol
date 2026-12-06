@@ -44,6 +44,32 @@ pub(super) enum SceneCommand<'a> {
 }
 
 impl<'a> SceneCommand<'a> {
+    pub(super) fn console_text(self) -> String {
+        use crate::command::{palette_text, show_hide};
+        let action = match self {
+            Self::List => "list".into(),
+            Self::Panel(show) => format!("panel {}", show_hide(show)),
+            Self::PanelWidth(width) => format!("panel width {width}"),
+            Self::Expand(id, open) => format!("{} {id}", if open { "expand" } else { "collapse" }),
+            Self::Group(name) => format!("group \"{name}\""),
+            Self::Rename(id, name) => format!("rename {id} \"{name}\""),
+            Self::Ungroup(id) => format!("ungroup {id}"),
+            Self::Move(id, Some(group)) => format!("move {id} {group}"),
+            Self::Move(id, None) => format!("move {id} root"),
+            Self::Before(id, sibling) => format!("before {id} {sibling}"),
+            Self::Focus(id) => format!("focus {id}"),
+            Self::Visibility(id, show) => format!("{} {id}", show_hide(show)),
+            Self::Label(id, show) => format!("label {id} {}", show_hide(show)),
+            Self::Color(id, palette) => format!("color {id} {}", palette_text(palette)),
+            Self::Representation(id, kind, show) => {
+                format!("repr {id} {} {}", show_hide(show), kind.name())
+            }
+            Self::Fit => "fit".into(),
+            Self::Undo => "undo".into(),
+        };
+        format!("scene {action}")
+    }
+
     pub fn parse(arguments: &'a str) -> Result<Self, String> {
         let (verb, rest) = split_word(arguments);
         match verb {
@@ -694,6 +720,9 @@ impl AxmolApp {
                 ui.set_min_width(ui.available_width());
                 self.show_object_tree(ui);
             });
+            if let Some(size) = Self::resized_panel(ui, "objects") {
+                self.echo_command(&format!("scene panel width {:.0}", size.x));
+            }
         }
         self.draw_object_name(ui.ctx());
     }

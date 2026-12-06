@@ -953,6 +953,12 @@ fn check_viewport(viewport_args: &[&str], gpu: bool) {
             "--run",
             "png unlabelled.png",
             "--run",
+            "pan 32 -24",
+            "--run",
+            "save panned.png",
+            "--run",
+            "pan 0 0",
+            "--run",
             "dist 0 1",
             "--run",
             "save viewport.png",
@@ -975,8 +981,27 @@ fn check_viewport(viewport_args: &[&str], gpu: bool) {
     let initial = Image::read(&dir.path().join("initial.png"));
     let selected = Image::read(&dir.path().join("selected.png"));
     let unlabelled = Image::read(&dir.path().join("unlabelled.png"));
+    let panned = Image::read(&dir.path().join("panned.png"));
     assert!(initial.rgba != selected.rgba, "selection highlight missing");
     assert!(selected.rgba != unlabelled.rgba, "camera change missing");
+    assert_ne!(unlabelled.rgba, panned.rgba);
+    let mut visible = 0;
+    let mut matches = 0;
+    let background = unlabelled.pixel(0, 0);
+    for y in 24..unlabelled.height {
+        for x in 0..unlabelled.width - 32 {
+            let pixel = unlabelled.pixel(x, y);
+            if pixel != background {
+                visible += 1;
+                let shifted = panned.pixel(x + 32, y - 24);
+                matches += usize::from(pixel.iter().zip(shifted).all(|(a, b)| a.abs_diff(*b) <= 2));
+            }
+        }
+    }
+    assert!(
+        visible > 100 && matches * 100 >= visible * 97,
+        "matched {matches} of {visible} panned molecular pixels"
+    );
     let has_label = |image: &Image| {
         image.rgba.as_chunks::<4>().0.iter().any(|pixel| {
             // Subpixel glyph coverage can leave the brightest pixels slightly blended.

@@ -815,3 +815,41 @@ fn object_tree_session_restores_ids_visibility_colors_and_inactive_styles() {
     assert_eq!(restored.loaded.as_ref().unwrap().node, 2);
     assert_eq!(restored.object_tree.node(1).unwrap().name, "Receptor");
 }
+
+#[test]
+fn viewport_appearance_survives_append_focus_and_session_restore() {
+    let mut viewer = app();
+    assert_eq!(viewer.style.specular, 0.0);
+    viewer.load_text(MODELS, ImportFormat::Pdb, "models.pdb");
+    let folder = tempfile::tempdir().unwrap();
+    let source = folder.path().join("second.xyz");
+    fs::write(&source, "1\nsecond\nC 0 0 0\n").unwrap();
+    viewer.run_command("lighting classic");
+    assert_eq!(viewer.style.specular, 1.0);
+    viewer.run_command("lighting soft");
+    viewer.run_command("set ambient 0.65");
+    viewer.run_command("background #203040");
+    viewer.run_command("background NaN 0 0");
+    assert_eq!(crate::raster::to_u8(viewer.style.background), [32, 48, 64]);
+    viewer.run_command(&format!("append \"{}\"", source.display()));
+    assert_eq!(viewer.loaded.as_ref().unwrap().node, 2);
+    assert_eq!(viewer.style.ambient, 0.65);
+    assert_eq!(viewer.style.specular, 0.0);
+    assert_eq!(crate::raster::to_u8(viewer.style.background), [32, 48, 64]);
+    viewer.run_command("scene focus 1");
+    assert_eq!(viewer.loaded.as_ref().unwrap().node, 1);
+    assert_eq!(crate::raster::to_u8(viewer.style.background), [32, 48, 64]);
+    assert_eq!(viewer.style.ambient, 0.65);
+    let path = folder.path().join("appearance.axmol");
+    viewer.session_command(SessionCommand::Save(&path)).unwrap();
+    let mut restored = app();
+    restored
+        .session_command(SessionCommand::Open(&path))
+        .unwrap();
+    assert_eq!(restored.style.ambient, 0.65);
+    assert_eq!(restored.style.specular, 0.0);
+    assert_eq!(
+        crate::raster::to_u8(restored.style.background),
+        [32, 48, 64]
+    );
+}

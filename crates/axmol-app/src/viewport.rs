@@ -609,7 +609,7 @@ impl Viewport {
             .is_some_and(GpuViewport::surface_status_pending)
     }
 
-    pub fn paint(&self, painter: &egui::Painter, rect: Rect) {
+    pub fn paint(&self, painter: &egui::Painter, rect: Rect, background: [f32; 3]) {
         let id = self
             .gpu
             .as_ref()
@@ -619,7 +619,8 @@ impl Viewport {
             let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
             painter.image(id, rect, uv, Color32::WHITE);
         } else {
-            painter.rect_filled(rect, 0.0, Color32::from_rgb(6, 8, 14));
+            let [r, g, b] = raster::to_u8(background);
+            painter.rect_filled(rect, 0.0, Color32::from_rgb(r, g, b));
         }
     }
 

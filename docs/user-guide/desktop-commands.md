@@ -4,6 +4,8 @@
 
 在命令框按 ↑ / ↓ 可浏览本次运行提交过的命令。选中的命令可以修改，再按 Enter 执行。向下回到最新位置会恢复原先未提交的草稿。
 
+在命令框输入 `sho` 后按 Tab，可补全为 `show`。接着输入 `car` 再按 Tab，可补全为 `show cartoon`。有多个匹配时，命令框上方显示候选，继续按 Tab 可逐个切换，按 Enter 执行。输入框、日志里的命令回显和帮助示例按语法着色，常见警告和错误使用对应的日志颜色。
+
 ## 桌面菜单
 
 macOS 在屏幕顶部显示 AXMol 菜单，Windows 在 AXMol 窗口顶部显示菜单。
@@ -12,13 +14,31 @@ macOS 在屏幕顶部显示 AXMol 菜单，Windows 在 AXMol 窗口顶部显示�
 | --- | --- |
 | **File** | 打开结构、会话或地图，添加结构，绑定轨迹，保存会话和视口 PNG。**Show Import Panel** 打开文本导入。 |
 | **Selection** | 全选或反选活动结构的原子，或清除场景当前选区。 |
-| **View** | 切换透视和正交投影，适配场景大小，开关右侧 Objects 树，打开场景和光照面板。 |
+| **View** | 切换透视和正交投影，适配场景大小，开关序列条、右侧 Objects 树、Scene 面板和 Appearance 浮窗。 |
 | **Representation** | 开关 Cartoon、Sticks、Surface 等表示，按链、元素或标量着色，打开表示参数面板。 |
 | **Measurements** | 打开测量面板，在视口中拾取原子并查看结果。 |
 
-左栏专用于日志和命令。通过 **View → Show Scene Panel** 可查看活动结构、原子与键数、二级结构来源、记录和轨迹帧。其他面板也从相应菜单按需打开，每次显示一个，点面板标题栏的 × 关闭。原生菜单不可用时，窗口顶部的 **Panels** 菜单提供面板入口。
+左栏专用于日志和命令。通过 **View → Show Scene Panel** 可查看活动结构、原子与键数、二级结构来源、记录和轨迹帧。场景、表示参数、测量和导入面板按需显示，每次打开一个。Appearance 浮窗可与这些面板同时打开。点击标题栏的 × 可关闭对应窗口。原生菜单不可用时，窗口顶部的 **Panels** 菜单提供面板入口。
 
-在中间分子视口内拖动可旋转、滚动可缩放、点击可拾取。拖动离开视口或经过浮窗时，旋转暂停，移回视口后从当前位置继续。左栏的滚动用于查看日志。
+在分子视口内按住左键拖动可旋转，按住右键拖动可整体平移，滚轮可缩放。左键单击拾取原子或残基，右键单击清除临时测量或取消正在进行的测量拾取。拖动离开视口或经过浮窗时暂停，移回视口后从当前位置继续。左栏的滚动用于查看日志。
+
+## 鼠标操作与命令回显
+
+在左栏日志中选中一整行 `> 命令`，复制到命令框并按 Enter 即可执行。拖动旋转或平移、滚轮缩放、调整滑块和拖动面板边缘时，界面实时更新，手势结束后只记录最终值。悬停、展开菜单以浏览选项和滚动阅读日志等属于界面导航。
+
+| 鼠标操作 | 日志命令示例 |
+| --- | --- |
+| 左键拖动旋转结构 | `orientation RX RY RZ UX UY UZ BX BY BZ`，日志会填入相机朝向的 9 个实际数值。 |
+| 右键拖动平移场景 | `pan 48 -34` 表示相对视口中心向右 48、向上 34 个物理像素。`pan 0 0` 恢复居中。 |
+| 缩放或适配视口 | `zoom 1.25`、`scene fit` |
+| 点选原子或残基、点空白清除 | `sele toggle 2 15`、`unselect` |
+| 在序列条拖选 | `sequence select 8-14`、`sequence add 8-14` |
+| 选择测量类型、开始测量、拾取测量点 | `measure kind distance`、`measure pick bond distance`、`measure point 15` |
+| 调整面板 | `panel representation`、`console width 320`、`scene panel width 280`、`sequence height 100`。尺寸单位为逻辑点。 |
+| 切换记录和轨迹帧、播放或暂停 | `record 2`、`frame 10`、`play 24`、`pause 10`。鼠标暂停时记录当时显示的帧。 |
+| 打开、追加或保存 | `open "structure.pdb"`、`append "ligand.sdf"`、`save "view.png"` |
+
+重放选区和测量时沿用相同的结构、记录、帧及操作前的选区或测量状态。`sele toggle` 的第一个参数是 `scene list` 中的节点 ID，第二个参数是该记录中从 0 开始的原子索引。`measure point` 使用活动记录从 0 开始的原子索引。`sequence` 使用从 1 开始的序列位置。
 
 ## 右侧对象树与 `scene` 命令
 
@@ -89,6 +109,36 @@ show sticks, sele
 color magenta, sele
 sele highlight show
 ```
+
+## 视口上方的序列条
+
+序列条默认显示。左侧下拉框可切换活动对象，也可在右侧 **Objects** 中点击对象名。每条链占一行，序列紧接在链名右侧。蛋白质和核酸使用等宽单字母格，非水配体和离子显示残基名。链首及第 10、20、30 等位置显示原文件的残基编号。悬停任意残基可查看完整编号、插入码、链名和命令使用的序列位置。拖动序列区下沿可调节高度，长链和超出可见范围的链可横向或纵向滚动。横向滚动时链名固定在左侧。
+
+| 操作 | 鼠标 | 命令 |
+| --- | --- | --- |
+| 替换选区 | 单击残基，或按住左键拖过一段 | `sequence select 8-14 19` |
+| 追加到选区 | Shift + 单击，从锚点选到目标。按住 Shift、Ctrl 或 ⌘ 拖动可追加一段 | `sequence add 25-30` |
+| 切换选中状态 | Ctrl 或 ⌘ + 单击残基 | `sequence toggle 19 25-26` |
+| 显示或隐藏 | **View → Sequence**。没有原生菜单时用 **Panels → Sequence** | `sequence show`、`sequence hide` |
+
+命令位置从 1 开始，按活动对象当前记录中的序列格连续编号，范围包含两端。每格选择整个残基。追加和切换保留其他对象的选区，替换会更新整个场景的 `(sele)`。序列条、视口黄色轮廓与右栏原子数同步。使用 `help sequence` 查看命令用法，也可以用 Tab 补全。
+
+## 视口光照与背景
+
+从 **View → Appearance** 打开实时调节浮窗。没有原生菜单时，入口是 **Panels → Appearance**。浮窗可移动，可与场景设置同时打开。选择预设、拖动光照滑块或调整背景色时，视口即时更新。控制台和启动参数 `--run` 可调同一组设置，已打开的浮窗会同步显示当前值。
+
+新窗口默认使用 **soft** 柔光，提高环境光并关闭镜面高光，保留 cartoon 螺旋和 β 折叠的表面明暗。
+
+| 操作 | 命令 |
+| --- | --- |
+| 打开或关闭调节窗口 | `appearance window show`、`appearance window hide` |
+| 切换光照 | `lighting soft` 使用柔光，`lighting classic` 恢复原有高光，`lighting flat` 使用均匀的环境光。 |
+| 查询当前光照 | `lighting` |
+| 微调光照 | `set ambient 0.65`、`set direct 0.35`、`set reflect 0.45`、`set specular 0.15`、`set shininess 32`。镜面强度由 `specular` 调整，光斑集中程度由 `shininess` 调整。 |
+| 设置背景 | `background slate`、`background white`、`background #203040`、`background 0.12 0.18 0.24`。RGB 三个数值的范围为 0–1。 |
+| 查询当前背景 | `background` |
+
+光照与背景设置应用于场景，随视口 PNG 和 `.axmol` 会话保存。输入 `help appearance` 可查看速查，按 Tab 可补全窗口开关及光照和背景参数。导出干净的视口 PNG 前可以用 `appearance window hide` 关闭覆盖在结构上的浮窗。
 
 ## 从结构到 PNG
 

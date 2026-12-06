@@ -64,6 +64,12 @@ M5 的 `API1` 从 CMD1 的类型化命令入手，分步交付无窗口 Python �
 
 第 9 项同时提供 PyMOL 式当前选区 `(sele)`。视口点选按残基或原子跨对象累积。右栏和控制台共用选区操作，选择成员沿用会话中的稳定原子引用。高亮通过 GPU 合成黄色轮廓，配色、遮挡和拾取沿用各表示。 [点选、表示和配色](../../user-guide/desktop-commands.md#视口点选与-sele)
 
+第 9 项的桌面鼠标操作在左栏回显可重放的命令。视口旋转、缩放、滑块和面板尺寸记录手势结束时的值，点选记录对象节点及其记录中的原子索引。 [鼠标操作与命令回显](../../user-guide/desktop-commands.md#鼠标操作与命令回显)
+
+视口上方的序列条按稳定残基身份选取活动记录中的链、残基和非水配体。单击、拖选和修饰键多选复用 `(sele)`，控制台与启动脚本使用同一套 `sequence` 命令。 [序列条用法](../../user-guide/desktop-commands.md#视口上方的序列条)
+
+第 7 项的桌面 cartoon 默认使用柔光，保留原有螺旋、β 链和 loop 几何。**View → Appearance** 打开独立浮窗，其实时光照与背景控件和控制台共用命令，沿用会话视图字段。浮窗显隐也可通过控制台和启动参数 `--run` 操作。第 9 项的控制台补全常用命令及参数，并为输入、命令回显和帮助示例着色。 [视口光照与背景](../../user-guide/desktop-commands.md#视口光照与背景)
+
 #### 后续 GPU 表示
 
 蛋白和核酸 cartoon、ribbon、Putty、VdW、SAS、SES 和 Gaussian 已接入共用 GPU 深度与拾取路径。10a–10c 的分子表面以及 7c 的 Putty 和标准核酸 cartoon 已通过 Metal 与 macOS 原生 PNG 验收。10d 的 Gaussian、原子标量着色和规则 OpenDX 等值面已通过 Metal 离屏验收。Gaussian 与 OpenDX 的原生 PNG 待解锁复验。 [实现分工、依赖与验收](gpu-representation-plan.md) · [当前进度](../../project-implementation-tracker/current.md)
@@ -166,7 +172,7 @@ Python 或第三方工具可以用于生成固定回归样本和比较解析输�
 
 M0 曾用双球原型验证 color/depth pass。当前桌面 GPU 视口已绘制真实分子，PNG 读取含 egui 叠加层的显示帧。
 
-3. 桌面 OrbitCamera 已支持透视和正交投影。两种投影共享视口坐标变换、裁剪与拾取，正交模式可保存到会话 1.4。
+3. 桌面 OrbitCamera 已支持透视和正交投影。两种投影共享视口坐标变换、裁剪与拾取，正交模式可保存到会话 1.4。左键拖动旋转，右键拖动整体平移，释放时以 `pan X Y` 记录最终平移偏移量。
 4. 桌面 `Command::Load`、`Command::Select`、`Command::Color` 已接入控制台、GUI 和相应的启动入口。库层共享执行由 M5 的 API1-CMD 承接。
 5. PDB adapter 已覆盖作者编号、插入码、altloc、occupancy、B-factor、CRYST1、CONECT、TER 与按身份匹配的多 model。基础 mmCIF adapter 已覆盖 `_atom_site`、`_cell`、`_struct_conn` 和同一身份的多 model 对齐。二者都保留蛋白螺旋与 β 链文件区间。固定的 RCSB 1CRN PDB/mmCIF snapshot 已验证这些当前范围；其余 mmCIF category 或第三方 parser 的适配成本尚未评估。
 6. 用 GPU 绘制球实例并验证整数 ID 附件和异步读回。

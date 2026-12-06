@@ -232,11 +232,30 @@ impl AxmolApp {
 
     pub(super) fn playback_console(&mut self, play: bool, args: &[&str]) -> Result<(), String> {
         let command = match (play, args) {
+            (true, ["fps", value]) => {
+                self.playback.fps = value
+                    .parse()
+                    .ok()
+                    .filter(|value| (1..=MAX_FPS).contains(value))
+                    .ok_or_else(|| format!("usage: play fps <1–{MAX_FPS}>"))?;
+                return Ok(());
+            }
             (true, []) => PlaybackCommand::Play(self.playback.fps),
             (true, [fps]) => PlaybackCommand::Play(fps.parse().map_err(|_| "usage: play [fps]")?),
             (false, []) => PlaybackCommand::Pause,
+            (false, [frame]) => {
+                let is_displayed = self
+                    .loaded
+                    .as_ref()
+                    .and_then(|file| file.active)
+                    .is_some_and(|(_, index)| frame.parse::<usize>() == Ok(index + 1));
+                if !is_displayed {
+                    self.handle_record_command("frame", Some(frame))?;
+                }
+                PlaybackCommand::Pause
+            }
             (true, _) => return Err("usage: play [fps]".into()),
-            (false, _) => return Err("usage: pause".into()),
+            (false, _) => return Err("usage: pause [frame number starting at 1]".into()),
         };
         self.playback_command(command)
     }
@@ -281,6 +300,9 @@ impl AxmolApp {
         {
             return;
         }
+        let Some((_, frame)) = self.loaded.as_ref().and_then(|file| file.active) else {
+            return;
+        };
         let playing = self.playback.is_playing();
         ui.horizontal(|ui| {
             let (symbol, caption) = if playing {
@@ -294,22 +316,22 @@ impl AxmolApp {
             response
                 .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, caption));
             if response.clicked() {
-                let command = if playing {
-                    PlaybackCommand::Pause
+                if playing {
+                    self.run_command(&format!("pause {}", frame + 1));
                 } else {
-                    PlaybackCommand::Play(self.playback.fps)
-                };
-                if let Err(error) = self.playback_command(command) {
-                    self.say(error);
+                    self.run_command(&format!("play {}", self.playback.fps));
                 }
                 ui.ctx().request_repaint();
             }
-            ui.add_enabled(
+            let response = ui.add_enabled(
                 !playing,
                 egui::DragValue::new(&mut self.playback.fps)
                     .range(1..=MAX_FPS)
                     .suffix(" FPS"),
             );
+            if response.changed() {
+                self.log_control(&response, format!("play fps {}", self.playback.fps));
+            }
         });
     }
 }

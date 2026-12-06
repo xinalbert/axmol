@@ -671,6 +671,7 @@ pub struct Camera {
     pub zoom: f32,
     pub fov_deg: f32,
     pub projection: ProjectionMode,
+    /// Screen-space offset in physical pixels, with positive Y down.
     pub pan: [f32; 2],
 }
 
@@ -703,6 +704,21 @@ impl Camera {
 
     pub fn set_angles(&mut self, yaw: f32, pitch: f32) {
         self.axes = Self::axes_from_angles(yaw, pitch);
+    }
+
+    pub(super) fn set_orientation(&mut self, axes: [[f32; 3]; 3]) -> Result<(), String> {
+        let [right, up, back] = axes;
+        if !axes.into_iter().flatten().all(f32::is_finite)
+            || axes
+                .into_iter()
+                .any(|axis| (dot(axis, axis) - 1.0).abs() > 0.001)
+            || dot(right, up).abs() > 0.001
+            || (dot(cross(right, up), back) - 1.0).abs() > 0.001
+        {
+            return Err("orientation requires three right-handed orthonormal axes".into());
+        }
+        self.axes = axes;
+        Ok(())
     }
 
     fn axes_from_angles(yaw: f32, pitch: f32) -> [[f32; 3]; 3] {

@@ -182,6 +182,7 @@ impl AxmolApp {
             "Click an atom or a cartoon residue to toggle its membership in (sele).",
             "Click the background or use unselect to clear (sele).",
             "sele count | sele mode atom|residue (default: residue)",
+            "sele toggle NODE ATOM_INDEX   toggle the picked atom or residue (index starts at 0)",
             "select sele, EXPR   replace (sele) across the scene",
             "show|hide sticks, sele | color red, sele",
             "sele highlight show|hide   toggle the selection outline",

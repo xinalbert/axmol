@@ -1,4 +1,10 @@
+mod completion;
+mod syntax;
+
+use self::completion::Completion;
 use std::collections::VecDeque;
+
+pub(super) use syntax::log as log_text;
 
 use egui::{
     Event, Id, Key, Modifiers, TextEdit, Ui,
@@ -13,11 +19,18 @@ pub(super) struct Console {
     history: VecDeque<String>,
     recall: Option<Recall>,
     initialized: bool,
+    tab: Option<TabCycle>,
 }
 
 struct Recall {
     index: usize,
     draft: String,
+}
+
+struct TabCycle {
+    completion: Completion,
+    cursor: usize,
+    choice: Option<usize>,
 }
 
 impl Console {
@@ -28,7 +41,9 @@ impl Console {
             self.initialized = true;
         }
 
-        if ui.memory(|memory| memory.has_focus(id)) {
+        let focused = ui.memory(|memory| memory.has_focus(id));
+        let complete = focused && consume_key(ui, Key::Tab);
+        if focused {
             let recalled = if consume_key(ui, Key::ArrowUp) {
                 self.recall_previous()
             } else if consume_key(ui, Key::ArrowDown) {
@@ -36,13 +51,31 @@ impl Console {
             } else {
                 false
             };
-            if recalled && let Some(mut state) = TextEdit::load_state(ui.ctx(), id) {
-                let end = CCursor::new(self.input.chars().count());
-                state.cursor.set_char_range(Some(CCursorRange::one(end)));
-                TextEdit::store_state(ui.ctx(), id, state);
+            if recalled {
+                self.set_cursor(ui, id, self.input.len());
+            }
+            if let Some(tab) = &self.tab {
+                let mut hint = tab
+                    .completion
+                    .choices
+                    .iter()
+                    .take(5)
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join("  ");
+                if tab.completion.choices.len() > 5 {
+                    hint.push_str("  …");
+                }
+                ui.add(egui::Label::new(egui::RichText::new(hint).monospace().small()).truncate())
+                    .on_hover_text(tab.completion.choices.join("  "));
             }
         }
 
+        let mut layouter = |ui: &Ui, buffer: &dyn egui::TextBuffer, width| {
+            let mut job = syntax::code(ui, buffer.as_str());
+            job.wrap.max_width = width;
+            ui.fonts_mut(|fonts| fonts.layout_job(job))
+        };
         let response = ui
             .horizontal(|ui| {
                 ui.label(">");
@@ -50,18 +83,80 @@ impl Console {
                     [ui.available_width(), 22.0],
                     TextEdit::singleline(&mut self.input)
                         .id(id)
-                        .hint_text("command — help")
+                        .code_editor()
+                        .layouter(&mut layouter)
+                        .hint_text("command · Tab to complete")
                         .return_key(None),
                 )
             })
             .inner;
+        // egui decides Tab traversal before widgets run. On the first
+        // focused frame its TextEdit filter may not be installed yet.
+        if complete && !response.has_focus() {
+            response.request_focus();
+            ui.ctx().request_repaint();
+        }
+        let cursor = TextEdit::load_state(ui.ctx(), id)
+            .and_then(|state| state.cursor.char_range())
+            .and_then(|range| self.input.char_indices().nth(range.primary.index.into()))
+            .map_or(self.input.len(), |(index, _)| index);
+        if (!response.has_focus()
+            || response.changed()
+            || self.tab.as_ref().is_some_and(|tab| tab.cursor != cursor))
+            && self.tab.take().is_some()
+        {
+            ui.ctx().request_repaint();
+        }
+        if complete && let Some(cursor) = self.complete(cursor) {
+            self.set_cursor(ui, id, cursor);
+            ui.ctx().request_repaint();
+        }
         if response.has_focus() && consume_key(ui, Key::Enter) {
             return self.submit();
         }
         None
     }
 
+    fn set_cursor(&self, ui: &Ui, id: Id, byte: usize) {
+        if let Some(mut state) = TextEdit::load_state(ui.ctx(), id) {
+            let cursor = CCursor::new(self.input[..byte].chars().count());
+            state.cursor.set_char_range(Some(CCursorRange::one(cursor)));
+            TextEdit::store_state(ui.ctx(), id, state);
+        }
+    }
+
+    fn complete(&mut self, cursor: usize) -> Option<usize> {
+        self.recall = None;
+        if let Some(tab) = &mut self.tab
+            && tab.cursor == cursor
+        {
+            let choice = tab
+                .choice
+                .map_or(0, |index| (index + 1) % tab.completion.choices.len());
+            tab.cursor = tab.completion.replace(&mut self.input, Some(choice), false);
+            tab.choice = Some(choice);
+            return Some(tab.cursor);
+        }
+        self.tab = None;
+        let mut completion = Completion::at(&self.input, cursor)?;
+        if completion.choices.len() == 1 {
+            return Some(completion.replace(&mut self.input, Some(0), true));
+        }
+        let cursor = if completion.common_prefix(&self.input).is_some() {
+            completion.replace(&mut self.input, None, false)
+        } else {
+            cursor
+        };
+        self.tab = Some(TabCycle {
+            completion,
+            cursor,
+            choice: None,
+        });
+        Some(cursor)
+    }
+
     fn submit(&mut self) -> Option<String> {
+        self.tab = None;
         self.recall = None;
         let input = std::mem::take(&mut self.input);
         let command = input.trim();
@@ -78,6 +173,7 @@ impl Console {
     }
 
     fn recall_previous(&mut self) -> bool {
+        self.tab = None;
         if let Some(recall) = &mut self.recall {
             if recall.index == 0 {
                 return false;
@@ -96,6 +192,7 @@ impl Console {
     }
 
     fn recall_next(&mut self) -> bool {
+        self.tab = None;
         let Some(recall) = &mut self.recall else {
             return false;
         };
@@ -118,4 +215,78 @@ fn consume_key(ui: &Ui, key: Key) -> bool {
         });
         input.events.len() != before
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab_completes_and_cycles_without_submitting() {
+        let mut console = Console::default();
+        let context = egui::Context::default();
+        let mut draw = |events| {
+            let mut submitted = None;
+            context
+                .run_ui(
+                    egui::RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        submitted = console.show(ui);
+                    },
+                )
+                .drop_without_applying_deltas();
+            (console.input.clone(), submitted)
+        };
+        let key = |key| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        draw(Vec::new());
+        assert_eq!(
+            draw(vec![Event::Text("sho".into()), key(Key::Tab)]),
+            ("show ".into(), None)
+        );
+        assert_eq!(
+            draw(vec![Event::Text("car".into()), key(Key::Tab)]),
+            ("show cartoon ".into(), None)
+        );
+        assert_eq!(
+            draw(vec![key(Key::Enter)]).1.as_deref(),
+            Some("show cartoon")
+        );
+        assert_eq!(
+            draw(vec![Event::Text("sele".into()), key(Key::Tab)]).0,
+            "sele"
+        );
+        assert_eq!(draw(vec![key(Key::Tab)]).0, "sele");
+        assert_eq!(draw(vec![key(Key::Tab)]).0, "select");
+        assert_eq!(draw(vec![key(Key::ArrowUp)]).0, "show cartoon");
+        assert_eq!(draw(vec![key(Key::ArrowDown)]).0, "select");
+    }
+
+    #[test]
+    fn completion_preserves_text_after_the_token_and_quoted_paths() {
+        let mut console = Console {
+            input: "show car, chain 蛋白".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            console.complete("show car".len()),
+            Some("show cartoon".len())
+        );
+        assert_eq!(console.input, "show cartoon, chain 蛋白");
+        assert!(Completion::at("open \"demo 蛋白", "open \"demo 蛋白".len()).is_none());
+        console.input = "appearance win".into();
+        console.complete(console.input.len());
+        assert_eq!(console.input, "appearance window ");
+        console.input.push('h');
+        console.complete(console.input.len());
+        assert_eq!(console.input, "appearance window hide ");
+    }
 }

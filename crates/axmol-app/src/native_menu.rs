@@ -10,11 +10,11 @@ use rfd::FileDialog;
 
 use crate::{
     AxmolApp, SidebarPanel,
+    appearance::Appearance,
     command::{Color, Command, Selection},
     scalar_color::ScalarField,
     scene::{ProjectionMode, Representation},
-    session::SessionCommand,
-    view_edit::ViewEdit,
+    sequence_panel::SequenceCommand,
 };
 
 #[derive(Clone, Copy)]
@@ -26,6 +26,8 @@ enum Action {
     Undo,
     Fit,
     ToggleObjects,
+    ToggleAppearance,
+    ToggleSequence,
     #[cfg(target_os = "windows")]
     Quit,
 }
@@ -47,6 +49,8 @@ pub(super) struct NativeMenu {
     projections: Vec<(CheckMenuItem, ProjectionMode)>,
     representations: Vec<(CheckMenuItem, Representation)>,
     linked_session: MenuItem,
+    appearance_window: CheckMenuItem,
+    sequence_panel: CheckMenuItem,
 }
 
 impl NativeMenu {
@@ -88,6 +92,8 @@ impl NativeMenu {
             projections: Vec::new(),
             representations: Vec::new(),
             linked_session: MenuItem::new("Save Linked Session…", false, None),
+            appearance_window: CheckMenuItem::new("Appearance", true, false, None),
+            sequence_panel: CheckMenuItem::new("Sequence", true, true, None),
         };
         native
             .populate_file(&file)
@@ -206,9 +212,16 @@ impl NativeMenu {
                 ("Fit Scene", Action::Fit),
                 ("Toggle Objects Panel", Action::ToggleObjects),
                 ("Show Scene Panel", Action::Panel(SidebarPanel::Scene)),
-                ("Show Lighting Panel", Action::Panel(SidebarPanel::Lighting)),
             ],
         )?;
+        view.append(&self.appearance_window)?;
+        self.actions.insert(
+            self.appearance_window.id().clone(),
+            Action::ToggleAppearance,
+        );
+        view.append(&self.sequence_panel)?;
+        self.actions
+            .insert(self.sequence_panel.id().clone(), Action::ToggleSequence);
 
         for (label, kind) in [
             ("Sticks", Representation::Sticks),
@@ -263,6 +276,8 @@ impl NativeMenu {
     }
 
     pub(super) fn sync(&self, app: &AxmolApp) {
+        sync_check(&self.appearance_window, app.appearance_window.is_open());
+        sync_check(&self.sequence_panel, app.sequence_panel.open);
         for (item, mode) in &self.projections {
             sync_check(item, app.cam.projection == *mode);
         }
@@ -295,19 +310,18 @@ impl AxmolApp {
                     self.set_representation(kind, !self.representation_visible(kind));
                 }
                 Action::File(action) => self.menu_file(action, frame),
-                Action::Panel(panel) => self.sidebar_panel = Some(panel),
-                Action::Undo => {
-                    if let Err(error) = self.edit_view(ViewEdit::Undo) {
-                        self.say(error);
-                    }
-                }
+                Action::Panel(panel) => self.submit(Command::Panel(Some(panel))),
+                Action::Undo => self.run_command("undo"),
                 Action::ToggleObjects => self.submit(Command::Scene(
                     crate::object_panel::SceneCommand::Panel(!self.object_panel.open),
                 )),
-                Action::Fit => {
-                    self.fit_scene();
-                    self.dirty = true;
-                }
+                Action::ToggleAppearance => self.submit(Command::Appearance(Appearance::Window(
+                    self.appearance_window.toggle(),
+                ))),
+                Action::ToggleSequence => self.submit(Command::Sequence(SequenceCommand::Panel(
+                    !self.sequence_panel.open,
+                ))),
+                Action::Fit => self.run_command("scene fit"),
                 #[cfg(target_os = "windows")]
                 Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             }
@@ -352,14 +366,10 @@ impl AxmolApp {
                     .set_file_name("session.axmol")
                     .save_file()
                 {
-                    let command = if matches!(action, FileAction::SaveLinkedSession) {
-                        SessionCommand::SaveLinked(&path)
-                    } else {
-                        SessionCommand::Save(&path)
-                    };
-                    if let Err(error) = self.session_command(command) {
-                        self.say(format!("session save failed: {error}"));
-                    }
+                    self.save_session_from_ui(
+                        &path,
+                        matches!(action, FileAction::SaveLinkedSession),
+                    );
                 }
             }
             FileAction::SavePng => {
@@ -368,7 +378,7 @@ impl AxmolApp {
                     .set_file_name(&self.save_name)
                     .save_file()
                 {
-                    self.save_viewport_png(path);
+                    self.save_png_from_ui(&path);
                 }
             }
         }

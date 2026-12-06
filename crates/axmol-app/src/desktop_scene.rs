@@ -156,6 +156,8 @@ impl AxmolApp {
                 diagnostic.message()
             ));
         }
+        let mut style = Style::default();
+        crate::appearance::copy_appearance(&self.style, &mut style);
         self.prepare_backbone();
         if let Some(previous) = self.take_object() {
             self.other_objects.push(previous);
@@ -169,7 +171,7 @@ impl AxmolApp {
         self.document = document;
         self.loaded = Some(file);
         self.mol = Some(molecule);
-        self.style = Style::default();
+        self.style = style;
         self.set_initial_representation();
         self.fit_scene();
         self.invalidate_geometry();

@@ -5,12 +5,15 @@ use std::path::Path;
 use axmol_io::ImportFormat;
 
 use crate::{
-    AxmolApp, DEMO_PDB, dssp_job, elements, named_color,
+    AxmolApp, DEMO_PDB, SidebarPanel,
+    appearance::Appearance,
+    dssp_job, elements, named_color,
     object_panel::SelectionStyle,
-    object_tree::Palette,
+    object_tree::{NodeId, Palette},
     scalar_color::ScalarField,
     scene::{ProjectionMode, Representation},
     selection_ui::{PickMode, is_sele},
+    sequence_panel::SequenceCommand,
 };
 
 #[derive(Clone, Copy)]
@@ -23,10 +26,16 @@ pub(super) enum Command<'a> {
         name: &'a str,
     },
     Select(Selection<'a>),
+    Sequence(SequenceCommand<'a>),
     Color(Color<'a>),
     Projection(ProjectionMode),
+    Appearance(Appearance),
     Scene(crate::object_panel::SceneCommand<'a>),
     Dssp(dssp_job::Action),
+    Orientation([[f32; 3]; 3]),
+    Pan([f32; 2]),
+    Zoom(f32),
+    Panel(Option<SidebarPanel>),
 }
 
 #[derive(Clone, Copy)]
@@ -34,6 +43,7 @@ pub(super) enum Selection<'a> {
     Expression(&'a str),
     SceneExpression(&'a str),
     Toggle(axmol_app::SceneAtomRef),
+    ToggleAt(NodeId, usize),
     Count,
     Clear,
     Invert,
@@ -89,6 +99,7 @@ impl<'a> Command<'a> {
                 },
             )),
             "sele" => Selection::parse_control(arguments).map(Self::Select),
+            "sequence" => SequenceCommand::parse(arguments).map(Self::Sequence),
             "unselect" => Ok(Self::Select(Selection::Clear)),
             "invert" => Ok(Self::Select(Selection::Invert)),
             "color" => {
@@ -114,6 +125,39 @@ impl<'a> Command<'a> {
                 }
             }
             "scene" => crate::object_panel::SceneCommand::parse(arguments).map(Self::Scene),
+            "orientation" => parse_orientation(arguments).map(Self::Orientation),
+            "pan" => {
+                let mut values = arguments.split_whitespace();
+                match (values.next(), values.next(), values.next()) {
+                    (Some(x), Some(y), None) => x
+                        .parse()
+                        .and_then(|x| y.parse().map(|y| Self::Pan([x, y])))
+                        .map_err(|_| pan_usage()),
+                    _ => Err(pan_usage()),
+                }
+            }
+            "zoom" => arguments
+                .parse::<f32>()
+                .ok()
+                .filter(|value| value.is_finite())
+                .map(|value| Self::Zoom(value.max(0.05)))
+                .ok_or_else(|| "zoom requires a finite scale".into()),
+            "panel" => {
+                if arguments == "hide" {
+                    Ok(Self::Panel(None))
+                } else {
+                    SidebarPanel::ALL
+                        .into_iter()
+                        .find(|panel| panel.title().eq_ignore_ascii_case(arguments))
+                        .map(|panel| Self::Panel(Some(panel)))
+                        .ok_or_else(|| {
+                            "usage: panel scene|representation|measurements|load|hide".into()
+                        })
+                }
+            }
+            "appearance" => Appearance::window(arguments).map(Self::Appearance),
+            "lighting" => Appearance::lighting(arguments).map(Self::Appearance),
+            "background" | "bg_color" => Appearance::background(arguments).map(Self::Appearance),
             "dssp" => dssp_job::Action::parse(arguments).map(Self::Dssp),
             _ => return None,
         })
@@ -127,16 +171,132 @@ impl Selection<'_> {
             ["clear"] => Ok(Self::Clear),
             ["mode", "atom"] => Ok(Self::Mode(PickMode::Atom)),
             ["mode", "residue"] => Ok(Self::Mode(PickMode::Residue)),
+            ["toggle", node, atom] => Ok(Self::ToggleAt(
+                node.parse().map_err(|_| "expected a scene node ID")?,
+                atom.parse()
+                    .map_err(|_| "expected a zero-based atom index")?,
+            )),
             ["highlight", "show"] => Ok(Self::Highlight(true)),
             ["highlight", "hide"] => Ok(Self::Highlight(false)),
             ["label", "show"] => Ok(Self::Labels(true)),
             ["label", "hide"] => Ok(Self::Labels(false)),
-            _ => Err("usage: sele [count|clear|mode atom|mode residue|highlight show|highlight hide|label show|label hide]".into()),
+            _ => Err("usage: sele [count|clear|mode|toggle|highlight|label]; see help sele".into()),
+        }
+    }
+}
+
+fn parse_orientation(arguments: &str) -> Result<[[f32; 3]; 3], String> {
+    let values = arguments
+        .split_whitespace()
+        .map(str::parse::<f32>)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "orientation needs nine axis components")?;
+    let &[rx, ry, rz, ux, uy, uz, bx, by, bz] = values.as_slice() else {
+        return Err("orientation needs nine axis components".into());
+    };
+    Ok([[rx, ry, rz], [ux, uy, uz], [bx, by, bz]])
+}
+
+fn pan_usage() -> String {
+    "usage: pan <finite X offset> <finite Y offset> in viewport pixels".into()
+}
+
+pub(super) fn show_hide(show: bool) -> &'static str {
+    if show { "show" } else { "hide" }
+}
+
+pub(super) fn rgb_text([r, g, b]: [f32; 3]) -> String {
+    format!("{r} {g} {b}")
+}
+
+pub(super) fn palette_text(palette: Palette) -> String {
+    match palette {
+        Palette::Element => "element".into(),
+        Palette::Chain => "chain".into(),
+        Palette::Solid(rgb) => rgb_text(rgb),
+    }
+}
+
+impl Command<'_> {
+    pub(super) fn console_text(self, app: &AxmolApp) -> String {
+        match self {
+            Self::Load(path) => format!("open \"{}\"", path.display()),
+            Self::Append(path) => format!("append \"{}\"", path.display()),
+            Self::LoadText {
+                text,
+                format: ImportFormat::Pdb,
+                name: "1tii.pdb",
+            } if text == DEMO_PDB => "demo".into(),
+            Self::LoadText { text, format, name } => {
+                let payload = serde_json::json!([name, text]);
+                format!("import_text {format} {payload}")
+            }
+            Self::Select(selection) => selection.console_text(app),
+            Self::Sequence(sequence) => sequence.console_text(),
+            Self::Color(color) => format!("color {}", color.console_text()),
+            Self::Projection(mode) => format!("projection {}", mode.name()),
+            Self::Appearance(appearance) => appearance.console_text(),
+            Self::Scene(scene) => scene.console_text(),
+            Self::Dssp(action) => format!("dssp {}", action.name()),
+            Self::Orientation(axes) => {
+                let [right, up, back] = axes.map(rgb_text);
+                format!("orientation {right} {up} {back}")
+            }
+            Self::Pan([x, y]) => format!("pan {x} {y}"),
+            Self::Zoom(value) => format!("zoom {value}"),
+            Self::Panel(panel) => format!(
+                "panel {}",
+                panel.map_or_else(|| "hide".into(), |panel| panel.title().to_ascii_lowercase())
+            ),
+        }
+    }
+}
+
+impl Selection<'_> {
+    fn console_text(self, app: &AxmolApp) -> String {
+        match self {
+            Self::Expression(expression) => format!("select {expression}"),
+            Self::SceneExpression(expression) => format!("select sele, {expression}"),
+            Self::Toggle(atom) => app
+                .displayed_objects()
+                .find(|(file, _)| file.identity() == Some((atom.object(), atom.instance())))
+                .and_then(|(file, _)| {
+                    let object = app.document.object(atom.object()).ok()?;
+                    let slot = object.topology().atom_index(atom.atom())?.get();
+                    Some(Self::ToggleAt(file.node, slot).console_text(app))
+                })
+                .unwrap_or_default(),
+            Self::ToggleAt(node, slot) => format!("sele toggle {node} {slot}"),
+            Self::Count => "sele count".into(),
+            Self::Clear => "unselect".into(),
+            Self::Invert => "invert".into(),
+            Self::Mode(mode) => format!(
+                "sele mode {}",
+                match mode {
+                    PickMode::Atom => "atom",
+                    PickMode::Residue => "residue",
+                }
+            ),
+            Self::Highlight(show) => format!("sele highlight {}", show_hide(show)),
+            Self::Labels(show) => format!("sele label {}", show_hide(show)),
+            Self::Display(kind, show) => format!("{} {}, sele", show_hide(show), kind.name()),
+            Self::Color(palette) => format!("color {}, sele", palette_text(palette)),
         }
     }
 }
 
 impl<'a> Color<'a> {
+    fn console_text(self) -> String {
+        match self {
+            Self::Element => "element".into(),
+            Self::Chain => "chain".into(),
+            Self::Grey => "all".into(),
+            Self::Solid { rgb, .. } => rgb_text(rgb),
+            Self::Scalar(field, None) => field.name().into(),
+            Self::Scalar(field, Some([min, max])) => format!("{} {min} {max}", field.name()),
+        }
+    }
+
     pub(super) fn parse(arguments: &'a str) -> Result<Self, String> {
         let args: Vec<_> = arguments
             .split(|c: char| c == ',' || c.is_whitespace())
@@ -219,6 +379,7 @@ impl AxmolApp {
                 .and_then(|result| self.load_result(result, name.to_owned()))
                 .map_err(|error| format!("load failed: {error}")),
             Command::Select(selection) => self.apply_selection(selection),
+            Command::Sequence(command) => self.execute_sequence(command),
             Command::Projection(mode) => {
                 if self.cam.projection != mode {
                     self.cam.projection = mode;
@@ -227,12 +388,56 @@ impl AxmolApp {
                 Ok(())
             }
             Command::Color(color) => self.apply_color(color),
+            Command::Appearance(appearance) => {
+                self.execute_appearance(appearance);
+                Ok(())
+            }
             Command::Dssp(action) => self.set_dssp(action),
             Command::Scene(command) => self.execute_scene(command),
+            Command::Orientation(axes) => {
+                self.cam.set_orientation(axes)?;
+                self.dirty = true;
+                Ok(())
+            }
+            Command::Pan(offset) => {
+                if !offset.into_iter().all(f32::is_finite) {
+                    return Err(pan_usage());
+                }
+                self.cam.pan = offset;
+                self.dirty = true;
+                Ok(())
+            }
+            Command::Zoom(value) => {
+                self.cam.zoom = value;
+                self.dirty = true;
+                Ok(())
+            }
+            Command::Panel(panel) => {
+                self.sidebar_panel = panel;
+                Ok(())
+            }
         }
     }
 
     pub(super) fn submit(&mut self, command: Command<'_>) {
+        let line = command.console_text(self);
+        if !line.is_empty() {
+            self.record_command(&line);
+        }
+        self.submit_quiet(command);
+    }
+
+    pub(super) fn record_command(&mut self, line: &str) {
+        self.finish_camera_gestures(false, false);
+        self.flush_control_command();
+        self.echo_command(line);
+    }
+
+    pub(super) fn echo_command(&mut self, line: &str) {
+        self.say(format!("> {line}"));
+    }
+
+    pub(super) fn submit_quiet(&mut self, command: Command<'_>) {
         if let Err(error) = self.execute(command) {
             self.say(error);
         }
@@ -243,6 +448,28 @@ impl AxmolApp {
             Selection::Expression(expression) => return self.select_expr(expression),
             Selection::SceneExpression(expression) => return self.select_scene(expression),
             Selection::Toggle(atom) => return self.toggle_selected(atom),
+            Selection::ToggleAt(node, slot) => {
+                let (object, instance) = self
+                    .displayed_objects()
+                    .find(|(file, _)| file.node == node)
+                    .and_then(|(file, _)| file.identity())
+                    .ok_or("unknown scene object")?;
+                let topology = self
+                    .document
+                    .object(object)
+                    .map_err(|error| error.to_string())?
+                    .topology();
+                let key = topology
+                    .atoms()
+                    .get(slot)
+                    .ok_or("atom index is outside the active record")?
+                    .key();
+                let atom = self
+                    .document
+                    .scene_atom(instance, key)
+                    .ok_or("atom is no longer loaded")?;
+                return self.toggle_selected(atom);
+            }
             Selection::Count => self.report_sele(),
             Selection::Clear => {
                 self.clear_sele();

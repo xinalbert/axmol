@@ -241,11 +241,40 @@ impl AxmolApp {
                 name: (*name).to_owned(),
                 value: None,
             }),
+            ("measure", ["kind", variant]) => {
+                self.measure_kind = kind(variant)?;
+                Ok(())
+            }
             ("measure", ["pick", name, variant]) => {
                 self.start_measurement_pick(name, kind(variant)?)
             }
             ("measure", ["cancel"]) => {
                 self.cancel_measurement_pick();
+                self.say("cancelled measurement picks");
+                Ok(())
+            }
+            ("measure", ["clear"]) => {
+                self.measure = crate::Measure::default();
+                self.dirty = true;
+                self.say("cleared measurement");
+                Ok(())
+            }
+            ("measure", ["point", index]) => {
+                let slot = index
+                    .parse::<usize>()
+                    .map_err(|_| "expected a zero-based atom index")?;
+                let atom = self
+                    .mol
+                    .as_ref()
+                    .and_then(|mol| mol.atoms.get(slot))
+                    .ok_or("atom index is outside the active record")?;
+                if !atom.present {
+                    return Err("atom is absent from the active frame".into());
+                }
+                let label = format!("{} {}", atom.symbol, atom.name);
+                if !self.pick_measurement_atom(slot, &label) {
+                    return Err("start a measurement with measure pick first".into());
+                }
                 Ok(())
             }
             ("measure", [name, variant, indices @ ..]) => self.edit_view(ViewEdit::Measurement {
@@ -321,7 +350,12 @@ impl AxmolApp {
     pub(super) fn measurement_controls(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             for kind in Kind::ALL {
-                ui.selectable_value(&mut self.measure_kind, kind, kind.label());
+                if ui
+                    .selectable_label(kind == self.measure_kind, kind.label())
+                    .clicked()
+                {
+                    self.run_command(&format!("measure kind {}", kind.name()));
+                }
             }
         });
         ui.horizontal_wrapped(|ui| {
@@ -340,15 +374,19 @@ impl AxmolApp {
                     ))
                     .clicked()
                 {
-                    self.cancel_measurement_pick();
+                    self.run_command("measure cancel");
                 }
             } else if ui
                 .add_enabled(self.mol.is_some(), egui::Button::new("Pick atoms"))
                 .clicked()
             {
                 let name = self.measure_name.trim().to_owned();
-                if let Err(error) = self.start_measurement_pick(&name, self.measure_kind) {
-                    self.say(error);
+                if valid_name(&name) {
+                    self.run_command(&format!("measure pick {name} {}", self.measure_kind.name()));
+                } else {
+                    self.say(
+                        "enter a measurement name using letters, digits, underscores or hyphens",
+                    );
                 }
             }
             if ui
@@ -356,7 +394,7 @@ impl AxmolApp {
                 .on_hover_text("Undo last view edit")
                 .clicked()
             {
-                let _ = self.edit_view(ViewEdit::Undo);
+                self.run_command("undo");
             }
         });
         let mut remove = None;
@@ -374,7 +412,7 @@ impl AxmolApp {
             });
         }
         if let Some(name) = remove {
-            let _ = self.edit_view(ViewEdit::Measurement { name, value: None });
+            self.run_command(&format!("measure delete {name}"));
         }
     }
 

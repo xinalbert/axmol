@@ -26,6 +26,15 @@ pub(super) enum Action {
 }
 
 impl Action {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Set(Mode::Auto) => "auto",
+            Self::Set(Mode::File) => "file",
+            Self::Set(Mode::Calculate) => "on",
+            Self::List => "list",
+        }
+    }
+
     pub(super) fn parse(text: &str) -> Result<Self, String> {
         match text {
             "auto" => Ok(Self::Set(Mode::Auto)),

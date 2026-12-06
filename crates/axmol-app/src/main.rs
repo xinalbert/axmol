@@ -15,6 +15,7 @@
 #![cfg_attr(not(target_os = "windows"), forbid(unsafe_code))]
 #![deny(rust_2018_idioms)]
 
+mod appearance;
 mod capture;
 mod command;
 mod console;
@@ -37,6 +38,7 @@ mod scene;
 mod selection;
 mod selection_ui;
 mod selftest;
+mod sequence_panel;
 mod session;
 mod sheet;
 mod surface;
@@ -79,6 +81,11 @@ struct Measure {
     b: Option<usize>,
 }
 
+struct ViewportDrag {
+    button: egui::PointerButton,
+    previous: Option<egui::Pos2>,
+}
+
 struct LoadedFile {
     node: object_tree::NodeId,
     name: String,
@@ -102,16 +109,14 @@ impl LoadedFile {
 enum SidebarPanel {
     Scene,
     Representation,
-    Lighting,
     Measurements,
     Load,
 }
 
 impl SidebarPanel {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 4] = [
         Self::Scene,
         Self::Representation,
-        Self::Lighting,
         Self::Measurements,
         Self::Load,
     ];
@@ -120,7 +125,6 @@ impl SidebarPanel {
         match self {
             Self::Scene => "Scene",
             Self::Representation => "Representation",
-            Self::Lighting => "Lighting",
             Self::Measurements => "Measurements",
             Self::Load => "Load",
         }
@@ -153,8 +157,13 @@ struct AxmolApp {
     playback: playback::Playback,
     dssp_job: Option<dssp_job::Job>,
     viewport: viewport::Viewport,
-    viewport_drag_position: Option<egui::Pos2>,
+    viewport_drag: Option<ViewportDrag>,
     viewport_scrolling: bool,
+    pending_orientation: Option<[[f32; 3]; 3]>,
+    pending_pan: Option<[f32; 2]>,
+    pending_zoom: Option<f32>,
+    pending_control: Option<(egui::Id, String)>,
+    console_width: Option<f32>,
     shot: Option<PathBuf>,
     commands: VecDeque<String>,
     viewport_exports: Vec<PathBuf>,
@@ -166,9 +175,11 @@ struct AxmolApp {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     native_menu: Option<native_menu::NativeMenu>,
     sidebar_panel: Option<SidebarPanel>,
+    appearance_window: appearance::AppearanceWindow,
     /// Selections the user saved by name (`create sel1, ...`).
     sel_store: selection::SelStore,
     sele: selection_ui::SelectionView,
+    sequence_panel: sequence_panel::SequencePanel,
     dirty: bool,
     geometry_dirty: bool,
 }
@@ -189,7 +200,11 @@ impl AxmolApp {
             object_panel: object_panel::ObjectPanel::default(),
             scene_history: object_panel::SceneHistory::default(),
             volume: None,
-            style: Style::default(),
+            style: {
+                let mut style = Style::default();
+                appearance::Lighting::Soft.apply(&mut style);
+                style
+            },
             backbone: None,
             cam: Camera::default(),
             log: vec!["AXMol ready — type a command, press Enter (help for the list)".to_string()],
@@ -200,6 +215,8 @@ impl AxmolApp {
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             native_menu: None,
             sidebar_panel: None,
+            appearance_window: appearance::AppearanceWindow::default(),
+            sequence_panel: sequence_panel::SequencePanel::default(),
             measure: Measure::default(),
             named_measurements: BTreeMap::new(),
             measure_pick: None,
@@ -209,8 +226,13 @@ impl AxmolApp {
             playback: playback::Playback::default(),
             dssp_job: None,
             viewport: viewport::Viewport::default(),
-            viewport_drag_position: None,
+            viewport_drag: None,
             viewport_scrolling: false,
+            pending_orientation: None,
+            pending_pan: None,
+            pending_zoom: None,
+            pending_control: None,
+            console_width: None,
             deadline: None,
             occluded_frames,
             shot,
@@ -224,7 +246,7 @@ impl AxmolApp {
             dirty: true,
             geometry_dirty: true,
         };
-        app.submit(Command::demo());
+        app.submit_quiet(Command::demo());
         app
     }
 
@@ -240,7 +262,7 @@ impl AxmolApp {
 
     #[cfg(test)]
     fn load_text(&mut self, text: &str, format: ImportFormat, name: &str) {
-        self.submit(Command::LoadText { text, format, name });
+        self.submit_quiet(Command::LoadText { text, format, name });
     }
 
     fn load_path(&mut self, path: &Path) -> Result<(), String> {
@@ -286,6 +308,7 @@ impl AxmolApp {
             } else {
                 Command::Load(path)
             };
+            self.record_command(&command.console_text(self));
             match self.execute(command) {
                 Ok(()) => opened = true,
                 Err(error) => self.say(error),
@@ -341,6 +364,14 @@ impl AxmolApp {
     fn attach_trajectory(&mut self, path: &std::path::Path) -> Result<(), String> {
         let format = trajectory_format(path)
             .ok_or("expected an .xtc, .trr, .dcd, .nc or .mdcrd trajectory")?;
+        let verb = match format {
+            TrajectoryFormat::Xtc => "attach_xtc",
+            TrajectoryFormat::Trr => "attach_trr",
+            TrajectoryFormat::Dcd => "attach_dcd",
+            TrajectoryFormat::AmberNetcdf => "attach_netcdf",
+            TrajectoryFormat::AmberAscii => "attach_mdcrd",
+        };
+        self.record_command(&format!("{verb} \"{}\"", path.display()));
         self.attach_trajectory_as(path, format, MdcrdBox::Auto)
     }
 
@@ -532,22 +563,22 @@ impl AxmolApp {
         let structure = &structures[record];
         let mut record_number = record + 1;
         let mut frame_number = frame + 1;
-        if structures.len() > 1 {
+        let record_control = (structures.len() > 1).then(|| {
             ui.add(
                 egui::DragValue::new(&mut record_number)
                     .range(1..=structures.len())
                     .prefix("Record ")
                     .suffix(format!(" / {}", structures.len())),
-            );
-        }
-        if structure.frame_count() > 1 {
+            )
+        });
+        let frame_control = (structure.frame_count() > 1).then(|| {
             ui.add(
                 egui::DragValue::new(&mut frame_number)
                     .range(1..=structure.frame_count())
                     .prefix("Frame ")
                     .suffix(format!(" / {}", structure.frame_count())),
-            );
-        }
+            )
+        });
         let time = self
             .active_frame()
             .and_then(axmol_core::CoordinateFrame::time_ps);
@@ -578,13 +609,19 @@ impl AxmolApp {
                 });
             }
         }
-        if record_number != record + 1 {
-            frame_number = 1;
-        }
-        if (record_number, frame_number) != (record + 1, frame + 1)
-            && let Err(error) = self.activate_record(record_number - 1, frame_number - 1)
-        {
-            self.say(error);
+        let edit = if record_number != record + 1 {
+            record_control.map(|response| (response, "record", record_number))
+        } else if frame_number != frame + 1 {
+            frame_control.map(|response| (response, "frame", frame_number))
+        } else {
+            None
+        };
+        if let Some((response, verb, number)) = edit {
+            let number = number.to_string();
+            match self.handle_record_command(verb, Some(&number)) {
+                Ok(()) => self.log_control(&response, format!("{verb} {number}")),
+                Err(error) => self.say(error),
+            }
         }
     }
 
@@ -899,18 +936,19 @@ impl AxmolApp {
         reason = "the console dispatcher keeps command aliases and argument handling together"
     )]
     fn run_command(&mut self, raw: &str) {
-        let line = raw.trim();
+        let raw = raw.trim();
+        let line = raw.strip_prefix("> ").unwrap_or(raw).trim();
         if line.is_empty() {
             return;
         }
-        self.say(format!("> {line}"));
+        self.record_command(line);
         let mut it = line.split_whitespace();
         let Some(cmd) = it.next() else { return };
         let args: Vec<&str> = it.collect();
         let normalized_command = cmd.to_ascii_lowercase();
         if let Some(command) = Command::parse(&normalized_command, line[cmd.len()..].trim()) {
             match command {
-                Ok(command) => self.submit(command),
+                Ok(command) => self.submit_quiet(command),
                 Err(error) => self.say(error),
             }
             return;
@@ -1131,19 +1169,27 @@ impl AxmolApp {
             "projection" => match args.as_slice() {
                 [] => self.say(format!("projection: {}", self.cam.projection.name())),
                 [mode] if mode.eq_ignore_ascii_case("perspective") => {
-                    self.submit(Command::Projection(ProjectionMode::Perspective));
+                    self.submit_quiet(Command::Projection(ProjectionMode::Perspective));
                 }
                 [mode] if mode.eq_ignore_ascii_case("orthographic") => {
-                    self.submit(Command::Projection(ProjectionMode::Orthographic));
+                    self.submit_quiet(Command::Projection(ProjectionMode::Orthographic));
                 }
                 _ => self.say("usage: projection [perspective|orthographic]"),
             },
-            "zoom" => {
-                if let Some(v) = args.first().and_then(|a| a.parse::<f32>().ok()) {
-                    self.cam.zoom = v.max(0.05);
-                    self.dirty = true;
+            "import_text" => {
+                if let Err(error) = self.import_console_text(line[cmd.len()..].trim()) {
+                    self.say(error);
                 }
             }
+            "console" => match args.as_slice() {
+                ["width", value] => match value.parse::<f32>() {
+                    Ok(width) if width.is_finite() && width > 0.0 => {
+                        self.console_width = Some(width);
+                    }
+                    _ => self.say("usage: console width <positive number>"),
+                },
+                _ => self.say("usage: console width <positive number>"),
+            },
             "objects" => self.list_objects(),
             "object" => {
                 if let Err(error) = self.focus_object(args.first().copied()) {
@@ -1214,7 +1260,14 @@ impl AxmolApp {
                 }
             }
             "save" | "png" => {
-                let p = args.first().copied().unwrap_or("axmol_view.png");
+                let path = line[cmd.len()..].trim();
+                let p = if path.is_empty() {
+                    "axmol_view.png"
+                } else {
+                    path.strip_prefix('"')
+                        .and_then(|p| p.strip_suffix('"'))
+                        .unwrap_or(path)
+                };
                 self.save_viewport_png(p);
             }
             "export_structure" => {
@@ -1269,6 +1322,17 @@ impl AxmolApp {
             }
             "help" if args == ["scene"] => self.scene_help(),
             "help" if args == ["select"] || args == ["sele"] => self.sele_help(),
+            "help"
+                if matches!(
+                    args.as_slice(),
+                    ["appearance" | "lighting" | "background" | "bg_color"]
+                ) =>
+            {
+                for line in appearance::HELP {
+                    self.say(line);
+                }
+            }
+            "help" if args.as_slice() == ["sequence"] => self.say(sequence_panel::HELP),
             "help" => {
                 for h in [
                     "select <expr>    e.g. select elem C, chain A, resi 10-20",
@@ -1277,12 +1341,19 @@ impl AxmolApp {
                     "unselect|invert  selection / help select for mouse selection and sele",
                     "dist A B | angle A B C | dihedral A B C D   atom indices start at 0",
                     "measure NAME distance|angle|dihedral A B [C D]",
-                    "measure pick NAME distance|angle|dihedral | measure cancel",
-                    "measure list | measure delete NAME | undo",
+                    "measure kind distance|angle|dihedral | measure pick NAME KIND | measure point N",
+                    "measure clear    clear the temporary distance overlay",
+                    "measure list | measure cancel | measure delete NAME | undo",
                     "show|hide X      sticks / spheres / lines / cartoon / ribbon / putty / surface / water_dots",
                     "show X, expr     display on a selection (e.g. chain A or ligand)",
                     "hide everything  disable the display representations",
                     "projection [perspective|orthographic]  camera projection",
+                    "orientation RX RY RZ UX UY UZ BX BY BZ  camera axes",
+                    "pan X Y          absolute viewport offset in pixels (right and down positive)",
+                    "zoom N           replay a zoom scale",
+                    "console width N | sequence height N | scene panel width N",
+                    "panel scene|representation|measurements|load|hide",
+                    "import_text FORMAT [\"name\",\"contents\"]",
                     "dssp [auto|on|file|list]  choose the secondary structure source or list DSSP results",
                     "color MODE       element / chain / red / blue ...",
                     "color by element|chain",
@@ -1296,7 +1367,12 @@ impl AxmolApp {
                     "attach_dcd PATH   bind a DCD to the current GRO/PDB by source atom order",
                     "attach_netcdf PATH   bind an AMBER .nc to the current GRO/PDB by source atom order",
                     "attach_mdcrd [--box none|lengths|lengths-angles] PATH",
-                    "play [FPS] | pause   play the attached trajectory or hold the current frame",
+                    "play [FPS] | pause [FRAME]   play the trajectory or stop on a frame",
+                    appearance::WINDOW_HELP,
+                    sequence_panel::HELP,
+                    "lighting [soft|classic|flat]  change viewport lighting",
+                    "background [COLOR|#RRGGBB|R G B]  change viewport background",
+                    "Tab in the command box completes common commands and arguments",
                     "set NAME VALUE   stick_radius sphere_scale line_width",
                     "                 surface_spacing (0.25–1.0 Å)",
                     "                 surface_opacity (0.05–1.0), surface_dot_spacing (0.5–4.0 Å)",
@@ -1326,6 +1402,58 @@ impl AxmolApp {
             }
             other => self.say(format!("unknown command: {other} (help)")),
         }
+    }
+
+    fn import_console_text(&mut self, args: &str) -> Result<(), String> {
+        let (format, payload) = args
+            .split_once(char::is_whitespace)
+            .ok_or("usage: import_text FORMAT [\"name\",\"contents\"]")?;
+        let format = match format.to_ascii_lowercase().as_str() {
+            "pdb" => ImportFormat::Pdb,
+            "mmcif" => ImportFormat::Mmcif,
+            "mol" => ImportFormat::Mol,
+            "sdf" => ImportFormat::Sdf,
+            "mol2" => ImportFormat::Mol2,
+            "gro" => ImportFormat::Gro,
+            "xyz" => ImportFormat::Xyz,
+            _ => return Err(format!("unknown text import format: {format}")),
+        };
+        let (name, text): (String, String) = serde_json::from_str(payload)
+            .map_err(|error| format!("invalid import_text payload: {error}"))?;
+        self.execute(Command::LoadText {
+            text: &text,
+            format,
+            name: &name,
+        })
+    }
+
+    fn log_control(&mut self, response: &egui::Response, command: String) {
+        if self
+            .pending_control
+            .as_ref()
+            .is_some_and(|(id, _)| *id != response.id)
+        {
+            self.flush_control_command();
+        }
+        self.pending_control = Some((response.id, command));
+        if !response.ctx.input(|input| input.pointer.any_down()) {
+            self.flush_control_command();
+        }
+    }
+
+    fn flush_control_command(&mut self) {
+        if let Some((_, command)) = self.pending_control.take() {
+            self.echo_command(&command);
+        }
+    }
+
+    fn resized_panel(ui: &egui::Ui, name: &str) -> Option<egui::Vec2> {
+        let id = egui::Id::new(name);
+        // egui gives Panel's resize handle its own widget ID. Read its release
+        // so automatic layout and command-driven sizing don't echo as mouse edits.
+        ui.read_response(id.with("__resize"))
+            .filter(egui::Response::drag_stopped)?;
+        egui::containers::panel::PanelState::load(ui.ctx(), id).map(|state| state.size())
     }
 
     fn volume_command(&mut self, args: &str) {
@@ -1376,30 +1504,38 @@ impl AxmolApp {
             return;
         };
         let mut level = volume.level;
-        let action = ui.collapsing("Volume", |ui| {
+        let controls = ui.collapsing("Volume", |ui| {
             ui.label(&volume.name);
             let [min, max] = volume.grid.range();
             ui.label(format!("{min} to {max} {}", volume.unit));
-            let changed = ui
-                .add(
-                    egui::DragValue::new(&mut level)
-                        .speed(((f64::from(max) - f64::from(min)) / 100.0).max(f64::MIN_POSITIVE))
-                        .prefix("Isovalue "),
-                )
-                .changed();
-            ui.horizontal(|ui| {
-                if ui.button("Fit").clicked() {
-                    Some("fit".to_owned())
-                } else if ui.button("Close").clicked() {
-                    Some("close".to_owned())
-                } else {
-                    changed.then(|| format!("level {level}"))
-                }
-            })
-            .inner
+            let response = ui.add(
+                egui::DragValue::new(&mut level)
+                    .speed(((f64::from(max) - f64::from(min)) / 100.0).max(f64::MIN_POSITIVE))
+                    .prefix("Isovalue "),
+            );
+            let action = ui
+                .horizontal(|ui| {
+                    if ui.button("Fit").clicked() {
+                        Some("volume fit")
+                    } else if ui.button("Close").clicked() {
+                        Some("volume close")
+                    } else {
+                        None
+                    }
+                })
+                .inner;
+            (response, action)
         });
-        if let Some(Some(action)) = action.body_returned {
-            self.volume_command(&action);
+        if let Some((response, action)) = controls.body_returned {
+            if let Some(action) = action {
+                self.run_command(action);
+            } else if response.changed() && level.is_finite() {
+                if let Some(volume) = &mut self.volume {
+                    volume.level = level;
+                }
+                self.invalidate_geometry();
+                self.log_control(&response, format!("volume level {level}"));
+            }
         }
     }
 
@@ -1442,10 +1578,21 @@ impl AxmolApp {
             self.say(format!("set {name}: expected a finite number"));
             return;
         };
-        if self.set_surface_geometry_setting(name, v) {
+        self.apply_setting(name, v, true);
+    }
+
+    fn apply_setting(&mut self, name: &str, v: f32, report: bool) {
+        if self.set_surface_geometry_setting(name, v, report) {
             return;
         }
-        let known = match *name {
+        if let Some(appearance) = appearance::Appearance::setting(name, v) {
+            self.submit_quiet(Command::Appearance(appearance));
+            if report {
+                self.say(format!("set {name} = {v}"));
+            }
+            return;
+        }
+        let known = match name {
             "stick_radius" => {
                 self.style.stick_radius = v;
                 true
@@ -1458,28 +1605,8 @@ impl AxmolApp {
                 self.style.line_width = v;
                 true
             }
-            "ambient" => {
-                self.style.ambient = v;
-                true
-            }
-            "direct" => {
-                self.style.direct = v;
-                true
-            }
-            "reflect" => {
-                self.style.reflect = v;
-                true
-            }
             "power" => {
                 self.style.power = v;
-                true
-            }
-            "specular" => {
-                self.style.specular = v;
-                true
-            }
-            "shininess" => {
-                self.style.shininess = v.max(0.0);
                 true
             }
             "fov" => {
@@ -1501,8 +1628,10 @@ impl AxmolApp {
             _ => false,
         };
         if known {
-            self.say(format!("set {name} = {v}"));
-            if matches!(*name, "stick_radius" | "sphere_scale" | "line_width") {
+            if report {
+                self.say(format!("set {name} = {v}"));
+            }
+            if matches!(name, "stick_radius" | "sphere_scale" | "line_width") {
                 self.invalidate_geometry();
             } else {
                 self.dirty = true;
@@ -1512,7 +1641,7 @@ impl AxmolApp {
         }
     }
 
-    fn set_surface_geometry_setting(&mut self, name: &str, value: f32) -> bool {
+    fn set_surface_geometry_setting(&mut self, name: &str, value: f32, report: bool) -> bool {
         let (setting, range, expected) = match name {
             "surface_spacing" => (&mut self.style.surface_spacing, 0.25..=1.0, "0.25..=1.0 Å"),
             "surface_dot_spacing" => (
@@ -1534,7 +1663,9 @@ impl AxmolApp {
         };
         if range.contains(&value) {
             *setting = value;
-            self.say(format!("set {name} = {value}"));
+            if report {
+                self.say(format!("set {name} = {value}"));
+            }
             self.invalidate_geometry();
         } else {
             self.say(format!("set {name}: expected {expected}"));
@@ -1582,33 +1713,34 @@ impl AxmolApp {
                 }
             });
         if surface_kind != self.style.surface_kind {
-            self.set_surface_kind(surface_kind);
+            self.run_command(&format!("surface_mode {}", surface_kind.name()));
         }
         if surface_kind == SurfaceKind::Gaussian {
-            let scale_changed = ui
-                .add(
-                    egui::Slider::new(&mut self.style.gaussian_radius_scale, GAUSSIAN_SCALE_RANGE)
-                        .text("Radius scale"),
-                )
-                .changed();
-            let isovalue_changed = ui
-                .add(
-                    egui::Slider::new(&mut self.style.gaussian_isovalue, GAUSSIAN_ISO_RANGE)
-                        .text("Isovalue"),
-                )
-                .changed();
-            if scale_changed || isovalue_changed {
-                self.invalidate_geometry();
-            }
+            self.setting_slider(
+                ui,
+                "gaussian_radius_scale",
+                self.style.gaussian_radius_scale,
+                GAUSSIAN_SCALE_RANGE,
+                "Radius scale",
+                true,
+            );
+            self.setting_slider(
+                ui,
+                "gaussian_isovalue",
+                self.style.gaussian_isovalue,
+                GAUSSIAN_ISO_RANGE,
+                "Isovalue",
+                true,
+            );
         }
-        let mut spacing = self.style.surface_spacing;
-        if ui
-            .add(egui::Slider::new(&mut spacing, 0.25..=1.0).text("surface_spacing (Å)"))
-            .changed()
-        {
-            self.style.surface_spacing = spacing;
-            self.invalidate_geometry();
-        }
+        self.setting_slider(
+            ui,
+            "surface_spacing",
+            self.style.surface_spacing,
+            0.25..=1.0,
+            "surface_spacing (Å)",
+            true,
+        );
         let mut draw_mode = self.style.surface_draw_mode;
         egui::ComboBox::from_label("Surface display")
             .selected_text(draw_mode.name())
@@ -1620,33 +1752,45 @@ impl AxmolApp {
                 }
             });
         if draw_mode != self.style.surface_draw_mode {
-            self.style.surface_draw_mode = draw_mode;
-            self.invalidate_geometry();
+            self.run_command(&format!("surface_display {}", draw_mode.name()));
         }
-        let mut opacity = self.style.surface_opacity;
         let transparency_supported = self.viewport.supports_surface_transparency();
-        if ui
-            .add_enabled(
-                transparency_supported.unwrap_or(true),
-                egui::Slider::new(&mut opacity, 0.05..=1.0).text("surface_opacity"),
-            )
-            .changed()
-        {
-            self.style.surface_opacity = opacity;
-            self.dirty = true;
-        }
+        self.setting_slider(
+            ui,
+            "surface_opacity",
+            self.style.surface_opacity,
+            0.05..=1.0,
+            "surface_opacity",
+            transparency_supported.unwrap_or(true),
+        );
         if transparency_supported == Some(false) {
             ui.label("Surface transparency is unavailable on this adapter");
         }
         if self.style.surface_draw_mode == SurfaceDrawMode::Dots {
-            let mut dot_spacing = self.style.surface_dot_spacing;
-            if ui
-                .add(egui::Slider::new(&mut dot_spacing, 0.5..=4.0).text("dot spacing (Å)"))
-                .changed()
-            {
-                self.style.surface_dot_spacing = dot_spacing;
-                self.invalidate_geometry();
-            }
+            self.setting_slider(
+                ui,
+                "surface_dot_spacing",
+                self.style.surface_dot_spacing,
+                0.5..=4.0,
+                "dot spacing (Å)",
+                true,
+            );
+        }
+    }
+
+    fn setting_slider(
+        &mut self,
+        ui: &mut egui::Ui,
+        setting: &str,
+        mut value: f32,
+        range: std::ops::RangeInclusive<f32>,
+        label: &str,
+        enabled: bool,
+    ) {
+        let response = ui.add_enabled(enabled, egui::Slider::new(&mut value, range).text(label));
+        if response.changed() {
+            self.apply_setting(setting, value, false);
+            self.log_control(&response, format!("set {setting} {value}"));
         }
     }
 
@@ -1687,13 +1831,7 @@ impl AxmolApp {
     }
 
     fn set_representation(&mut self, kind: Representation, show: bool) {
-        if let Err(error) = self.edit_view(ViewEdit::Representations {
-            kinds: std::slice::from_ref(&kind),
-            show,
-            scope: None,
-        }) {
-            self.say(error);
-        }
+        self.run_command(&format!("{} {}", command::show_hide(show), kind.name()));
     }
 
     fn representation_controls(&mut self, ui: &mut egui::Ui, native: bool) {
@@ -1714,34 +1852,30 @@ impl AxmolApp {
             });
         }
         self.surface_type_control(ui);
-        let style = &mut self.style;
-        let changed = ui
-            .add(egui::Slider::new(&mut style.stick_radius, 0.01..=1.5).text("stick_radius"))
-            .changed()
-            | ui.add(egui::Slider::new(&mut style.sphere_scale, 0.05..=3.0).text("sphere_scale"))
-                .changed()
-            | ui.add(egui::Slider::new(&mut style.line_width, 0.5..=8.0).text("line_width"))
-                .changed();
-        if changed {
-            self.invalidate_geometry();
-        }
-    }
-
-    fn lighting_controls(&mut self, ui: &mut egui::Ui) {
-        let style = &mut self.style;
-        self.dirty |= ui
-            .add(egui::Slider::new(&mut style.ambient, 0.0..=1.0).text("ambient"))
-            .changed()
-            | ui.add(egui::Slider::new(&mut style.direct, 0.0..=1.5).text("direct"))
-                .changed()
-            | ui.add(egui::Slider::new(&mut style.reflect, 0.0..=1.5).text("reflect"))
-                .changed()
-            | ui.add(egui::Slider::new(&mut style.power, 0.1..=6.0).text("power"))
-                .changed()
-            | ui.add(egui::Slider::new(&mut style.specular, 0.0..=1.0).text("specular"))
-                .changed()
-            | ui.add(egui::Slider::new(&mut style.shininess, 1.0..=200.0).text("shininess"))
-                .changed();
+        self.setting_slider(
+            ui,
+            "stick_radius",
+            self.style.stick_radius,
+            0.01..=1.5,
+            "stick_radius",
+            true,
+        );
+        self.setting_slider(
+            ui,
+            "sphere_scale",
+            self.style.sphere_scale,
+            0.05..=3.0,
+            "sphere_scale",
+            true,
+        );
+        self.setting_slider(
+            ui,
+            "line_width",
+            self.style.line_width,
+            0.5..=8.0,
+            "line_width",
+            true,
+        );
     }
 
     #[expect(
@@ -1759,8 +1893,9 @@ impl AxmolApp {
         let layout = viewport::Layout::new(bounds, scale);
         let changed = self.viewport.set_layout(layout);
         if layout.size.contains(&0) {
-            self.viewport_drag_position = None;
+            self.viewport_drag = None;
             self.viewport_scrolling = false;
+            self.finish_camera_gestures(false, false);
             return;
         }
         let rect = layout.rect();
@@ -1769,13 +1904,12 @@ impl AxmolApp {
         let pointer_on_viewport = resp.contains_pointer() && ui.rect_contains_pointer(visible_rect);
         self.move_viewport_camera(ui, &resp, visible_rect, pointer_on_viewport);
         if pointer_on_viewport && resp.secondary_clicked() {
-            self.dirty = true;
-            if self.measure_pick.take().is_some() {
-                self.say("cancelled measurement picks");
+            let action = if self.measure_pick.is_some() {
+                "cancel"
             } else {
-                self.measure = Measure::default();
-                self.say("cleared measurement");
-            }
+                "clear"
+            };
+            self.run_command(&format!("measure {action}"));
         }
 
         let active_visible = self
@@ -1832,7 +1966,8 @@ impl AxmolApp {
             self.say(issue);
         }
 
-        self.viewport.paint(ui.painter(), rect);
+        self.viewport
+            .paint(ui.painter(), rect, self.style.background);
         self.paint_object_labels(
             &ui.painter().with_clip_rect(visible_rect),
             rect,
@@ -1928,38 +2063,98 @@ impl AxmolApp {
             )
         });
         let pointer_on_viewport = pointer_on_viewport && has_pointer;
-        let previous = self.viewport_drag_position.take();
-        if pointer_on_viewport
-            && response.dragged()
-            && let Some(pointer) = response.interact_pointer_pos()
-        {
-            self.viewport_drag_position = Some(pointer);
-            let previous = if response.drag_started() {
-                // Account for the movement before egui recognized a drag.
-                response.total_drag_delta().map(|delta| pointer - delta)
-            } else {
-                previous
-            };
-            if let Some(previous) = previous.filter(|&previous| {
-                visible_rect.contains(previous)
-                    && ui.ctx().layer_id_at(previous) == Some(response.layer_id)
-            }) {
-                let rect = response.rect;
-                let center = rect.center();
-                let radius = 0.45 * rect.width().min(rect.height());
-                self.dirty |= self.cam.orbit(
-                    ((previous - center) / radius).into(),
-                    ((pointer - center) / radius).into(),
-                );
-            }
-        }
+        self.move_viewport_drag(ui, response, visible_rect, pointer_on_viewport);
 
         // egui smooths wheel input over several frames. Do not pick up a tail from the log
         // after the pointer moves into the viewport.
         self.viewport_scrolling = pointer_on_viewport && (wheel_moved || self.viewport_scrolling);
-        if self.viewport_scrolling && response.hovered() && scroll.abs() > f32::EPSILON {
-            self.cam.zoom = (self.cam.zoom * (1.0 + scroll * 0.002)).clamp(0.05, 50.0);
-            self.dirty = true;
+        let scrolling =
+            self.viewport_scrolling && response.hovered() && scroll.abs() > f32::EPSILON;
+        if scrolling {
+            let zoom = (self.cam.zoom * (1.0 + scroll * 0.002)).clamp(0.05, 50.0);
+            if zoom.to_bits() != self.cam.zoom.to_bits() {
+                self.cam.zoom = zoom;
+                self.pending_zoom = Some(zoom);
+                self.dirty = true;
+            }
+        }
+        self.finish_camera_gestures(self.viewport_drag.is_some(), scrolling);
+        if self.pending_zoom.is_some() {
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn move_viewport_drag(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        visible_rect: egui::Rect,
+        pointer_on_viewport: bool,
+    ) {
+        use egui::PointerButton::{Primary, Secondary};
+
+        let pointer = response
+            .interact_pointer_pos()
+            .filter(|_| pointer_on_viewport);
+        if let Some(button) = [Secondary, Primary]
+            .into_iter()
+            .find(|&button| response.drag_started_by(button))
+        {
+            // Include movement before egui distinguished a drag from a click.
+            let previous = pointer
+                .zip(response.total_drag_delta())
+                .map(|(pos, delta)| pos - delta);
+            self.viewport_drag = Some(ViewportDrag { button, previous });
+        }
+        let Some(drag) = self.viewport_drag.as_mut() else {
+            return;
+        };
+        let button = drag.button;
+        let previous = std::mem::replace(&mut drag.previous, pointer);
+        if !response.dragged_by(button) {
+            self.viewport_drag = None;
+            if !response.drag_stopped_by(button) {
+                return;
+            }
+        }
+        let Some((previous, pointer)) = previous.zip(pointer).filter(|&(previous, pointer)| {
+            previous != pointer
+                && visible_rect.contains(previous)
+                && ui.ctx().layer_id_at(previous) == Some(response.layer_id)
+        }) else {
+            return;
+        };
+        if button == Secondary {
+            let delta = (pointer - previous) * ui.pixels_per_point();
+            let offset = [self.cam.pan[0] + delta.x, self.cam.pan[1] + delta.y];
+            if self.execute(Command::Pan(offset)).is_ok() {
+                self.pending_pan = Some(offset);
+            }
+        } else {
+            let rect = response.rect;
+            let center = rect.center();
+            let radius = 0.45 * rect.width().min(rect.height());
+            if self.cam.orbit(
+                ((previous - center) / radius).into(),
+                ((pointer - center) / radius).into(),
+            ) {
+                self.pending_orientation = Some(self.cam.axes);
+                self.dirty = true;
+            }
+        }
+    }
+
+    fn finish_camera_gestures(&mut self, dragging: bool, scrolling: bool) {
+        if !dragging {
+            if let Some(axes) = self.pending_orientation.take() {
+                self.echo_command(&Command::Orientation(axes).console_text(self));
+            }
+            if let Some(offset) = self.pending_pan.take() {
+                self.echo_command(&Command::Pan(offset).console_text(self));
+            }
+        }
+        if !scrolling && let Some(zoom) = self.pending_zoom.take() {
+            self.echo_command(&Command::Zoom(zoom).console_text(self));
         }
     }
 
@@ -1976,10 +2171,7 @@ impl AxmolApp {
             }
         };
         if exact == Some(gpu::VOLUME_PICK_SLOT) {
-            if let Some(volume) = &self.volume {
-                let description = volume.description();
-                self.say(description);
-            }
+            self.run_command("volume");
             return;
         }
         let pixel = pick.pixel.map(|coord| coord as f32);
@@ -2025,6 +2217,7 @@ impl AxmolApp {
         }
         if self.measure_pick.is_some() {
             if self.loaded.as_ref().and_then(LoadedFile::identity) == Some((object, instance)) {
+                self.record_command(&format!("measure point {}", hit.slot));
                 self.pick_measurement_atom(hit.slot, &label);
             } else {
                 self.say(format!(
@@ -2157,8 +2350,7 @@ impl eframe::App for AxmolApp {
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         let _ = frame;
 
-        // Run scripts in order. Present each saved state before applying the
-        // next command, including saves requested before the first layout.
+        // Run scripts in order and present each saved state before the next command.
         if self.capture.is_none() && self.viewport_exports.is_empty() {
             self.tick_playback(ctx);
         }
@@ -2198,10 +2390,13 @@ impl eframe::App for AxmolApp {
         self.draw_sidebar(ui);
         self.draw_object_panel(ui);
 
-        egui::CentralPanel::default().show(ui, |ui| {
-            self.draw_viewport(ui);
-        });
+        self.draw_appearance_window(ui.ctx());
+        self.draw_sequence_panel(ui);
+        egui::CentralPanel::default().show(ui, |ui| self.draw_viewport(ui));
         self.draw_settings(ui.ctx(), native);
+        if !ui.input(|input| input.pointer.any_down()) {
+            self.flush_control_command();
+        }
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         if let Some(menu) = &self.native_menu {
             menu.sync(self);
@@ -2237,9 +2432,23 @@ impl AxmolApp {
                         self.submit(Command::Scene(object_panel::SceneCommand::Panel(open)));
                         ui.close();
                     }
+                    let mut open = self.sequence_panel.open;
+                    if ui.checkbox(&mut open, "Sequence").changed() {
+                        self.submit(Command::Sequence(sequence_panel::SequenceCommand::Panel(
+                            open,
+                        )));
+                        ui.close();
+                    }
+                    let mut open = self.appearance_window.is_open();
+                    if ui.checkbox(&mut open, "Appearance").changed() {
+                        self.submit(Command::Appearance(appearance::Appearance::Window(
+                            self.appearance_window.toggle(),
+                        )));
+                        ui.close();
+                    }
                     for panel in SidebarPanel::ALL {
                         if ui.button(panel.title()).clicked() {
-                            self.sidebar_panel = Some(panel);
+                            self.submit(Command::Panel(Some(panel)));
                             ui.close();
                         }
                     }
@@ -2250,26 +2459,33 @@ impl AxmolApp {
     }
 
     fn draw_sidebar(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::left("console")
+        let mut panel = egui::Panel::left("console")
             .resizable(true)
-            .default_size(330.0)
-            .show(ui, |ui| {
-                egui::Panel::bottom("console_input").show(ui, |ui| {
-                    if let Some(command) = self.console.show(ui) {
-                        self.run_command(&command);
-                        ui.ctx().request_repaint();
+            .default_size(330.0);
+        if let Some(width) = self.console_width.take() {
+            panel = panel.exact_size(width.max(1.0).min(ui.available_width().max(1.0)));
+            ui.ctx().request_repaint();
+        }
+        panel.show(ui, |ui| {
+            egui::Panel::bottom("console_input").show(ui, |ui| {
+                if let Some(command) = self.console.show(ui) {
+                    self.run_command(&command);
+                    ui.ctx().request_repaint();
+                }
+            });
+            egui::ScrollArea::vertical()
+                .id_salt("log")
+                .auto_shrink([false, false])
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    for line in &self.log {
+                        ui.add(egui::Label::new(console::log_text(ui, line)).selectable(true));
                     }
                 });
-                egui::ScrollArea::vertical()
-                    .id_salt("log")
-                    .auto_shrink([false, false])
-                    .stick_to_bottom(true)
-                    .show(ui, |ui| {
-                        for line in &self.log {
-                            ui.label(line);
-                        }
-                    });
-            });
+        });
+        if let Some(size) = Self::resized_panel(ui, "console") {
+            self.record_command(&format!("console width {}", size.x));
+        }
     }
 
     fn draw_settings(&mut self, ctx: &egui::Context, native: bool) {
@@ -2284,12 +2500,11 @@ impl AxmolApp {
             .show(ctx, |ui| match panel {
                 SidebarPanel::Scene => self.scene_controls(ui),
                 SidebarPanel::Representation => self.representation_controls(ui, native),
-                SidebarPanel::Lighting => self.lighting_controls(ui),
                 SidebarPanel::Measurements => self.measurement_controls(ui),
                 SidebarPanel::Load => self.load_controls(ui, native),
             });
         if !open {
-            self.sidebar_panel = None;
+            self.submit(Command::Panel(None));
         }
     }
 
@@ -2309,15 +2524,11 @@ impl AxmolApp {
         }
         if !native && ui.button("Save session").clicked() {
             let path = PathBuf::from(self.input_path.trim());
-            if let Err(error) = self.session_command(session::SessionCommand::Save(&path)) {
-                self.say(format!("session save failed: {error}"));
-            }
+            self.save_session_from_ui(&path, false);
         }
         if !native && self.can_save_linked_session() && ui.button("Save linked session").clicked() {
             let path = PathBuf::from(self.input_path.trim());
-            if let Err(error) = self.session_command(session::SessionCommand::SaveLinked(&path)) {
-                self.say(format!("session save failed: {error}"));
-            }
+            self.save_session_from_ui(&path, true);
         }
         self.load_pasted_text(ui);
         if !native {
@@ -2329,10 +2540,27 @@ impl AxmolApp {
                 ui.text_edit_singleline(&mut self.save_name);
                 if ui.button("Save PNG").clicked() {
                     let name = self.save_name.clone();
-                    self.save_viewport_png(name);
+                    self.save_png_from_ui(Path::new(&name));
                 }
             });
         }
+    }
+
+    fn save_session_from_ui(&mut self, path: &Path, linked: bool) {
+        let (option, command) = if linked {
+            (" --external-xtc", session::SessionCommand::SaveLinked(path))
+        } else {
+            ("", session::SessionCommand::Save(path))
+        };
+        self.record_command(&format!("save_session{option} \"{}\"", path.display()));
+        if let Err(error) = self.session_command(command) {
+            self.say(format!("session save failed: {error}"));
+        }
+    }
+
+    fn save_png_from_ui(&mut self, path: &Path) {
+        self.record_command(&format!("save \"{}\"", path.display()));
+        self.save_viewport_png(path);
     }
 
     fn load_path_controls(&mut self, ui: &mut egui::Ui) {
@@ -2588,7 +2816,7 @@ mod viewport_input_tests {
                 .iter()
                 .all(|panel| !initial.contains(panel.title()))
         );
-        assert!(initial.contains("command — help"));
+        assert!(initial.contains("command · Tab to complete"));
         assert!(!initial.contains("AXMol"));
         assert!(!initial.contains("Secondary structure"));
         assert!(initial.iter().all(|line| !line.starts_with("5684 atoms,")));
@@ -2603,7 +2831,7 @@ mod viewport_input_tests {
                 visible.contains("Secondary structure"),
                 panel == SidebarPanel::Scene
             );
-            assert!(visible.contains("command — help"));
+            assert!(visible.contains("command · Tab to complete"));
         }
         app.sidebar_panel = None;
         let fallback = draw(&mut app, false);
@@ -2787,6 +3015,91 @@ mod viewport_input_tests {
         assert!(after.x > before.x && after.y > before.y);
         let stationary = draw(Vec::new());
         assert!((stationary.x - after.x).abs() < 1e-4 && (stationary.y - after.y).abs() < 1e-4);
+        draw(vec![egui::Event::PointerButton {
+            pos: finish,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        let mut commands = app
+            .log
+            .iter()
+            .filter(|line| line.starts_with("> orientation "));
+        let command = commands.next().unwrap();
+        assert!(commands.next().is_none());
+        let mut replay = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
+        replay.run_command(command);
+        assert_eq!(
+            app.cam.axes.map(|axis| axis.map(f32::to_bits)),
+            replay.cam.axes.map(|axis| axis.map(f32::to_bits))
+        );
+        assert_eq!(app.cam.pan.map(f32::to_bits), [0; 2]);
+    }
+
+    #[test]
+    fn secondary_drag_pans_the_whole_viewport_and_logs_the_final_offset() {
+        use std::sync::Arc;
+
+        let mut app = AxmolApp::new(None, Vec::new(), None, Arc::default());
+        app.mol = None;
+        let axes = app.cam.axes.map(|axis| axis.map(f32::to_bits));
+        let context = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 200.0));
+        let start = screen.center();
+        let finish = start + egui::vec2(24.0, -17.0);
+        let press = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut draw = |events| {
+            let mut input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            input
+                .viewports
+                .get_mut(&egui::ViewportId::ROOT)
+                .unwrap()
+                .native_pixels_per_point = Some(2.0);
+            context
+                .run_ui(input, |ui| app.draw_viewport(ui))
+                .drop_without_applying_deltas();
+            app.cam.pan.map(f32::to_bits)
+        };
+        draw(vec![egui::Event::PointerMoved(start)]);
+        assert_eq!(draw(vec![press(start, true)]), [0; 2]);
+        let midway = draw(vec![egui::Event::PointerMoved(
+            start + egui::vec2(12.0, -6.0),
+        )]);
+        assert_eq!(midway, [24.0_f32, -12.0].map(f32::to_bits));
+        let outside = egui::pos2(10.0, -5.0);
+        assert_eq!(draw(vec![egui::Event::PointerMoved(outside)]), midway);
+        assert_eq!(
+            draw(vec![egui::Event::PointerMoved(
+                start + egui::vec2(12.0, -6.0)
+            )]),
+            midway
+        );
+        let final_pan = draw(vec![
+            egui::Event::PointerMoved(finish),
+            press(finish, false),
+        ]);
+        assert_eq!(final_pan, [48.0_f32, -34.0].map(f32::to_bits));
+        assert_eq!(axes, app.cam.axes.map(|axis| axis.map(f32::to_bits)));
+
+        let commands: Vec<_> = app
+            .log
+            .iter()
+            .filter(|line| line.starts_with("> "))
+            .collect();
+        assert_eq!(commands, ["> pan 48 -34"]);
+        let mut replay = AxmolApp::new(None, Vec::new(), None, Arc::default());
+        replay.run_command(commands[0]);
+        replay.run_command("pan NaN 12");
+        assert_eq!(final_pan, replay.cam.pan.map(f32::to_bits));
     }
 
     #[test]
@@ -2871,5 +3184,12 @@ mod viewport_input_tests {
             draw(vec![moved(covered + egui::vec2(10.0, 0.0)), wheel()]),
             overlaid
         );
+        draw(vec![press(covered, false)]);
+        let mut commands = app.log.iter().filter(|line| line.starts_with("> zoom "));
+        let command = commands.next().unwrap();
+        assert!(commands.next().is_none());
+        let mut replay = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
+        replay.run_command(command);
+        assert_eq!(app.cam.zoom.to_bits(), replay.cam.zoom.to_bits());
     }
 }

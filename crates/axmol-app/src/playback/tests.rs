@@ -95,6 +95,11 @@ fn pause_seek_and_restart_discard_the_outstanding_result() {
     app.tick_playback(&ctx);
     assert!(!app.playback.is_playing());
     assert_eq!(frame(&app), 2);
+
+    app.run_command("play");
+    app.run_command("> pause 2");
+    assert!(!app.playback.is_playing());
+    assert_eq!(frame(&app), 1);
 }
 
 #[test]

@@ -51,11 +51,13 @@
 | `crates/axmol-select/src/lib.rs` | static selection crate | `AtomSet`、AST、parser、evaluator | author/label 编号语义与 topology compatibility |
 | `crates/axmol-app/src/lib.rs` | scene selection crate | `Document`、object/instance、named selection、PBC | scene revision 与空间求值边界 |
 | `crates/axmol-app/src/main.rs` | 桌面入口 | egui、文件拖放、控制台、拾取与截图 | 桌面程序和无窗口自检 |
-| `crates/axmol-app/src/console.rs` | 桌面命令输入 | 启动焦点、历史回调与草稿恢复 | 左栏底部键盘输入 |
-| `crates/axmol-app/src/native_menu.rs` | macOS 与 Windows 原生菜单 | 文件对话框、选择、投影、表示开关和面板入口 | eframe 主线程执行菜单命令，菜单状态从活动视图同步 |
+| `crates/axmol-app/src/console.rs`、`console/` | 桌面命令控制台 | 焦点、历史、草稿、Tab 补全与日志着色 | 左栏输入及显示，执行仍走桌面命令入口 |
+| `crates/axmol-app/src/appearance.rs` | 桌面 Appearance 浮窗 | 浮窗显隐、实时光照预设与参数、背景颜色 | 控件与控制台共用命令，双渲染路径复用 Style |
+| `crates/axmol-app/src/native_menu.rs` | macOS 与 Windows 原生菜单 | 文件对话框、选择、投影、表示开关和面板入口 | eframe 主线程执行菜单命令，勾选反映活动视图和 Appearance 显隐 |
 | `crates/axmol-app/src/desktop_scene.rs` | 桌面对象管理 | Document 对象和实例、追加、焦点、拾取归属 | 每个源文件的当前 record、帧和视图状态 |
 | `crates/axmol-app/src/object_tree.rs`、`object_panel.rs` | 桌面对象树 | 稳定来源节点、嵌套分组、右侧面板、类型化 `scene` 命令及批量撤销 | 视口使用树的有效显隐，组操作更新后代对象各自的视图 |
 | `crates/axmol-app/src/selection_ui.rs` | 桌面当前选区 | 按稳定身份点选、跨对象 `sele` 表达式、计数、高亮和原子标签 | 每个来源独立保存当前记录的选中原子，右栏与控制台共用命令 |
+| `crates/axmol-app/src/sequence_panel.rs` | 视口上方可调高度的序列面板 | 活动对象、按链分行、残基编号、鼠标选区、`sequence` 命令 | 按稳定残基身份更新共用选区 |
 | `crates/axmol-app/src/playback.rs` | 轨迹播放与预读 | `Playback`、`play`、`pause`、单个在途读帧 | 播放速率、暂停和切换后的结果失效 |
 | `crates/axmol-app/src/dssp_job.rs` | 桌面 DSSP 计算调度 | 自动判定、`dssp auto\|on\|file\|list`、帧匹配和取消 | 当前帧结果和文件来源切换 |
 | `crates/axmol-app/src/export_structure.rs` | 桌面结构导出命令 | `export_structure`、`--selected`、`--frame`、`--all-frames` | 活动记录、原子选择和用户帧号 |
@@ -107,4 +109,4 @@
 
 ## 最后更新时间
 
-- 2026-12-05 21:37 +0800
+- 2026-12-06 00:35 +0800

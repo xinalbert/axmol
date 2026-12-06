@@ -1,0 +1,270 @@
+use std::ops::Range;
+
+use crate::{
+    appearance::{Appearance, Light, Lighting},
+    elements,
+    scalar_color::ScalarField,
+    scene::Representation,
+    surface::{SurfaceDrawMode, SurfaceKind},
+};
+
+pub(super) const COMMANDS: &[&str] = &[
+    "angle",
+    "appearance",
+    "append",
+    "atoms",
+    "attach_dcd",
+    "attach_mdcrd",
+    "attach_netcdf",
+    "attach_trr",
+    "attach_xtc",
+    "background",
+    "bg_color",
+    "center",
+    "centre",
+    "clear",
+    "color",
+    "console",
+    "create",
+    "delete",
+    "demo",
+    "dihedral",
+    "dist",
+    "distance",
+    "dssp",
+    "export_structure",
+    "frame",
+    "help",
+    "hide",
+    "import_text",
+    "invert",
+    "lighting",
+    "load",
+    "log",
+    "measure",
+    "object",
+    "objects",
+    "open",
+    "open_session",
+    "orientation",
+    "pan",
+    "panel",
+    "pause",
+    "play",
+    "png",
+    "projection",
+    "properties",
+    "record",
+    "remove",
+    "reset",
+    "save",
+    "save_session",
+    "scene",
+    "sele",
+    "select",
+    "selftest",
+    "sequence",
+    "set",
+    "show",
+    "surface_display",
+    "surface_mode",
+    "undo",
+    "unselect",
+    "values",
+    "view",
+    "volume",
+    "zoom",
+];
+
+pub(super) const SETTINGS: &[&str] = &[
+    "fov",
+    "gaussian_isovalue",
+    "gaussian_radius_scale",
+    "line_width",
+    "power",
+    "sphere_scale",
+    "stick_radius",
+    "surface_dot_spacing",
+    "surface_opacity",
+    "surface_spacing",
+];
+
+pub(super) const SELECTION: &[&str] = &[
+    "all",
+    "and",
+    "around",
+    "byres",
+    "chain",
+    "elem",
+    "element",
+    "hetatm",
+    "instance",
+    "label_resi",
+    "ligand",
+    "name",
+    "none",
+    "not",
+    "object",
+    "of",
+    "or",
+    "polymer",
+    "protein",
+    "resi",
+    "sel",
+    "sele",
+    "solvent",
+    "water",
+    "within",
+];
+
+fn candidates(before: &str) -> Vec<&'static str> {
+    let words: Vec<_> = before
+        .split(delimiter)
+        .filter(|word| !word.is_empty())
+        .collect();
+    let Some((command, args)) = words.split_first() else {
+        return COMMANDS.to_vec();
+    };
+    let colors = || elements::NAMED_COLORS.iter().map(|&(name, _)| name);
+    let representations = || Representation::ALL.into_iter().map(Representation::name);
+    match (command.to_ascii_lowercase().as_str(), args) {
+        ("appearance", []) => vec!["window"],
+        ("appearance", ["window"]) => vec!["hide", "show"],
+        ("lighting", []) => Lighting::ALL.map(Lighting::name).to_vec(),
+        ("background" | "bg_color", []) => Appearance::BACKGROUNDS
+            .iter()
+            .copied()
+            .chain(colors())
+            .collect(),
+        ("set", []) => SETTINGS
+            .iter()
+            .copied()
+            .chain(Light::ALL.map(Light::name))
+            .collect(),
+        ("help", []) => vec![
+            "appearance",
+            "background",
+            "bg_color",
+            "lighting",
+            "scene",
+            "select",
+            "sele",
+            "sequence",
+        ],
+        ("open" | "load", []) => vec!["demo"],
+        ("projection", []) => vec!["perspective", "orthographic"],
+        ("view" | "center" | "centre", []) => {
+            vec!["front", "rear", "left", "right", "top", "bottom"]
+        }
+        ("surface_mode", []) => SurfaceKind::ALL.map(SurfaceKind::name).to_vec(),
+        ("surface_display", []) => [
+            SurfaceDrawMode::Solid,
+            SurfaceDrawMode::Wireframe,
+            SurfaceDrawMode::Dots,
+        ]
+        .map(SurfaceDrawMode::name)
+        .to_vec(),
+        ("dssp", []) => vec!["auto", "file", "list", "on"],
+        ("color", []) => ["by", "element", "chain"]
+            .into_iter()
+            .chain(ScalarField::ALL.map(ScalarField::name))
+            .chain(colors())
+            .collect(),
+        ("color", ["by"]) => vec!["element", "chain"],
+        ("show" | "hide", []) => representations().chain(["everything"]).collect(),
+        ("select", _) => SELECTION.to_vec(),
+        ("color" | "show" | "hide" | "create", _) if before.contains(',') => SELECTION.to_vec(),
+        ("scene", []) => vec![
+            "before", "collapse", "color", "expand", "fit", "focus", "group", "hide", "label",
+            "list", "move", "panel", "rename", "repr", "show", "undo", "ungroup",
+        ],
+        ("scene", ["panel"]) => vec!["hide", "show", "width"],
+        ("scene", ["label" | "repr", _]) | ("sele", ["highlight" | "label"]) => {
+            vec!["hide", "show"]
+        }
+        ("scene", ["color", _]) => ["element", "chain"].into_iter().chain(colors()).collect(),
+        ("scene", ["repr", _, "show" | "hide"]) => representations().collect(),
+        ("scene", ["move", _]) => vec!["root"],
+        ("sele", []) => vec!["clear", "count", "highlight", "label", "mode", "toggle"],
+        ("sele", ["mode"]) => vec!["atom", "residue"],
+        ("sequence", []) => vec!["add", "height", "hide", "select", "show", "toggle"],
+        ("measure", []) => vec!["cancel", "clear", "delete", "kind", "list", "pick", "point"],
+        ("play", []) => vec!["fps"],
+        ("console", []) => vec!["width"],
+        ("panel", []) => vec!["hide", "load", "measurements", "representation", "scene"],
+        ("measure", ["pick", _] | [_]) => vec!["angle", "dihedral", "distance"],
+        ("volume", []) => vec!["close", "fit", "level", "name", "unit"],
+        ("save_session", []) => vec!["--external-xtc"],
+        ("export_structure", _) => vec!["--all-frames", "--all-records", "--frame", "--selected"],
+        ("attach_mdcrd", []) => vec!["--box"],
+        ("attach_mdcrd", ["--box"]) => vec!["lengths", "lengths-angles", "none"],
+        _ => Vec::new(),
+    }
+}
+
+fn delimiter(ch: char) -> bool {
+    ch.is_whitespace() || matches!(ch, ',' | '(' | ')')
+}
+
+pub(super) struct Completion {
+    pub range: Range<usize>,
+    pub choices: Vec<String>,
+}
+
+impl Completion {
+    pub fn at(input: &str, cursor: usize) -> Option<Self> {
+        let left = input.get(..cursor)?;
+        let right = input.get(cursor..)?;
+        if left.matches('"').count() % 2 != 0 {
+            return None;
+        }
+        let start = left.rfind(delimiter).map_or(0, |index| {
+            index + left[index..].chars().next().map_or(0, char::len_utf8)
+        });
+        let end = cursor + right.find(delimiter).unwrap_or(right.len());
+        let prefix = left[start..].to_ascii_lowercase();
+        let choices = candidates(&left[..start])
+            .into_iter()
+            .filter(|choice| choice.starts_with(&prefix))
+            .map(str::to_owned)
+            .collect();
+        Self::from_choices(start..end, choices)
+    }
+
+    fn from_choices(range: Range<usize>, mut choices: Vec<String>) -> Option<Self> {
+        choices.sort_unstable();
+        choices.dedup();
+        (!choices.is_empty()).then_some(Self { range, choices })
+    }
+
+    pub fn common_prefix(&self, input: &str) -> Option<&str> {
+        let first = self.choices.iter().min()?;
+        let last = self.choices.iter().max()?;
+        let count = first
+            .chars()
+            .zip(last.chars())
+            .take_while(|(a, b)| a == b)
+            .map(|(ch, _)| ch.len_utf8())
+            .sum();
+        first
+            .get(..count)
+            .filter(|prefix| prefix.len() > input[self.range.clone()].len())
+    }
+
+    pub fn replace(&mut self, input: &mut String, choice: Option<usize>, finish: bool) -> usize {
+        let Some(text) = choice.map_or_else(
+            || self.common_prefix(input),
+            |index| Some(self.choices[index].as_str()),
+        ) else {
+            return self.range.end;
+        };
+        let len = text.len();
+        input.replace_range(self.range.clone(), text);
+        self.range.end = self.range.start + len;
+        if finish && input.len() == self.range.end {
+            input.push(' ');
+            return input.len();
+        }
+        self.range.end
+    }
+}

@@ -210,6 +210,13 @@ fn sele_picks_and_commands_share_a_scene_selection() {
     pick(&mut app, Ok(Some(1)));
     assert_eq!(app.other_objects[0].molecule.selected, [true, true, false]);
     assert_eq!(app.selection_count(), 2);
+    let node = app.other_objects[0].file.node;
+    let command = format!("> sele toggle {node} 0");
+    assert_eq!(app.log.iter().filter(|line| **line == command).count(), 1);
+    app.run_command(&command);
+    assert_eq!(app.selection_count(), 0);
+    app.run_command(&command);
+    assert_eq!(app.selection_count(), 2);
     pick(&mut app, Ok(Some(0)));
     assert_eq!(app.selection_count(), 3);
     app.run_command("sele mode atom");
