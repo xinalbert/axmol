@@ -4,7 +4,8 @@ use std::collections::{HashSet, VecDeque};
 
 use crate::{
     AxmolApp, Color, Command, LoadedFile, Molecule, Representation, Selection, Style,
-    object_tree::{Node, NodeId, ObjectTree, Palette},
+    labels::LabelContent,
+    object_tree::{LabelFont, LabelStyle, LabelStyleProperty, Node, NodeId, ObjectTree, Palette},
     representation::Backbone,
     selection_ui::PickMode,
     view_edit::scoped_representation_mask,
@@ -17,11 +18,29 @@ const HELP: &[&str] = &[
     "scene show ID / scene hide ID / scene fit",
     "scene color ID COLOR   named color, RGB (0..1), element or chain",
     "scene repr ID show|hide sticks|spheres|lines|cartoon|ribbon|putty|water_dots",
-    "scene label ID show|hide   display object names in the viewport",
+    "scene label ID ...   label objects, residues, chains or atoms (help scene label)",
     "scene undo   undo the last scene edit",
 ];
 const ACTION_WIDTH: f32 = 15.0;
 const ROW_HEIGHT: f32 = 17.0;
+
+const LABEL_HELP: &[&str] = &[
+    "scene label ID show|hide   display object names",
+    "scene label ID by FIELD   label the object or group using FIELD",
+    "scene label ID clear   clear object names and molecular labels",
+    "sele label by FIELD   label the current selection",
+    "Fields: residues, chains, atom-name, element, residue-name, residue-code, residue-id, chain-id",
+    "        b-factor, occupancy, vdw-radius, atom-id, atom-index",
+    "Residues and chains use one label per group. Atom index is one-based in the current record.",
+    "scene label ID style font sans|mono | size POINTS | color COLOR",
+    "scene label ID style line show|hide | line-color COLOR | line-width POINTS",
+    "scene label ID style offset X Y | reset",
+    "Size 6–32 pt, line width 0.5–4 pt, offsets -80 to 80 pt. Positive offsets move right and down.",
+    "Use a named color or three RGB values in 0..1. Group edits apply to all current descendants.",
+    "Example: scene label 1 style line show",
+    "Example: scene label 1 style offset 20 -12",
+    "Example: scene label 1 by residues",
+];
 
 #[derive(Clone, Copy)]
 pub(super) enum SceneCommand<'a> {
@@ -37,6 +56,9 @@ pub(super) enum SceneCommand<'a> {
     Focus(NodeId),
     Visibility(NodeId, bool),
     Label(NodeId, bool),
+    LabelBy(NodeId, LabelContent),
+    LabelClear(NodeId),
+    LabelStyle(NodeId, LabelStyleProperty),
     Color(NodeId, Palette),
     Representation(NodeId, Representation, bool),
     Fit,
@@ -45,7 +67,7 @@ pub(super) enum SceneCommand<'a> {
 
 impl<'a> SceneCommand<'a> {
     pub(super) fn console_text(self) -> String {
-        use crate::command::{palette_text, show_hide};
+        use crate::command::{palette_text, rgb_text, show_hide};
         let action = match self {
             Self::List => "list".into(),
             Self::Panel(show) => format!("panel {}", show_hide(show)),
@@ -60,6 +82,23 @@ impl<'a> SceneCommand<'a> {
             Self::Focus(id) => format!("focus {id}"),
             Self::Visibility(id, show) => format!("{} {id}", show_hide(show)),
             Self::Label(id, show) => format!("label {id} {}", show_hide(show)),
+            Self::LabelBy(id, content) => format!("label {id} by {}", content.name()),
+            Self::LabelClear(id) => format!("label {id} clear"),
+            Self::LabelStyle(id, property) => {
+                let property = match property {
+                    LabelStyleProperty::Reset => "reset".into(),
+                    LabelStyleProperty::Font(font) => format!("font {}", font.name()),
+                    LabelStyleProperty::Size(size) => format!("size {size}"),
+                    LabelStyleProperty::Color(rgb) => format!("color {}", rgb_text(rgb)),
+                    LabelStyleProperty::Leader(show) => format!("line {}", show_hide(show)),
+                    LabelStyleProperty::LeaderColor(rgb) => {
+                        format!("line-color {}", rgb_text(rgb))
+                    }
+                    LabelStyleProperty::LeaderWidth(width) => format!("line-width {width}"),
+                    LabelStyleProperty::Offset([x, y]) => format!("offset {x} {y}"),
+                };
+                format!("label {id} style {property}")
+            }
             Self::Color(id, palette) => format!("color {id} {}", palette_text(palette)),
             Self::Representation(id, kind, show) => {
                 format!("repr {id} {} {}", show_hide(show), kind.name())
@@ -107,7 +146,7 @@ impl<'a> SceneCommand<'a> {
                 },
             ),
             "before" => Self::Before(id, parse_id(rest)?),
-            "label" => Self::Label(id, display_flag(rest)?),
+            "label" => return Self::parse_label(id, rest),
             "color" => {
                 if rest.is_empty() {
                     return Err("usage: scene color ID COLOR".into());
@@ -142,6 +181,84 @@ impl<'a> SceneCommand<'a> {
                 );
             }
         })
+    }
+    fn parse_label(id: NodeId, arguments: &str) -> Result<Self, String> {
+        let (action, value) = split_word(arguments);
+        match action {
+            "show" | "hide" if value.is_empty() => Ok(Self::Label(id, display_flag(action)?)),
+            "clear" if value.is_empty() => Ok(Self::LabelClear(id)),
+            "by" => LabelContent::parse(value)
+                .map(|content| Self::LabelBy(id, content))
+                .ok_or_else(|| format!("unknown label field {value:?}; use help scene label")),
+            "style" => parse_label_style_property(value).map(|style| Self::LabelStyle(id, style)),
+            _ => Err("usage: scene label ID show|hide|clear|by|style; use help scene label".into()),
+        }
+    }
+}
+
+fn parse_label_style_property(arguments: &str) -> Result<LabelStyleProperty, String> {
+    let (property, value) = split_word(arguments);
+    let usage = || "invalid label style option or value; use help scene label".to_owned();
+    let parse_number = |value: &str| {
+        value
+            .parse::<f32>()
+            .ok()
+            .filter(|number| number.is_finite())
+            .ok_or_else(usage)
+    };
+    let parse_color = |value: &str| -> Result<[f32; 3], String> {
+        let color = |message: &str| format!("invalid label color: {message}");
+        let channels: Vec<_> = value.split_whitespace().collect();
+        match channels.as_slice() {
+            [name] => crate::named_color(name).ok_or_else(|| color("expected a named color")),
+            [r, g, b] => {
+                let rgb = [parse_number(r)?, parse_number(g)?, parse_number(b)?];
+                rgb.into_iter()
+                    .all(|channel| (0.0..=1.0).contains(&channel))
+                    .then_some(rgb)
+                    .ok_or_else(|| color("RGB channels must be in 0..1"))
+            }
+            _ => Err(color("expected a named color or three RGB channels")),
+        }
+    };
+    match property {
+        "reset" if value.is_empty() => Ok(LabelStyleProperty::Reset),
+        "font" if split_word(value).1.is_empty() => LabelFont::parse(value)
+            .map(LabelStyleProperty::Font)
+            .ok_or_else(usage),
+        "size" if split_word(value).1.is_empty() => {
+            let size = parse_number(value)?;
+            (6.0..=32.0)
+                .contains(&size)
+                .then_some(LabelStyleProperty::Size(size))
+                .ok_or_else(usage)
+        }
+        "color" if !value.is_empty() => parse_color(value).map(LabelStyleProperty::Color),
+        "line" => display_flag(value).map(LabelStyleProperty::Leader),
+        "line-color" if !value.is_empty() => {
+            parse_color(value).map(LabelStyleProperty::LeaderColor)
+        }
+        "line-width" if split_word(value).1.is_empty() => {
+            let width = parse_number(value)?;
+            (0.5..=4.0)
+                .contains(&width)
+                .then_some(LabelStyleProperty::LeaderWidth(width))
+                .ok_or_else(usage)
+        }
+        "offset" => {
+            let (x, rest) = split_word(value);
+            let (y, extra) = split_word(rest);
+            if x.is_empty() || y.is_empty() || !extra.is_empty() {
+                return Err(usage());
+            }
+            let offset = [parse_number(x)?, parse_number(y)?];
+            offset
+                .into_iter()
+                .all(|component| component.abs() <= 80.0)
+                .then_some(LabelStyleProperty::Offset(offset))
+                .ok_or_else(usage)
+        }
+        _ => Err(usage()),
     }
 }
 
@@ -302,12 +419,18 @@ impl AxmolApp {
         self.object_panel.collapsed.clear();
         self.object_panel.name_edit = None;
         self.sele.highlight = true;
-        self.sele.labels = false;
+        self.sele.labels = None;
     }
 
     pub(super) fn scene_help(&mut self) {
         for line in HELP {
             self.say(*line);
+        }
+    }
+
+    pub(super) fn scene_label_help(&mut self) {
+        for &line in LABEL_HELP {
+            self.say(line);
         }
     }
 
@@ -396,6 +519,25 @@ impl AxmolApp {
                     next.node_mut(target)?.label = show;
                 }
             }
+            SceneCommand::LabelBy(id, content) => {
+                for target in next.targets(id)? {
+                    next.node_mut(target)?.label_content = Some(content);
+                }
+            }
+            SceneCommand::LabelClear(id) => {
+                for target in next.targets(id)? {
+                    let node = next.node_mut(target)?;
+                    node.label = false;
+                    node.label_content = None;
+                }
+            }
+            SceneCommand::LabelStyle(id, property) => {
+                for target in next.targets(id)? {
+                    let label_style = &mut next.node_mut(target)?.label_style;
+                    label_style.set(property);
+                    label_style.validate()?;
+                }
+            }
             _ => return Err("invalid scene tree edit".into()),
         }
         if next != self.object_tree {
@@ -404,7 +546,13 @@ impl AxmolApp {
                 tree: Some(previous),
                 objects: Vec::new(),
             });
-            if !matches!(command, SceneCommand::Label(..)) {
+            if !matches!(
+                command,
+                SceneCommand::Label(..)
+                    | SceneCommand::LabelBy(..)
+                    | SceneCommand::LabelClear(..)
+                    | SceneCommand::LabelStyle(..)
+            ) {
                 self.invalidate_geometry();
             }
         }
@@ -923,9 +1071,15 @@ impl AxmolApp {
                             }
                         }
                     }
-                    "L" => label_menu(ui, "atom names", |show| {
-                        self.submit(Command::Select(Selection::Labels(show)));
-                    }),
+                    "L" => {
+                        if ui.button("Clear labels").clicked() {
+                            self.submit(Command::Select(Selection::Labels(false)));
+                            ui.close();
+                        }
+                        label_content_menu(ui, self.sele.labels, |content| {
+                            self.submit(Command::Select(Selection::LabelBy(content)));
+                        });
+                    }
                     "C" => color_menu(ui, |palette| {
                         self.submit(Command::Select(Selection::Color(palette)));
                     }),
@@ -940,13 +1094,46 @@ impl AxmolApp {
             "A" => self.object_menu(ui, node),
             "S" => self.object_display_menu(ui, node, true),
             "H" => self.object_display_menu(ui, node, false),
-            "L" => label_menu(ui, "names", |show| {
-                self.submit(Command::Scene(SceneCommand::Label(node.id, show)));
-            }),
+            "L" => self.object_label_menu(ui, node),
             "C" => color_menu(ui, |palette| {
                 self.submit(Command::Scene(SceneCommand::Color(node.id, palette)));
             }),
             _ => unreachable!(),
+        });
+    }
+
+    fn object_label_menu(&mut self, ui: &mut egui::Ui, node: &Node) {
+        if ui.button("Clear labels").clicked() {
+            self.submit(Command::Scene(SceneCommand::LabelClear(node.id)));
+            ui.close();
+        }
+        label_content_menu(ui, node.label_content, |content| {
+            self.submit(Command::Scene(SceneCommand::LabelBy(node.id, content)));
+        });
+        ui.separator();
+        label_menu(ui, "names", |show| {
+            self.submit(Command::Scene(SceneCommand::Label(node.id, show)));
+        });
+        ui.separator();
+        if node.group {
+            ui.label("Affects all objects in this group");
+        }
+        let label_style = if node.group {
+            let Ok(targets) = self.object_tree.targets(node.id) else {
+                return;
+            };
+            let Some(first) = targets
+                .first()
+                .and_then(|&id| self.object_tree.node(id).ok())
+            else {
+                return;
+            };
+            first.label_style
+        } else {
+            node.label_style
+        };
+        label_controls(ui, label_style, |property| {
+            self.submit(Command::Scene(SceneCommand::LabelStyle(node.id, property)));
         });
     }
 
@@ -1043,51 +1230,43 @@ impl AxmolApp {
             self.object_panel.name_edit = Some(edit);
         }
     }
+}
 
-    pub(super) fn paint_object_labels(
-        &self,
-        painter: &egui::Painter,
-        rect: egui::Rect,
-        pixel_size: [f32; 2],
-        scale: f32,
-    ) {
-        let Some(active) = self
-            .mol
-            .as_ref()
-            .filter(|_| self.object_tree.nodes().iter().any(|node| node.label))
-        else {
-            return;
-        };
-        for (file, object) in self.displayed_objects() {
-            let Ok(node) = self.object_tree.node(file.node) else {
-                continue;
-            };
-            if !node.label || !self.object_tree.visible(node.id) {
-                continue;
-            }
-            let [width, height] = pixel_size;
-            if let Some(anchor) =
-                self.cam
-                    .project(object.molecule.center, active.center, width, height)
-            {
-                let anchor = rect.min + egui::vec2(anchor.x / scale, anchor.y / scale);
-                let galley = painter.layout_no_wrap(
-                    node.name.clone(),
-                    egui::FontId::proportional(12.0),
-                    egui::Color32::WHITE,
-                );
-                let position = egui::Align2::CENTER_BOTTOM
-                    .anchor_size(anchor, galley.size())
-                    .min;
-                painter.rect_filled(
-                    egui::Rect::from_min_size(position, galley.size()).expand(2.0),
-                    2.0,
-                    egui::Color32::from_black_alpha(200),
-                );
-                painter.galley(position, galley, egui::Color32::WHITE);
-            }
+pub(super) fn paint_label(
+    painter: &egui::Painter,
+    anchor: egui::Pos2,
+    text: &str,
+    style: LabelStyle,
+    default_size: f32,
+    padding: f32,
+) {
+    let size = style.size.unwrap_or(default_size);
+    let font = match style.font {
+        LabelFont::Sans => egui::FontId::proportional(size),
+        LabelFont::Monospace => egui::FontId::monospace(size),
+    };
+    let color = label_color(style.color);
+    let galley = painter.layout_no_wrap(text.to_owned(), font, color);
+    let [x, y] = style.offset;
+    let gap = if style.leader { 12.0 } else { 0.0 };
+    let position = egui::Align2::CENTER_BOTTOM
+        .anchor_size(anchor + egui::vec2(x, y - gap), galley.size())
+        .min;
+    let bounds = egui::Rect::from_min_size(position, galley.size()).expand(padding);
+    if style.leader {
+        let endpoint = egui::pos2(
+            anchor.x.clamp(bounds.left(), bounds.right()),
+            anchor.y.clamp(bounds.top(), bounds.bottom()),
+        );
+        if anchor != endpoint {
+            painter.line_segment(
+                [anchor, endpoint],
+                egui::Stroke::new(style.leader_width, label_color(style.leader_color)),
+            );
         }
     }
+    painter.rect_filled(bounds, 2.0, egui::Color32::from_black_alpha(200));
+    painter.galley(position, galley, color);
 }
 
 fn row_name_width(ui: &egui::Ui) -> f32 {
@@ -1113,7 +1292,13 @@ fn row_actions(
         let button = ui
             .add_sized([ACTION_WIDTH, ROW_HEIGHT], egui::Button::new(text).small())
             .on_hover_text(title);
-        egui::Popup::menu(&button).show(|ui| menu(ui, letter));
+        let popup = egui::Popup::menu(&button);
+        let popup = if letter == "L" {
+            popup.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        } else {
+            popup
+        };
+        popup.show(|ui| menu(ui, letter));
     }
 }
 
@@ -1124,6 +1309,136 @@ fn label_menu(ui: &mut egui::Ui, subject: &str, mut action: impl FnMut(bool)) {
             ui.close();
         }
     }
+}
+
+fn label_content_menu(
+    ui: &mut egui::Ui,
+    current: Option<LabelContent>,
+    mut apply: impl FnMut(LabelContent),
+) {
+    let mut item = |ui: &mut egui::Ui, &(content, _, title)| {
+        if ui
+            .selectable_label(current == Some(content), title)
+            .clicked()
+        {
+            apply(content);
+            ui.close_kind(egui::UiKind::Menu);
+        }
+    };
+    for option in LabelContent::OPTIONS
+        .iter()
+        .filter(|option| option.0.grouped())
+    {
+        item(ui, option);
+    }
+    ui.menu_button("Atom properties", |ui| {
+        for option in LabelContent::OPTIONS
+            .iter()
+            .filter(|option| !option.0.grouped())
+        {
+            item(ui, option);
+        }
+    });
+}
+
+fn label_controls(
+    ui: &mut egui::Ui,
+    current: LabelStyle,
+    mut style: impl FnMut(LabelStyleProperty),
+) {
+    ui.label("Label style");
+
+    ui.horizontal(|ui| {
+        ui.label("Font");
+        for (font, name) in [
+            (LabelFont::Sans, "Sans"),
+            (LabelFont::Monospace, "Monospace"),
+        ] {
+            if ui.selectable_label(current.font == font, name).clicked() {
+                style(LabelStyleProperty::Font(font));
+            }
+        }
+    });
+
+    let mut size = current.size.unwrap_or(12.0);
+    if ui
+        .add(egui::Slider::new(&mut size, 6.0..=32.0).text("Size"))
+        .changed()
+    {
+        style(LabelStyleProperty::Size(size));
+    }
+
+    if let Some(color) = label_color_picker(ui, "Text color", current.color) {
+        style(LabelStyleProperty::Color(color));
+    }
+
+    let mut leader = current.leader;
+    if ui.checkbox(&mut leader, "Connector line").changed() {
+        style(LabelStyleProperty::Leader(leader));
+    }
+    if leader {
+        if let Some(color) = label_color_picker(ui, "Line color", current.leader_color) {
+            style(LabelStyleProperty::LeaderColor(color));
+        }
+
+        let mut width = current.leader_width;
+        if ui
+            .add(egui::Slider::new(&mut width, 0.5..=4.0).text("Line width"))
+            .changed()
+        {
+            style(LabelStyleProperty::LeaderWidth(width));
+        }
+    }
+
+    let mut offset = current.offset;
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.label("Offset");
+        changed |= ui
+            .add(
+                egui::DragValue::new(&mut offset[0])
+                    .speed(1.0)
+                    .range(-80.0..=80.0)
+                    .prefix("X "),
+            )
+            .changed();
+        changed |= ui
+            .add(
+                egui::DragValue::new(&mut offset[1])
+                    .speed(1.0)
+                    .range(-80.0..=80.0)
+                    .prefix("Y "),
+            )
+            .changed();
+    });
+    if changed {
+        style(LabelStyleProperty::Offset(offset));
+    }
+    if ui.button("Reset style").clicked() {
+        style(LabelStyleProperty::Reset);
+    }
+}
+
+fn label_color_picker(ui: &mut egui::Ui, title: &str, rgb: [f32; 3]) -> Option<[f32; 3]> {
+    let mut color = label_color(rgb);
+    let changed = egui::CollapsingHeader::new(title)
+        .show(ui, |ui| {
+            egui::widgets::color_picker::color_picker_color32(
+                ui,
+                &mut color,
+                egui::widgets::color_picker::Alpha::Opaque,
+            )
+        })
+        .body_returned
+        .unwrap_or(false);
+    changed.then(|| {
+        let linear = egui::Rgba::from(color);
+        [linear.r(), linear.g(), linear.b()]
+    })
+}
+
+fn label_color(rgb: [f32; 3]) -> egui::Color32 {
+    egui::Color32::from(egui::Rgba::from_rgb(rgb[0], rgb[1], rgb[2]))
 }
 
 fn color_menu(ui: &mut egui::Ui, mut action: impl FnMut(Palette)) {
@@ -1179,6 +1494,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn label_style_commands_round_trip_and_reject_invalid_values() {
+        for input in [
+            "font mono",
+            "size 17.625",
+            "color 0.25 0.5 0.75",
+            "line show",
+            "line-color yellow",
+            "line-width 1.75",
+            "offset 12.25 -14.5",
+            "reset",
+        ] {
+            let input = format!("label 1 style {input}");
+            let parsed = SceneCommand::parse(&input).unwrap();
+            let written = parsed.console_text();
+            let replayed = SceneCommand::parse(written.strip_prefix("scene ").unwrap()).unwrap();
+            let (SceneCommand::LabelStyle(1, expected), SceneCommand::LabelStyle(1, actual)) =
+                (parsed, replayed)
+            else {
+                panic!("expected label style commands");
+            };
+            assert_eq!(actual, expected);
+        }
+        for input in [
+            "font serif",
+            "size NaN",
+            "size 33",
+            "color chain",
+            "color 0.25 1.5 0.75",
+            "color red green",
+            "line-width 0.25",
+            "offset 5 81",
+            "offset 5 2 extra",
+            "reset now",
+        ] {
+            assert!(
+                SceneCommand::parse(&format!("label 1 style {input}")).is_err(),
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
     fn docked_tree_keeps_a_viewport_at_small_and_normal_widths() {
         let mut app = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
         app.run_command("scene group Demo");
@@ -1219,46 +1576,102 @@ mod tests {
         assert_eq!(resized, next_frame);
     }
 
+    fn label_bounds(shapes: &[egui::epaint::ClippedShape], name: &str) -> Option<egui::Rect> {
+        shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == name => {
+                let bounds = text.visual_bounding_rect();
+                assert!(shape.clip_rect.contains_rect(bounds), "clipped {name}");
+                Some(bounds)
+            }
+            _ => None,
+        })
+    }
+
     #[test]
-    fn compact_row_actions_fit_and_dispatch_at_the_minimum_width() {
+    fn label_menu_keeps_style_controls_open_during_edits() {
         let mut app = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
-        app.run_command("scene rename 1 RootObject");
-        app.run_command("scene panel width 184");
         let context = egui::Context::default();
-        let draw = |app: &mut AxmolApp, events| {
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1200.0, 480.0),
-                )),
-                events,
-                ..Default::default()
-            };
-            let mut output = context.run_ui(input, |ui| app.draw_object_panel(ui));
-            output.textures_delta.clear();
-            output.shapes
-        };
-        let locate = |shapes: &[egui::epaint::ClippedShape], name| {
-            shapes.iter().find_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) if text.galley.text() == name => {
-                    let bounds = text.visual_bounding_rect();
-                    assert!(shape.clip_rect.contains_rect(bounds), "clipped {name}");
-                    Some(bounds)
-                }
-                _ => None,
-            })
-        };
-        let click = |app: &mut AxmolApp, pos| {
+        let draw = |app: &mut AxmolApp, events| draw_tree(&context, app, events);
+        draw(&mut app, Vec::new());
+        let mut shapes = draw(&mut app, Vec::new());
+        for label in ["L", "Monospace", "Connector line", "Text color"] {
+            let previous_shapes = shapes.len();
+            let pos = label_bounds(&shapes, label).unwrap().center();
             let button = |pressed| egui::Event::PointerButton {
                 pos,
                 button: egui::PointerButton::Primary,
                 pressed,
                 modifiers: egui::Modifiers::NONE,
             };
-            draw(app, vec![egui::Event::PointerMoved(pos), button(true)]);
-            draw(app, vec![button(false)]);
-            draw(app, Vec::new())
-        };
+            draw(&mut app, vec![egui::Event::PointerMoved(pos), button(true)]);
+            draw(&mut app, vec![button(false)]);
+            shapes = draw(&mut app, Vec::new());
+            if label == "Text color" {
+                assert!(shapes.len() > previous_shapes, "color picker did not open");
+            }
+        }
+        assert!(label_bounds(&shapes, "Line width").is_some());
+        let style = app.object_tree.node(1).unwrap().label_style;
+        assert_eq!(style.font, LabelFont::Monospace);
+        assert!(style.leader);
+        assert!(
+            app.log
+                .iter()
+                .any(|line| line == "> scene label 1 style font mono")
+        );
+    }
+
+    #[test]
+    fn label_menu_dispatches_residue_and_chain_actions() {
+        let mut app = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
+        let context = egui::Context::default();
+        draw_tree(&context, &mut app, Vec::new());
+        let shapes = draw_tree(&context, &mut app, Vec::new());
+        let shapes = click_tree(
+            &context,
+            &mut app,
+            label_bounds(&shapes, "L").unwrap().center(),
+        );
+        click_tree(
+            &context,
+            &mut app,
+            label_bounds(&shapes, "Residues").unwrap().center(),
+        );
+        assert_eq!(
+            app.object_tree.node(1).unwrap().label_content,
+            Some(LabelContent::Residues)
+        );
+        assert!(
+            app.log
+                .iter()
+                .any(|line| line == "> scene label 1 by residues")
+        );
+
+        app.run_command("select sele, name CA");
+        let shapes = draw_tree(&context, &mut app, Vec::new());
+        let shapes = click_tree(
+            &context,
+            &mut app,
+            label_bounds(&shapes, "L").unwrap().center(),
+        );
+        click_tree(
+            &context,
+            &mut app,
+            label_bounds(&shapes, "Chains").unwrap().center(),
+        );
+        assert_eq!(app.sele.labels, Some(LabelContent::Chains));
+        assert!(app.log.iter().any(|line| line == "> sele label by chains"));
+    }
+
+    #[test]
+    fn compact_row_actions_fit_and_dispatch_at_the_minimum_width() {
+        let mut app = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
+        app.run_command("scene rename 1 RootObject");
+        app.run_command("scene panel width 184");
+        let context = egui::Context::default();
+        let draw = |app: &mut AxmolApp, events| draw_tree(&context, app, events);
+        let locate = label_bounds;
+        let click = |app: &mut AxmolApp, pos| click_tree(&context, app, pos);
         draw(&mut app, Vec::new());
         let mut shapes = draw(&mut app, Vec::new());
         let title = locate(&shapes, "Objects").unwrap();
@@ -1311,6 +1724,44 @@ mod tests {
             locate(&shapes, "Clear selection").unwrap().center(),
         );
         assert_eq!(app.selection_count(), 0);
+    }
+
+    fn draw_tree(
+        context: &egui::Context,
+        app: &mut AxmolApp,
+        events: Vec<egui::Event>,
+    ) -> Vec<egui::epaint::ClippedShape> {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 480.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut output = context.run_ui(input, |ui| app.draw_object_panel(ui));
+        output.textures_delta.clear();
+        output.shapes
+    }
+
+    fn click_tree(
+        context: &egui::Context,
+        app: &mut AxmolApp,
+        pos: egui::Pos2,
+    ) -> Vec<egui::epaint::ClippedShape> {
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        draw_tree(
+            context,
+            app,
+            vec![egui::Event::PointerMoved(pos), button(true)],
+        );
+        draw_tree(context, app, vec![button(false)]);
+        draw_tree(context, app, Vec::new())
     }
 
     #[test]

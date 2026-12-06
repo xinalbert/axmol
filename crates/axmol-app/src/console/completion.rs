@@ -4,6 +4,7 @@ use crate::{
     appearance::{Appearance, Light, Lighting},
     command::CameraTarget,
     elements,
+    labels::LabelContent,
     object_tree::Node,
     scalar_color::ScalarField,
     scene::Representation,
@@ -132,7 +133,7 @@ fn candidates(before: &str) -> Vec<&'static str> {
     let representations = || Representation::ALL.into_iter().map(Representation::name);
     match (command.to_ascii_lowercase().as_str(), args) {
         ("appearance", []) => vec!["window"],
-        ("appearance", ["window"]) => vec!["hide", "show"],
+        ("appearance", ["window"]) | ("sele", ["highlight"]) => vec!["hide", "show"],
         ("lighting", []) => Lighting::ALL.map(Lighting::name).to_vec(),
         ("background" | "bg_color", []) => Appearance::BACKGROUNDS
             .iter()
@@ -156,6 +157,7 @@ fn candidates(before: &str) -> Vec<&'static str> {
             "sequence",
             "zoom",
         ],
+        ("help", ["scene"]) => vec!["label"],
         ("open" | "load", []) => vec!["demo"],
         ("projection", []) => vec!["perspective", "orthographic"],
         ("view" | "center" | "centre", []) => {
@@ -179,17 +181,9 @@ fn candidates(before: &str) -> Vec<&'static str> {
         ("show" | "hide", []) => representations().chain(["everything"]).collect(),
         ("select", _) => SELECTION.to_vec(),
         ("color" | "show" | "hide" | "create", _) if before.contains(',') => SELECTION.to_vec(),
-        ("scene", []) => vec![
-            "before", "collapse", "color", "expand", "fit", "focus", "group", "hide", "label",
-            "list", "move", "panel", "rename", "repr", "show", "undo", "ungroup",
-        ],
-        ("scene", ["panel"]) => vec!["hide", "show", "width"],
-        ("scene", ["label" | "repr", _]) | ("sele", ["highlight" | "label"]) => {
-            vec!["hide", "show"]
-        }
-        ("scene", ["color", _]) => ["element", "chain"].into_iter().chain(colors()).collect(),
-        ("scene", ["repr", _, "show" | "hide"]) => representations().collect(),
-        ("scene", ["move", _]) => vec!["root"],
+        ("scene", _) => scene_candidates(args),
+        ("sele", ["label"]) => vec!["by", "clear", "hide", "show"],
+        ("sele", ["label", "by"]) => LabelContent::OPTIONS.map(|(_, name, _)| name).to_vec(),
         ("sele", []) => vec!["clear", "count", "highlight", "label", "mode", "toggle"],
         ("sele", ["mode"]) => vec!["atom", "residue"],
         ("sequence", []) => vec!["add", "height", "hide", "select", "show", "toggle"],
@@ -203,6 +197,41 @@ fn candidates(before: &str) -> Vec<&'static str> {
         ("export_structure", _) => vec!["--all-frames", "--all-records", "--frame", "--selected"],
         ("attach_mdcrd", []) => vec!["--box"],
         ("attach_mdcrd", ["--box"]) => vec!["lengths", "lengths-angles", "none"],
+        _ => Vec::new(),
+    }
+}
+
+fn scene_candidates(args: &[&str]) -> Vec<&'static str> {
+    let colors = || elements::NAMED_COLORS.iter().map(|&(name, _)| name);
+    match args {
+        [] => vec![
+            "before", "collapse", "color", "expand", "fit", "focus", "group", "hide", "label",
+            "list", "move", "panel", "rename", "repr", "show", "undo", "ungroup",
+        ],
+        ["panel"] => vec!["hide", "show", "width"],
+        ["label", _, "by"] => LabelContent::OPTIONS.map(|(_, name, _)| name).to_vec(),
+        ["label", _] => vec!["by", "clear", "hide", "show", "style"],
+        ["label", _, "style"] => vec![
+            "color",
+            "font",
+            "line",
+            "line-color",
+            "line-width",
+            "offset",
+            "reset",
+            "size",
+        ],
+        ["label", _, "style", "font"] => vec!["mono", "sans"],
+        ["label", _, "style", "color" | "line-color"] => colors().collect(),
+        ["label", _, "style", "line"] | ["repr", _] => {
+            vec!["hide", "show"]
+        }
+        ["color", _] => ["element", "chain"].into_iter().chain(colors()).collect(),
+        ["repr", _, "show" | "hide"] => Representation::ALL
+            .into_iter()
+            .map(Representation::name)
+            .collect(),
+        ["move", _] => vec!["root"],
         _ => Vec::new(),
     }
 }

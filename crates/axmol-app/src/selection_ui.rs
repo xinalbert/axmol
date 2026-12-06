@@ -3,7 +3,9 @@
 use axmol_app::SceneAtomRef;
 
 use crate::{
-    AxmolApp, LoadedFile, Molecule, normalize_selection,
+    AxmolApp, LoadedFile, Molecule,
+    labels::LabelContent,
+    normalize_selection,
     object_panel::SelectionStyle,
     parse_selection,
     scene::Representation,
@@ -21,7 +23,7 @@ pub(super) enum PickMode {
 pub(super) struct SelectionView {
     pub mode: PickMode,
     pub highlight: bool,
-    pub labels: bool,
+    pub labels: Option<LabelContent>,
     pub needs_redraw: bool,
 }
 
@@ -30,7 +32,7 @@ impl Default for SelectionView {
         Self {
             mode: PickMode::default(),
             highlight: true,
-            labels: false,
+            labels: None,
             needs_redraw: false,
         }
     }
@@ -186,54 +188,12 @@ impl AxmolApp {
             "select sele, EXPR   replace (sele) across the scene",
             "show|hide sticks, sele | color red, sele",
             "sele highlight show|hide   toggle the selection outline",
-            "sele label show|hide   toggle atom names",
+            "sele label show|hide|clear   show atom names or clear selection labels",
+            "sele label by FIELD   label the current selection (help scene label)",
+            "Example: sele label by residues",
             "measure pick NAME distance|angle|dihedral   measure via clicks",
         ] {
             self.say(line);
-        }
-    }
-
-    pub(super) fn paint_selection_labels(
-        &self,
-        painter: &egui::Painter,
-        rect: egui::Rect,
-        [width, height]: [f32; 2],
-        scale: f32,
-    ) {
-        let Some(active) = self.mol.as_ref().filter(|_| self.sele.labels) else {
-            return;
-        };
-        let labels = self
-            .displayed_objects()
-            .filter(|(file, _)| self.object_tree.visible(file.node))
-            .flat_map(|(_, view)| {
-                let mol = view.molecule;
-                mol.atoms
-                    .iter()
-                    .zip(&mol.selected)
-                    .zip(&mol.visible)
-                    .filter_map(|((atom, &selected), &visible)| {
-                        (selected && visible && atom.present).then_some(atom)
-                    })
-            })
-            .filter_map(|atom| {
-                let point = self.cam.project(atom.pos, active.center, width, height)?;
-                let point = rect.min + egui::vec2(point.x / scale, point.y / scale);
-                rect.contains(point).then_some((point, atom.name.as_str()))
-            });
-        for (point, name) in labels.take(256) {
-            let galley = painter.layout_no_wrap(
-                name.to_owned(),
-                egui::FontId::proportional(11.0),
-                egui::Color32::WHITE,
-            );
-            let bounds = egui::Align2::CENTER_BOTTOM.anchor_size(point, galley.size());
-            painter.rect_filled(
-                bounds.expand(1.0),
-                2.0,
-                egui::Color32::from_black_alpha(200),
-            );
-            painter.galley(bounds.min, galley, egui::Color32::WHITE);
         }
     }
 }

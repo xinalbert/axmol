@@ -7,7 +7,9 @@ use axmol_io::ImportFormat;
 use crate::{
     AxmolApp, DEMO_PDB, SidebarPanel,
     appearance::Appearance,
-    dssp_job, elements, named_color,
+    dssp_job, elements,
+    labels::LabelContent,
+    named_color,
     object_panel::SelectionStyle,
     object_tree::{NodeId, Palette},
     scalar_color::ScalarField,
@@ -95,6 +97,7 @@ pub(super) enum Selection<'a> {
     Invert,
     Mode(PickMode),
     Highlight(bool),
+    LabelBy(LabelContent),
     Labels(bool),
     Display(Representation, bool),
     Color(Palette),
@@ -228,7 +231,10 @@ impl Selection<'_> {
             ["highlight", "show"] => Ok(Self::Highlight(true)),
             ["highlight", "hide"] => Ok(Self::Highlight(false)),
             ["label", "show"] => Ok(Self::Labels(true)),
-            ["label", "hide"] => Ok(Self::Labels(false)),
+            ["label", "hide" | "clear"] => Ok(Self::Labels(false)),
+            ["label", "by", field] => LabelContent::parse(field)
+                .map(Self::LabelBy)
+                .ok_or_else(|| format!("unknown label field {field}; use help scene label")),
             _ => Err("usage: sele [count|clear|mode|toggle|highlight|label]; see help sele".into()),
         }
     }
@@ -331,6 +337,7 @@ impl Selection<'_> {
                 }
             ),
             Self::Highlight(show) => format!("sele highlight {}", show_hide(show)),
+            Self::LabelBy(content) => format!("sele label by {}", content.name()),
             Self::Labels(show) => format!("sele label {}", show_hide(show)),
             Self::Display(kind, show) => format!("{} {}, sele", show_hide(show), kind.name()),
             Self::Color(palette) => format!("color {}, sele", palette_text(palette)),
@@ -540,7 +547,8 @@ impl AxmolApp {
             }
             Selection::Mode(mode) => self.sele.mode = mode,
             Selection::Highlight(show) => self.highlight_sele(show),
-            Selection::Labels(show) => self.sele.labels = show,
+            Selection::Labels(show) => self.sele.labels = show.then_some(LabelContent::AtomName),
+            Selection::LabelBy(content) => self.sele.labels = Some(content),
             Selection::Display(kind, show) => return self.display_sele(kind, show),
             Selection::Color(palette) => return self.style_sele(SelectionStyle::Color(palette)),
         }

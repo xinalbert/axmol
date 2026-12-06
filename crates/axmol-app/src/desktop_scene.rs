@@ -264,7 +264,7 @@ impl AxmolApp {
             )
     }
 
-    fn visible_objects(&self) -> impl Iterator<Item = (&LoadedFile, RenderObject<'_>)> {
+    pub(super) fn visible_objects(&self) -> impl Iterator<Item = (&LoadedFile, RenderObject<'_>)> {
         self.displayed_objects()
             .filter(|(file, _)| self.object_tree.visible(file.node))
     }

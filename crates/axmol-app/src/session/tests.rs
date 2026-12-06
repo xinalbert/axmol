@@ -9,6 +9,7 @@ use axmol_io::ImportFormat;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::labels::LabelContent;
 
 const SDF: &str = include_str!("../../../axmol-io/tests/fixtures/ligands/records.sdf");
 const MODELS: &str = concat!(
@@ -28,6 +29,93 @@ fn app() -> AxmolApp {
 
 fn payload(path: &Path) -> Value {
     serde_json::from_slice(&container::read(path).unwrap()).unwrap()
+}
+
+#[test]
+fn label_styles_round_trip_through_older_object_tree_sessions() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("labels.axmol");
+    let mut viewer = app();
+    viewer.load_text(
+        "2\nlabelled\nC 0 0 0\nO 1.4 0 0\n",
+        ImportFormat::Xyz,
+        "labels.xyz",
+    );
+    viewer.run_command("scene group Labels");
+    viewer.run_command("scene move 1 2");
+    viewer.run_command("scene label 2 show");
+    viewer.run_command("scene label 2 style font mono");
+    viewer.run_command("scene label 2 style size 17.5");
+    viewer.run_command("scene label 2 style color 0.25 0.5 0.75");
+    viewer.run_command("scene label 2 style line show");
+    viewer.run_command("scene label 2 style line-color 0.5 0.25 0.75");
+    viewer.run_command("scene label 2 style line-width 2.5");
+    viewer.run_command("scene label 2 style offset 20 -12");
+    let style = viewer.object_tree.node(1).unwrap().label_style;
+    assert!(style.leader);
+    assert!(viewer.object_tree.node(2).unwrap().label_style.is_default());
+    assert!(viewer.object_tree.node(1).unwrap().label);
+    viewer.save_session(&path, false).unwrap();
+    let saved = payload(&path);
+    assert_eq!(saved["schema_minor"], LABEL_STYLE_MINOR);
+    assert_eq!(
+        saved["required_features"],
+        json!([OBJECT_TREE, LABEL_STYLE])
+    );
+    let mut reopened = app();
+    reopened.open_session(&path).unwrap();
+    assert_eq!(reopened.object_tree.node(1).unwrap().label_style, style);
+    assert!(reopened.object_tree.node(1).unwrap().label);
+
+    reopened.run_command("scene label 2 style reset");
+    assert!(
+        reopened
+            .object_tree
+            .node(1)
+            .unwrap()
+            .label_style
+            .is_default()
+    );
+    reopened.save_session(&path, false).unwrap();
+    assert_eq!(payload(&path)["schema_minor"], OBJECT_TREE_MINOR);
+    reopened.run_command("scene undo");
+    assert_eq!(reopened.object_tree.node(1).unwrap().label_style, style);
+}
+
+#[test]
+fn molecular_labels_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("molecular-labels.axmol");
+    let mut viewer = app();
+    viewer.run_command("scene label 1 by residues");
+    viewer.run_command("scene label 1 style font mono");
+    viewer.run_command("sele label by chains");
+    viewer.save_session(&path, false).unwrap();
+    let saved = payload(&path);
+    assert_eq!(saved["schema_minor"], LABEL_CONTENT_MINOR);
+    assert_eq!(
+        saved["required_features"],
+        json!([OBJECT_TREE, LABEL_CONTENT, LABEL_STYLE])
+    );
+    assert_eq!(saved["tree"][0]["label_content"], "residues");
+
+    viewer.open_session(&path).unwrap();
+    assert_eq!(
+        viewer.object_tree.node(1).unwrap().label_content,
+        Some(LabelContent::Residues)
+    );
+    assert_eq!(viewer.sele.labels, None);
+    viewer.run_command("scene label 1 clear");
+    assert_eq!(viewer.object_tree.node(1).unwrap().label_content, None);
+    assert_eq!(
+        viewer.object_tree.node(1).unwrap().label_style.font,
+        crate::object_tree::LabelFont::Monospace
+    );
+    viewer.run_command("scene undo");
+    assert_eq!(
+        viewer.object_tree.node(1).unwrap().label_content,
+        Some(LabelContent::Residues)
+    );
 }
 
 #[test]

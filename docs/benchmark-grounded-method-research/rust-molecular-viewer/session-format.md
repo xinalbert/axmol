@@ -24,7 +24,7 @@
 | [PyMOL `.pse`](https://github.com/schrodinger/pymol-open-source/blob/46530027e68dcda561c2126c8e65be8e3102ccc5/modules/pymol/exporting.py) 与 Mol* `.molj` / `.molx` | 各自应用的原生状态格式。PyMOL 提供 `pse_export_version` 处理旧版写出。Mol* 文档区分状态快照与包含资源的 ZIP 会话。 | 参考显式版本转换和自包含资源设计。原生会话的编辑状态和版本迁移以 `.axmol` 规格为准。[Mol* 查看器文档](https://molstar.org/viewer-docs/common-actions/) · [Mol* 会话文件格式](https://molstar.org/me-docs/fileformat/) |
 | [ChimeraX `.cxs`](https://chimerax.readthedocs.io/en/latest/modules/core/session.html) | ChimeraX 原生会话，应用对象分别实现快照与恢复接口 | 参考各类状态对象的保存和恢复边界。 |
 
-`.axmol` 1.0 至 1.7 已接入桌面和控制台。MolViewSpec 场景交换待实施。 [来源记录](source-tracking.md#session-format-sources)
+`.axmol` 1.0 至 1.7、1.16 和 1.17 已接入桌面和控制台。MolViewSpec 场景交换待实施。 [来源记录](source-tracking.md#session-format-sources)
 
 ## 文件封装
 
@@ -68,6 +68,10 @@ JSON 根文档包含 `schema_major`、`schema_minor`、`required_features`、结
 单来源会话启用水点或保存水点的原子范围时使用 1.7，声明 `water_dots`。启用时写入 `view.style.water_dots: true`，`view.representations.water_dots` 保存原子 ID 列表或 `null`。旧会话缺少这两个字段时恢复为水点关闭。 [Schema 1.7](session-1.7.schema.json)
 
 对象节点可选字段 `label` 默认关闭。开启时视口在对象当前帧的中心显示对象名称，组和对象隐藏时不绘制对应标签。组的标签命令作用于现有后代对象，由各对象节点保存状态。
+
+至少一个对象节点具有自定义标签样式时，场景使用 1.16 或 1.17，声明 `object_tree` 和 `label_style`。`label_style` 保存字体族 `font`、字号 `size`、文字色 `color`、引线开关 `leader`、颜色 `leader_color`、宽度 `leader_width`，以及视口偏移 `offset`。字号、线宽和偏移以逻辑点计。颜色使用 0–1 RGB。`size: null` 使用对象名称 12 点和分子标签 11 点的默认字号。缺少 `label_style` 时使用原有的白色无衬线文字。 [Schema 1.16](session-1.16.schema.json)
+
+至少一个对象设置了分子标签时，场景写为 1.17，声明 `object_tree` 和 `label_content`，有自定义样式时同时声明 `label_style`。对象节点的 `label_content` 保存 `scene label ID by FIELD` 的字段名，恢复时从当前记录和帧生成文字。`(sele)` 行的标签内容属于窗口状态。 [Schema 1.17](session-1.17.schema.json)
 
 路径为相对于会话目录的 UTF-8 路径，使用 `/` 分隔，允许 `..` 访问上级目录。保存以磁盘上解析后的目录和 XTC 位置计算路径。搬迁时保持两者相对目录布局，原 GRO 或 PDB 可移走。保存与重开均同步流式计算 SHA-256，耗时随 XTC 文件字节数增长。重开在临时工作现场重新建立帧索引，核验文件、数量和指纹后恢复活动帧。轨迹缺失、被替换或验证失败时保留当前工作现场。重开后再次另存时可选择链接或内嵌。
 

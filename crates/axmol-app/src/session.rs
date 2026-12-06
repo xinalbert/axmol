@@ -30,6 +30,10 @@ use crate::{
 const SCHEMA_MAJOR: u16 = 1;
 const SCHEMA_MINOR: u16 = 7;
 const OBJECT_TREE_MINOR: u16 = 6;
+const LABEL_STYLE_MINOR: u16 = 16;
+const LABEL_CONTENT_MINOR: u16 = 17;
+const LABEL_STYLE: &str = "label_style";
+const LABEL_CONTENT: &str = "label_content";
 const OBJECT_TREE: &str = "object_tree";
 const NAMED_MEASUREMENTS: &str = "named_measurements";
 const GRO_RECORDS: &str = "gro_records";
@@ -60,6 +64,25 @@ struct Version {
 }
 
 impl Version {
+    fn for_scene(tree: &ObjectTree) -> Self {
+        let mut required_features = vec![OBJECT_TREE.into()];
+        let mut schema_minor = OBJECT_TREE_MINOR;
+        for (enabled, feature, minor) in [
+            (tree.has_label_content(), LABEL_CONTENT, LABEL_CONTENT_MINOR),
+            (tree.has_label_styles(), LABEL_STYLE, LABEL_STYLE_MINOR),
+        ] {
+            if enabled {
+                required_features.push(feature.into());
+                schema_minor = schema_minor.max(minor);
+            }
+        }
+        Self {
+            schema_major: SCHEMA_MAJOR,
+            schema_minor,
+            required_features,
+        }
+    }
+
     fn for_view(view: &View, structures: &[ImportedStructure], has_external: bool) -> Self {
         let features = [
             (!view.named_measurements.is_empty(), 1, NAMED_MEASUREMENTS),
@@ -698,11 +721,7 @@ impl AxmolApp {
                 return Err("attach an indexed XTC before saving a linked session".into());
             }
             let data = SceneSession {
-                version: Version {
-                    schema_major: SCHEMA_MAJOR,
-                    schema_minor: OBJECT_TREE_MINOR,
-                    required_features: vec![OBJECT_TREE.into()],
-                },
+                version: Version::for_scene(&self.object_tree),
                 active_source: file.node,
                 tree: self.object_tree.clone(),
                 sources,
@@ -722,13 +741,14 @@ impl AxmolApp {
             .iter()
             .any(|name| name == OBJECT_TREE)
         {
-            if version.schema_minor != OBJECT_TREE_MINOR
-                || version.required_features != [OBJECT_TREE]
+            let scene: SceneSession =
+                serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+            let expected = Version::for_scene(&scene.tree);
+            if version.schema_minor != expected.schema_minor
+                || version.required_features != expected.required_features
             {
                 return Err("unsupported object tree session version or required features".into());
             }
-            let scene: SceneSession =
-                serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
             let ids: std::collections::HashSet<_> =
                 scene.sources.iter().map(|source| source.id).collect();
             if ids.len() != scene.sources.len() || !ids.contains(&scene.active_source) {
@@ -756,8 +776,14 @@ impl AxmolApp {
                 others,
             )
         } else {
-            if version.schema_minor == OBJECT_TREE_MINOR {
-                return Err("session schema 1.6 requires the object_tree feature".into());
+            if matches!(
+                version.schema_minor,
+                OBJECT_TREE_MINOR | LABEL_STYLE_MINOR | LABEL_CONTENT_MINOR
+            ) {
+                return Err(format!(
+                    "session schema 1.{} requires the object_tree feature",
+                    version.schema_minor
+                ));
             }
             let state: Session =
                 serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;

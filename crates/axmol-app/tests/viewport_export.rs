@@ -207,41 +207,46 @@ fn desktop_frames_all_and_orients_a_named_object() {
 #[test]
 #[ignore = "opens a native desktop window"]
 fn desktop_scene_script_restores_a_hidden_active_object_and_group_style() {
+    assert_desktop_scene_labels_round_trip("scene label 3 show");
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_scene_script_restores_molecular_labels() {
+    assert_desktop_scene_labels_round_trip("scene label 3 by element");
+}
+
+fn assert_desktop_scene_labels_round_trip(label_command: &str) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();
     std::fs::write(path.join("left.xyz"), "1\nleft\nC -3 0 0\n").unwrap();
     std::fs::write(path.join("right.xyz"), "1\nright\nO 3 0 0\n").unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
-    command.current_dir(path).args([
-        "--open",
-        "left.xyz",
-        "--run",
+    command.current_dir(path).args(["--open", "left.xyz"]);
+    for action in [
         "append right.xyz",
-        "--run",
         "scene group Complex",
-        "--run",
         "scene move 1 3",
-        "--run",
         "scene move 2 3",
-        "--run",
         "scene before 2 1",
-        "--run",
         "scene color 3 cyan",
-        "--run",
         "scene repr 3 show spheres",
-        "--run",
-        "scene label 3 show",
-        "--run",
+        label_command,
+        "scene label 3 style font mono",
+        "scene label 3 style size 22",
+        "scene label 3 style color magenta",
+        "scene label 3 style line show",
+        "scene label 3 style line-color yellow",
+        "scene label 3 style line-width 3",
+        "scene label 3 style offset 20 -32",
         "scene hide 2",
-        "--run",
         "scene list",
-        "--run",
         "save_session scene.axmol",
-        "--run",
         "save original.png",
-        "--screenshot",
-        "window.png",
-    ]);
+    ] {
+        command.args(["--run", action]);
+    }
+    command.args(["--screenshot", "window.png"]);
     let output = run_desktop(command, path);
     let log = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{log}");
@@ -261,7 +266,7 @@ fn desktop_scene_script_restores_a_hidden_active_object_and_group_style() {
         "--run",
         "save restored.png",
         "--run",
-        "scene label 3 hide",
+        "scene label 3 clear",
         "--run",
         "save unlabelled.png",
         "--run",
@@ -292,6 +297,7 @@ fn desktop_scene_script_restores_a_hidden_active_object_and_group_style() {
         original.rgba, unlabelled.rgba,
         "label did not affect the viewport"
     );
+    assert_label_colors(&original, &unlabelled);
     let cyan =
         |rgba: &[u8]| rgba[1] > rgba[0].saturating_add(25) && rgba[2] > rgba[0].saturating_add(25);
     assert!(original.rgba.chunks_exact(4).any(cyan));
@@ -303,6 +309,21 @@ fn desktop_scene_script_restores_a_hidden_active_object_and_group_style() {
             .any(|(hidden, shown)| !cyan(hidden) && cyan(shown))
     );
     assert_viewport_crop(&original, &Image::read(&path.join("window.png")));
+}
+
+fn assert_label_colors(labelled: &Image, unlabelled: &Image) {
+    for channels in [[true, false, true], [true, true, false]] {
+        let color_present = |image: &Image| {
+            image.rgba.chunks_exact(4).any(|pixel| {
+                channels
+                    .into_iter()
+                    .zip(pixel)
+                    .all(|(on, &channel)| if on { channel > 190 } else { channel < 60 })
+            })
+        };
+        assert!(color_present(labelled), "label style color is missing");
+        assert!(!color_present(unlabelled), "hidden label is still drawn");
+    }
 }
 
 #[test]

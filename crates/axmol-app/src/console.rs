@@ -315,4 +315,16 @@ mod tests {
             assert_eq!(console.input, after);
         }
     }
+
+    #[test]
+    fn completion_offers_label_actions_and_fields() {
+        let choices = |input: &str| Completion::at(input, input.len(), &[]).unwrap().choices;
+        assert_eq!(choices("help scene l"), ["label"]);
+        assert_eq!(
+            choices("scene label 1 by resi"),
+            ["residue-code", "residue-id", "residue-name", "residues"]
+        );
+        assert_eq!(choices("sele label by occ"), ["occupancy"]);
+        assert_eq!(choices("scene label 1 style font m"), ["mono"]);
+    }
 }

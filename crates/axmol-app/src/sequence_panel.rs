@@ -123,7 +123,7 @@ struct Drag {
     mode: Mode,
 }
 
-fn code(name: &str) -> Option<&'static str> {
+pub(super) fn residue_code(name: &str) -> Option<&'static str> {
     Some(match name.to_ascii_uppercase().as_str() {
         "ALA" | "A" | "DA" | "APN" => "A",
         "ARG" => "R",
@@ -190,7 +190,7 @@ fn build_entries(topology: &Topology) -> (Vec<Entry>, Vec<ChainRow>) {
                 .or_else(|| residue.label_sequence())
                 .map_or("—", axmol_core::ResidueNumber::raw);
             let number = format!("{number}{}", residue.insertion_code().unwrap_or(""));
-            let label = code(residue.name()).unwrap_or_else(|| residue.name());
+            let label = residue_code(residue.name()).unwrap_or_else(|| residue.name());
             let label: String = label.chars().take(14).collect();
             let right = x + RESIDUE_WIDTH.max(text_width(&label) + 4.0);
             let tooltip = format!(

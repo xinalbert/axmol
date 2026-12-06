@@ -24,6 +24,7 @@ mod dssp_job;
 mod elements;
 mod export_structure;
 mod gpu;
+mod labels;
 mod measurement;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod native_menu;
@@ -1325,6 +1326,7 @@ impl AxmolApp {
                     self.say(format!("  FAIL [{}] {}: {}", c.group, c.name, c.detail));
                 }
             }
+            "help" if args == ["scene", "label"] => self.scene_label_help(),
             "help" if args == ["scene"] => self.scene_help(),
             "help" if args == ["select"] || args == ["sele"] => self.sele_help(),
             "help"
@@ -1980,13 +1982,7 @@ impl AxmolApp {
 
         self.viewport
             .paint(ui.painter(), rect, self.style.background);
-        self.paint_object_labels(
-            &ui.painter().with_clip_rect(visible_rect),
-            rect,
-            [w, h],
-            scale,
-        );
-        self.paint_selection_labels(
+        self.paint_scene_labels(
             &ui.painter().with_clip_rect(visible_rect),
             rect,
             [w, h],

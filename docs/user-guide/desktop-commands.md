@@ -56,7 +56,7 @@ macOS 在屏幕顶部显示 AXMol 菜单，Windows 在 AXMol 窗口顶部显示�
 
 ## 右侧对象树与 `scene` 命令
 
-**Objects** 位于 3D 视口右侧。点击对象名称切换活动对象，点击组名称或 `+`、`-` 展开和折叠。拖到组名可移入该组，拖到行间可排序。每行直接显示 **A**（重命名、移动、解散组）、**S**（显示对象、组或表示）、**H**（隐藏对象、组或表示）、**L**（视口名称标签）和 **C**（配色）。窄窗口会自动收起右栏，为视口留出空间。
+**Objects** 位于 3D 视口右侧。点击对象名称切换活动对象，点击组名称或 `+`、`-` 展开和折叠。拖到组名可移入该组，拖到行间可排序。每行直接显示 **A**（重命名、移动、解散组）、**S**（显示对象、组或表示）、**H**（隐藏对象、组或表示）、**L**（标签内容与样式）和 **C**（配色）。窄窗口会自动收起右栏，为视口留出空间。
 
 桌面命令框和启动参数 `--run` 使用同一套命令。输入 `help scene` 查看完整用法。`scene list` 同时列出组和对象的节点 ID、层级、有效显隐状态及活动对象。每个载入的来源对应一个对象节点，切换来源内的 record 或 frame 时节点 ID 保持不变。旧命令 `objects` 和 `object` 继续使用 Document 对象 ID。
 
@@ -71,7 +71,16 @@ macOS 在屏幕顶部显示 AXMol 菜单，Windows 在 AXMol 窗口顶部显示�
 | 着色 | `scene color 3 cyan`、`scene color 2 0.2 0.7 0.9`、`scene color 3 element`、`scene color 3 chain` |
 | 表示 | `scene repr 3 show sticks`、`scene repr 2 hide spheres`。可用 `sticks`、`spheres`、`lines`、`cartoon`、`ribbon` 和 `putty`。 |
 | 对象名称标签 | `scene label 3 show` 或 `scene label 3 hide`，可对对象或组使用。组操作应用到现有后代对象。 |
+| 分子标签内容 | `scene label 3 by residues`、`scene label 3 by chains`、`scene label 3 by b-factor` |
+| 清除对象标签 | `scene label 3 clear`，清除名称及分子标签，保留字体、文字色和引线设定。 |
+| 标签字体、字号和文字颜色 | `scene label 3 style font mono`、`scene label 3 style size 18`、`scene label 3 style color yellow` |
+| 标签引线与偏移 | `scene label 3 style line show`、`scene label 3 style line-color 0.5 0.7 1`、`scene label 3 style line-width 2`、`scene label 3 style offset 20 -12` |
+| 重置标签样式 | `scene label 3 style reset` |
 | 撤销树或批量样式修改 | `scene undo` |
+
+对象或组的 **L** 提供 **Residues**、**Chains** 和 **Atom properties**。残基标签含残基名与编号，例如 `GLY-10A`，每个残基一个标签。链标签每条链显示一次。原子属性可显示原子名、元素、残基名、单字母残基码、残基编号、链 ID、B-factor、占有率、范德华半径、源原子 ID、当前记录中从 1 开始的原子序号。属性缺失时跳过该标签。对象分子标签在整个视口最多显示 256 个。组设置应用到当前所有后代对象。
+
+对象行的 **L** 也可选无衬线或等宽字体，设置字号、文字色、引线开关、引线色、线宽和 X/Y 偏移。偏移单位为视口逻辑点，正值向右、向下。开启引线时默认留出 12 点间距，X/Y 偏移在此基础上应用。`(sele)` 行提供同一套标签内容，按当前选区的可见原子生成，每个标签使用其所属对象的样式。输入 `help scene label` 查看全部字段与示例。
 
 隐藏组会同时从绘制与拾取中移除组内对象，重新显示组时沿用各子节点原有的显隐设置。组配色和表示操作应用到组内现有的所有层级对象，颜色和表示随对象跨记录保留。`scene repr` 的作用单位是整个对象，同类表示的原子掩码会被清除。单个选区仍可通过 `show`、`hide`、`color` 操作。Surface 和测量使用活动对象，可先 `scene focus ID`，再执行 `show surface` 或测量命令。
 
@@ -96,7 +105,7 @@ cargo run --locked -p axmol-app -- \
 
 左键点击 3D 结构会把命中的残基加入当前选区，再点击已完整选中的残基会移除它。点选可跨对象累积，点击视口背景清空选区。用 `sele mode atom` 切换至原子模式。点到键时使用距离鼠标较近的端点，点到 cartoon 时原子模式使用该残基的主链锚点。
 
-选中原子后，右侧 **Objects** 顶部显示 **(sele)** 和原子数。点击 **(sele)** 切换黄色轮廓。**A** 清空选区或切换拾取模式，**S** 与 **H** 调整选中原子的表示，**L** 显隐原子名称，**C** 给选区配色。Cartoon、ribbon 和 putty 的显示范围按残基展开。原子名称最多同时显示 256 个。
+选中原子后，右侧 **Objects** 顶部显示 **(sele)** 和原子数。点击 **(sele)** 切换黄色轮廓。**A** 清空选区或切换拾取模式，**S** 与 **H** 调整选中原子的表示，**L** 管理选区标签，**C** 给选区配色。Cartoon、ribbon 和 putty 的显示范围按残基展开。选区标签最多同时显示 256 个。
 
 默认以黄色描边标记可见选区，保留原子和表示的配色。轮廓随相机和遮挡更新，并进入 PNG 导出。Cartoon、ribbon 和 putty 按残基描边，线框按键描边，任一可见端点选中即可标记该键。隐藏的表示仍可保留选区成员。
 
@@ -109,6 +118,7 @@ cargo run --locked -p axmol-app -- \
 | 显示、隐藏选区的表示 | `show sticks, sele`、`hide spheres, sele` |
 | 给选区配色 | `color magenta, sele`、`color by chain, sele`、`color 0.2 0.7 0.9, sele` |
 | 显隐轮廓与原子名称 | `sele highlight show`、`sele highlight hide`、`sele label show`、`sele label hide` |
+| 选区标签内容 | `sele label by residues`、`sele label by chains`、`sele label by occupancy`、`sele label clear` |
 | 开始或取消测量拾取 | `measure pick bond distance`、`measure cancel` |
 
 `select EXPR` 和 `create NAME, EXPR` 按活动对象执行。带有 `sele,` 的选择命令会在每个对象的当前记录中求值，`within` 和 `around` 的距离范围也在各对象内计算。坐标帧切换和会话重开按原子身份恢复成员。高亮、原子标签和拾取模式使用当前窗口的设置。

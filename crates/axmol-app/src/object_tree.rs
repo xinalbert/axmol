@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::labels::LabelContent;
+
 pub(super) type NodeId = u32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -24,6 +26,109 @@ impl Palette {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum LabelFont {
+    #[default]
+    Sans,
+    Monospace,
+}
+
+impl LabelFont {
+    pub(super) fn parse(value: &str) -> Option<Self> {
+        match value.to_ascii_lowercase().as_str() {
+            "sans" | "proportional" => Some(Self::Sans),
+            "mono" | "monospace" => Some(Self::Monospace),
+            _ => None,
+        }
+    }
+
+    pub(super) const fn name(self) -> &'static str {
+        match self {
+            Self::Sans => "sans",
+            Self::Monospace => "mono",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct LabelStyle {
+    pub font: LabelFont,
+    pub size: Option<f32>,
+    pub color: [f32; 3],
+    pub leader: bool,
+    pub leader_color: [f32; 3],
+    pub leader_width: f32,
+    pub offset: [f32; 2],
+}
+
+impl Default for LabelStyle {
+    fn default() -> Self {
+        Self {
+            font: LabelFont::Sans,
+            size: None,
+            color: [1.0; 3],
+            leader: false,
+            leader_color: [1.0; 3],
+            leader_width: 1.0,
+            offset: [0.0; 2],
+        }
+    }
+}
+
+impl LabelStyle {
+    pub(super) fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub(super) fn set(&mut self, property: LabelStyleProperty) {
+        match property {
+            LabelStyleProperty::Reset => *self = Self::default(),
+            LabelStyleProperty::Font(value) => self.font = value,
+            LabelStyleProperty::Size(value) => self.size = Some(value),
+            LabelStyleProperty::Color(value) => self.color = value,
+            LabelStyleProperty::Leader(value) => self.leader = value,
+            LabelStyleProperty::LeaderColor(value) => self.leader_color = value,
+            LabelStyleProperty::LeaderWidth(value) => self.leader_width = value,
+            LabelStyleProperty::Offset(value) => self.offset = value,
+        }
+    }
+
+    pub(super) fn validate(&self) -> Result<(), String> {
+        let valid_color = |color: [f32; 3]| {
+            color
+                .into_iter()
+                .all(|channel| channel.is_finite() && (0.0..=1.0).contains(&channel))
+        };
+        if self.size.is_some_and(|size| !(6.0..=32.0).contains(&size))
+            || !valid_color(self.color)
+            || !valid_color(self.leader_color)
+            || !self.leader_width.is_finite()
+            || !(0.5..=4.0).contains(&self.leader_width)
+            || !self
+                .offset
+                .into_iter()
+                .all(|value| value.is_finite() && value.abs() <= 80.0)
+        {
+            return Err("invalid label style values".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum LabelStyleProperty {
+    Reset,
+    Font(LabelFont),
+    Size(f32),
+    Color([f32; 3]),
+    Leader(bool),
+    LeaderColor([f32; 3]),
+    LeaderWidth(f32),
+    Offset([f32; 2]),
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Node {
@@ -34,6 +139,10 @@ pub(super) struct Node {
     pub group: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub label: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_content: Option<LabelContent>,
+    #[serde(default, skip_serializing_if = "LabelStyle::is_default")]
+    pub label_style: LabelStyle,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub palette: Option<Palette>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -49,6 +158,14 @@ impl ObjectTree {
 
     pub fn nodes(&self) -> &[Node] {
         &self.0
+    }
+
+    pub fn has_label_styles(&self) -> bool {
+        self.0.iter().any(|node| !node.label_style.is_default())
+    }
+
+    pub fn has_label_content(&self) -> bool {
+        self.0.iter().any(|node| node.label_content.is_some())
     }
 
     pub fn node(&self, id: NodeId) -> Result<&Node, String> {
@@ -104,6 +221,8 @@ impl ObjectTree {
             visible: true,
             group,
             label: false,
+            label_content: None,
+            label_style: LabelStyle::default(),
             palette: None,
             representations: BTreeMap::new(),
         });
@@ -244,9 +363,12 @@ impl ObjectTree {
             {
                 return Err("invalid scene parent group".into());
             }
-            if node.group && node.label {
+            if node.group
+                && (node.label || node.label_content.is_some() || !node.label_style.is_default())
+            {
                 return Err("scene labels must belong to source objects".into());
             }
+            node.label_style.validate()?;
             if node.group && node.palette.is_some()
                 || matches!(node.palette, Some(Palette::Solid(rgb)) if !rgb.into_iter().all(|v| (0.0..=1.0).contains(&v)))
             {
