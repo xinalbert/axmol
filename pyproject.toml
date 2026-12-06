@@ -1,0 +1,36 @@
+[build-system]
+requires = ["maturin>=1.9.3,<2"]
+build-backend = "maturin"
+
+[project]
+name = "axmol"
+dynamic = ["version"]
+description = "Windowless AXMol sessions for loading, selecting, coloring, measuring and rendering molecular structures"
+readme = "docs/user-guide/python-quickstart.md"
+requires-python = ">=3.11"
+license-files = [
+    "crates/axmol-app/src/representation/dssp/DSSP-LICENSE",
+    "licenses/InChI-LICENSE.txt",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Operating System :: MacOS :: MacOS X",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering :: Chemistry",
+]
+
+[project.scripts]
+axmol = "axmol.cli:main"
+
+[tool.maturin]
+manifest-path = "crates/axmol-python/Cargo.toml"
+module-name = "axmol._native"
+python-source = "python"
+locked = true
+strip = true
+include = [
+    { path = "docs/user-guide/python-quickstart.md", format = "sdist" },
+    { path = "docs/user-guide/commands.md", format = "sdist" },
+]

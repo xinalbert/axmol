@@ -3,6 +3,7 @@ members = [
     "crates/axmol-app",
     "crates/axmol-core",
     "crates/axmol-io",
+    "crates/axmol-python",
 ]
 # Desktop and Rust library checks can run without a Python interpreter.
 default-members = ["crates/axmol-app", "crates/axmol-core", "crates/axmol-io"]
