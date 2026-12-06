@@ -2,7 +2,7 @@
 
 ## 保存范围
 
-`.axmol` 用于重新打开工作现场。各来源保存独立 record、各 record 的全部已导入帧、活动 record 和活动帧。相机、表示、逐原子颜色与显隐、选区和测量随视图保存。普通保存内嵌分子数据，1.3 起可链接外部 XTC。1.6 保存多来源和带编辑的对象树。PDB、MOL2 等结构导出沿用独立的 writer。撤销历史留在当前运行中。 [桌面状态与切帧入口](../../../crates/axmol-app/src/main.rs) · [结构导出与会话总计划](implementation-plan.md#structure-and-session-save)
+`.axmol` 用于重新打开工作现场。各来源保存独立 record、各 record 的全部已导入帧、活动 record 和活动帧。相机、表示、逐原子颜色与显隐、选区和测量随视图保存。普通保存内嵌分子数据，1.3 起可链接外部 XTC。1.6 保存多来源和带编辑的对象树，1.9 保存跨对象测量。PDB、MOL2 等结构导出沿用独立的 writer。撤销历史留在当前运行中。 [桌面状态与切帧入口](../../../crates/axmol-app/src/main.rs) · [结构导出与会话总计划](implementation-plan.md#structure-and-session-save)
 
 | 存储组 | 首版数据及约束 |
 | --- | --- |
@@ -24,7 +24,7 @@
 | [PyMOL `.pse`](https://github.com/schrodinger/pymol-open-source/blob/46530027e68dcda561c2126c8e65be8e3102ccc5/modules/pymol/exporting.py) 与 Mol* `.molj` / `.molx` | 各自应用的原生状态格式。PyMOL 提供 `pse_export_version` 处理旧版写出。Mol* 文档区分状态快照与包含资源的 ZIP 会话。 | 参考显式版本转换和自包含资源设计。原生会话的编辑状态和版本迁移以 `.axmol` 规格为准。[Mol* 查看器文档](https://molstar.org/viewer-docs/common-actions/) · [Mol* 会话文件格式](https://molstar.org/me-docs/fileformat/) |
 | [ChimeraX `.cxs`](https://chimerax.readthedocs.io/en/latest/modules/core/session.html) | ChimeraX 原生会话，应用对象分别实现快照与恢复接口 | 参考各类状态对象的保存和恢复边界。 |
 
-`.axmol` 1.0 至 1.7、1.16 和 1.17 已接入桌面和控制台。MolViewSpec 场景交换待实施。 [来源记录](source-tracking.md#session-format-sources)
+`.axmol` 1.0 至 1.17 已接入桌面和控制台。MolViewSpec 场景交换待实施。 [来源记录](source-tracking.md#session-format-sources)
 
 ## 文件封装
 
@@ -63,17 +63,37 @@ JSON 根文档包含 `schema_major`、`schema_minor`、`required_features`、结
 
 会话包含显式原子配色时写为 1.5，声明 `surface_color_overrides`，并在相应原子状态中保存 `explicit_color: true`。旧版会话中，只有与默认元素色不同的颜色会被推断为显式配色。 [Schema 1.5](session-1.5.schema.json)
 
-多来源或对象树经过编辑的场景写为 1.6，顶层声明 `object_tree`。`sources` 中每项由 `id` 和该来源的 `state` 组成，`state` 使用 1.0 至 1.5 或 1.7 的单来源会话结构。`active_source` 指定活动对象，其相机用于整个场景。`tree` 是有序节点数组，成员包括 `id`、`name`、`parent`、`group` 和 `visible`，根节点的 `parent` 为 `null`，兄弟节点按数组中的位置排序。对象可以另存 `palette` 及跨记录的 `representations` 开关。节点 ID 在场景内唯一，每个来源有且仅有一个对象节点，父节点必须是组。读取器校验来源关联、环、32 层深度及最多 4096 个节点。 [Schema 1.6](session-1.6.schema.json) · [使用对象树和命令](../../user-guide/desktop-commands.md#右侧对象树与-scene-命令)
+多来源或对象树经过编辑的场景默认写为 1.6，顶层声明 `object_tree`。`sources` 中每项由 `id` 和该来源的 `state` 组成，`state` 使用 1.0 至 1.5、1.7、1.8、1.10 至 1.15、1.18 和 1.19 的单来源会话结构，并保存各自的表面范围、颜色和透明度。`active_source` 指定活动对象，其相机用于整个场景。`tree` 是有序节点数组，成员包括 `id`、`name`、`parent`、`group` 和 `visible`，根节点的 `parent` 为 `null`，兄弟节点按数组中的位置排序。对象可以另存 `palette` 及跨记录的 `representations` 开关。节点 ID 在场景内唯一，每个来源有且仅有一个对象节点，父节点必须是组。读取器校验来源关联、环、32 层深度及最多 4096 个节点。 [Schema 1.6](session-1.6.schema.json) · [使用对象树和命令](../../user-guide/desktop-commands.md#右侧对象树与-scene-命令)
 
 单来源会话启用水点或保存水点的原子范围时使用 1.7，声明 `water_dots`。启用时写入 `view.style.water_dots: true`，`view.representations.water_dots` 保存原子 ID 列表或 `null`。旧会话缺少这两个字段时恢复为水点关闭。 [Schema 1.7](session-1.7.schema.json)
 
-对象节点可选字段 `label` 默认关闭。开启时视口在对象当前帧的中心显示对象名称，组和对象隐藏时不绘制对应标签。组的标签命令作用于现有后代对象，由各对象节点保存状态。
+包含 TOP/ITP + GRO 配套记录的单来源会话使用 1.8，声明 `gro_topology_records`。记录的 `format` 为 `gro_topology`，`bonds` 保留显式的连接或空表，`atoms` 保留可用的源原子类型和部分电荷。普通保存可移走 TOP/ITP、GRO 和轨迹，链接保存仍需要配套的 XTC 文件。 [Schema 1.8](session-1.8.schema.json)
 
-至少一个对象节点具有自定义标签样式时，场景使用 1.16 或 1.17，声明 `object_tree` 和 `label_style`。`label_style` 保存字体族 `font`、字号 `size`、文字色 `color`、引线开关 `leader`、颜色 `leader_color`、宽度 `leader_width`，以及视口偏移 `offset`。字号、线宽和偏移以逻辑点计。颜色使用 0–1 RGB。`size: null` 使用对象名称 12 点和分子标签 11 点的默认字号。缺少 `label_style` 时使用原有的白色无衬线文字。 [Schema 1.16](session-1.16.schema.json)
+仅增加命名场景测量的对象树会话写为 1.9，声明 `object_tree` 和 `scene_measurements`。顶层 `scene_measurements` 以名称为键，最多 1024 条。每条保存 `kind` 和有序的 `atoms`，端点由 `source` 节点 ID、`record` 持久 ID 和 `atom` 持久 ID 组成。读取器在替换当前场景前验证每个端点的来源、记录及原子。数值直接用各来源当前帧的原始笛卡尔坐标计算，场景测量不应用周期边界。来源切到其他记录时端点暂不可用，切回即恢复。 [Schema 1.9](session-1.9.schema.json) · [桌面操作](../../user-guide/desktop-commands.md#多对象表面和测量)
 
-至少一个对象设置了分子标签时，场景写为 1.17，声明 `object_tree` 和 `label_content`，有自定义样式时同时声明 `label_style`。对象节点的 `label_content` 保存 `scene label ID by FIELD` 的字段名，恢复时从当前记录和帧生成文字。`(sele)` 行的标签内容属于窗口状态。 [Schema 1.17](session-1.17.schema.json)
+包含 PDBQT 或 PQR 记录的单来源会话写为 1.10，声明 `pdb_variant_records`。PDBQT 的每个 pose 保留为独立记录。原子字段 `ligand.partial_charge_source` 标为 `pdbqt` 或 `pqr`，对应源原子类型和 Å 半径分别保存在 `ligand.source_type` 与 `ligand.radius_angstrom`。PDBQT 可选的 `pdbqt_torsion_trees` 保留根原子、分支轴、父分支索引、分支直属原子和可用的 `TORSDOF`。树中的原子序号来自源文件，只在当前记录内引用。1.6 和 1.9 场景均可内嵌 1.10 来源。 [Schema 1.10](session-1.10.schema.json)
 
-路径为相对于会话目录的 UTF-8 路径，使用 `/` 分隔，允许 `..` 访问上级目录。保存以磁盘上解析后的目录和 XTC 位置计算路径。搬迁时保持两者相对目录布局，原 GRO 或 PDB 可移走。保存与重开均同步流式计算 SHA-256，耗时随 XTC 文件字节数增长。重开在临时工作现场重新建立帧索引，核验文件、数量和指纹后恢复活动帧。轨迹缺失、被替换或验证失败时保留当前工作现场。重开后再次另存时可选择链接或内嵌。
+包含 coreCIF 记录的单来源会话写为 1.11，声明 `crystal_cif_records`。`crystal_cif` 记录内嵌晶胞、位点占有率、可用的各向同性 B 因子、已展开坐标及其显式键。每个展开位点均有独立的会话 ID，源原子标签可重复。1.6 和 1.9 场景均可内嵌 1.11 来源。 [Schema 1.11](session-1.11.schema.json)
+
+包含 AMBER 或 CHARMM 配套记录的单来源会话写为 1.12，声明 `md_topology_records`。记录格式为 `amber_topology` 或 `charmm_topology`，内嵌源原子顺序、显式键表、原子类型、部分电荷及其来源。普通保存内嵌坐标帧，PSF 配套 DCD 的所有帧及活动帧位置均可离线恢复。1.6 和 1.9 场景均可内嵌 1.12 来源。 [Schema 1.12](session-1.12.schema.json)
+
+包含 GROMACS TPR 的单来源会话写为 1.13，声明 `tpr_records`。记录格式和部分电荷来源为 `tpr`，保留源原子顺序、显式键表、A 态原子类型和部分电荷。普通保存内嵌全部坐标帧和适用的三维周期晶胞。选择外链 XTC 时坐标帧由原轨迹提供，TPR 拓扑仍内嵌。1.6 和 1.9 场景均可内嵌 1.13 来源。 [Schema 1.13](session-1.13.schema.json)
+
+包含 CML 的单来源会话写为 1.14，声明 `cml_records`，记录格式为 `cml`。会话内嵌源原子 ID、元素、形式电荷、同位素、显式键及键级、源坐标和坐标维数。1.6 和 1.9 场景均可内嵌 1.14 来源。 [Schema 1.14](session-1.14.schema.json)
+
+包含 Maestro 的单来源会话写为 1.15，声明 `maestro_records`，记录格式为 `maestro`。会话内嵌源行号、链和残基身份、显式键、源坐标和记录属性。定义了 `r_m_charge1` 的原子以 `partial_charge_source: "maestro"` 保存其部分电荷。1.6 和 1.9 场景均可内嵌 1.15 来源。 [Schema 1.15](session-1.15.schema.json)
+
+编辑后的键若需要改变距离推断规则，单来源状态使用 1.18，声明 `bond_inference_edits`。`bond_inference_override` 保存原有推断开关，`suppressed_bonds` 以文件内稳定原子 ID 保存排除的原子对。1.6、1.9、1.16 和 1.17 场景可以内嵌该来源。 [Schema 1.18](session-1.18.schema.json)
+
+偏离默认值的键显示设置使用单来源状态 1.19，声明 `bond_display`，包含 `valence`、`aromatic` 和 `spacing`。旧来源恢复为 `offset`、`dashed` 和 `1.0`。多对象场景在各来源分别保存设置。 [Schema 1.19](session-1.19.schema.json)
+
+至少一个对象节点具有自定义标签样式时，场景使用 1.16 或更高版本，声明 `object_tree`、`label_style`，有场景测量时再声明 `scene_measurements`。`label_style` 保存字体族 `font`，字号 `size`，文字色 `color`，引线开关 `leader`、颜色 `leader_color`、宽度 `leader_width`，以及视口偏移 `offset`。字号、线宽和偏移以逻辑点计，颜色是 0–1 的线性 RGB。`size: null` 使用对象名称 12 点和分子标签 11 点的默认字号。缺少 `label_style` 时使用原有的白色无衬线文字。 [Schema 1.16](session-1.16.schema.json)
+
+至少一个对象设置了分子标签时，场景写为 1.17，声明 `object_tree`、`label_content`，按实际内容再声明 `label_style` 和 `scene_measurements`。对象节点的 `label_content` 保存 `scene label ID by FIELD` 的字段名，恢复时从当前记录和帧生成相应文字。`(sele)` 行的标签内容属于窗口状态。 [Schema 1.17](session-1.17.schema.json)
+
+对象节点可选字段 `label` 默认关闭。开启时以对象当前帧中心作为名称标签锚点。组和对象隐藏时不绘制对应标签。组的标签命令作用于现有后代对象，由各对象节点保存状态。
+
+路径为相对于会话目录的 UTF-8 路径，使用 `/` 分隔，允许 `..` 访问上级目录。保存以磁盘上解析后的目录和 XTC 位置计算路径。搬迁时保持两者相对目录布局，原 GRO 或 PDB 可移走。保存时同步流式计算 SHA-256，耗时随 XTC 文件字节数增长。重开时在后台建立帧索引，核验文件、数量和指纹后恢复活动帧。轨迹缺失、被替换或验证失败时保留当前工作现场。重开后再次另存时可选择链接或内嵌。
 
 ## 版本兼容规则
 

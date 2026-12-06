@@ -79,6 +79,52 @@
 - 对实施计划的影响：适配器按文件行序建立拓扑和帧，使用正对角的 GROMACS 盒向量计算 Å 单位长度和以度计的夹角，保留标题时间，校验并报告省略的速度。
 - 未解决问题：拼接多快照、速度存储和 GRO 写出留待各自验收。XTC 绑定依据见下节。
 
+## 2026-12-06 GROMACS 拓扑和 GRO 配套导入
+
+- 检索问题：拓扑模板、分子顺序、原子类型和成键函数如何与 GRO 坐标绑定。
+- 检索原因：11g 需要由拓扑提供连接，并保持轨迹所需的原子行序。
+- 来源列表：[GROMACS 2026.4 拓扑文件格式](https://manual.gromacs.org/2026.4/reference-manual/topologies/topology-file-formats.html) · [分子定义](https://manual.gromacs.org/2026.4/reference-manual/topologies/molecule-definition.html) · [grompp](https://manual.gromacs.org/2026.4/onlinehelp/gmx-grompp.html) · [GROMACS 2026.0 拓扑读取源码](https://github.com/gromacs/gromacs/blob/v2026.0/src/gromacs/gmxpreprocess/topio.cpp)
+- 关键结论：`[ molecules ]` 决定展开顺序。模板原子编号从 1 开始，部分约束和 SETTLE 提供显示连接。GROMACS 2026.0 的 `-pp` 输出保留首个节之前的力场说明文字，Amber99SB 和 CHARMM27 水盒均可按展开顺序导入。
+- 对实施计划的影响：首版接受展开后的 TOP 和自包含 ITP。GRO 提供坐标和晶胞，逐行核对可见名称，保留显式空键表。
+- 未解决问题：TPR、AMBER 与 CHARMM 原生拓扑及虚拟位点坐标重算待后续验收。
+
+## 2026-12-06 AMBER、CHARMM 配套拓扑和 TPR 版本边界
+
+- 检索问题：AMBER、CHARMM 如何区分拓扑与坐标，以及 GROMACS TPR 的兼容性取决于哪些头字段。
+- 检索原因：11g 需要用配套文件绑定坐标，并单独界定 TPR 的版本范围。
+- 来源列表：[ParmEd 4.3.1 AMBER 拓扑](https://github.com/ParmEd/ParmEd/blob/4.3.1/parmed/amber/_amberparm.py) · [AMBER 格式和电荷缩放](https://github.com/ParmEd/ParmEd/blob/4.3.1/parmed/amber/amberformat.py) · [ASCII restart](https://github.com/ParmEd/ParmEd/blob/4.3.1/parmed/amber/asciicrd.py) · [NAMD PSF 格式](https://www.ks.uiuc.edu/Training/Tutorials/namd/namd-tutorial-win-html/node24.html) · [GROMACS 2026.4 TPX 源码](https://github.com/gromacs/gromacs/blob/v2026.4/src/gromacs/fileio/tpxio.cpp)
+- 关键结论：AMBER 键表端点是三倍原子索引，标准 AMBER 电荷除以 18.2223 得到电子电荷单位。ASCII restart 使用定宽坐标，周期拓扑的 `IFBOX` 用于区分尾部盒参数。PSF 原子表给出身份和电荷，键表引用源原子 ID。TPR 的文件版本、generation 和数值精度分别参与读入，旧版与新版的载荷序列化路径不同。
+- 对实施计划的影响：配套导入直接使用源键与拓扑行序。PSF/PDB 检查原子及残基名称和边界，DCD 与 ASCII restart 依赖原子计数和上游文件配对。TPR 首版采用 GROMACS 2025.2 样本的文件版本 137、拓扑 generation 28，以同版 `gmx dump` 核对混合和双精度的原子、连接、坐标及晶胞。 [TPR 样本](../../crates/axmol-io/tests/fixtures/tpr/README.md)
+- 未解决问题：其他 TPX 版本和 topology generation、CHAMBER 及 NetCDF restart 尚待各自适配。
+- 验证样本：ParmEd 4.3.1 写出 PARM7、RST7、PSF，OpenMM 8.4.0 写出同一双 TIP3P 水体系的 PDB 与两帧 DCD。六个原子、四条 O–H 键，周期盒使用斜向量，DCD 第二帧沿 X 平移 1 Å。 [样本目录](../../crates/axmol-io/tests/fixtures/md_topology)
+
+## 2026-12-06 PDBQT pose 与 PQR 原子参数
+
+- 检索问题：两种与 PDB 相似的格式如何表达部分电荷、扭转树和半径。
+- 检索原因：11d 需要保留源数据并校验格式边界。
+- 来源列表：[AutoDock 4.2.6 手册附录 I](https://autodock.scripps.edu/wp-content/uploads/sites/56/2021/10/AutoDock4.2.6_UserGuide.pdf#page=28) · [Vina v1.2.7 对接输出样本](https://github.com/ccsb-scripps/AutoDock-Vina/blob/v1.2.7/example/basic_docking/solution/1iep_ligand_vina_out.pdbqt) · [APBS PQR 格式](https://apbs.readthedocs.io/en/latest/formats/pqr.html) · [APBS v3.4.1 单离子样本](https://github.com/Electrostatics/apbs/blob/v3.4.1/examples/born/ion.pqr)
+- 关键结论：PDBQT 的分支轴给出连接端点，部分电荷和 AutoDock 类型位于原子记录末尾。PQR 原子行以空白分隔，链可省略。最后两项分别为电荷和半径，部分样本与 PDB 的占有率和 B-factor 布局相同。
+- 对实施计划的影响：每个 pose 保存独立拓扑，按源序号记录扭转树。PQR 保留电荷来源及 Å 半径，同布局的粘贴文本允许明确指定格式。两种记录均可嵌入会话。
+- 未解决问题：用 PQR 源半径计算表面或静电势，以及 PDBQT、PQR 写出，留待独立实施。
+
+## 2026-12-06 BinaryCIF 结构导入
+
+- 检索问题：如何从 BinaryCIF 得到与文本 mmCIF 相同的结构身份、坐标和已支持类别。
+- 检索原因：实现 11e 的归档结构导入，并用同一条目的两种格式验证字段一致性。
+- 来源列表：Mol* BinaryCIF 0.3 编码规范、RCSB 文件下载服务与 `rmp-serde` 1.3.1 解码 API。 [编码规范](https://github.com/molstar/BinaryCIF/blob/master/encoding.md) · [RCSB 文件服务](https://www.rcsb.org/docs/programmatic-access/file-download-services) · [MessagePack 解码 API](https://docs.rs/rmp-serde/1.3.1/rmp_serde/decode/struct.Deserializer.html)
+- 关键结论：数据块按类别组织列数据，每列的编码按相反次序解码，独立的 mask 保存 CIF 中两类缺失值。坐标单位由 PDBx/mmCIF 数据项定义。
+- 对实施计划的影响：解码后的数据直接进入 mmCIF 归一化，使用 RCSB 的 1CRN 文件配对验证。量化误差按输入编码核对。
+- 未解决问题：小分子晶体 CIF 的分数坐标与对称性处理属于 11e 的后续子项。
+
+## 2026-12-06 小分子晶体 CIF 导入
+
+- 检索问题：coreCIF 如何定义分数坐标、对称矩阵和几何键的晶胞平移。
+- 检索原因：确定 11e 读取和单晶胞展开范围。
+- 来源列表：[IUCr 对称操作](https://www.iucr.org/__data/iucr/cifdic_html/1/cif_core.dic/Ispace_group_symop_operation_xyz.html) · [IUCr 键端点的对称代码](https://journals.iucr.org/services/cif/checking/SYMOP_01.html) · [IUCr 各向同性位移参数](https://it.iucr.org/Gb/ch4o2v0001/Iatom_site.b_iso_or_equiv.html) · [COD 文件接口](https://wiki.crystallography.net/RESTful_API/)
+- 关键结论：对称操作在分数坐标中计算。几何键的 n_pqr 在第 n 个操作后加入三个晶胞平移，数字 5 对应零平移。各向同性 B 因子为 8π²U。
+- 对实施计划的影响：按显式操作生成一个晶胞，按源位点去重特殊位置，按同一晶胞平移映射两端点。
+- 未解决问题：仅有空间群名称的展开及多晶胞显示留待后续范围。
+
 ## 2026-12-05 XTC 解码和拓扑绑定
 
 - 检索问题：核对帧字段、原子顺序契约和标准 XTC 的坐标压缩。
@@ -150,3 +196,67 @@
 - 关键结论：Mol* 将背景、环境光强度和方向光列表作为独立渲染参数。
 - 对实施计划的影响：AXMol 复用既有环境光、漫反射和镜面强度实现可调柔光，预设值存入既有会话字段。
 - 未解决问题：两项目的实时渲染结果尚未做定量对照。
+
+## 2026-12-06 FASTA 记录和符号
+
+- 检索问题：FASTA 的定义行、折行、歧义字母、大小写、缺口及终止符。
+- 检索原因：确定 11h 首个序列读取格式的输入语义。
+- 来源列表：[NCBI GenBank FASTA 格式](https://www.ncbi.nlm.nih.gov/genbank/fastaformat/) · [NCBI BLAST FASTA 帮助](https://trace.ncbi.nlm.nih.gov/blast/blastcgihelp.shtml)。
+- 关键结论：GenBank 的核酸提交要求单行定义和 IUPAC 字母。BLAST 的输入说明也涵盖蛋白序列、缺口和终止符。
+- 对实施计划的影响：桌面参考序列保留大小写和输入顺序，以 ASCII 字母、缺口和终止符作为序列字符。数字、空记录及缺失定义行提供行号诊断。
+- 未解决问题：参考序列与结构残基的自动对应属于后续工作。
+
+## 2026-12-06 InChI 到二维分子图
+
+- 检索问题：如何从 InChI 恢复用于绘制的化学图。
+- 检索原因：11h 需要明确键级、立体化学和标识规范化的边界。
+- 来源列表：[IUPAC InChI API Reference](https://github.com/IUPAC-InChI/InChI/blob/dev/INCHI-1-DOC/APIReference/InChI_API_Reference.md#restoring-structure-from-inchi-or-auxinfo) · [chematic-inchi 1.2.13 源码](https://docs.rs/crate/chematic-inchi/1.2.13/source/src/native/mod.rs)。
+- 关键结论：参考库的 GetStructFromINCHI 执行结构还原，Rust 绑定将返回的原子、键及立体信息转换为已有图类型。纯 Rust 版本采用价态搜索，可能给出不同互变异构或共振形式。
+- 对实施计划的影响：链接 IUPAC 1.07.5，在 axmol-io 串行调用安全封装，再复用已有二维布局。
+- 未解决问题：Windows 原生编译及界面须单独验证，3D 构象和交换格式进入后续阶段。
+
+## 2026-12-06 CML 分子记录
+
+- 检索问题：CML 分子约定和交换工具如何表示原子 ID、键和坐标。
+- 检索原因：确定 11h 的 CML 首版读取范围。
+- 来源列表：[CML 分子约定](https://www.xml-cml.org/convention/molecular) · [Open Babel 3.1.1 源码](https://github.com/openbabel/openbabel/blob/openbabel-3-1-1/src/formats/xml/cmlformat.cpp)。
+- 关键结论：元素式 CML 用 `atomRefs2` 引用同一分子的原子。Open Babel 的紧凑数组使用 `atomRef1` 与 `atomRef2`，`isotope` 列中的 0 表示未标记。
+- 对实施计划的影响：元素式和紧凑属性数组共用归一化，完整三维坐标优先，二维坐标保留在 XY 平面。 [回归样本](../../crates/axmol-io/tests/fixtures/cml/README.md)
+- 未解决问题：CML 立体标记、分数坐标和嵌套化学结构超出首版读取范围。
+
+## 2026-12-06 Maestro 完整连接表
+
+- 检索问题：Maestro 的文本块、压缩变体和原子字段如何表达完整结构。
+- 检索原因：确定 11h 首版的读取范围和样本。
+- 来源列表：[Maestro 10.4 手册附录 A](https://home.sandiego.edu/~jkua/KuaResearchGroup/OldManuals/mae2015-4_user_manual.pdf#page=435) · [Schrödinger 支持的结构格式](https://my.schrodinger.com/support/article/1278) · [maeparser 1.3.0 字段](https://sources.debian.org/src/schroedinger-maeparser/1.3.0-1/MaeConstants.hpp)
+- 关键结论：`f_m_ct` 提供完整原子表和可选键表。旧版 `p_m_ct` 从先前的完整表继承属性。`.maegz` 与 `.mae.gz` 指 gzip 封装。
+- 对实施计划的影响：首版采用显式键、笛卡尔 Å 坐标、可用链和残基身份，以独立字段保留形式电荷和 `r_m_charge1`。 [RDKit 和手写样本](../../crates/axmol-io/tests/fixtures/maestro/README.md)
+- 未解决问题：旧版部分 CT 展开和立体化学属性的结构解释。
+
+## 2026-12-06 Python 预览包发行准备
+
+- 检索问题：如何从同一源码包构建各平台的稳定 ABI wheel，以及如何收录随附的第三方许可文件。
+- 检索原因：M5 第 5 步需核对制品内容、目标平台兼容性和分发名。
+- 来源列表：[Wheel 许可文件规范](https://packaging.python.org/en/latest/specifications/binary-distribution-format/#the-dist-info-licenses-directory) · [maturin 发行指南](https://www.maturin.rs/distribution.html) · [maturin 1.9.3 变更](https://www.maturin.rs/changelog#1.9.3) · [PyO3 稳定 ABI](https://pyo3.rs/main/building-and-distribution#py_limited_apiabi3abi3t) · [InChI 1.07.5](https://github.com/IUPAC-InChI/InChI/tree/v1.07.5) · [Axmol 游戏引擎](https://github.com/axmolengine/axmol)。
+- 关键结论：`License-File` 路径应能定位到 wheel 中 `.dist-info/licenses/` 下的文件。`abi3-py311` 可让同一系统和架构的 wheel 供多个常规 CPython 版本使用。PyPI 和 TestPyPI 对 `axmol` 与 `axmol-viewer` 的项目查询均返回 404。已有公开项目使用 Axmol 名称。
+- 对实施计划的影响：预览包用 `license-files` 收录内置 DSSP 和 InChI 的声明，从同一 sdist 生成平台 wheel，记录动态库、安装及 GPU 验收。 [分发构建与验收](../benchmark-grounded-method-research/rust-molecular-viewer/python-release.md)
+- 复核结果：maturin 1.16.0 帮助将 `--auditwheel` 的用途描述为 manylinux 合规检查。因此 Windows 验收步骤加入原生安装测试和 `dumpbin /DEPENDENTS` 检查解包后的 `.pyd`。最新 macOS wheel 的 SBOM 有 461 个组件，其中 3 个内部 crate 没有 SPDX 表达式。
+- 未解决问题：公开分发名和 AXMol 自身的发行许可待确认，各平台实际链接的第三方依赖待完整审阅。Docker Hub Rust 镜像拉取超时，maturin 官方 GHCR 镜像也未继续下载，Linux wheel 尚无；Windows wheel 与 GPU 运行待原生环境验收。
+
+## 2026-12-07 mmCIF 组件键与配体共轭显示
+
+- 检索问题：解释 PyMOL 能显示配体环内共轭线而 AXMol 原始导入没有，以及 `_chem_comp_bond` 是否能补足键级。
+- 检索原因：用户提供的配体截图需要核对真实文件的连接信息，并确定组件字典与 sticks 显示的实现范围。
+- 来源列表：[PDBx/mmCIF v5 `_chem_comp_bond`](https://mmcif.wwpdb.org/dictionaries/mmcif_pdbx_v50.dic/Categories/chem_comp_bond.html)；[RCSB CCD OK8](https://files.rcsb.org/ligands/download/OK8.cif)；PyMOL 固定提交 `580fce6523f51860661a26d502c1883d53c20535` 的 [`CifMoleculeReader.cpp`](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer2/CifMoleculeReader.cpp#L401) 与 [`RepCylBond.cpp`](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer2/RepCylBond.cpp#L491)。
+- 关键结论：用户的 CIF 含 OK8 的 `_chem_comp`，但没有 `_chem_comp_bond` 或 `_struct_conn`。其每份 OK8 的 30 个重原子名和元素与官方 CCD 对应，CCD 中记录 5 条芳香键。PyMOL 的 CIF reader 有组件字典回退，sticks renderer 使用键级；AXMol 原始导入没有可用于绘制共轭线的键级。
+- 对实施计划的影响：AXMol 读取文本和 BinaryCIF 的 `_chem_comp_bond`，mmCIF 写出保留组件键表，已知多重键在 sticks 中显示平行线，五元及六元共轭环显示内侧细线。缺少键表时不推断芳香性。
+- 未解决问题：AXMol 尚未内置 CCD 数据或对未知组件执行自动 CCD 查询。原始缺表文件要获得键级，需要用户提供含组件键表的数据或补充拓扑。
+
+## 2026-12-07 PyMOL 的 L 标签菜单
+
+- 检索问题：PyMOL 对象行 L 菜单提供哪些标签入口。
+- 检索原因：用户希望 AXMol 的 L 沿用 PyMOL 的常见选项。
+- 来源列表：[PyMOL 开源仓库的 label 菜单](https://github.com/schrodinger/pymol-open-source/blob/master/modules/pymol/menu.py#L1431)。
+- 关键结论：该菜单包含清除、残基、链及多种原子属性标签，包括单字母残基码、B-factor、占有率、范德华半径和原子编号。
+- 对实施计划的影响：AXMol 在对象或组和 `(sele)` 上添加基于已导入拓扑与当前帧的预设，以稳定身份合并残基与链标签。
+- 未解决问题：segment 标签和 PyMOL 标签表达式不在当前实现范围。

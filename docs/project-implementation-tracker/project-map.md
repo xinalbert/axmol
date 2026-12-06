@@ -2,25 +2,26 @@
 
 ## 项目概览
 
-- 用途：Rust 分子三维可视化软件 AXMol。支持 PDB、基础 mmCIF 和常用配体格式导入，无 GUI scene selection，wgpu 球棒、蛋白与标准核酸 cartoon、ribbon、Putty、VdW/SAS/SES/Gaussian 表面、原子标量着色、异步拾取及 PNG 导出。
-- 主要入口：`README.md`、`AGENTS.md`、`Cargo.toml`、`crates/axmol-core/src/lib.rs`、`crates/axmol-io/src/lib.rs`、`crates/axmol-select/src/lib.rs`、`crates/axmol-app/src/lib.rs`、`crates/axmol-app/src/main.rs`、`docs/README.md`。
+- 用途：Rust 分子三维可视化软件 AXMol。支持 PDB、基础 mmCIF 和常用配体格式导入，提供文档场景选择、wgpu 球棒、蛋白与标准核酸 cartoon、ribbon、Putty、VdW/SAS/SES/Gaussian 表面、原子标量着色、异步拾取及 PNG 导出。
+- 主要入口：`README.md`、`AGENTS.md`、`Cargo.toml`、`crates/axmol-core/src/lib.rs`、`crates/axmol-io/src/lib.rs`、`crates/axmol-app/src/select.rs`、`crates/axmol-app/src/lib.rs`、`crates/axmol-app/src/main.rs`、`docs/README.md`。
 
 ## 索引范围
 
 - 根目录：`<repo-root>`
-- 覆盖：根 workspace、`crates/axmol-core/`、`crates/axmol-io/`、`crates/axmol-select/`、`crates/axmol-app/`、`docs/`、`.agents/skills/` 和根目录规则。
+- 覆盖：根 workspace、`crates/`、`python/`、`docs/`、`.agents/skills/` 和根目录规则。
 - 排除：`.git/`、编译缓存与外部 PyMOL 工作树。
 
 ## 目录地图
 
 | Path | Purpose | Open When | Notes |
 | --- | --- | --- | --- |
-| `Cargo.toml` | Rust virtual workspace | 构建或新增 crate | 当前成员为 `axmol-app`、`axmol-core`、`axmol-io` 和 `axmol-select`，要求 Rust 1.97 |
+| `Cargo.toml` | Rust virtual workspace | 构建或新增 crate | 成员为 `axmol-app`、`axmol-core`、`axmol-io`、`axmol-python`，要求 Rust 1.97 |
 | `crates/axmol-core/` | 领域数据模型 | 拓扑、坐标帧、identity 变更 | 零依赖；不可依赖 UI、GPU 或文件格式 crate |
 | `crates/axmol-io/` | 文件格式 adapter | 结构导入和写出、diagnostic 或 provenance 变更 | 项目依赖 core，gzip 使用 flate2 的 `zlib-rs` 后端。mmCIF 范围见 adapter，包括蛋白二级结构区间 |
-| `crates/axmol-select/` | selection 语法与静态 predicate | AST、parser、结构谓词、`AtomSet` 变更 | 只依赖 core；scene terms 由 app 求值 |
-| `crates/axmol-app/` | 应用领域库与桌面二进制 | 对象/实例、空间/PBC 选择、egui 和 wgpu 分子视口 | `lib.rs` 依赖 core/select，`main.rs` 需要 desktop feature |
-| `crates/` | workspace 成员目录 | 开发模块 | `axmol-core`、`axmol-io`、`axmol-select`、`axmol-app` 已实现。桌面程序位于应用包 |
+| `crates/axmol-app/` | 应用领域库与桌面二进制 | 对象/实例、选择语法和求值、egui 和 wgpu 分子视口 | `lib.rs` 依赖 core/io，`select` 是公开模块，`main.rs` 需要 desktop feature |
+| `crates/axmol-python/` | CPython 扩展 | Python 会话、绑定与异常 | 应用库启用 `offscreen`，打包使用 CPython 3.11 的稳定 ABI |
+| `pyproject.toml`、`python/` | Python 构建、公共包与安装回归 | 构建 wheel、类型声明及 Python 测试 | maturin 构建 `axmol._native`，`python/axmol` 提供公开入口 |
+| `licenses/`、`crates/axmol-app/src/representation/dssp/DSSP-LICENSE` | Python 制品随附声明 | InChI 参考库、DSSP Rust 实现的上游声明 | `pyproject.toml` 的 `license-files` 收录到 sdist 和 wheel |
 | `.agents/skills/` | 按领域选择的项目技能 | 相应实现或评审任务 | 四个技能由 AGENTS 路由。wgpu 技能按需加载集成和验证参考 |
 | `docs/benchmark-grounded-method-research/rust-molecular-viewer/` | 架构、路线与文献证据 | 查询决策依据 | 已有评估，本轮同步路径并补文献 |
 | `docs/project-implementation-tracker/` | 当前计划、地图与历史 | 跨会话继续工作 | 不把长期路线阶段标为已实现 |
@@ -34,7 +35,17 @@
 | `crates/axmol-core/src/unit_cell.rs` | 晶胞校验和最小镜像 | 晶胞参数、周期距离 | 算法接受 Å 位移并返回 Å 距离，搜索超限返回失败 |
 | `crates/axmol-io/src/lib.rs` | 格式适配器入口 | `ImportResult`、diagnostic、格式分派 | 结构读取、写出和体数据导入 |
 | `crates/axmol-io/src/file.rs` | 文件入口 | `import_file`、`detect_text_format` | 后缀、gzip、解压预算和格式冲突 |
+| `crates/axmol-io/src/molecular_graph.rs` | SMILES 和 InChI 分子图读取 | `GraphFormat`、`MolecularGraphRecord`、`import_graph_file_cancellable` | 分子图和二维绘图位置、gzip、行号诊断 |
+| `crates/axmol-io/src/ligand/cml.rs` | CML 分子记录读取 | `import_cml_text`、元素式和紧凑属性数组 | 源原子 ID、笛卡尔坐标、显式键和行号诊断 |
+| `crates/axmol-io/src/ligand/maestro.rs` | Maestro 完整 CT 读取 | `import_maestro_text`、`f_m_ct`、原子表和键表 | 多记录、源行号、链和残基身份、可选电荷和行号诊断 |
+| `crates/axmol-io/src/fasta.rs` | FASTA 参考序列读取 | `FastaRecord`、`import_fasta_file`、`import_fasta_text` | 多记录、符号保留、行号诊断和取消 |
+| `crates/axmol-io/src/mmcif/binary.rs`、`mmcif/binary/encoding.rs` | BinaryCIF 解码 | `import_binary_cif`、列变换、mask | 将数据块接入共享 mmCIF 归一化 |
+| `crates/axmol-io/src/mmcif/crystal.rs`、`mmcif/crystal/symmetry.rs` | coreCIF 单晶胞导入 | 分数坐标、对称操作、位点去重、显式键 | 共享 CIF 词法，晶胞换算使用 `axmol-core::UnitCell` |
+| `crates/axmol-io/src/pdb/variants.rs`、`pdb/variants/torsion.rs` | PDBQT 和 PQR 读取 | `import_pdbqt_text`、`import_pqr_text`、扭转树 | 独立 pose、源原子类型、部分电荷和 Å 半径 |
 | `crates/axmol-io/src/gro.rs` | GROMACS 单快照读取 | `import_gro_text`、定宽坐标、正交和三斜盒 | 原子行序、nm 到 Å、源编号与速度诊断 |
+| `crates/axmol-io/src/gromacs_topology.rs` | GROMACS 拓扑与 GRO 配套 | `import_gromacs_topology`、模板展开、显式连接 | TOP/ITP 与原子行序的绑定、约束和 SETTLE |
+| `crates/axmol-io/src/tpr.rs` | GROMACS TPR 原生读取 | XDR 文件头、定版本的打包数据、分子块展开 | 混合与双精度、显式键及约束、Å 坐标和周期晶胞 |
+| `crates/axmol-io/src/md_topology.rs`、`md_topology/amber.rs`、`md_topology/psf.rs` | AMBER 和 CHARMM 配套导入 | `import_md_topology`、拓扑原子行序、源键、部分电荷 | ASCII restart 或 PDB/DCD 提供坐标，PSF 配 DCD 复用轨迹索引 |
 | `crates/axmol-io/src/xtc.rs` | GROMACS 轨迹解码 | `ImportResult::attach_xtc`、标准 XTC 帧、解码预算 | 按配套 GRO/PDB 源原子顺序绑定 |
 | `crates/axmol-io/src/trr.rs` | TRR 帧解码 | 单、双精度帧头和坐标 | 晶胞、时间和步号 |
 | `crates/axmol-io/src/trajectory/dcd.rs` | DCD 记录解码 | 大小端、固定原子和晶胞 | 保留步号，时间留空 |
@@ -43,28 +54,37 @@
 | `crates/axmol-io/src/trajectory/indexed.rs` | 轨迹索引与缓存 | `attach_indexed_trajectory`、文件偏移、源帧号 | 校验文件结构，按需解码坐标 |
 | `crates/axmol-io/src/gromacs.rs` | GRO/XTC/TRR 共享转换 | `unit_cell_nm`、`ANGSTROM_PER_NM` | 统一晶胞校验和坐标单位 |
 | `crates/axmol-io/src/export.rs`、`src/export/` | 结构、帧和独立记录写出 | `export_structure_frames`、`export_sdf_records` | 模型编号、源身份、选区、gzip 和目标替换 |
+| `crates/axmol-io/src/structure_edit.rs` | 按明确编辑请求重建记录 | `RecordEdit`、`EditedRecord` | 同步映射拓扑、嵌入帧及源字段，检查外部轨迹和格式约束 |
 | `crates/axmol-io/src/export/mdl.rs` | SDF/MOL 写出 | V2000、V3000 和 SDF 数据项 | 源版本、手性标志、显式立体标记与零键记录 |
 | `crates/axmol-io/src/ligand/` | 小分子与普通 XYZ 读取 | MDL V2000/V3000、Tripos MOL2、XYZ | 显式键表、逐记录属性、独立 XYZ 数据块 |
-| `crates/axmol-io/src/mmcif.rs` | 基础 mmCIF adapter | tokenizer、loop、`atom_site`、`cell`、`struct_conn`、蛋白二级结构 | 保留 author/label identity；不解析任意 CIF category |
+| `crates/axmol-io/src/mmcif.rs` | 基础 mmCIF adapter | tokenizer、loop、`atom_site`、`cell`、`struct_conn`、`chem_comp_bond`、蛋白二级结构 | 保留 author/label identity 和组件键级；不解析任意 CIF category |
+| `crates/axmol-io/src/mmcif/ccd.rs` | 文本 mmCIF 与 BinaryCIF 的本地组件字典 | `LocalCcd`、`AXMOL_CCD_DIR`、组件 ID 与 label 原子名 | 组件键表优先级、缺文件回退和大小限制 |
 | `crates/axmol-io/src/dx.rs` | OpenDX 标量网格 | `DxGrid`、原点、轴间距、样本和源场名 | 规则体数据导入与预算 |
 | `crates/axmol-io/tests/fixtures/rcsb/` | 公开导入 fixture | 1CRN PDB/mmCIF snapshot 和来源说明 | 读取 adapter 兼容边界或更新导入回归时 |
-| `crates/axmol-select/src/lib.rs` | static selection crate | `AtomSet`、AST、parser、evaluator | author/label 编号语义与 topology compatibility |
-| `crates/axmol-app/src/lib.rs` | scene selection crate | `Document`、object/instance、named selection、PBC | scene revision 与空间求值边界 |
+| `crates/axmol-app/src/select.rs` | 静态选择 API | `AtomSet`、AST、parser、topology evaluator | author/label 编号语义与 topology compatibility |
+| `crates/axmol-app/src/lib.rs` | 应用领域库与 scene selection | `Document`、object/instance、named selection、PBC | scene revision 与空间求值边界 |
+| `crates/axmol-app/src/commands.rs`、`crates/axmol-app/src/commands/color.rs` | 无窗口会话与桌面共用的部分操作 | `Session`、`Command`、`Outcome`、`SelectionQuery`、`Color` | 共用导入、结构注册、选择解析与调色板。在 `tests/session_commands.rs` 验证命名选区身份和失败回滚 |
+| `crates/axmol-app/src/commands/edit.rs` | 桌面、脚本与 Python 的结构编辑 | `StructureEdit`、`prepare_edit` | 在指定对象上解析表达式和命名选区，检查目标数量 |
+| `crates/axmol-app/src/commands/view.rs` | 共享取景与出图命令 | 选区坐标、投影和 `PngReport` | 当前帧、尺寸、表示状态与输出诊断 |
+| `crates/axmol-python/src/lib.rs`、`python/axmol/_native.pyi` | Python 公开 API 与类型信息 | `Session`、`Commands`、`LoadReport`、`PngReport`、`AXMolError` | 按会话串行执行 Rust 命令，在安装后的包中验证签名和行为 |
+| `crates/axmol-app/src/commands/script.rs`、`crates/axmol-app/src/commands/script/metadata.rs` | `.axm` 解析与命令帮助 | CLI、桌面 `ax` 和生成的命令参考 | 按行执行，解析相对路径，命令参数和帮助共用定义 |
+| `crates/axmol-app/src/command_console.rs`、`python/axmol/cli.py` | 桌面与 Python 的脚本入口 | 桌面 `ax`、`axmol run/help`、`python -m axmol` | 桌面适配当前视口和 Document，Python CLI 走无窗口 Rust 会话 |
 | `crates/axmol-app/src/main.rs` | 桌面入口 | egui、文件拖放、控制台、拾取与截图 | 桌面程序和无窗口自检 |
 | `crates/axmol-app/src/console.rs`、`console/` | 桌面命令控制台 | 焦点、历史、草稿、Tab 补全与日志着色 | 左栏输入及显示，执行仍走桌面命令入口 |
 | `crates/axmol-app/src/appearance.rs` | 桌面 Appearance 浮窗 | 浮窗显隐、实时光照预设与参数、背景颜色 | 控件与控制台共用命令，双渲染路径复用 Style |
 | `crates/axmol-app/src/native_menu.rs` | macOS 与 Windows 原生菜单 | 文件对话框、选择、投影、表示开关和面板入口 | eframe 主线程执行菜单命令，勾选反映活动视图和 Appearance 显隐 |
 | `crates/axmol-app/src/desktop_scene.rs` | 桌面对象管理 | Document 对象和实例、追加、焦点、拾取归属 | 每个源文件的当前 record、帧和视图状态 |
-| `crates/axmol-app/src/object_tree.rs`、`object_panel.rs` | 桌面对象树 | 稳定来源节点、嵌套分组、右侧面板、类型化 `scene` 命令及批量撤销 | 视口使用树的有效显隐，组操作更新后代对象各自的视图 |
-| `crates/axmol-app/src/selection_ui.rs` | 桌面当前选区 | 按稳定身份点选、跨对象 `sele` 表达式、计数、高亮和选区标签 | 每个来源独立保存当前记录的选中原子，右栏与控制台共用命令 |
-| `crates/axmol-app/src/labels.rs` | 视口标签 | 残基、链和原子属性标签的生成与绘制 | 遍历可见对象，读取当前帧属性，使用所属对象的样式 |
-| `crates/axmol-app/src/sequence_panel.rs` | 视口上方可调高度的序列面板 | 活动对象、按链分行、残基编号、鼠标选区、`sequence` 命令 | 按稳定残基身份更新共用选区 |
+| `crates/axmol-app/src/object_tree.rs`、`object_panel.rs` | 桌面对象树 | 稳定来源节点、嵌套分组、A/S/H/L/C 行菜单、对象取景与氢/水显隐、标签样式、类型化 `scene` 命令及批量撤销 | 视口使用树的有效显隐，组操作更新后代对象各自的视图 |
+| `crates/axmol-app/src/selection_ui.rs` | 桌面当前选区 | 按稳定身份点选、跨对象 `sele` 表达式、计数、高亮和选区标签模式 | 每个来源独立保存当前记录的选中原子，右栏与控制台共用命令 |
+| `crates/axmol-app/src/labels.rs` | 视口标签 | 对象名称、残基、链和原子属性标签的内容和视口绘制 | 仅遍历可见对象，从当前帧取属性，对象与选区标签共用所属对象的样式 |
+| `crates/axmol-app/src/graph_view.rs` | 二维分子图和三维视口切换 | `open_smiles`、`open_inchi`、`graph`、PNG 导出 | 使用后台导入结果绘图，保留来源和当前记录 |
+| `crates/axmol-app/src/sequence_panel.rs`、`sequence_panel/fasta.rs` | 视口上方可调高度的序列面板 | 结构链、残基编号、鼠标选区、FASTA 参考记录、`sequence` 命令 | 按稳定残基身份更新共用选区，FASTA 支持切换记录和折行 |
 | `crates/axmol-app/src/playback.rs` | 轨迹播放与预读 | `Playback`、`play`、`pause`、单个在途读帧 | 播放速率、暂停和切换后的结果失效 |
 | `crates/axmol-app/src/dssp_job.rs` | 桌面 DSSP 计算调度 | 自动判定、`dssp auto\|on\|file\|list`、帧匹配和取消 | 当前帧结果和文件来源切换 |
 | `crates/axmol-app/src/export_structure.rs` | 桌面结构导出命令 | `export_structure`、`--selected`、`--frame`、`--all-frames` | 活动记录、原子选择和用户帧号 |
-| `crates/axmol-app/src/measurement.rs` | 距离、夹角和二面角 | 活动帧双精度坐标、顺序拾取、视口标注 | 原子槽位与测量端点 |
+| `crates/axmol-app/src/measurement.rs`、`measurement/scene.rs` | 距离、夹角和二面角 | 各对象活动帧的双精度坐标、顺序拾取、视口标注 | 原子槽位及跨对象端点的来源、记录与原子身份 |
 | `crates/axmol-app/src/view_edit.rs` | 桌面视图编辑与撤销 | 全局表示、局部掩码、命名测量 | GUI 与控制台共用有界历史 |
-| `crates/axmol-app/src/session.rs` | 桌面会话与文件读写 | `save_session`、`open_session`、多来源对象树、表示、选区与测量 | 1.0–1.6 读取，全量校验后切换工作现场 |
+| `crates/axmol-app/src/session.rs` | 桌面会话与文件读写 | `save_session`、`open_session`、多来源对象树、表示、选区与场景测量 | 1.0–1.9 读取，全量校验后切换工作现场 |
 | `crates/axmol-app/src/session/trajectory.rs` | 会话外部 XTC 引用 | 相对路径、帧数和 SHA-256 验证 | 复用已索引文件和源原子顺序 |
 | `crates/axmol-io/src/session.rs` | 会话结构快照 | 持久 ID、拓扑、帧与导入注释 | `session` feature，归一化结构重建 |
 | `crates/axmol-app/src/representation.rs` | 主链表示数据 | `Backbone`、分段、采样、截面及 B-factor 半径 | 蛋白 cartoon、ribbon 和 Putty |
@@ -75,19 +95,22 @@
 | `crates/axmol-app/src/surface.rs` | 表面场前置数据 | 半径、探针、Gaussian 参数、网格预算、空间分桶、缓存键 | VdW/SAS/SES/Gaussian 网格输入或科学边界变化 |
 | `crates/axmol-app/src/surface/ses.rs` | SES 探针中心 | 外部连通、边界样本与 CPU 几何对照 | 探针可达性、空腔或距离场输入变化 |
 | `crates/axmol-app/src/command.rs` | 桌面类型化命令入口 | `Command`、`Selection`、`Color` | GUI、脚本和控制台加载、选择与着色 |
-| `crates/axmol-app/src/render_data.rs` | 桌面绘制数据 | 球体、圆柱、线段、截面、材料和选区拾取槽 | 显示掩码、着色和拾取归属 |
+| `crates/axmol-app/src/jobs.rs`、`crates/axmol-app/src/import_jobs.rs` | 桌面后台执行 | 可取消 worker、导入 FIFO、主线程提交 | 导入顺序、取消和过期结果隔离 |
+| `crates/axmol-app/src/render_data.rs` | 桌面与离屏绘制数据 | 球体、圆柱、线段、截面、材料和选区拾取槽 | 多重键、配位虚线、五/六元环内线、显示掩码、着色和拾取归属 |
 | `crates/axmol-app/src/scalar_color.rs` | 原子标量到颜色的映射 | `ScalarField`、选区极值、缺值和色阶 | B-factor、占有率与部分电荷着色 |
 | `crates/axmol-app/src/volume.rs` | 独立体数据状态 | `Volume`、地图范围、名称、单位、等值与面板输入回归 | OpenDX 地图及桌面交互 |
-| `crates/axmol-app/src/gpu.rs` | wgpu 分子渲染器 | 离屏附件、绘制、WBOIT、ID 读回 | 分子颜色、球棒与表面遮挡、浮点混合能力和整数拾取 |
+| `crates/axmol-app/src/gpu.rs` | wgpu 分子渲染器 | 离屏附件、绘制、按对象提交表面、WBOIT、ID 读回 | 分子颜色、球棒与表面遮挡、浮点混合能力和整数拾取 |
+| `crates/axmol-app/src/gpu/offscreen.rs` | 无窗口 wgpu 和 PNG | 设备初始化、像素读回、行对齐、临时文件替换 | 首次导出失败、尺寸上限及重复导出 |
 | `crates/axmol-app/src/gpu/outline.rs`、`outline.wgsl` | GPU 选区轮廓 | 读取可见 ID 并写入分子颜色附件 | 描边颜色、遮挡及 PNG |
 | `crates/axmol-app/src/gpu/surface.rs`、`surface_compute.wgsl` | GPU 表面场与三角网格 | 有限距离搜索、Gaussian 密度、六四面体提取、间接绘制、网格扩容 | GPU 表面场、容量、显示样式和拾取回归 |
 | `crates/axmol-app/tests/viewport_export.rs` | 桌面窗口和 PNG 回归 | GPU/CPU 视口、表面输出、整窗裁剪 | 原生窗口截图失败或超时 |
-| `crates/axmol-app/src/viewport.rs` | 桌面渲染适配 | 原生纹理、CPU 回退与拾取队列 | resize、DPI 和拾取失效 |
+| `crates/axmol-app/src/viewport.rs` | 桌面渲染适配 | 原生纹理、后台表面准备、逐对象表面缓存、CPU 回退与拾取队列 | 表面归属与缓存失效、resize、DPI 和拾取失效 |
 | `crates/axmol-app/src/capture.rs` | 视口与整窗 PNG | 设备像素、截图事件、裁剪、编码与窗口遮挡诊断 | 修改导出范围、定位超时或核对屏幕一致性 |
 | `crates/README.md` | 源码布局 | crate 目录、测试、shader | 创建 Cargo 成员 |
 | `docs/benchmark-grounded-method-research/rust-molecular-viewer/architecture.md` | 完整设计 | 数据、表示、命令、任务 | 模块边界 |
 | `docs/benchmark-grounded-method-research/rust-molecular-viewer/implementation-plan.md` | 长期路线 | M0-M5 | 安排实现与验收 |
-| `docs/benchmark-grounded-method-research/rust-molecular-viewer/python-api-plan.md` | M5 Python 包与命令路线 | 独立会话、`.axm`、无窗口 GPU、wheel | 实施 CMD1 与 API1 的共享入口 |
+| `docs/benchmark-grounded-method-research/rust-molecular-viewer/python-api-plan.md` | M5 Python 包与命令路线 | 独立会话、`.axm`、无窗口 GPU、wheel | 审查本地预览和公开发行范围 |
+| `docs/benchmark-grounded-method-research/rust-molecular-viewer/python-release.md` | Python 分发构建与验收 | 共用 sdist、平台 wheel、依赖审计和干净安装验证 | 发行前按目标平台复跑 |
 | `docs/user-guide/desktop-commands.md` | 当前桌面使用指南 | `help`、`--run`、使用示例 | 查找已交付的命令及入口 |
 | `docs/benchmark-grounded-method-research/rust-molecular-viewer/session-format.md` | AXMol 会话规格 | 文件头、持久身份、版本迁移 | 会话读写及新旧版兼容验收 |
 | `docs/benchmark-grounded-method-research/rust-molecular-viewer/references.md` | 文献阅读索引 | 论文、源码、阅读顺序 | 科学算法实施前 |
@@ -106,8 +129,8 @@
 ## 刷新规则
 
 - 刷新触发：源码入口、crate 路径、skill 路由或文档位置发生变化。
-- 最近依据：macOS 原生窗口的底部控制台、命令历史及场景菜单操作通过。Windows x64 MSVC 严格 Clippy 通过。 [当前进度](current.md)
+- 最近依据：2026-12-06 交付 M5 无窗口 GPU 出图。 [当前进度](current.md)
 
 ## 最后更新时间
 
-- 2026-12-06 00:35 +0800
+- 2026-12-06

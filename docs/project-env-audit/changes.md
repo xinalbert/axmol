@@ -228,3 +228,50 @@
 
 - Rust 1.97.1 下，`cargo clippy --locked --workspace --all-targets -- -D warnings` 通过，覆盖桌面二进制和测试目标。
 - 格式检查、147 项工作区默认测试、54 项桌面自检、82 项 Apple M1 Pro Metal 桌面测试和 20 项原生窗口测试通过，跳过性能基准。
+
+## 2026-12-06 合并选择模块与菜单
+
+- workspace 从四个包收敛为三个。`axmol-select` 的源代码移至 `crates/axmol-app/src/select.rs`，作为 `axmol_app::select` 公共模块；Selection 菜单收入 View。
+- 格式检查、app 默认测试（11 项库测试、102 项桌面应用测试）、无桌面 feature 的 11 项库测试以及 macOS 和 Windows x64 MSVC 目标严格 Clippy 通过。GPU 和原生窗口集成测试按默认配置忽略。
+
+## 2026-12-06 BinaryCIF 导入
+
+- `axmol-io` 使用 `rmp-serde` 1.3.1 解码 MessagePack，Cargo.lock 锁定 `rmp` 0.8.15，并将既有 `serde` 依赖用于二进制导入。
+- macOS 工作区和 Windows x64 MSVC 目标严格 Clippy 通过。macOS 原生窗口和离屏 Metal 验证通过。
+
+## 2026-12-06 InChI 导入
+
+- `chematic-inchi` 1.2.13 在构建时编译并静态链接 IUPAC InChI 1.07.5。本机用 Apple clang 16.0.0 构建，RDKit 2026.09.3 用于参考样本对照。
+- 格式检查、240 项工作区默认测试、14 项无桌面 feature 的库测试、32 项 macOS 原生窗口测试和工作区严格 Clippy 通过。Windows x64 MSVC 交叉构建缺少 C 标准库头文件 `stdio.h`。
+
+## 2026-12-06 CML 导入
+
+- `axmol-io` 使用 `roxmltree` 0.21.2 解析 CML。RDKit 2026.09.3 与 Open Babel 3.1.0 用于复现样本。
+- 格式检查、245 项工作区默认测试、14 项无桌面 feature 的库测试、33 项 macOS 原生窗口测试和工作区严格 Clippy 通过。Windows x64 MSVC 交叉检查仍停在 InChI 参考库的 C 标准库头文件。
+
+## 2026-12-06 Maestro 导入
+
+- Maestro 解析和 gzip 导入使用现有依赖。RDKit 2026.09.3 可复现两组测试样本。
+- 251 项工作区默认测试、14 项无桌面 feature 的库测试、34 项 macOS 原生窗口测试、格式检查和工作区严格 Clippy 通过。Windows x64 MSVC 交叉检查仍缺少 InChI 参考库构建所需的 `stdio.h`。
+
+## 2026-12-06 无窗口 Rust 命令会话
+
+- `axmol-app` 直接依赖现有的 `axmol-io`，会话文件支持仍随 `desktop` feature 启用。用 `cargo tree --locked -p axmol-app --no-default-features -e normal` 核对无窗口依赖树。
+- 257 项工作区默认测试、19 项无桌面 feature 测试、2 项 macOS 原生窗口回归及两种构建配置的严格 Clippy 通过。
+
+## 2026-12-06 Python 预览包
+
+- 新增 `axmol-python`，PyO3 0.30.1 使用 `abi3-py311`。默认 Cargo 成员保持桌面与领域库三个包。Python 包独立构建的依赖树无 eframe、egui、wgpu 和 winit。
+- 使用 maturin 1.16.0 生成 sdist，并从中构建 macOS arm64 wheel。在 CPython 3.11.15 与 3.14.9 的干净环境通过安装测试。工作区严格 Clippy 显式指定 3.11 解释器。
+
+## 2026-12-06 无窗口 GPU 出图
+
+- `axmol-app` 的 `offscreen` feature 直接使用已锁定的 wgpu 30.0.1。桌面和 Python 均启用该 feature。Python 构建的应用依赖树支持 GPU 出图，同时独立于 eframe 和 winit。
+- Apple M1 Pro Metal 环境通过离屏像素和原生窗口回归。macOS arm64 wheel 从 sdist 重建，在 CPython 3.11.15 和 3.14.9 的干净环境分别通过 7 项测试。
+
+## 2026-12-06 M5 Python 分发准备
+
+- 最新 macOS arm64 abi3 wheel 从干净 sdist 重建。CPython 3.11.15 和 3.14.9 各通过 8 项安装测试，Metal 离屏 PNG 用例在两个版本均通过。`twine check --strict` 检查两种制品通过。
+- `python:3.11-slim-bookworm` 的 x86_64 容器在本机 QEMU 下报告 CPython 3.11.18 和 glibc 2.36。Docker Hub 的 Rust 1.97 镜像拉取超时，maturin 官方 GHCR 镜像拉取约 4 分钟无进度后取消；Debian 包下载缓慢，因此未完成 Linux 构建或 Vulkan 测试。
+- Windows wheel 和 GPU 运行需 Windows x64 原生工具链。既有 MSVC 交叉检查仍因 InChI 构建缺少 `stdio.h` 失败。
+- SBOM 有 461 个组件，其中 3 个内部 crate 没有 SPDX 许可表达式。项目发行许可和公开分发名仍待确认。

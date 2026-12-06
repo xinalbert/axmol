@@ -2,9 +2,27 @@
 
 启动后，光标默认在 AXMol 左栏底部的命令框。输入 `help` 并按 Enter 可查看命令列表，提交后可继续输入。结果显示在输入框上方的日志中，`clear` 清空日志。
 
+用 `help COMMAND` 查看命令参数和示例，例如 `help open`、`help select`、`help scene group`、`help attach_xtc`、`help projection`、`help surface_mode` 和 `help save`。也可以在命令后输入 `--help`，例如 `select --help` 或 `save --help`。命令框的 Tab 会补全命令名称、选择谓词和已支持补全的参数值。带 `ax` 前缀的脚本命令通过 `ax help COMMAND` 查询。
+
 在命令框按 ↑ / ↓ 可浏览本次运行提交过的命令。选中的命令可以修改，再按 Enter 执行。向下回到最新位置会恢复原先未提交的草稿。
 
 在命令框输入 `sho` 后按 Tab，可补全为 `show`。接着输入 `car` 再按 Tab，可补全为 `show cartoon`。有多个匹配时，命令框上方显示候选，继续按 Tab 可逐个切换，按 Enter 执行。输入框、日志里的命令回显和帮助示例按语法着色，常见警告和错误使用对应的日志颜色。
+
+## 执行 AXMol 脚本
+
+在桌面命令框执行 `ax run "path/to/crambin.axm"`，脚本操作当前视口里的对象。若启动时打开了演示结构，可先用 `remove` 清除该对象。脚本中的相对路径从脚本所在目录解析。
+
+```text
+ax help
+ax help measure distance
+ax load "1crn.pdb" --name crambin
+ax select trace --expr "object crambin and chain A and ca"
+ax count --selection trace
+ax show spheres --selection trace
+ax color cyan --selection trace
+```
+
+`ax select` 保存命名选区，后续 `ax` 命令可复用这个名字。视口点选的当前选区由桌面 `sele` 命令操作。`ax show`、`ax hide` 和 `ax color` 作用于各来源当前显示的记录。`ax load` 读取第一条含坐标的记录，`--replace` 可替换来自单条坐标记录来源的同名对象。 [命令参考](commands.md) · [1CRN 脚本示例](python-quickstart.md#运行-axm-脚本)
 
 ## 桌面菜单
 
@@ -12,7 +30,7 @@ macOS 在屏幕顶部显示 AXMol 菜单，Windows 在 AXMol 窗口顶部显示�
 
 | 菜单 | 常用操作 |
 | --- | --- |
-| **File** | 打开结构、会话或地图，添加结构，绑定轨迹，保存会话和视口 PNG。**Show Import Panel** 打开文本导入。 |
+| **File** | 打开结构、会话或地图，添加结构，绑定轨迹，保存会话和视口 PNG。**Open GROMACS…** 和 **Open AMBER / CHARMM…** 配套打开拓扑和坐标。**Show Import Panel** 打开文本导入。 |
 | **Selection** | 全选或反选活动结构的原子，或清除场景当前选区。 |
 | **View** | 切换透视和正交投影，适配场景大小，开关序列条、右侧 Objects 树、Scene 面板和 Appearance 浮窗。 |
 | **Representation** | 开关 Cartoon、Sticks、Surface 等表示，按链、元素或标量着色，打开表示参数面板。 |
@@ -33,16 +51,16 @@ macOS 在屏幕顶部显示 AXMol 菜单，Windows 在 AXMol 窗口顶部显示�
 | 缩放或适配视口 | `zoom 1.25`、`scene fit` |
 | 点选原子或残基、点空白清除 | `sele toggle 2 15`、`unselect` |
 | 在序列条拖选 | `sequence select 8-14`、`sequence add 8-14` |
-| 选择测量类型、开始测量、拾取测量点 | `measure kind distance`、`measure pick bond distance`、`measure point 15` |
+| 选择测量类型、开始测量、拾取测量点 | `measure kind distance`、`measure pick gap distance`、`measure point #2:15` |
 | 调整面板 | `panel representation`、`console width 320`、`scene panel width 280`、`sequence height 100`。尺寸单位为逻辑点。 |
 | 切换记录和轨迹帧、播放或暂停 | `record 2`、`frame 10`、`play 24`、`pause 10`。鼠标暂停时记录当时显示的帧。 |
 | 打开、追加或保存 | `open "structure.pdb"`、`append "ligand.sdf"`、`save "view.png"` |
 
-重放选区和测量时沿用相同的结构、记录、帧及操作前的选区或测量状态。`sele toggle` 的第一个参数是 `scene list` 中的节点 ID，第二个参数是该记录中从 0 开始的原子索引。`measure point` 使用活动记录从 0 开始的原子索引。`sequence` 使用从 1 开始的序列位置。
+重放选区和测量时沿用相同的结构、记录、帧及操作前的选区或测量状态。`sele toggle` 的第一个参数是 `scene list` 中的节点 ID，第二个参数是该记录中从 0 开始的原子索引。`measure point #2:15` 引用对象节点 2 当前记录中的原子索引 15。`sequence` 使用从 1 开始的序列位置。
 
 ## 相机取景
 
-`zoom [目标]` 居中并适配视口，保留当前朝向。`orient [目标]` 同时按目标原子坐标的主轴调整朝向。两条命令省略目标时均使用 `all`。在命令后输入空格，再按 Tab 可补全目标。`zoom 1.25` 等数值形式可重放滚轮缩放。
+`zoom [目标]` 居中并适配视口，保留当前朝向。`orient [目标]` 同时按目标原子坐标的主轴调整朝向。两条命令省略目标时均使用 `all`。`center 目标` 只移动相机目标并清除平移，保留当前缩放和朝向；不带参数的 `center` 只清除平移。`center front` 等标准视角命令仍可用。在命令后输入空格，再按 Tab 可补全对象目标。`zoom 1.25` 等数值形式可重放滚轮缩放。
 
 | 取景范围 | 命令示例 |
 | --- | --- |
@@ -51,12 +69,13 @@ macOS 在屏幕顶部显示 AXMol 菜单，Windows 在 AXMol 窗口顶部显示�
 | 当前选区 | `zoom sele`、`orient sele` |
 | 指定对象或组 | `zoom 1tii.pdb`、`orient "My complex"` |
 | 通过节点 ID 指定 | `zoom #2`、`orient #2`，ID 由 `scene list` 列出。 |
+| 只移动相机中心 | `center #2`、`center "My complex"` |
 
 取景使用各对象当前帧中可见且有坐标的原子。对象名和组名按 `scene list` 的拼写匹配，重名时可使用 `#ID`。名称与内置目标重合时可加双引号，例如 `orient "all"`。目标只有一个坐标位置时，`orient` 保留当前朝向。
 
 ## 右侧对象树与 `scene` 命令
 
-**Objects** 位于 3D 视口右侧。点击对象名称切换活动对象，点击组名称或 `+`、`-` 展开和折叠。拖到组名可移入该组，拖到行间可排序。每行直接显示 **A**（重命名、移动、解散组）、**S**（显示对象、组或表示）、**H**（隐藏对象、组或表示）、**L**（标签内容与样式）和 **C**（配色）。窄窗口会自动收起右栏，为视口留出空间。
+**Objects** 位于 3D 视口右侧。点击对象名称切换活动对象，点击组名称或 `+`、`-` 展开和折叠。拖到组名可移入该组，拖到行间可排序。每行直接显示 **A**、**S**、**H**、**L** 和 **C** 菜单。**A** 可按对象取景、调整朝向、移动相机中心、显示或隐藏氢原子和水原子，并管理对象或组。**S** 显示对象、组或表示，**H** 隐藏对象、组或表示，**L** 管理标签显隐和样式，**C** 设置配色。窄窗口会自动收起右栏，为视口留出空间。
 
 桌面命令框和启动参数 `--run` 使用同一套命令。输入 `help scene` 查看完整用法。`scene list` 同时列出组和对象的节点 ID、层级、有效显隐状态及活动对象。每个载入的来源对应一个对象节点，切换来源内的 record 或 frame 时节点 ID 保持不变。旧命令 `objects` 和 `object` 继续使用 Document 对象 ID。
 
@@ -65,9 +84,12 @@ macOS 在屏幕顶部显示 AXMol 菜单，Windows 在 AXMol 窗口顶部显示�
 | 开关右栏、展开或折叠 | `scene panel show`、`scene panel hide`、`scene expand 3`、`scene collapse 3` |
 | 调整右栏宽度 | `scene panel width 300`，单位为逻辑点，范围为 184–420，实际宽度受窗口大小限制。 |
 | 创建、重命名、解散组 | `scene group "My complex"`、`scene rename 3 Complex`、`scene ungroup 3` |
+| 删除一个结构对象 | `scene delete 2`，节点 ID 来自 `scene list` |
 | 移动及排序 | `scene move 1 3` 将 1 移入组 3。`scene move 1 root` 移到根层。`scene before 2 1` 将 2 移到 1 所在层并排在它前面。 |
 | 激活对象、取景 | `scene focus 2`、`scene fit` |
+| 只移动相机中心 | `center #2`，保留缩放和当前朝向 |
 | 显隐对象或组 | `scene show 3`、`scene hide 3` |
+| 显隐氢原子或水原子 | `scene atoms 2 hide hydrogens`、`scene atoms 2 show water`，组 ID 也可用 |
 | 着色 | `scene color 3 cyan`、`scene color 2 0.2 0.7 0.9`、`scene color 3 element`、`scene color 3 chain` |
 | 表示 | `scene repr 3 show sticks`、`scene repr 2 hide spheres`。可用 `sticks`、`spheres`、`lines`、`cartoon`、`ribbon` 和 `putty`。 |
 | 对象名称标签 | `scene label 3 show` 或 `scene label 3 hide`，可对对象或组使用。组操作应用到现有后代对象。 |
@@ -82,7 +104,9 @@ macOS 在屏幕顶部显示 AXMol 菜单，Windows 在 AXMol 窗口顶部显示�
 
 对象行的 **L** 也可选无衬线或等宽字体，设置字号、文字色、引线开关、引线色、线宽和 X/Y 偏移。偏移单位为视口逻辑点，正值向右、向下。开启引线时默认留出 12 点间距，X/Y 偏移在此基础上应用。`(sele)` 行提供同一套标签内容，按当前选区的可见原子生成，每个标签使用其所属对象的样式。输入 `help scene label` 查看全部字段与示例。
 
-隐藏组会同时从绘制与拾取中移除组内对象，重新显示组时沿用各子节点原有的显隐设置。组配色和表示操作应用到组内现有的所有层级对象，颜色和表示随对象跨记录保留。`scene repr` 的作用单位是整个对象，同类表示的原子掩码会被清除。单个选区仍可通过 `show`、`hide`、`color` 操作。Surface 和测量使用活动对象，可先 `scene focus ID`，再执行 `show surface` 或测量命令。
+对象行的 **A** 对组执行取景和原子类别显隐时，会作用于该组内所有当前来源。氢原子按元素识别，水原子按已识别的水残基识别。隐藏水原子也会隐藏水点；需要单独控制水点表示时使用 **S/H** 中的 `water_dots`，或运行 `scene repr ID show|hide water_dots`。菜单操作会在日志中回显对应命令。氢、水显隐可用 `scene undo` 撤销。
+
+隐藏组会同时从绘制与拾取中移除组内对象，重新显示组时沿用各子节点原有的显隐设置。组配色和表示操作应用到组内现有的所有层级对象，颜色和表示随对象跨记录保留。`scene repr` 的作用单位是整个对象，同类表示的原子掩码会被清除。单个选区可通过 `show`、`hide`、`color` 操作。表面参数通过活动对象编辑，所有可见对象已开启的表面一起绘制。
 
 从仓库根目录运行下面的示例。新场景中两个来源的 ID 是 1、2，随后创建的组是 3。
 
@@ -99,7 +123,33 @@ cargo run --locked -p axmol-app -- \
   --run 'save_session comparison.axmol'
 ```
 
-组关系、顺序、节点 ID、显隐、配色、表示和对象名称标签保存在 `.axmol` 会话。用 `open_session comparison.axmol` 或下次启动时用 `--open comparison.axmol` 恢复。 [会话格式](../benchmark-grounded-method-research/rust-molecular-viewer/session-format.md)
+组关系、顺序、节点 ID、显隐、配色、表示及对象的标签内容和样式保存在 `.axmol` 会话。用 `open_session comparison.axmol` 或下次启动时用 `--open comparison.axmol` 恢复。 [会话格式](../benchmark-grounded-method-research/rust-molecular-viewer/session-format.md)
+
+## 编辑结构
+
+`scene delete ID` 删除 `scene list` 中指定的对象节点及其所有记录。单记录对象也可用 `ax delete object OBJECT` 按名称删除。无参数的 `delete` 或 `remove` 清空整个场景。
+
+以下命令假设已载入名为 `sample` 的结构。对象名或选择表达式包含空格时用引号包围。
+
+```text
+ax residue add sample --chain B --number 101 --name GLY --atom-name CA --element C --position 20,10,5
+ax atom add sample --selection "chain B and resi 101" --name N --element N --position 18,10,5
+ax atom set sample --selection "chain B and resi 101 and name CA" --position 20.5,10,5
+ax bond add sample --selection "chain B and resi 101 and name CA+N" --order single
+ax bond set sample --selection "chain B and resi 101 and name CA+N" --order double
+ax bond delete sample --selection "chain B and resi 101 and name CA+N"
+ax residue rename sample --selection "chain B and resi 101" --name ALA
+ax atom delete sample --selection "chain B and resi 101 and name N"
+ax residue delete sample --selection "chain B and resi 101"
+```
+
+选择限定在指定对象内，可用表达式、命名选区或当前选区 `sele`。新增原子和残基改名分别要求匹配一个残基，`atom set` 要求匹配一个原子。删除可匹配多个成员，同步移除连接到已删除原子的键。删除残基最后一个原子也会移除该残基。删除整个对象请用 `scene delete ID`。
+
+坐标使用 Å。新增原子和残基要求单帧记录，新增残基时可创建目标链。多帧记录共用拓扑，名称、元素、连接和删除操作都作用于该拓扑。坐标修改只作用于当前帧。带外部轨迹的记录及 PDBQT 暂不支持编辑。MOL2、PQR 和带力场类型的拓扑暂不支持新增原子。新增原子初始没有显式键，残基改名只更新名称。
+
+`bond` 在指定对象中要求恰好选中两个原子，支持 `single`、`double`、`triple` 和 `aromatic`。设置键级和删除均可作用于当前帧的距离推断键。删除保留两个原子，并阻止同一记录重新推断这条键。已有外部力场拓扑的记录不支持成键编辑。
+
+使用 `save_session FILE.axmol` 保留编辑结果和距离推断规则。用 `export_structure` 写出新结构时，可选 mmCIF 保存显式键级。PDB 写出器只接受无指定键级的 CONECT。独立结构文件重新导入时会按其格式推断缺失的键。查询参数可用 `ax help bond set`、`ax help atom set` 或 `ax help residue add`。 [共享命令参考](commands.md)
 
 ## 视口点选与 `(sele)`
 
@@ -109,26 +159,48 @@ cargo run --locked -p axmol-app -- \
 
 默认以黄色描边标记可见选区，保留原子和表示的配色。轮廓随相机和遮挡更新，并进入 PNG 导出。Cartoon、ribbon 和 putty 按残基描边，线框按键描边，任一可见端点选中即可标记该键。隐藏的表示仍可保留选区成员。
 
+### 选择表达式
+
+`select`、`create` 和带选择范围的 `show`、`hide` 共用表达式解析器。要给表达式匹配的原子配色，先用 `select sele, EXPR` 选中它们，再执行 `color magenta, sele`。
+
+| 选择目标 | 写法 | 等价短写 |
+| --- | --- | --- |
+| 链 | `chain A` | `c. A` |
+| 作者残基编号 | `resi 10-20`、`resi 10+15` | `i. 10-20` |
+| 原子名 | `name CA+CB` | `n. CA+CB` |
+| 残基名 | `resn GLY+ALA` | `r. GLY+ALA` |
+| 元素 | `elem C+N` | `e. C+N` |
+| 逻辑组合 | `chain A & name CA` | `chain A and name CA` |
+
+`!` 等同 `not`，`&` 等同 `and`，`|` 等同 `or`。优先级从高到低为 `not`、`and`、`or`，括号可改变顺序。链名、整数残基编号、原子名、残基名和元素列表用 `+` 连接。
+
+AXMol 用 `ca` 快速选择名为 `CA` 的原子，已有同名的保存选区优先。PyMOL 的对应写法是 `name CA`。只选蛋白质的 Cα 可用 `polymer.protein and name CA`。以上是 AXMol 支持的常用语法。 [PyMOL Selection Algebra](https://wiki.pymol.org/index.php?title=Selection_Algebra)
+
 | 操作 | 命令 |
 | --- | --- |
 | 用表达式设置整场景选区 | `select sele, chain A and resi 10-20` |
+| 保存或更新活动对象的命名选区 | `select pocket, chain A and resi 10-20` |
+| 恢复命名选区或用名称指定显示范围 | `select pocket`、`show sticks, pocket` |
 | 从当前选区保留一部分 | `select sele, sele and name CA` |
 | 查看数量、清空选区 | `sele count`、`unselect` |
 | 切换拾取粒度 | `sele mode atom`、`sele mode residue` |
 | 显示、隐藏选区的表示 | `show sticks, sele`、`hide spheres, sele` |
 | 给选区配色 | `color magenta, sele`、`color by chain, sele`、`color 0.2 0.7 0.9, sele` |
-| 显隐轮廓与原子名称 | `sele highlight show`、`sele highlight hide`、`sele label show`、`sele label hide` |
-| 选区标签内容 | `sele label by residues`、`sele label by chains`、`sele label by occupancy`、`sele label clear` |
+| 显隐选区轮廓 | `sele highlight show`、`sele highlight hide` |
+| 设置或清除选区标签 | `sele label by residues`、`sele label by atom-name`、`sele label clear` |
 | 开始或取消测量拾取 | `measure pick bond distance`、`measure cancel` |
 
-`select EXPR` 和 `create NAME, EXPR` 按活动对象执行。带有 `sele,` 的选择命令会在每个对象的当前记录中求值，`within` 和 `around` 的距离范围也在各对象内计算。坐标帧切换和会话重开按原子身份恢复成员。高亮、原子标签和拾取模式使用当前窗口的设置。
+`select EXPR`、`select NAME, EXPR` 和兼容写法 `create NAME, EXPR` 按活动对象执行。用同一个名称再次保存会覆盖该选区。保存命名选区后，用 `select NAME` 将它设为当前选区，或在表达式中引用名称。带有 `sele,` 的选择命令会在每个对象的当前记录中求值，`within` 和 `around` 的距离范围也在各对象内计算。坐标帧切换和会话重开按原子身份恢复成员。高亮、原子标签和拾取模式使用当前窗口的设置。
 
-`scene undo` 撤销最近一次选区配色或表示修改。表面仍通过活动对象的 `show surface, sele` 或 `hide surface, sele` 调整，并使用 `undo`。测量拾取只使用活动对象上的原子。
+`scene undo` 撤销最近一次场景编辑，含跨对象命名测量。表面通过活动对象的 `show surface, sele` 或 `hide surface, sele` 调整，并使用 `undo`。
 
 在控制台输入 `help select` 查看命令速查。以下命令也可逐条通过启动参数 `--run` 执行。
 
 ```text
-select sele, chain A and resi 10-20
+select ca
+select pocket, chain A and resi 10-20
+show sticks, pocket
+select sele, c. A & i. 10-20 & n. CA+CB
 show sticks, sele
 color magenta, sele
 sele highlight show
@@ -146,6 +218,76 @@ sele highlight show
 | 显示或隐藏 | **View → Sequence**。没有原生菜单时用 **Panels → Sequence** | `sequence show`、`sequence hide` |
 
 命令位置从 1 开始，按活动对象当前记录中的序列格连续编号，范围包含两端。每格选择整个残基。追加和切换保留其他对象的选区，替换会更新整个场景的 `(sele)`。序列条、视口黄色轮廓与右栏原子数同步。使用 `help sequence` 查看命令用法，也可以用 Tab 补全。
+
+## 导入 FASTA
+
+通过 **File → Open…**、文件拖放、控制台或启动参数 `--open` 打开 `.fa`、`.fasta` 及其 `.gz` 文件。已有结构时也可同时浏览 FASTA 和 3D 模型。序列栏保留记录顺序、标题、大小写、歧义字母、缺口 `-` 和终止符 `*`。长序列按栏宽折行，行首位置从 1 开始，包含缺口和终止符。
+
+| 操作 | 命令 |
+| --- | --- |
+| 打开文件并替换当前 FASTA 列表 | `open reference.fasta` |
+| 追加文件至当前列表，并显示追加文件的第一条记录 | `append extra.fa.gz` |
+| 切换到第 2 条记录 | `sequence record 2` |
+| 切换 FASTA 和结构链视图 | `sequence fasta`、`sequence structure` |
+| 清空 FASTA 列表 | `sequence clear` |
+
+可直接编辑序列栏左侧显示的记录编号。结构与 FASTA 均已载入时，**FASTA** 和 **Structure** 按钮可切换视图。FASTA 列表保存在 AXMol 本次运行的内存中。结构残基选择仍由结构链视图提供。
+
+## 导入 SMILES
+
+通过 **File → Open…**、拖放、控制台或 `--open` 打开 `.smi`、`.smiles` 及其 `.gz` 文件。UTF-8 文件每行放一个 SMILES，其后可用空格或 Tab 加标题。空行和以 `#` 开头的注释行会跳过。
+
+| 操作 | 示例 |
+| --- | --- |
+| 打开文件并替换当前分子图列表 | `open molecules.smi` |
+| 追加到分子图列表 | `append more.smiles.gz` |
+| 输入一条 SMILES | `open_smiles CCO Ethanol` |
+| 切换到第 2 条记录 | `graph record 2` |
+| 在二维分子图和三维结构之间切换 | `graph show`、`graph hide` |
+| 导出当前二维图或清空列表 | `save graph.png`、`graph clear` |
+
+中央视口使用 **2D Graph** 和 **3D Structure** 切换。二维图按键级画线，显示同位素、形式电荷和手性标记。在乙烯类双键中，布局可表示 SMILES 指定的顺反关系。分子图列表随 AXMol 本次运行保留，二维坐标仅供绘图使用。
+
+每条记录最多 512 个原子和 1,024 条键。文件最多 512 条记录、累计 8,192 个原子和解压后 4 MiB。追加记录时沿用列表的记录数和原子数上限。
+
+## 导入 InChI
+
+使用 **File → Open…**、拖放或 `open molecules.inchi` 打开 `.inchi` 与 `.inchi.gz`。UTF-8 文件每行放一个 `InChI=1S/…` 或 `InChI=1/…`，可用空格或 Tab 在同一行加标题。空行与以 `#` 开头的行会跳过。导入需要完整分子标识，InChIKey、AuxInfo 和聚合物扩展会返回诊断。
+
+| 操作 | 示例 |
+| --- | --- |
+| 输入一条 InChI | `open_inchi InChI=1S/C2H6O/c1-2-3/h3H,2H2,1H3 Ethanol` |
+| 在现有 SMILES 或 InChI 记录后追加 | `append more.inchi.gz` |
+| 切换记录或回到三维视口 | `graph record 2`、`graph hide` |
+| 保存当前二维图 | `save graph.png` |
+
+AXMol 使用内置 IUPAC InChI 1.07.5 还原键级、电荷、同位素、普通四面体和双键立体标记。还原结构以标识中的规范化结构为准，可能采用另一种互变异构或共振形式。二维位置仅用于绘图。单个 InChI 最多 4,096 字节，其余记录、文件及列表上限与 SMILES 相同。
+
+## 导入 CML
+
+用 **File → Open…**、拖放或 `open molecules.cml` 打开 UTF-8 的 `.cml` 与 `.cml.gz`。CML 可包含多个独立分子。每条记录保留源原子 ID、显式键及键级、形式电荷和同位素。三维笛卡尔坐标以 Å 读取。只有二维坐标时，坐标原值放在视口的 XY 平面，Z 为 0。
+
+| 操作 | 示例 |
+| --- | --- |
+| 追加为一个场景对象 | `append more.cml.gz` |
+| 切换到当前文件的第 2 条记录 | `record 2` |
+| 粘贴一段 CML | `import_text cml ["neon.cml","<molecule><atomArray><atom id='a1' elementType='Ne' x3='0' y3='0' z3='0'/></atomArray></molecule>"]` |
+| 保存视口或可离线重开的会话 | `save molecule.png`、`save_session molecule.axmol` |
+
+首版覆盖带笛卡尔坐标的分子元素和紧凑属性数组。CML1 `builtin` 数组、晶体和嵌套结构会返回诊断。遇到 `atomParity` 或 `bondStereo` 会提示立体标记暂无法解释。导入使用显式原子列表，包括文件实际列出的氢。坐标缺失、引用不存在或 ID 重复时会报告行号。
+
+## 导入 Maestro
+
+用 **File → Open…**、拖放或 `open molecules.mae` 打开 Maestro 结构。支持 `.mae`、`.maegz` 和 `.mae.gz`。文件中的每个完整连接表 `f_m_ct` 对应一条独立记录。三维笛卡尔坐标以 Å 读取，显式键按文件记录保留，缺少键表时按无键结构显示。
+
+| 操作 | 示例 |
+| --- | --- |
+| 追加为一个场景对象 | `append more.maegz` |
+| 切换到当前文件的第 2 条记录 | `record 2` |
+| 粘贴一段 Maestro 文本 | `import_text mae ["neon.mae","f_m_ct { ::: m_atom[1] { i_m_atomic_number r_m_x_coord r_m_y_coord r_m_z_coord ::: 1 10 0 0 0 ::: } }"]` |
+| 保存可离线重开的会话 | `save_session molecule.axmol` |
+
+文件提供链名、残基编号、插入码和原子名时，可以用这些字段选择原子。形式电荷和 `r_m_charge1` 部分电荷分别保存。旧版 `p_m_ct` 部分连接表需要先转为完整连接表。识别到的立体化学属性保留为记录属性，导入时会提示解释范围。
 
 ## 视口光照与背景
 
@@ -184,7 +326,7 @@ show cartoon, chain A
 save crambin.png
 ```
 
-也可以给启动命令传多个 `--run`，每次传一条完整的控制台命令。`--screenshot` 保存含侧栏的整窗并在截图完成后退出。`save` 输出的视口和整窗截图都按当时的实际显示尺寸保存。
+也可以给启动命令传多个 `--run`，每次传一条完整的控制台命令。`--screenshot` 保存含侧栏的整窗并在截图完成后退出。直接执行 `save crambin.png` 或 `--screenshot` 时，分别按视口或整窗的实际显示尺寸保存。
 
 ```sh
 cargo run --locked -p axmol-app -- \
@@ -195,6 +337,31 @@ cargo run --locked -p axmol-app -- \
   --screenshot axmol-window.png
 ```
 
+在三维视口使用 `save PATH --width N --height N` 可指定输出尺寸。两个参数均以像素为单位且须一起提供。输入文件名后按 Tab 可补全参数。大小可控的 PNG 使用 wgpu 按输出宽高比重新渲染当前三维场景，包含视口内的分子图形。需要视口里的测量文字或二维分子图时，直接用 `save PATH` 截图。脚本中的对应命令为 `ax export png PATH --width N --height N`。
+
+```text
+ax view projection orthographic
+ax view fit --selection "chain A"
+save "crambin 1200.png" --width 1200 --height 900
+```
+
+取景控制相机位置。通过 `ax show` 和 `ax hide` 可以进一步调整图中显示的表示。 [命令参考](commands.md#export-png) · [无窗口出图](python-quickstart.md)
+
+## 后台任务
+
+结构文件、拖放、会话、GROMACS 配套文件、粘贴文本和轨迹索引在后台处理。导入期间仍可操作已显示的场景，成功后才更新场景。导入队列最多有 16 项，按提交顺序执行。一次拖入多个文件时，第一个成功打开的文件替换场景，之后的文件追加。
+
+分子表面的 CPU 准备在后台执行。切帧、隐藏或修改表面几何参数会让旧计算失效。计算或导入期间，命令框上方显示状态和 **Cancel** 按钮。
+
+| 操作 | 命令 |
+| --- | --- |
+| 查看待处理的导入数与分子表面状态 | `jobs` |
+| 清除待导入文件，取消在途导入和未完成的分子表面 | `jobs cancel` |
+
+取消保留已显示的结构和已生成的表面。后台工作在读取、扫描或计算的检查点停止。要重建取消的表面，可先运行 `hide surface`，再运行 `show surface`。
+
+`--run` 会等前一条导入或附件命令完成再执行下一条命令。PNG 导出会等当前分子表面完成，并在写出后继续执行后续脚本命令。
+
 ## 常用控制台命令
 
 `open` 和 `append` 支持带空格的双引号路径，例如 `open "my structures/1crn.pdb"`。`save` 与 `png` 使用不带空格的文件名。相对路径以启动 AXMol 时的工作目录为基准。
@@ -203,23 +370,124 @@ cargo run --locked -p axmol-app -- \
 | --- | --- | --- |
 | 载入 | `open "model.pdb"`、`append "ligand.sdf"` | `open` 替换当前结构场景，`append` 添加结构。 |
 | 对象与帧 | `objects`、`object 1`、`record 2`、`frame 2` | `objects` 列出对象 ID，`object` 切换活动对象。记录和帧序号从 1 起计。 |
-| 选择与保存 | `select chain A and name CA`、`create trace, chain A and name CA`、`select trace` | 选择 Cα、保存命名选区并重新调用。`unselect` 清空整场景的当前选区。 |
+| 选择与保存 | `select chain A and name CA`、`select trace, chain A and name CA`、`select trace` | 选择 Cα、保存命名选区并重新调用。`unselect` 清空整场景的当前选区。 |
 | 着色 | `color by chain`、`color by element` | 按链或元素着色，也可简写为 `color chain` 或 `color element`。 |
 | 表示与颜色 | `show sticks, ligand`、`hide everything`、`color cyan` | 可给表示指定表达式。`color cyan` 应用于当前选区，空选区时应用到整个活动结构。 |
-| 测量 | `dist 0 1`、`measure bend angle 0 1 2`、`measure list` | 使用活动记录的原子索引，从 0 起计。距离以 Å 显示，角度以度显示。 |
-| 轨迹 | `attach_xtc "trajectory.xtc"`、`play 12`、`pause` | 先加载与轨迹源原子顺序一致的 GRO 或 PDB。 [其他轨迹与支持范围](../benchmark-grounded-method-research/rust-molecular-viewer/implementation-plan.md#file-format-expansion) |
+| 测量 | `dist 0 1`、`measure bend angle 0 1 2`、`measure gap distance #1:0 #2:0` | 索引从 0 起计。距离以 Å 显示，角度以度显示。用 `help measure` 查看点选和撤销命令。 |
+| 轨迹 | `attach_xtc "trajectory.xtc"`、`play 12`、`pause` | 先加载与轨迹原子顺序一致的 GRO、PDB 或配套拓扑。 [其他轨迹与支持范围](../benchmark-grounded-method-research/rust-molecular-viewer/implementation-plan.md#file-format-expansion) |
 | 结构与会话 | `export_structure model.pdb`、`save_session "work.axmol"`、`open_session "work.axmol"` | 分别写出活动结构、保存工作状态、恢复会话。 [会话格式与限制](../benchmark-grounded-method-research/rust-molecular-viewer/session-format.md) |
 | 投影、视角与 PNG | `projection orthographic`、`projection perspective`、`view top`、`save molecule.png` | 切换投影或视角，并保存当前分子视口。 |
 
 `open "molecule.xyz"` 可加载普通 XYZ，多个数据块用 `record N` 切换。`show lines` 显示键级和端点颜色，点击线框中的键可在日志查看键级、来源和端点。
 
-载入结构时，有 cartoon 的聚合物默认显示 cartoon，小分子和配体默认显示 sticks，水在氧原子位置显示一个半径 0.20 Å 的红点。使用 `hide water_dots` 或 `show water_dots` 可切换水点，也可在 **Representation → Water Dots** 操作。
+载入结构时，有 cartoon 的聚合物默认显示 cartoon，小分子和配体默认显示 sticks，水在氧原子位置显示一个半径 0.20 Å 的红点。使用 `hide water_dots`、`show water_dots` 或 **Representation → Water Dots** 切换水点。
 
-使用 GPU 视口时，`show surface` 后点击可见表面，日志显示三角形或采样点编号、命中位置（Å）和关联原子。图元编号仅在当前网格或点集内有效。
+### 键级与配位键
+
+Sticks 和 lines 都显示已知的双键、三键和芳香键。Sticks 默认在五元或六元共轭环内绘制附加细杆。芳香键的附加线默认使用虚线。mmCIF `_struct_conn` 标注的金属配位键在两种表示中均以虚线显示。
+
+| 桌面命令 | 效果 |
+| --- | --- |
+| `set bond_valence offset` | 默认 sticks 样式，双键与芳香键使用一根主杆和一根偏移细杆 |
+| `set bond_valence symmetric` | sticks 的多重键使用等粗且对称的平行杆 |
+| `set bond_valence off` | sticks 与 lines 的共价键统一显示一条 |
+| `set aromatic_style solid` / `set aromatic_style dashed` | 切换芳香键附加线的线型 |
+| `set bond_spacing 1.5` | 将附加线间距调为默认的 1.5 倍，范围 0.5–3.0 |
+
+设置作用于活动对象，随 `.axmol` 会话保存。用 `help set` 查看参数。
+
+### 使用本地 CCD 补齐组件键
+
+从 [RCSB CCD](https://www.rcsb.org/docs/programmatic-access/file-download-services) 获取组件字典，将文件以组件 ID 命名放在同一目录，例如 `OK8.cif`。从配置了 `AXMOL_CCD_DIR` 的终端启动 AXMol，再打开原始 mmCIF 或 BinaryCIF 文件。
+
+```sh
+AXMOL_CCD_DIR="$HOME/ccd" cargo run -p axmol-app --bin axmol-desktop-app -- --open molecule.cif
+```
+
+导入器优先使用结构文件附带的组件键表和显式连接，对缺少组件键表的组件按 label 原子名套用本地字典。缺少字典时继续加载坐标，距离推断补出的键按单键显示。会话会保存导入得到的拓扑，可离线重开。
+
+### 表面显示与拾取
+
+使用 GPU 视口时，点击可见表面，日志显示所属对象、三角形或采样点编号、命中位置（Å）和关联原子。图元编号仅在所属对象的当前网格或点集内有效。
 
 新视图中的 `show surface` 默认显示溶剂排除表面（SES，探针半径 1.4 Å）。每条链有统一的底色，多链用不同底色区分。混有水和其他原子的结构默认排除水。用 `show surface, all` 可把水计入表面，也可先执行 `hide surface`，再用 `show surface, water` 单独显示水。
 
 用 `surface_mode vdw` 可查看范德华表面。实体和线框表面在相邻原子颜色之间平滑过渡。用 `color by element` 可显式按元素着色，或用 `color cyan` 指定单色。手动着色跨帧保留，并可保存到 `.axmol` 会话。
+
+## 多对象表面和测量
+
+用 `scene list` 查看对象节点 ID。以节点 1 和 2 为例，两次 `show surface` 分别开启各自的表面，两张表面在同一视口显示。
+
+```text
+scene focus 1
+show surface
+scene focus 2
+show surface
+measure gap distance #1:0 #2:0
+save_session "comparison.axmol"
+```
+
+`#1:0` 是节点 1 当前记录的第一个原子。也可输入 `measure pick gap distance` 后点击两个对象上的原子，控制台会记录可重放的 `measure point` 命令。夹角和二面角按顺序使用三个和四个端点。测量读取各对象当前帧的原始坐标，端点切到其他记录或缺少坐标时数值不可用。对象隐藏时其测量标注也隐藏。
+
+`measure list` 会列出活动记录的测量和场景测量。用 `measure delete scene gap` 删除场景测量，用 `scene undo` 撤销场景测量的添加、修改或删除。会话保留各对象表面和跨对象测量。
+
+## 导入 PDBQT 和 PQR
+
+通过 **File → Open**、拖放或 `open` 加载 `.pdbqt`、`.pqr` 及其 `.gz` 文件。PDBQT 中每个 `MODEL` 作为独立 pose，用 `record N` 切换。
+
+```text
+open "poses.pdbqt"
+record 2
+color partial_charge
+atoms
+save_session "poses.axmol"
+```
+
+`atoms` 显示部分电荷及来源。对 PDBQT，它还显示 AutoDock 原子类型。对 PQR，它还显示文件给出的原子半径（Å）。PQR 半径作为源数据随会话保存，分子表面使用 AXMol 的显示半径。PDBQT 的扭转树随会话保存，分支轴的键级记录为未知。需要补充的显示键标为几何推断。
+
+用 `open "charges.pqr"` 加载 PQR。粘贴与普通 PDB 布局相同的 PQR 时，在文本导入面板明确选 PQR，或用 `import_text pqr` 指定格式，例如 `import_text pqr ["ion.pqr","ATOM 1 I ION 1 0 0 0 1.00 3.00\n"]`。
+
+## 导入 BinaryCIF
+
+通过 **File → Open**、文件拖放或 `open` 加载 BinaryCIF 0.3 的 `.bcif` 和 `.bcif.gz`，例如 `open "1crn.bcif.gz"`。`append "1crn.bcif.gz"` 把结构加到当前场景。数据块分别导入，兼容的模型可以用 `frame N` 切换，独立结构用 `record N` 切换。
+
+BinaryCIF 使用与文本 mmCIF 相同的原子、链和残基身份、晶胞、显式连接及蛋白二级结构规则。坐标以 Å 读取，精度取决于文件的编码。`save_session model.axmol` 保存可离线重开的会话，需要文本结构时用 `export_structure model.cif`。 [1CRN 对照样本](../../crates/axmol-io/tests/fixtures/rcsb/README.md)
+
+## 导入小分子晶体 CIF
+
+把 `.cif` 或 `.cif.gz` 拖入窗口，或在控制台执行 `open crystal.cif`。AXMol 根据原子坐标数据项识别 coreCIF。带有显式对称操作的晶体展开至一个晶胞，保留可在该晶胞显示的显式键。跨晶胞的键会在日志中提示。
+
+如果文件只给出空间群名称或编号，视口显示文件提供的非对称单元。用 `save_session crystal.axmol` 保存后可独立重开。 [晶体样本](../../crates/axmol-io/tests/fixtures/crystal/README.md) · [会话格式](../benchmark-grounded-method-research/rust-molecular-viewer/session-format.md)
+
+## 导入 GROMACS 拓扑和坐标
+
+可用 **File → Open…**、文件拖放或 `open run.tpr` 打开 GROMACS 2025.2 的混合精度或双精度 TPR，包含 gzip 压缩的 `.tpr.gz`。当前读入范围为 TPX 137、拓扑 generation 28。AXMol 内置 Rust 解析器，可直接读取拓扑与起始坐标。导入后可用 `attach_xtc trajectory.xtc` 或 `attach_trr trajectory.trr` 绑定同一体系、原子顺序一致的轨迹。使用 `save_session simulation.axmol` 保存内嵌会话后可离线恢复。
+
+在 macOS 或 Windows 选择 **File → Open GROMACS…**，依次选择 `.top` 或 `.itp` 和对应的 `.gro`。也可在控制台输入以下命令。
+
+```text
+open_gromacs "processed.top" "start.gro"
+attach_xtc "trajectory.xtc"
+save_session "simulation.axmol"
+```
+
+含 `#include` 或 `#define` 的拓扑，用原模拟的输入运行 `gmx grompp`，加上 `-pp processed.top` 输出展开后的文件。只导入一个分子时，可使用自包含的单分子 `.itp` 和对应 GRO。AXMol 按拓扑中的分子顺序展开原子和连接，校验 GRO 的原子数和每行的原子及残基名称。会话会内嵌拓扑和坐标。 [GROMACS grompp 手册](https://manual.gromacs.org/2026.4/onlinehelp/gmx-grompp.html)
+
+## 导入 AMBER 或 CHARMM 拓扑和坐标
+
+在 macOS 或 Windows 选择 **File → Open AMBER / CHARMM…**，先选拓扑，再选对应的坐标文件。控制台示例：
+
+```text
+open_topology "system.parm7" "start.rst7"
+open_topology "system.psf" "start.pdb"
+open_topology "system.psf" "trajectory.dcd"
+frame 2
+save_session "simulation.axmol"
+```
+
+AMBER 接受 `.prmtop` 或 `.parm7`，配 ASCII `.inpcrd`、`.rst7` 或 `.restrt`。坐标、可用时间和周期盒来自快照。原子数必须一致，坐标必须使用生成拓扑时的顺序。
+
+CHARMM PSF 可配 `.pdb`、`.ent` 或未压缩的 `.dcd`。PDB 同时核对原子名、残基名与残基边界。DCD 仅含坐标，需从同一 PSF 写出才能保证顺序。PSF 的 segment 用作链名。两个导入入口都保留源键、原子类型与部分电荷。使用普通保存可内嵌拓扑和帧，离线重开会话。 [会话格式](../benchmark-grounded-method-research/rust-molecular-viewer/session-format.md)
 
 ## 按帧计算蛋白二级结构
 

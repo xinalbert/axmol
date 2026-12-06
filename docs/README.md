@@ -3,6 +3,8 @@
 ## 使用
 
 - [桌面命令速查](user-guide/desktop-commands.md)涵盖当前控制台、启动参数、脚本式调用和第一张 PNG。
+- 安装 macOS arm64 预览 wheel，用独立会话加载、选择和测距，或运行 `.axm`。 [Python 快速开始](user-guide/python-quickstart.md)
+- 查询 `.axm`、桌面 `ax` 与 `Session.cmd` 共用的命令和参数。 [AXMol 命令参考](user-guide/commands.md)
 
 ## 设计与实施
 

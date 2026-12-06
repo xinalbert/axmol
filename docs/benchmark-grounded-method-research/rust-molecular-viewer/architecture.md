@@ -1,6 +1,6 @@
 # AXMol：Rust 分子可视化软件评估与架构建议
 
-当前实现（2026-12-04）：四个包共用根 workspace。`axmol-app` 的桌面二进制通过 `axmol-io` 导入、`axmol-select` 解析表达式，在本地 scene 上求值，并由 wgpu 默认绘制分子。同包的库目标提供 Document/scene selection。eframe 管理桌面 wgpu 后端，截图和视口保存共用最终画面。基础 mmCIF adapter 覆盖 `_atom_site`、`_cell`、`_struct_conn` 和蛋白二级结构注释，显式 PBC 限同一未平移实例和相容 cell。
+截至 2026-12-06，四个包共用根 workspace。`axmol-app` 的桌面二进制通过 `axmol-io` 导入，并使用同包 `axmol_app::select` 解析表达式、在本地 scene 上求值，再由 wgpu 默认绘制分子。库目标提供文档、场景选择和独立会话。`axmol-python` 向 CPython 提供同一套无窗口命令。eframe 管理桌面 wgpu 后端，截图和视口保存共用最终画面。基础 mmCIF adapter 覆盖 `_atom_site`、`_cell`、`_struct_conn` 和蛋白二级结构注释，显式 PBC 限同一未平移实例和相容 cell。
 
 本文以项目初始空仓库为起点，以用户提供的本地 PyMOL 源码为主要行为参考。原始证据、文件位置和版本见 [来源记录](source-tracking.md)，任务顺序和完成条件见 [实施计划](implementation-plan.md)。标为“建议”的内容是本项目的设计决策，不代表已有实现或实测结论。项目规则见 [AGENTS.md](../../../AGENTS.md)，源码位置以 [源码布局](../../../crates/README.md) 为准。
 
@@ -53,26 +53,27 @@
 
 ## 4. 推荐架构与 crate 边界
 
-workspace 内有四个 Cargo 包，应用领域库与桌面二进制是同一包的两个目标。command、scene、jobs、session 先作为模块存在，出现独立复用需求后再拆 crate。
+workspace 内有三个 Cargo 包，应用领域库与桌面二进制是同一包的两个目标。command、scene、jobs、session 先作为模块存在，出现独立复用需求后再拆 crate。
 
 ```text
 axmol/
   Cargo.toml                         # virtual workspace
   crates/axmol-core/                    # ID、拓扑、坐标、属性、科学基础运算
   crates/axmol-io/                      # 格式适配、导入诊断、帧源
-  crates/axmol-select/                  # AST、求值、属性索引和空间查询
+  crates/axmol-app/src/select.rs        # 选择 AST、parser、AtomSet 与静态求值
   crates/axmol-app/src/lib.rs           # Document 与 scene selection
   crates/axmol-app/src/main.rs          # eframe/egui 宿主（desktop feature）
   crates/axmol-app/src/gpu.rs           # wgpu 分子颜色、深度和 atom ID
   crates/axmol-app/src/viewport.rs      # egui 纹理、拾取调度与 CPU 回退
   crates/axmol-app/src/raster.rs        # CPU 光栅参考
   crates/axmol-app/src/capture.rs       # 读取合成后的窗口、裁剪视口和编码 PNG
+  crates/axmol-python/src/lib.rs        # CPython 会话、命令与异常绑定
   docs/
 ```
 
 `axmol-app` 内部先安排 `representation/`，其中几何计算不能依赖 egui/wgpu。到 cartoon 阶段，若需要独立基准与离线复用，再抽出 `axmol-repr`。暂不为 sphere、stick、cartoon 各建 crate。
 
-静态依赖要求：`core` 不依赖其他项目 crate；`io/select` 依赖 `core`；`app` 依赖 `core/io/select`。桌面目标使用 wgpu 默认绘制，CPU 光栅器提供回退，eframe 负责合成。关闭 `desktop` feature 后，应用包的依赖树只有 core 和 select。
+`core` 不依赖其他项目 crate。`io` 依赖 `core`。`app` 依赖 `core/io`。`axmol-python` 依赖关闭默认 feature 的 `axmol-app`。选择 parser、AST、`AtomSet` 和静态 topology evaluator 位于 `axmol-app::select`，scene evaluator 属于应用库。桌面目标使用 wgpu 默认绘制，CPU 光栅器提供回退，eframe 负责合成。
 
 ```mermaid
 flowchart TD
@@ -172,6 +173,16 @@ PDB/mmCIF 先做解析器评估。pdbtbx 可作为纯 Rust 候选，但其 READM
 
 路径入口通过 flate2 的 `zlib-rs` 后端解压 gzip，按内层格式交给对应的 reader。SDF/MOL 和 MOL2 复用现有拓扑和坐标帧，数据项、部分电荷、源原子/键类型及源立体标记随结构记录返回。桌面尊重配体文件的显式键表，并通过同一入口切换记录和帧。后续结构、轨迹、序列和写出任务见[实施计划第 11 项](implementation-plan.md#file-format-expansion)。
 
+FASTA 读取复用有界文本和 gzip 文件入口，返回独立的 `FastaRecord` 序列列表。桌面在导入工作线程完成读取后，将记录交给序列栏，由 `sequence` 命令切换当前记录和视图。
+
+SMILES 和 InChI 导入共用 `axmol-io::MolecularGraphRecord`。SMILES 保留原子输入顺序，InChI 使用 IUPAC 参考库还原的原子顺序。记录保留来源标识和分子图字段，附带绘图用的位置。桌面导入线程负责解码、解析和生成二维布局，egui 合成显示并复用视口 PNG 导出。二维列表的生命周期为本次桌面运行，三维结构和会话使用有坐标的 `Document`。
+
+InChI 解码在 `axmol-io` 内通过 chematic 的安全 Rust 接口完成。依赖静态链接 IUPAC 1.07.5，FFI 封装负责输入缓冲区和输出释放。AXMol 串行进入参考库，避免并发访问其中的静态状态。在二维布局前检查原子数和键数，输入按行返回诊断。
+
+CML 使用 `axmol-io` 的配体记录归一化，比照每个分子的局部原子 ID 解析显式键。CML 原子 ID 写入源身份字段，坐标和键级与其他有坐标的结构统一进入 Document。XML 解析禁用 DTD，限制解码文本为 128 MiB，节点数和单个紧凑数组各限 100 万。失败的后台导入保留现有场景。
+
+Maestro 解析器以完整 `f_m_ct` 为独立结构记录，将表行号作为源原子 ID，并通过显示拓扑保留链、残基和显式键。读取受 128 MiB 解码文本、2 百万原子、1 万条记录和单张键表 8 百万行的限制。文件与粘贴任务共用可取消的解析入口，完成后才提交到 Document。
+
 为文件、解压、轨迹帧数和表面内存设置预算；超预算显示诊断并允许取消。结构 writer 接收拓扑、指定的坐标帧和可用源字段。应用层负责选区、当前帧、对象坐标系和目标路径。会话采用版本化文档，普通结构可随会话保存。外部引用包含内容摘要和绑定策略，引用变更时给出诊断。恢复以持久身份解析对象和原子，GPU 资源由文档与视图重新生成。[保存与写出计划](implementation-plan.md#structure-and-session-save)
 
 会话文件分别记录容器版本和数据版本。新版通过显式迁移恢复早期会话。同主版本的未来文件只有在支持全部必需能力时才能兼容只读打开。磁盘字段定义、持久身份和验收见[AXMol 会话文件 v1](session-format.md)。
@@ -187,7 +198,7 @@ PDB/mmCIF 先做解析器评估。pdbtbx 可作为纯 Rust 候选，但其 READM
 | UiState | 面板展开、输入草稿、hover、布局 | desktop |
 | DerivedState | 空间索引、几何、GPU buffer、readback | 各计算模块和 renderer |
 
-第一条 `load/show/color/select` 功能就经过相同命令执行器。建议接口返回状态变更、可撤销补丁和需要执行的任务描述。GUI 直接产生 typed Command，文本入口只负责词法、语法、参数绑定和错误定位。
+`axmol_app::commands` 提供无窗口 Rust `Session` 和类型化命令，用于载入结构、保存或计数选区、着色、切帧和测距。Python 直接执行这些命令。桌面复用结构解析和注册、选择语法解析、调色板和笛卡尔距离函数。后续桌面 `ax` 和脚本也将接入共享命令。 [库层命令](../../../crates/axmol-app/src/commands.rs) · [Python 包与命令计划](python-api-plan.md)
 
 桌面 `native_menu.rs` 用 `muda 0.19` 安装 macOS AppKit 系统菜单和 Windows Win32 窗口菜单，用 `rfd 0.18` 调用原生文件对话框。平台回调只入队菜单事件，由 eframe 主线程调用现有 `Command`、`ViewEdit` 和会话入口。菜单勾选反映活动对象及相机状态。场景和设置由菜单按需打开。egui 侧栏显示日志与底部命令框，历史与草稿保存在运行期 UI 状态中。Windows FFI 限于在 eframe 的窗口创建回调中将菜单绑定到当前有效 HWND，菜单在 eframe 关闭窗口前释放。
 
@@ -203,12 +214,13 @@ PDB/mmCIF 先做解析器评估。pdbtbx 可作为纯 Rust 候选，但其 READM
 
 建议采用 `tokens -> AST -> query plan -> AtomSet`，先用递归下降或现成 parser 库处理明确的小语法。`AtomSet` 按对象存位图，附 topology revision，不能跨不同原子顺序直接做位运算。
 
-当前 `axmol-select` 已实现 topology-bound `AtomSet`、递归下降 parser 和静态 evaluator；`axmol-app` 实现 document-owned object/instance scene、冻结或显式 live 的 named query、`within`/`around`/`byres` 与 PBC evaluator。已支持 `all`、`none`、`chain`、`resi`、`label_resi`、`name`、`element`、`object`、`instance`、bare named reference、括号和 `not/and/or`，优先级为 `not > and > or`；`chain` 与 `resi` 默认匹配 author 字段，`label_resi` 显式匹配 label 编号。空间计算使用 scene coordinate 和 angstrom；`around` 排除 source，`within` 包含临界值。显式 PBC 仅适用于同一未平移实例，且当前帧须带有晶胞。缺失坐标不参与。没有空间索引、任意矩阵变换或 active-altloc 策略。
+当前 `axmol-app::select` 提供 topology-bound `AtomSet`、递归下降 parser 和静态 evaluator。应用库的 `Document` 实现 object/instance scene、冻结或显式 live 的 named query、`within`/`around`/`byres` 与 PBC evaluator。已支持 `all`、`none`、`chain`、`resi`、`label_resi`、`name`、`element`、`object`、`instance`、bare named reference、括号和 `not/and/or`，优先级为 `not > and > or`。`chain` 与 `resi` 默认匹配 author 字段，`label_resi` 显式匹配 label 编号。空间计算使用 scene coordinate 和 angstrom。`around` 排除 source，`within` 包含临界值。显式 PBC 仅适用于同一未平移实例，且当前帧须带有晶胞。缺失坐标的原子跳过空间计算，仍可因拓扑属性匹配而计入选区。没有空间索引、任意矩阵变换或 active-altloc 策略。
 
 最小语义契约：
 
 - 支持括号、`not`、`and`、`or`，布尔优先级为 `not > and > or`。
 - `chain/resi/name/element` 是结构属性谓词；`chain` 和 `resi` 默认面向作者编号，另提供显式 label 编号选择器。
+- 带空格的对象名用 `object "chain A copy"` 引用。双引号内的值按字面匹配，未加引号的 `name N+CA` 仍表示列表。
 - `within`、`around`、`byres` 是独立 AST 节点，距离单位为 angstrom；复杂表达式要求或推荐括号，具体优先级在兼容规范中逐例测试。
 - `A within d of B` 返回 A 的满足距离条件的成员；`B around d` 返回邻域并排除 B 本身。临界距离是否包含等号也写进规范。
 - `byres(...)` 按真正 ResidueId 扩展，不能只按残基数字相等合并不同链和对象。
@@ -273,6 +285,8 @@ egui 和分子视口共享 eframe 提供的 Device 与 Queue。分子 renderer �
 
 egui 在分子颜色纹理上叠加测量文字。PNG 保存读取 eframe 最终合成的整窗画面，按实际设备像素裁剪视口。CPU 回退使用与 GPU 共用的球棒和线段绘制数据。
 
+`offscreen` feature 允许命令会话和 Python 在首次出图时独立申请 wgpu 设备。视口与离屏导出共用分子几何、相机投影和绘制流程。离屏目标按指定像素尺寸分配，读回去掉行填充后写入 PNG。 [离屏实现](../../../crates/axmol-app/src/gpu/offscreen.rs)
+
 ### 10.2 渲染路径
 
 新增分子表示、视口效果和分子出图以 GPU 路径为默认入口，包括 cartoon、surface 和透明绘制。GPU 分子路径不可用时才使用 CPU 光栅回退，`--cpu-viewport` 可用于显式复现。文件解析、选择求值、科学几何生成和绘制数据准备可以在 CPU 上运行，生成的数据交给 GPU 绘制。
@@ -302,7 +316,9 @@ target  = Atom | Bond | Residue | SurfacePrimitive | Measurement
 
 点击时异步复制一个拾取像素。重绘或 viewport/DPI 映射变化时清除旧请求。无精确命中时沿用邻近可见原子查询。对象和实例从当前场景的槽位映射解析。
 
-分子表面用其余三个分量记录三角形或点的编号、视图深度和图元类型。CPU 根据对应像素中心和相机投影反算 Å 坐标，并单独返回着色使用的关联原子。图元编号仅在当前几何内有效。透明表面由独立的深度拾取 pass 返回最近可见的命中。
+分子表面用其余三个分量记录三角形或点的编号、视图深度和图元类型。每个可见来源缓存自己的表面几何，材质携带对应的场景拾取槽位偏移和透明度。切换活动对象造成槽位重排时更新材质，几何键相同则沿用已生成的网格。CPU 根据对应像素中心和相机投影反算 Å 坐标，并返回来源和着色使用的关联原子。图元编号仅在所属来源的当前几何内有效。透明表面共同参加独立的深度拾取 pass，返回最近可见的命中。
+
+跨对象测量使用来源节点、记录和稳定原子键绑定端点，从各来源活动帧读取原始双精度坐标。屏幕标注使用同一端点解析到当前可见场景的位置，任一来源隐藏或坐标缺失时不绘制标注。会话在提交新场景前解析并验证所有持久端点。 [会话规格](session-format.md)
 
 ## 11. 后台任务与缓存失效
 
@@ -311,6 +327,8 @@ target  = Atom | Bond | Residue | SurfacePrimitive | Measurement
 CPU 计算可选 Rayon，有界 I/O worker 和消息通道负责加载；尚无网络和复杂异步 I/O 需求时，不强制引入 Tokio。长任务必须能取消、报告进度、限制内存，并避免同时占满所有核心影响 UI。
 
 任务标识建议含 `object generation + topology revision + coordinate revision + representation revision + parameter hash`。结果提交前重新核对；对象被删除、重新导入、切帧或改变参数后，旧结果必须失效。进度消息可以合并，队列不能无限增长。
+
+桌面以一个 I/O worker 串行处理最多 16 项导入，以另一个 worker 准备当前可见对象的分子表面。轨迹索引提交校验活动节点、记录、拓扑身份和版本。表面结果按所属节点及几何缓存键核对，GPU 上传和调度留在渲染线程。取消后忽略 worker 的结果，较长的读取和几何阶段通过检查点及时退出。旧会话 XTC 引用在后台恢复索引及核验内容指纹。 [后台任务用法](../../user-guide/desktop-commands.md#后台任务)
 
 | 变化 | 应失效的内容 | 通常可保留 |
 | --- | --- | --- |

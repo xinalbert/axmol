@@ -17,7 +17,11 @@
 
 M0-M2 合计约 6-10 人周，达到有边界的可用 viewer；M0-M4 约 13-23 人周，尚不等于替代完整 PyMOL。若需要从头学习图形管线、重写完整 mmCIF parser 或实现 SES，应重新估算。已完成的 core 基础不替代 M0 的端到端原型验收，后续仍以 M0 的实际产出校准时间。
 
-M5 的 `API1` 从 CMD1 的类型化命令入手，分步交付无窗口 Python 会话、原生命令脚本与 GPU 出图。 [Python 包与命令计划](python-api-plan.md)
+M5 的 `API1` 已交付无窗口 Rust 会话、macOS arm64 Python 预览包、`.axm` 脚本、桌面 `ax` 和命令参考。共享命令支持载入、选择、计数、表示显隐、着色、切帧、测距和 GPU PNG。透视和正交导出已通过 Metal 验收，公开发行与跨平台验收属于第 5 步。 [Python 包与命令计划](python-api-plan.md) · [命令参考](../../user-guide/commands.md)
+
+M5 的 `EDIT1` 覆盖单对象删除和按选择编辑原子与残基。共享入口接受显式笛卡尔坐标，新增原子要求单帧，已有多帧可共用经过编辑的拓扑。桌面会话保留编辑后的记录。 [桌面编辑命令](../../user-guide/desktop-commands.md#编辑结构) · [Python 编辑 API](../../user-guide/python-quickstart.md#编辑结构)
+
+M5 的 `EDIT2` 覆盖按双原子选择新增键、设置键级和删除键。桌面、脚本和 Python 共用执行。桌面会话保留距离推断排除项。构象构建仍待实施。 [桌面编辑命令](../../user-guide/desktop-commands.md#编辑结构)
 
 <a id="pymol-display"></a>
 
@@ -30,9 +34,9 @@ M5 的 `API1` 从 CMD1 的类型化命令入手，分步交付无窗口 Python �
 | 原子显示表示 | 5/12 有桌面入口，即 `lines`、`sticks`、`spheres`、`cartoon`、`ribbon` | 按 PyMOL 的 `cRepsAtomMask` 计，其余包含 `surface`、`mesh`、`dots`、`labels`、`nonbonded`、`nb_spheres`、`ellipsoids`。这里的 `labels` 指原子标签，测距文字另计。 |
 | 化学键线框 | 基本连线、全局线宽、端点分色、半键、双键和三键、芳香键虚实线、键拾取 | `show lines` 使用来源键级。每条线框键的各段共享同一拾取身份，端点按各自的颜色和显隐绘制。 |
 | 蛋白 cartoon | 4 个环节已接入首版单结构桌面 | 文件二级结构输入、主链分段、GPU 截面挤出、按选区显示和残基拾取。 |
-| 结构文件 | PDB、mmCIF、SDF/MOL、MOL2 支持读取和写出，GRO 和普通 XYZ 支持读取。 | 字段覆盖、多帧和独立记录的边界见[第 11 项](#file-format-expansion)。 |
-| 几何测量 | 距离、夹角、二面角三类中支持 1/3 | 已有两原子测距和屏幕标签。夹角、二面角和多条测量的独立管理待实现。 |
-| 对象与帧 | 多个源文件共用视口，各自可切换记录和模型 | 桌面以 Document 对象与实例区分拾取。每个源文件显示其所选记录和帧。GPU 表面与测量作用于活动对象。 |
+| 结构文件 | PDB、mmCIF、SDF/MOL、MOL2 支持读取和写出，GRO、普通 XYZ、PDBQT、PQR 和 BinaryCIF 支持读取。 | 字段覆盖、多帧和独立记录的边界见[第 11 项](#file-format-expansion)。 |
+| 几何测量 | 距离、夹角和有符号二面角 | 支持单记录及跨对象命名测量、拾取、标注、撤销和会话恢复。 |
+| 对象与帧 | 多个源文件共用视口，各自可切换记录和模型 | 桌面以 Document 对象与实例区分拾取。每个源文件显示所选记录和帧，各对象的 GPU 表面一起绘制。 |
 
 **PyMOL 怎样生成画面**
 
@@ -46,9 +50,9 @@ M5 的 `API1` 从 CMD1 的类型化命令入手，分步交付无窗口 Python �
 | 项 | 阶段与涉及模块 | 要做的工作 | 可核对的验收结果 |
 | --- | --- | --- | --- |
 | 1 | M1 · core → app 桌面分子 | 从当前帧保留下标与稳定原子、残基身份的映射，传递缺失坐标掩码、完整链名、插入码和活动 altloc。桌面已有完整链名和残基身份用于主链与选区显示，细化通用选区的插入码及 active altloc 语义。 | 缺坐标的原子不在原点出现，也不参与连线和包围盒。链 A 与 AA、残基 10 与 10A 可分别选中，不跨互斥构象连线。 |
-| 2 | M1 · io、core、app 成键 | 保留显式键、组件模板键和距离推断键的来源与键级。当前桌面在连接缺失或稀疏时遍历原子对补键，推断结果键级为单键，芳香键转为显示值 1。 | 1CRN 的 3 条显式二硫键各保留一次。用独立配体样本验证单、双、三、芳香和未知键级。给出显式与推断边的明细及端点。 |
+| 2 | M1 · io、core、app 成键 | 保留显式连接、组件键和距离推断键的来源与键级。文本 mmCIF 与 BinaryCIF 支持用本地 CCD 补充缺少键表的组件。 | 1CRN 的 3 条显式二硫键各保留一次。验证单、双、三、芳香和未知键级、写出往返、本地 CCD 优先级和 OK8 原始结构导入。 |
 | 3 | M2 · app 命令、Document、选择 | 让 GUI 与控制台共用按对象、选择保存的表示掩码。对未知表示名报错，沿用有效的显示或隐藏选区操作。 | A 链显示 lines 时配体仍可单独显示 sticks。无效表示命令返回诊断，执行前后可见集合相同。 |
-| 4 | M2 · app 表示、光栅器、拾取 | 实现线框缺少的五项，区分整键、半键和重叠的 sticks。线段携带键及两端的身份。 | 用 C–O、仅一端可见、双/三键和芳香环逐项验证线段位置、颜色、键 ID。点击键中部能报告该键，屏幕与视口 PNG 线宽一致。 |
+| 4 | M2 · app 表示、光栅器、拾取 | 实现线框的整键、半键和键拾取。Sticks 显示多重键及五元、六元环内的共轭线。两种表示支持配位虚线、芳香虚实线与多重键间距。Sticks 可切换偏移或对称样式。 | 用 C–O、仅一端可见、孤立双键、三键、五元及六元环和配位键验证画法。核对键 ID、Metal 输出与会话往返。 [键级与配位键](../../user-guide/desktop-commands.md#键级与配位键) |
 | 5 | M1/M3 · core、io | 以残基身份保存 PDB `HELIX/SHEET`、mmCIF `_struct_conf/_struct_sheet_range` 的范围、类型和出处。后续计算赋值单独记录方法、版本及适用帧。 | 两种 1CRN 输入返回同一组 4 段、29 个残基。用含插入码的区间和无注释样本验证端点与未知状态。 |
 | 6 | M3 · app 蛋白主链几何 | 按链、构象、坐标和肽键连续性切分主链。以 Cα 采样，主链原子提供朝向。为仅含 Cα 的模型提供 trace，区分文件注释与几何推断。 | 断链两侧形成独立段。单残基、近直线和缺主链原子样本均有定义的输出，采样点和法向有限，连续截面不突然翻转。 |
 | 7 | M3 · app 表示、视口、选择 | 沿主链生成 helix、strand、loop 几何，保留三角形到残基的映射，接入显示、着色、拾取、PNG。 | 在 1CRN 标注的两段螺旋和两条 β 链上各拾取一个已知残基。验证 β 箭头朝链的前进方向，蛋白 cartoon 与配体 sticks 可同时显示。 |
@@ -60,7 +64,9 @@ M5 的 `API1` 从 CMD1 的类型化命令入手，分步交付无窗口 Python �
 
 第 8 项的桌面对象身份、多源载入和切帧已实施。追加结构保留原始 Å 坐标，切换活动对象保留各源文件的选区与视图编辑状态。GPU 和 CPU 测试验证相同源 serial 的拾取归属。PDB 导入按化学身份对齐重排的 MODEL，原子集合不同的 MODEL 继续作为独立记录。已对齐的帧可用缺失掩码表达缺坐标。连续轨迹播放随第 11 项的 MD 数据入口推进。[桌面对象与拾取](../../../crates/axmol-app/src/desktop_scene.rs) · [实施记录](../../project-implementation-tracker/current.md)
 
-第 9 项的视口对象树与多来源会话已接入。组及对象支持嵌套、排序、显隐和批量显示编辑。右栏操作与控制台、启动脚本共用 `scene` 命令；组隐藏按层级生效，组着色和表示应用到现有后代对象。多对象表面和跨对象测量仍列在后续工作。 [桌面使用与脚本](../../user-guide/desktop-commands.md#右侧对象树与-scene-命令) · [会话格式](session-format.md)
+第 9 项的视口对象树与多来源会话已接入。组及对象支持嵌套、排序、显隐和批量显示编辑。右栏操作与控制台、启动脚本共用 `scene` 命令。组隐藏按层级生效，组着色和表示应用到现有后代对象。DOC1 按对象绘制与拾取表面，控制台和鼠标可跨对象创建距离、夹角和二面角。场景测量通过 `.axmol` 1.9 保存。 [桌面使用与脚本](../../user-guide/desktop-commands.md#多对象表面和测量) · [会话格式](session-format.md)
+
+第 9 项的对象行 A 菜单可对对象或组执行 Zoom、Orient、Center 及氢、水原子显隐。菜单回显可重放的命令。原子显隐作用于各对象的当前记录，可用 `scene undo` 撤销。 [对象树与命令](../../user-guide/desktop-commands.md#右侧对象树与-scene-命令)
 
 第 9 项同时提供 PyMOL 式当前选区 `(sele)`。视口点选按残基或原子跨对象累积。右栏和控制台共用选区操作，选择成员沿用会话中的稳定原子引用。高亮通过 GPU 合成黄色轮廓，配色、遮挡和拾取沿用各表示。 [点选、表示和配色](../../user-guide/desktop-commands.md#视口点选与-sele)
 
@@ -68,7 +74,7 @@ M5 的 `API1` 从 CMD1 的类型化命令入手，分步交付无窗口 Python �
 
 视口上方的序列条按稳定残基身份选取活动记录中的链、残基和非水配体。单击、拖选和修饰键多选复用 `(sele)`，控制台与启动脚本使用同一套 `sequence` 命令。 [序列条用法](../../user-guide/desktop-commands.md#视口上方的序列条)
 
-第 7 项的桌面 cartoon 默认使用柔光，保留原有螺旋、β 链和 loop 几何。**View → Appearance** 打开独立浮窗，其实时光照与背景控件和控制台共用命令，沿用会话视图字段。浮窗显隐也可通过控制台和启动参数 `--run` 操作。第 9 项的控制台补全常用命令及参数，并为输入、命令回显和帮助示例着色。 [视口光照与背景](../../user-guide/desktop-commands.md#视口光照与背景)
+第 7 项的桌面 cartoon 默认使用柔光，保留原有螺旋、β 链和 loop 几何。**View → Appearance** 打开独立浮窗，其实时光照与背景控件和控制台共用命令，沿用会话视图字段。浮窗显隐也可通过控制台和启动参数 `--run` 操作。第 9 项的控制台支持 `help COMMAND` 与 `COMMAND --help` 查询参数和示例，Tab 补全常用命令、选择语法与出图尺寸；命名选区和 `scene group` 支持命名及后续复用，`save` 可指定 PNG 像素尺寸。输入、命令回显和帮助示例使用语法着色。 [桌面命令帮助与选择](../../user-guide/desktop-commands.md#视口点选与-sele) · [视口光照与背景](../../user-guide/desktop-commands.md#视口光照与背景)
 
 #### 后续 GPU 表示
 
@@ -113,13 +119,19 @@ M5 的 `API1` 从 CMD1 的类型化命令入手，分步交付无窗口 Python �
 | 11h · 序列、化学标识与额外交换格式 | `.fasta` / `.fa`、`.smi` / `.smiles`、`.inchi`、`.cml`、`.mae` / `.maegz` | FASTA 用于序列视图或结构关联。SMILES/InChI 可进入分子图入口，生成三维构象需由用户触发并记录生成方法。CML 与 Maestro 按实际交换需求选样本和字段范围，MAEGZ 同时验证压缩封装与内部记录。 |
 | 11i · 写出 | PDB、MOL2、mmCIF、SDF/MOL | 按[保存与写出计划](#structure-and-session-save)交付当前帧、指定帧和多帧导出，逐格式公布字段覆盖和限值。 |
 
-文件入口接受 UTF-8 文本，解压后上限为 128 MiB。SDF/MOL 支持 V2000 和 V3000 的原子、键、形式电荷、同位素绝对质量数和源立体标记。MOL2 保留源原子及键类型、子结构编号和名称以及部分电荷。SDF/MOL2 按显式键表显示连接，零键记录可显示独立原子。视口目前以单条图元显示每条键，归一化拓扑仍保留键级。复杂 MDL 属性（如 S-group 和增强立体集合）及未支持的 MOL2 区段通过诊断报告。11i 的写出范围见[保存与写出计划](#structure-and-session-save)。 [桌面补键和键级](../../../crates/axmol-app/src/scene.rs) · [格式回归](../../../crates/axmol-io/tests/structure_formats.rs)
+文件入口接受 UTF-8 文本和 BinaryCIF 文件，解压后上限为 128 MiB。SDF/MOL 支持 V2000 和 V3000 的原子、键、形式电荷、同位素绝对质量数和源立体标记。MOL2 保留源原子及键类型、子结构编号和名称以及部分电荷。SDF/MOL2 按显式键表显示连接，零键记录可显示独立原子。视口目前以单条图元显示每条键，归一化拓扑仍保留键级。复杂 MDL 属性（如 S-group 和增强立体集合）及未支持的 MOL2 区段通过诊断报告。11i 的写出范围见[保存与写出计划](#structure-and-session-save)。 [桌面补键和键级](../../../crates/axmol-app/src/scene.rs) · [格式回归](../../../crates/axmol-io/tests/structure_formats.rs)
 
 11d 的 GRO 单快照已交付。支持 `.gro`、`.gro.gz` 和文本粘贴。导入保持原子行序和源编号，连续的同编号同名原子归入同一残基，保留标题及可读的 `t=` 时间（ps）。坐标和盒长度从 nm 换算为 Å，接受三值正交盒及 GROMACS 约定的九值三斜盒。全零盒按无晶胞处理。速度校验后给出省略诊断。标准残基、水和常见单原子离子从名称推定元素，其他未识别元素保留未知状态。GRO 没有显式连接表。拼接多快照、GRO 写出和速度保存仍属后续工作。 [GROMACS 2026.4 规范](https://manual.gromacs.org/2026.4/reference-manual/file-formats.html#gro) · [GRO 回归](../../../crates/axmol-io/tests/gro_import.rs)
 
 11d 的普通 XYZ 读取支持 `.xyz`、`.xyz.gz` 和文本粘贴。每个数据块作为独立记录，保留标题、元素及按源行序排列的 Å 坐标。桌面按距离补出的键标记为几何推断。扩展 XYZ、原子编号变体和 XYZ 写出仍属后续范围。 [Open Babel 3.2.0 格式说明](https://openbabel.org/docs/FileFormats/XYZ_cartesian_coordinates_format.html) · [XYZ 回归](../../../crates/axmol-io/tests/xyz_import.rs)
 
-11f 支持标准 `.xtc`（magic `1995`）、`.trr`（magic `1993`）及下述 DCD、AMBER NetCDF 和 AMBER ASCII 变体显式绑定到已载入的 GRO 或 PDB。配套结构决定原子顺序。XTC 和 TRR 的坐标与盒长度从 nm 换算为 Å。XTC、TRR 和 DCD 扫描帧头及载荷长度建立文件偏移表。各格式索引上限为 100 万源帧。绑定时解码首个坐标帧，其余坐标按需解码。每个轨迹的缓存上限为 256 MiB 和 64 帧，超额逐出最久未访问的帧。读取时检查已打开文件的长度和修改时间，失败保留当前显示。 [GROMACS 2026.4 XTC 格式](https://manual.gromacs.org/2026.4/reference-manual/file-formats.html#xtc) · [索引和缓存回归](../../../crates/axmol-io/src/trajectory/indexed/tests.rs)
+11d 的 PDBQT 和 PQR 读取支持普通文件、gzip 和显式文本格式。PDBQT 每个 `MODEL` 作为独立 pose，保留原子的部分电荷、AutoDock 类型及文件提供的嵌套扭转树。分支轴连接的键级记为未知，补充的显示键标为几何推断。PQR 保留可选链、坐标（Å）、部分电荷（e）及原子半径（Å），电荷来源标为输入格式。字段保存在单源会话 1.10 中。Vina v1.2.7 样本的四个 pose 均导入 40 个原子和 7 个分支。APBS v3.4.1 样本保留 +1 e 和 3 Å。 [桌面示例](../../user-guide/desktop-commands.md#导入-pdbqt-和-pqr) · [格式来源](source-tracking.md#file-format-sources) · [解析回归](../../../crates/axmol-io/tests/pdb_variants.rs)
+
+11e 的 BinaryCIF 0.3.x 读取已交付，接受 `.bcif` 和 `.bcif.gz`。支持 `_atom_site`、`_cell`、`_struct_conn`、`_struct_conf` 和 `_struct_sheet_range`，按照文本 mmCIF 的规则保留模型帧、原子来源及坐标单位（Å），含结构的块各自成为记录。解码验证列长、掩码及编码，数值列最多 8,388,608 个值，解码后的字段与字符串合计估算上限为 256 MiB。RCSB 1CRN 的两种格式在支持的字段上逐项一致，桌面会话可脱离原文件重开。 [桌面示例](../../user-guide/desktop-commands.md#导入-binarycif) · [格式来源](source-tracking.md#file-format-sources) · [归档对照](../../../crates/axmol-io/tests/public_fixtures.rs)
+
+11e 的 coreCIF 读取已交付，通过分数坐标字段识别晶体记录，支持 `.cif` 和 `.cif.gz`。六个晶胞参数用于换算笛卡尔坐标（Å）。显式对称操作展开一个晶胞，同一源位点的等价位置按分数坐标容差去重。可以在该晶胞内映射的显式键保留，跨边界键报告诊断。只有空间群名称或编号时保留源位点，已声明的非 P1 空间群会提示缺少对称操作。会话 1.11 保存晶胞及展开结果。 [桌面示例](../../user-guide/desktop-commands.md#导入小分子晶体-cif) · [归档与边界样本](../../../crates/axmol-io/tests/fixtures/crystal/README.md)
+
+11f 支持标准 `.xtc`（magic `1995`）、`.trr`（magic `1993`）及下述 DCD、AMBER NetCDF 和 AMBER ASCII 变体显式绑定到已载入的完整 GRO、PDB 或 11g 配套拓扑。配套结构决定原子顺序。XTC 和 TRR 的坐标与盒长度从 nm 换算为 Å。XTC、TRR 和 DCD 扫描帧头及载荷长度建立文件偏移表。各格式索引上限为 100 万源帧。绑定时解码首个坐标帧，其余坐标按需解码。每个轨迹的缓存上限为 256 MiB 和 64 帧，超额逐出最久未访问的帧。读取时检查已打开文件的长度和修改时间，失败保留当前显示。 [GROMACS 2026.4 XTC 格式](https://manual.gromacs.org/2026.4/reference-manual/file-formats.html#xtc) · [索引和缓存回归](../../../crates/axmol-io/src/trajectory/indexed/tests.rs)
 
 TRR 按帧识别单、双精度，读取可选晶胞、坐标、时间（ps）和有符号步号。支持 GROMACS 约定的正交与三斜盒，全零盒按无晶胞处理。缺少坐标的帧跳过并报告。速度、力、virial 和压力只校验块长度并报告省略，lambda 随帧头读取后丢弃。含非零旧式输入、能量、拓扑或对称性块时拒绝绑定。 [GROMACS 2026.4 TRR 格式](https://manual.gromacs.org/2026.4/reference-manual/file-formats.html#trr) · [TRR 回归](../../../crates/axmol-io/src/trr/tests.rs)
 
@@ -132,6 +144,22 @@ AMBER ASCII（`.mdcrd`）在标题行后使用每行最多十个八列坐标字�
 多帧 XTC、TRR、DCD、AMBER NetCDF 和 AMBER ASCII 可用侧栏播放按钮或 `play [FPS]` 顺序播放，默认 10 FPS，可设 1–60 FPS。显示速率为上限，遇到较慢的读帧或绘制时等待。播放到末帧停止，再次播放从首帧开始。后台工作线程与手动切帧共用解码缓存，同时只预读下一帧。暂停、手动切帧或切换对象时废弃在途结果，读帧失败时停在已显示的帧。`--run` 脚本会等播放结束再执行下一条命令。 [播放与预读](../../../crates/axmol-app/src/playback.rs)
 
 轨迹帧沿用结构导出的格式约束。普通会话内嵌全部帧，JSON 载荷上限为 128 MiB。1.3 支持用相对路径链接大型 XTC，保存拓扑、首帧、活动帧 ID 和源文件 SHA-256，重开后按需读取并恢复模拟步号。 [会话规格](session-format.md)
+
+11g 已支持展开的 TOP 系统或单分子自包含 ITP 配套 GRO 快照。按 `[ molecules ]` 展开模板，按 GRO 行序校验原子数、原子和残基名称，并接受 GRO 定宽导致的名称截断。每个分子实例使用独立的无名链，保留 GRO 的源编号和拓扑中的局部残基编号。连接读取 `[ bonds ]` 中用于成键的函数、类型 1 的 `[ constraints ]` 和 SETTLE 的两条 O–H 键。化学键级保留为未知，显式空键表随会话保存。坐标和晶胞从 nm 转为 Å，时间沿用 GRO 的 ps。可继续绑定 11f 的五种轨迹。宏展开使用 `gmx grompp -pp`。力场参数、虚拟位点重算和跨分子相互作用属于文本拓扑适配的后续范围。 [GROMACS 2026.4 拓扑](https://manual.gromacs.org/2026.4/reference-manual/topologies/topology-file-formats.html) · [桌面用法](../../user-guide/desktop-commands.md#导入-gromacs-拓扑和坐标)
+
+11g 的 AMBER 和 CHARMM 配套导入已交付。带 `%FLAG` 的标准 AMBER PRMTOP/PARM7 配套读取 ASCII INPCRD、RST7、RESTRT，按拓扑原子行序绑定 Å 坐标，保留可用的 ps 时间及三斜盒。基础残基编号来自拓扑行序，使用无名链。CHARMM PSF 支持以空白分列的原子与键表，PSF segment 作为链名，可配 PDB/ENT 或未压缩 DCD，DCD 建立文件索引后按帧读取。拓扑键标为显式来源，键级未知，部分电荷以电子电荷单位保存。力场能量项、CHAMBER 和 NetCDF restart 有待独立适配。 [桌面用法](../../user-guide/desktop-commands.md#导入-amber-或-charmm-拓扑和坐标) · [会话格式](session-format.md)
+
+11g 已交付 Rust 原生 TPR 读取，支持 GROMACS 2025.2 样本使用的文件版本 137、拓扑 generation 28，以及混合精度和双精度。`.tpr` 与 `.tpr.gz` 按分子块展开原子顺序，保留残基身份、A 状态原子类型和部分电荷、显式连接与起始坐标。连接使用 GROMACS 的成键标记及 SETTLE 的两条 O–H 键，键级保留为未知。坐标与三维周期晶胞从 nm 换算为 Å。速度、力和模拟参数不进入结构记录。支持绑定 11f 轨迹，拓扑和帧可通过 1.13 会话保存。混合和双精度水盒、三斜晶胞的约束样本，以及 1CRN 的扩展拓扑均与同版 `gmx dump` 对照。其他 TPR 文件版本返回版本诊断。 [GROMACS 2025.2 TPX 源码](https://github.com/gromacs/gromacs/blob/v2025.2/src/gromacs/fileio/tpxio.cpp) · [复现样本](../../../crates/axmol-io/tests/fixtures/tpr/README.md) · [会话格式](session-format.md)
+
+11h 已交付 FASTA 独立序列视图。原生 Rust 读取 `.fa`、`.fasta` 及 gzip 文件，保留多条记录的顺序、定义行和字符大小写。桌面复用后台打开与追加、拖放和可调高度的序列栏。参考序列可与结构同时浏览，生命周期为本次桌面运行。 [桌面用法](../../user-guide/desktop-commands.md#导入-fasta)
+
+11h 已交付 SMILES。可从文件、拖放或控制台导入分子图，浏览多条记录和导出二维 PNG。Rust 解析保留键级、芳香性、同位素、形式电荷、显式氢数、原子映射和立体标记。二维布局的位置只用于绘图。 [桌面用法](../../user-guide/desktop-commands.md#导入-smiles)
+
+11h 已交付 InChI。识别 `.inchi` 和 `.inchi.gz`，复用 SMILES 的二维绘图、混合记录浏览及 PNG 导出。IUPAC 1.07.5 在构建时静态链接，支持普通分子标识的连接关系、键级、电荷、同位素以及四面体和双键立体标记。 [桌面用法](../../user-guide/desktop-commands.md#导入-inchi)
+
+11h 已交付 CML。支持 `.cml`、`.cml.gz`、文本粘贴和多记录切换。RDKit 2026.09.3 的元素式样本和 Open Babel 3.1.0 的紧凑数组样本用于核对显式键、源原子 ID、形式电荷、同位素及源坐标。完整三维坐标优先，二维坐标在 XY 平面显示。1.14 会话支持离线重开。 [桌面用法](../../user-guide/desktop-commands.md#导入-cml) · [样本](../../../crates/axmol-io/tests/fixtures/cml/README.md)
+
+11h 已交付 Maestro 完整 CT 结构导入。支持 `.mae`、`.mae.gz`、`.maegz`、文本粘贴和多记录切换。RDKit 2026.09.3 写出的配体、单原子和 1CRN 样本用于核对三维 Å 坐标、显式键和残基身份。1.15 会话内嵌已导入的数据，支持离线恢复。旧版部分 CT 需要先转为完整连接表。 [桌面用法](../../user-guide/desktop-commands.md#导入-maestro) · [样本](../../../crates/axmol-io/tests/fixtures/maestro/README.md)
 
 Python 或第三方工具可以用于生成固定回归样本和比较解析输出。优先用 Open Babel/RDKit 核对配体，Gemmi/Biotite 核对结构，GROMACS 或 MDAnalysis/MDTraj 核对轨迹。正式接入某个库前确认字段保留、许可证和分发成本。适配器统一输出 AXMol 类型。
 
@@ -174,7 +202,7 @@ M0 曾用双球原型验证 color/depth pass。当前桌面 GPU 视口已绘制�
 
 3. 桌面 OrbitCamera 已支持透视和正交投影。两种投影共享视口坐标变换、裁剪与拾取，正交模式可保存到会话 1.4。左键拖动旋转，右键拖动整体平移，释放时以 `pan X Y` 记录最终平移偏移量。
    `zoom` 和 `orient` 默认适配所有可见对象，也接受 `active`、`sele`、对象或组的名称及 `#ID`。`orient` 按当前帧目标原子坐标的未加权主轴调整朝向。桌面菜单的 Fit Scene 等同于 `zoom all`。
-4. 桌面 `Command::Load`、`Command::Select`、`Command::Color` 已接入控制台、GUI 和相应的启动入口。库层共享执行由 M5 的 API1-CMD 承接。
+4. 桌面 `Command::Load`、`Command::Select`、`Command::Color` 已接入控制台、GUI 和相应的启动入口。M5 的 API1-CMD 增加无窗口执行，会话与桌面共用导入、结构注册、选择语法解析和调色板。
 5. PDB adapter 已覆盖作者编号、插入码、altloc、occupancy、B-factor、CRYST1、CONECT、TER 与按身份匹配的多 model。基础 mmCIF adapter 已覆盖 `_atom_site`、`_cell`、`_struct_conn` 和同一身份的多 model 对齐。二者都保留蛋白螺旋与 β 链文件区间。固定的 RCSB 1CRN PDB/mmCIF snapshot 已验证这些当前范围；其余 mmCIF category 或第三方 parser 的适配成本尚未评估。
 6. 用 GPU 绘制球实例并验证整数 ID 附件和异步读回。
 7. 运行固定 10k/100k 合成球场景，测首帧、p95 帧时、近景覆盖影响；记录结果，不提前接受“百万原子”宣传指标。
@@ -203,6 +231,8 @@ export_png "view.png"
 `organic` 的 fixture 要给出明确化学分类参考。`within` 必须包含等于阈值、空选择、对象变换、两对象相同 atom serial、不同链相同残基编号等用例。
 
 异步验收：加载过程中仍能旋转已有对象；加载取消不生成半成品；删除对象后旧任务不能使对象重新出现；连续切换 surface 参数只有最后有效版本可以提交。
+
+JOB1 将结构、会话、轨迹索引及分子表面的 CPU 准备接入桌面后台任务。导入串行排队，取消保留已显示的场景。表面结果按对象及当前几何参数核验后上传。脚本等待导入，PNG 等待当前表面。 [操作与取消](../../user-guide/desktop-commands.md#后台任务)
 
 ## 4. 科学正确性测试集
 

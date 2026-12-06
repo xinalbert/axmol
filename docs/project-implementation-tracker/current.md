@@ -6,6 +6,13 @@
 - 目标：按已确认范围完成 M0–M5 的桌面功能缺口。
 - 交付物：共享类型化命令、双投影、化学键与 DSSP、多对象和后台工作流、格式扩展、表面命中，以及 Python 包、原生命令、帮助和离屏 PNG。
 
+## 当前会话的实施范围
+
+- 目标 ID：20261207-bond-display
+- 目标：补齐 3D sticks、lines 的多重键显示，以及坐标文件缺少组件键表时的离线补键。
+- 交付物：孤立双键、芳香虚实线、对称显示和关闭键级的设置、已标注配位键的虚线、可选本地 CCD 目录、命令帮助与会话持久化。
+- 验收：共享几何、CPU 和 Metal、会话往返、文件键表优先级与 OK8 复现。
+
 ## 项目边界
 
 - 根目录：`<repo-root>`
@@ -17,20 +24,37 @@
 
 - 阶段：实施中
 - 开工判定：允许开工
-- 是否需要联网：是，已完成
+- 是否需要联网：否
 - 多 agent：未使用
 
 ## 活动计划
 
 | Step | Status | Deliverable | Verification | Notes |
 | --- | --- | --- | --- | --- |
+| BOND2 | completed | 多重键样式、配位虚线与本地 CCD 补键 | 287 项工作区默认测试、严格 Clippy、macOS Metal 环内线和会话像素回归、1.19 单源与 1.6 多源 Schema、原始 CIF 的 OK8 离线导入 | [键级命令与本地 CCD](../user-guide/desktop-commands.md#键级与配位键) |
+| EDIT2 | completed | 桌面、脚本和 Python 按两个原子新增键、修改键级及删除键 | 工作区默认测试 283 项、macOS arm64 wheel 安装回归 9 项、严格 Clippy、桌面会话与 mmCIF/MOL2 写出通过 | [桌面编辑命令](../user-guide/desktop-commands.md#编辑结构) · [Python 编辑 API](../user-guide/python-quickstart.md#编辑结构) |
+| EDIT1 | completed | 单对象删除、按选择新增、修改及删除原子与残基 | 工作区测试、严格 Clippy、桌面会话往返及 PDB 写出通过。macOS arm64 wheel 在 CPython 3.11 通过 9 项安装回归 | [桌面编辑命令](../user-guide/desktop-commands.md#编辑结构) · [Python 编辑 API](../user-guide/python-quickstart.md#编辑结构) |
+| FMT1-MAESTRO | completed | Maestro 完整 CT、gzip 与离线会话 | RDKit 样本、错误回滚、三种会话 Schema 和 macOS Metal 离线恢复通过 | [桌面用法](../user-guide/desktop-commands.md#导入-maestro) |
+| FMT1-CML | completed | CML 分子记录、桌面导入和 1.14 会话 | RDKit 与 Open Babel 样本、gzip、错误回滚和 macOS Metal 离线恢复通过 | [桌面用法](../user-guide/desktop-commands.md#导入-cml) |
+| FMT1-INCHI | completed | InChI 还原与混合格式二维浏览 | 分子图与 RDKit 对照，macOS 原生窗口中的分子图与导出 PNG 逐像素一致 | [桌面用法](../user-guide/desktop-commands.md#导入-inchi) |
+| FMT1-SMILES | completed | SMILES 分子图导入及二维浏览 | RDKit 分子图对照、后台导入、拖放、错误回滚与 macOS 窗口 PNG 通过 | [桌面用法](../user-guide/desktop-commands.md#导入-smiles) |
+| FMT1-FASTA | completed | 独立 FASTA 序列读入及桌面浏览 | 多记录、gzip、错误回滚、模拟拖放与 macOS Metal 原生窗口截图通过 | [桌面用法](../user-guide/desktop-commands.md#导入-fasta) |
+| FMT1-TPR | completed | Rust 原生导入 GROMACS 2025.2 TPR，支持轨迹绑定和会话 | 对照混合精度、双精度与三斜样本。macOS Metal 会话离线重开后第 2 帧 PNG 逐像素一致 | [桌面用法](../user-guide/desktop-commands.md#导入-gromacs-拓扑和坐标) |
+| FMT1-MD-TOPOLOGY | completed | AMBER、CHARMM 配套拓扑和坐标导入 | ParmEd 与 OpenMM 夹具保留 6 个原子和 4 条源键。Metal 切帧与离线会话像素回归通过 | [桌面用法](../user-guide/desktop-commands.md#导入-amber-或-charmm-拓扑和坐标) |
+| FMT1-GMX | completed | 配套 GROMACS 拓扑和 GRO 导入 | 配套导入、XTC、会话和 macOS Metal 窗口回归通过。GROMACS 2026.0 展开的两种力场水盒均得到 12 原子和 8 键 | [桌面用法](../user-guide/desktop-commands.md#导入-gromacs-拓扑和坐标) |
+| SEL-COMPAT1 | completed | 常用 PyMOL 选择别名、残基名、列表、逻辑符号和选择帮助 | 119 项默认应用测试、14 项无桌面功能库测试、格式检查、严格 Clippy 和跟踪文档校验通过 | `ca` 是 AXMol 对原子名 CA 的快捷写法 |
+| SEL-MERGE1 | completed | 把 parser、AST、`AtomSet` 和静态 evaluator 移入 `axmol-app::select`，移除独立 crate | 11 项选择与场景库测试、默认 app 测试、无桌面 feature 构建、严格 Clippy 通过 | 保持现有选择语法和 scene evaluator 分层 |
+| UI-SEL1 | completed | 将原生菜单与 egui 回退入口改为 View → Selection | 检查 macOS/Windows 菜单构造和 egui 控件结构；macOS 与 Windows 目标桌面 Clippy 通过 | 不改变 Select All、Clear、Invert 的命令；Windows 菜单未实机交互验收 |
+| DOC-SEL1 | completed | 同步 workspace、项目规则、架构、Python 计划、源码地图及环境记录 | tracker 文档校验、JSON 校验、diff whitespace 检查通过；活动文档无旧 crate 路径 | 月度记录已写入本轮交付 |
 | CMD1 | completed | Open、Select、Color 的桌面类型化执行入口 | GUI、控制台与启动载入共用执行，载入和选择错误保留当前状态 | 库层共享执行见 API1-CMD |
+| CMD4 | completed | 完善桌面命令参数发现与 PyMOL 风格命名选区；让 `save` 支持显式 PNG 像素尺寸 | 桌面命令帮助、具体命令 `help`、`--help`、Tab 补全、命名选区、组命令和尺寸校验测试；应用测试及严格 Clippy 通过 | `help COMMAND` 在通用命令解析前分发；`save FILE.png` 保留当前视口截图行为，指定 `--width` 和 `--height` 时走 GPU 离屏渲染；macOS Metal 尺寸导出回归此前已通过 |
 | CMD3 | completed | 鼠标操作回显可重放的命令 | 验证旋转、缩放、跨对象点选、序列拖选及面板高度重放。通过 macOS Metal 和原生窗口回归、Windows x64 MSVC 交叉 Clippy | [鼠标操作与命令速查](../user-guide/desktop-commands.md#鼠标操作与命令回显) |
 | DROP1 | completed | 窗口消费 egui 文件拖放事件并执行 Open 或 Add | 通过 egui 拖放事件回归及 3 项原生打开／追加回归。用户的 1HQ3 通过原生 `--open` 载入并导出 PNG | Finder 手势未自动复测 |
 | CAM1 | completed | 透视与正交投影 | CPU、Metal、拾取、原生 PNG 和旧会话兼容通过 | 默认透视，正交状态存入 1.4 |
 | CAM2 | completed | 右键拖动平移场景，左键拖动旋转 | 2× DPI 鼠标手势、视口边界与命令重放，macOS Metal 和 CPU 原生窗口像素对照通过 | `pan X Y` 使用现有会话相机字段 |
 | CAM3 | completed | `zoom` 和 `orient` 支持全场景、活动对象、选区和指定对象或组 | 目标解析、正交和透视主轴取景、Tab 补全、Metal PNG 与会话重开通过 | 默认 `all`，[命令速查](../user-guide/desktop-commands.md#相机取景) |
 | BOND1 | completed | 线框键级、半键及键拾取 | 双键、三键、芳香虚实线、C–O 分色及相同源原子编号的双对象拾取 | 各线段共享其所属键的拾取身份 |
+| RING1 | completed | 按已知键级绘制 sticks 的双/三键和五/六元环共轭线，读取并写出 mmCIF 组件键表 | 合成环 CPU、Metal 渲染；文本和 BinaryCIF 导入、mmCIF 往返；OK8 真实组件原子表与 CCD 核对 | 用户原始 CIF 缺少 `_chem_comp_bond` 和 `_struct_conn`，本地字典查找见 BOND2 |
 | DSSP1 | completed | `mkdssp` 逐帧计算、来源切换和 cartoon 接入 | 1CRN 的 46 个原码全部吻合，缺失主链和旧任务失效回归及 Metal 双帧 PNG 通过 | 参考版本 4.6.1，保留原文件注释 |
 | DSSP2 | completed | 无二级结构注释的蛋白记录默认计算 DSSP | 文件注释优先、配体跳过、默认逐帧 PNG、命令切换 | 使用已有后台计算 |
 | DSSP3 | completed | 5b、5c 的独立 DSSP 边界样本与断链修复 | 500 个残基、104 个 β 配对与公开 4.6.1 结果一致。链断点、供体及双帧 PNG 回归通过 | [样本和复跑命令](../../crates/axmol-app/tests/fixtures/dssp/README.md) |
@@ -39,8 +63,9 @@
 | REPR1 | completed | 桌面新结构默认 cartoon | 1CRN 混合场景和 1HQ3 的默认与显式 cartoon 的 Metal PNG 一致，22 项原生窗口回归通过 | 无可绘制 cartoon 时用 spheres |
 | DOC1-TREE | completed | 右侧对象树、分组及批量显示操作 | egui 布局与拖放、命令、显隐及拾取一致性、撤销和会话往返通过 | 面板对象身份独立于结构记录，参考 Terax 文件树和 Spaces |
 | UI5 | completed | 紧凑对象树与行内 A/S/H/L/C 菜单 | 顶层对象左对齐、组内缩进、184 点按钮布局、菜单操作与原生 PNG 验证通过 | 标签显示对象名称，复用 `scene` 与会话 |
-| UI6 | completed | 对象行 L 支持标签字体、字号、文字色、引线和偏移 | egui 菜单、命令往返、旧会话兼容及原生窗口 PNG 往返通过 | 对象与选区标签使用所属对象的样式 |
-| UI8 | completed | 对象与 `(sele)` 的 L 菜单支持残基、链和原子属性标签 | 菜单派发、Tab 补全、帧属性及原生会话 PNG 往返通过 | 对象标签随会话保存，选区标签随当前选区更新 |
+| UI6 | completed | 通过对象行的 L 设置标签字体、字号、文字色、引线和偏移 | egui 菜单、命令往返、旧样式兼容、macOS Metal 视口 PNG 及 1.16 Schema 校验通过 | 对象名与选中原子名共享对象样式，组操作应用到当前后代对象 |
+| UI7 | completed | 对象行 A 菜单增加 Zoom to、Orient、Center on 和氢、水原子显隐 | egui 点击与命令回显、对象组显隐、撤销及 Tab 补全通过 | 居中保留朝向和缩放，原子显隐作用于目标当前记录 |
+| UI8 | completed | 对象与 `(sele)` 的 L 菜单增加残基、链和原子属性标签 | 菜单派发、Tab 补全、插入码、帧属性、显隐、撤销、会话 PNG 及 1.17 Schema 校验通过 | 对象标签随会话保存，`(sele)` 标签随当前选区更新 |
 | SELE1 | completed | 视口点选、右栏 `(sele)` 和控制台共享当前选区 | 跨对象点选、测量模式、会话往返、184 点栏宽交互、Metal 拾取及 1TII 原生截图通过 | 默认残基点选，使用已有会话格式保存选中原子 |
 | SELE2 | completed | 当前选区使用轮廓高亮 | Metal 像素、拾取 ID、CPU 合成对照、23 项原生窗口回归及 1TII PNG 通过 | 复用可见像素 ID，沿用选区高亮命令 |
 | LOOK1 | completed | 柔光、经典、平光预设及视口背景 | 1CRN 和 1TII 同姿态 Metal 截图、GPU/CPU 背景像素、会话与对象切换验证通过 | 柔光关闭镜面反射，复用现有环境光与漫反射 |
@@ -49,15 +74,21 @@
 | SELE3 | completed | 视口上方显示活动对象的链、序列和非水小分子，支持单击、拖选和多选 | 插入码、对象切换、egui 手势、命令和 1CRN Metal 高亮通过 | 使用拓扑中的已加载残基，按序列位置选择并支持按需隐藏 |
 | SELE4 | completed | 链名和序列按行对齐，拖动下沿调整序列区高度，支持双向滚动 | egui 拖动分隔线和跨行选区通过，核对 1TII Metal 整窗截图 | 横向滚动时固定链名 |
 | REPR2 | completed | 默认组合 cartoon、小分子 sticks 和独立水氧红点 | macOS 原生窗口像素对照与会话回读通过 | 水点可单独切换，旧会话恢复原有显隐 |
-| DOC1 | pending | 多对象表面和跨对象测量 | GPU 表面与测量的归属、拾取和会话回读 | 多来源会话已纳入 DOC1-TREE |
-| JOB1 | pending | 后台导入与几何任务 | 取消、过期结果、脚本顺序 | 有界队列 |
-| FMT1 | in_progress | 11d、11e、11g、11h 的缺失格式 | 普通 XYZ、gzip、粘贴、错误定位和会话回读通过 | 其余格式与配套拓扑待实施 |
+| DOC1 | completed | 多对象表面和跨对象测量 | Metal 拾取验证对象切换、隐藏和交叠，原生窗口会话重开前后视口 PNG 逐像素一致 | 按对象保存表面样式，场景测量使用会话 1.9 |
+| JOB1 | completed | 后台导入、轨迹索引和分子表面准备 | 取消及过期结果回归、脚本顺序、22 项 Metal 和 26 项 macOS 原生窗口测试通过 | 导入和表面准备分别使用一个后台工作线程，[操作与取消](../user-guide/desktop-commands.md#后台任务) |
+| FMT1 | completed | 11d、11e、11g、11h 计划内的首版格式导入 | GRO、普通 XYZ、PDBQT、PQR、BinaryCIF、小分子晶体 CIF、GROMACS TPR、GROMACS、AMBER、CHARMM 配套导入、FASTA、SMILES、InChI、CML 和 Maestro 已交付 | [格式与验证范围](../benchmark-grounded-method-research/rust-molecular-viewer/implementation-plan.md#file-format-expansion) |
+| FMT1-PDBQT-PQR | completed | PDBQT 和 PQR 文件、文本、会话 | Vina 四个 pose 与 APBS 单离子样本通过 macOS Metal 导入，源参数和扭转树随会话恢复 | [桌面用法](../user-guide/desktop-commands.md#导入-pdbqt-和-pqr) |
+| FMT1-BCIF | completed | BinaryCIF 0.3.x 普通及 gzip 文件导入 | RCSB 1CRN 与文本 mmCIF 在支持的字段上一致，Metal 视口和离线会话逐像素一致 | [桌面用法](../user-guide/desktop-commands.md#导入-binarycif) |
+| FMT1-CRYSTAL-CIF | completed | 小分子晶体 CIF 读取及单晶胞展开 | COD 岩盐、非正交晶胞、特殊位置、键、gzip 和离线会话回归 | [桌面用法](../user-guide/desktop-commands.md#导入小分子晶体-cif) |
 | HIT1 | completed | 表面命中位置和图元 | Metal 双投影下坐标落在返回的三角形上，覆盖实体、网格、采样点与遮挡 | 同时保留关联原子，图元编号仅在当前网格或点集内有效 |
-| API1 | pending | M5 Python 0.1、原生命令和离屏 PNG | 在干净环境安装 wheel，完成加载、选择、着色和出图 | [Python 包与命令计划](../benchmark-grounded-method-research/rust-molecular-viewer/python-api-plan.md) |
-| API1-CMD | pending | 将 CMD1 的共享命令执行入口提到库层 | 无桌面 feature 可调用，载入失败保留状态，命名选区跨帧保持身份 | 依赖 CMD1 |
-| API1-PKG | pending | PyO3 绑定、独立会话和 macOS arm64 预览 wheel | 干净环境安装、会话隔离、Python `help()` 可查公开方法 | 依赖 API1-CMD |
-| API1-HELP | pending | `.axm`、桌面 `ax`、按命令查询、Python docstring 和命令参考 | 已实现命令覆盖完整，参数与执行一致，旧控制台回归通过，1CRN 示例结果一致 | 与 API1-CMD 共定命令描述，随各入口迁移 |
-| API1-PNG | pending | 无窗口 GPU 读回和 PNG 发布教程 | Metal 出图、异常诊断、干净 wheel 环境执行教程 | 依赖 API1-PKG 与 API1-HELP |
+| API1 | completed | M5 Python 0.1 本地预览、原生命令和离屏 PNG | 同一 macOS arm64 wheel 在两个 CPython 版本的干净环境完成加载、选择、着色和出图 | 公开发行见 [Python 包与命令计划第 5 步](../benchmark-grounded-method-research/rust-molecular-viewer/python-api-plan.md#5-实施顺序与验收) |
+| API1-CMD | completed | 无窗口 Rust 会话的载入、命名选区、计数、着色和切帧 | 1CRN 逐原子对照、跨帧和追加的选区身份、替换和命令失败回归通过 | [库层命令](../../crates/axmol-app/src/commands.rs) |
+| API1-PKG | completed | PyO3 绑定、独立会话、Rust 测距和 macOS arm64 预览 wheel | 同一 wheel 在 CPython 3.11.15 和 3.14.9 的干净环境各通过 4 项测试。1CRN 两种格式测得相同距离 | [Python 快速开始](../user-guide/python-quickstart.md) |
+| API1-HELP | completed | `.axm`、`axmol run/help`、桌面 `ax`、表示显隐和命令参考 | 1CRN 在三个入口选出 46 个 Cα，测距 3.793881 Å。带空格的路径与对象名、报错停止及青色球体显隐通过 | [命令参考](../user-guide/commands.md) · [脚本教程](../user-guide/python-quickstart.md#运行-axm-脚本) |
+| API1-PNG | completed | 无窗口 GPU 取景、双投影和 PNG 导出 | 1CRN 在 Metal 上通过像素、颜色、双投影、异常诊断和重复导出检查。两个 CPython 版本各通过 7 项安装测试 | [Python 和脚本示例](../user-guide/python-quickstart.md) · [桌面出图](../user-guide/desktop-commands.md#从结构到-png) |
+| API1-DIST | completed | 核对包名、制品中的许可声明和源码构建 | 从干净 sdist 重建 macOS wheel，检查 sdist/wheel、许可文件与 SBOM | `axmol` 继续作为本地预览分发名，公开名称和项目许可待确认 |
+| API1-PLATFORM | in_progress | Linux 与 Windows 构建及 GPU 验收 | 分平台验证 wheel、干净安装和 GPU 像素 | macOS arm64 两种 CPython 均通过；Docker Hub Rust 镜像超时，maturin 官方 GHCR 镜像无下载进度；Windows 待原生主机 |
+| API1-PUBLISH | pending | 确认公开分发名与项目许可，发布 Python 首版 | 核对各平台的依赖许可和运行库，依据实测结果声明平台支持 | 当前分发名与公开的 Axmol 游戏引擎同名 |
 | API1-PLAN | completed | 将 Python、帮助和文档方案纳入 M5，补现有桌面命令速查 | 追踪校验、控制台 `help` 回归和 1CRN 桌面 PNG 示例通过 | [桌面命令速查](../user-guide/desktop-commands.md) |
 | LINT1 | completed | 修复桌面诊断 | 工作区所有目标通过严格 Clippy | Rust 1.97.1 |
 | LINT2 | completed | 工作区与 Metal 验证 | 147 项工作区测试、54 项自检、82 项 Metal 桌面测试和 20 项原生窗口测试通过 | 跳过性能基准 |
@@ -110,6 +141,7 @@
 
 ## 已完成
 
+- Python、`.axm` 与桌面 `ax` 支持选区取景、透视与正交投影，并按指定像素尺寸导出分子 PNG。无窗口会话使用 `offscreen` feature，首张图时初始化 wgpu。 [命令参考](../user-guide/commands.md)
 - 桌面载入、选择、着色与投影共用类型化命令。透视为默认，可从 View 菜单或 `projection orthographic` 切换正交。正交相机和 XYZ 使用会话 1.4。 [命令速查](../user-guide/desktop-commands.md) · [JSON Schema 1.4](../benchmark-grounded-method-research/rust-molecular-viewer/session-1.4.schema.json)
 - macOS 在系统菜单栏显示 AXMol 菜单，Windows 在窗口顶部显示菜单。文件、选择、投影和表示开关由菜单提供。场景、表示参数、测量和导入面板按需打开。 [桌面菜单](../user-guide/desktop-commands.md#桌面菜单)
 - **View → Appearance** 独立打开光照与背景浮窗。浮窗控件即时应用设置，与控制台和启动脚本共用命令。用 `appearance window show` 或 `appearance window hide` 控制浮窗，原生菜单勾选随窗口同步。 [视口光照与背景](../user-guide/desktop-commands.md#视口光照与背景)
@@ -130,21 +162,54 @@
 - AMBER NetCDF 支持 CDF-1/CDF-2、单精度和双精度 Å 坐标、可选 ps 时间和晶胞。直接按记录跨度定位帧。速度与力给出省略诊断，场景面板按可用信息显示帧号和时间。
 - DCD 支持大小端的 32 位记录、固定原子和常见六值晶胞。按帧显示步号，时间留空。
 - `.gro`、`.gro.gz` 和 GRO 粘贴读取保留原子行序、重复源编号、标题、可选时间和支持的晶胞。速度字段校验后给出诊断。
+- `.tpr` 和 `.tpr.gz` 可通过桌面打开或拖放导入。首版支持 GROMACS 2025.2 样本使用的文件版本 137、拓扑 generation 28。可绑定轨迹并保存到 `.axmol` 会话。 [桌面用法](../user-guide/desktop-commands.md#导入-gromacs-拓扑和坐标)
 - 内嵌 GRO 的会话写为 1.2，按 `gro_records` 声明能力。含命名测量时同时声明 `named_measurements`。 [JSON Schema 1.2](../benchmark-grounded-method-research/rust-molecular-viewer/session-1.2.schema.json)
 - 桌面可追加结构文件并切换活动对象。每个文件显示其活动记录及当前帧，保留其选区、表示与测量状态。
-- 3D 视口右侧的 Objects 树提供嵌套分组和拖放，每行显示 A、S、H、L、C。GUI、控制台及启动脚本共用 `scene` 命令。多来源、对象树和对象名称标签通过 `.axmol` 1.6 恢复。 [命令速查](../user-guide/desktop-commands.md#右侧对象树与-scene-命令)
+- GPU 同时绘制可见对象已开启的表面，各自使用表面范围、颜色和透明度。拾取返回所属对象、表面图元和 Å 命中位置。控制台和鼠标可跨对象创建距离、夹角及有符号二面角，场景测量随帧重算并可保存和撤销。 [多对象表面和测量](../user-guide/desktop-commands.md#多对象表面和测量)
+- 3D 视口右侧的 Objects 树提供嵌套分组和拖放，每行显示 A、S、H、L、C。GUI、控制台及启动脚本共用 `scene` 命令。`.axmol` 1.6 支持多来源、对象树和对象名称标签，1.16 支持自定义标签样式，1.17 支持残基、链和原子属性标签。 [命令速查](../user-guide/desktop-commands.md#右侧对象树与-scene-命令)
 - 3D 视口上方的序列条按活动对象与记录显示残基和非水配体。链名在左，序列逐链分行，单字母格为 12 点宽。拖动下沿调整高度。序列条支持双向滚动，横向滚动时固定链名。鼠标选择及 `sequence` 命令更新 `(sele)`，序列条、右栏计数和 3D 轮廓反映同一选区。 [序列条用法](../user-guide/desktop-commands.md#视口上方的序列条)
+- SMILES 文件和控制台文本通过后台导入，中央视口可以切换二维分子图和三维结构。分子图支持多记录、追加和 PNG 导出，在本次桌面运行中保留。 [SMILES 用法](../user-guide/desktop-commands.md#导入-smiles)
+- FASTA 文件通过后台打开、追加或拖放进入同一序列栏。保留标题、大小写、缺口、终止符及记录顺序。可以单独浏览或与结构同屏，参考序列保留至本次桌面运行结束。 [FASTA 用法](../user-guide/desktop-commands.md#导入-fasta)
 - 新载入结构默认以 cartoon 显示可生成 cartoon 的聚合物，以 sticks 显示小分子和配体，以半径 0.20 Å 的红点显示水氧。水点为独立表示，可随会话保存。 [桌面命令](../user-guide/desktop-commands.md#常用控制台命令)
 - 桌面拾取结果包含 Document 对象与实例，切换兼容帧保留原子身份。多源文件的球棒与主链显示共用相机和深度缓冲。
 - 11i-1 至 11i-4 已交付 PDB、mmCIF、MOL2、SDF/MOL 写出。
 - 桌面 `--all-records` 可按源文件顺序输出独立的 SDF 分子记录，包含该记录的数据项。
 - `--capture-foreground` 允许 CLI 截图激活 AXMol 窗口。原生窗口回归通过该选项运行。
 - `.axmol` 1.0 已接入 Load 面板、`--open` 和控制台。它保存内嵌记录和帧、活动视图、相机、选区及测量端点。
+- 选择表达式解析器、AST、`AtomSet` 与静态求值已并入 `axmol-app::select`。桌面选择命令共用表达式解析器，语法错误会报告位置并保留选区。 [选择表达式](../user-guide/desktop-commands.md#选择表达式)
 - [JSON Schema 1.0](../benchmark-grounded-method-research/rust-molecular-viewer/session-1.0.schema.json) 和[固定样本](../../crates/axmol-app/tests/fixtures/session-1.0.axmol) 已落地。
 - 桌面面板与控制台支持命名距离、夹角和二面角。切帧后按双精度坐标重新计算，表示开关、局部掩码和命名测量编辑支持基础撤销。
 - 含命名测量的会话按持久原子 ID 写为 1.1。[JSON Schema 1.1](../benchmark-grounded-method-research/rust-molecular-viewer/session-1.1.schema.json) · [固定样本](../../crates/axmol-app/tests/fixtures/session-1.1.axmol)
 
 ## 验证
+
+- 键样式覆盖孤立双键、配位虚线、芳香环、字典外推断和相邻残基连接。原始 CIF 经本地 OK8 字典得到 248 条组件键，Metal PNG 可见五元环内侧虚线。桌面设置随会话恢复，PNG 逐像素一致。工作区格式、287 项默认测试及严格 Clippy 通过。
+
+- 成键编辑覆盖目标对象隔离、共享多帧拓扑、会话重开、已删除的推断键和 MOL2 属性保留。桌面保存的 1.18 单源和 1.6 多源会话通过 JSON Schema 校验。283 项工作区默认测试和 macOS arm64 CPython 3.11 wheel 的 9 项安装测试通过。工作区另有 61 项按默认设置忽略。
+
+- 对象行 A 菜单的五项点击、命令回显、居中参数保留、组内氢和水显隐与撤销通过。159 项应用默认测试、格式检查和应用严格 Clippy 通过。60 项测试按默认设置跳过，含离屏 GPU 与原生窗口回归。
+
+- 最新 sdist 排除了 app 自检报告和截图产物，保留运行时需要的 `mechanics.json`。由该 sdist 重建的 macOS arm64 wheel 在 CPython 3.11.15 与 3.14.9 各通过 8 项安装回归，Metal 离屏 PNG 用例也在两个版本通过。`twine check --strict` 对 sdist 和 wheel 均通过。 [分发构建与验收](../benchmark-grounded-method-research/rust-molecular-viewer/python-release.md) · [安装回归](../../python/tests/test_session.py)
+- 无窗口出图在 Apple M1 Pro Metal 上通过 1CRN 透视 cartoon 和正交青色球体的尺寸、背景、分子像素及行对齐检查。重复导出内容逐字节一致。无 GPU adapter、无坐标和非法尺寸有单独回归。35 项 macOS 原生窗口回归和 19 项无窗口 Metal 渲染测试通过。 [脚本回归](../../crates/axmol-app/tests/script_commands.rs) · [安装回归](../../python/tests/test_session.py)
+- Python 预览的 wheel 可从 sdist 重建。安装回归覆盖独立会话、中文与空格路径、切帧、诊断、公开帮助和类型声明。工作区 258 项默认测试、20 项无桌面 feature 测试、macOS 原生窗口的测量与撤销回归、两种构建配置的严格 Clippy、Ruff、mypy 和包元数据检查通过。 [安装回归](../../python/tests/test_session.py)
+- M5 库层命令通过 257 项工作区默认测试、19 项无桌面 feature 测试和 2 项 macOS 原生窗口回归。格式检查及两种构建配置的严格 Clippy 通过。1CRN 的 46 个 Cα 成员和全体 327 个原子的颜色在桌面与无窗口会话中逐原子一致。 [桌面对照](../../crates/axmol-app/src/command.rs) · [无窗口回归](../../crates/axmol-app/tests/session_commands.rs)
+- Maestro 导入通过 251 项工作区默认测试、14 项无桌面功能库测试、34 项 macOS 原生窗口回归、格式检查和工作区严格 Clippy。移走压缩源文件后，第 3 条记录的 Metal 视口 PNG 逐像素一致。1.15 单源及 Maestro 与 CML 混合的 1.6、1.9 会话通过 JSON Schema 校验。
+- CML 导入通过 245 项工作区默认测试、14 项无桌面功能库测试、33 项 macOS 原生窗口回归、格式检查和工作区严格 Clippy。移走 CML 源文件后，第 2 条记录的 Metal 视口 PNG 与保存前逐像素一致。1.14 单源及 CML 和 TPR 混合的 1.6、1.9 场景通过 JSON Schema 校验。
+- SMILES 导入通过 236 项工作区默认测试、14 项无桌面功能库测试和 31 项 macOS 原生窗口回归。两条记录导出的 PNG 像素不同，第二条记录的导出 PNG 与整窗对应区域逐像素一致。格式检查、工作区严格 Clippy 和 Windows x64 MSVC 交叉严格 Clippy 通过。
+- FASTA 导入通过 232 项工作区默认测试、14 项无桌面功能库测试和 30 项 macOS 原生窗口回归。两条等长同名记录的 Metal 整窗截图在序列栏显示不同内容。格式检查、工作区严格 Clippy 和 Windows x64 MSVC 交叉严格 Clippy 通过。
+
+- TPR 导入通过 228 项工作区默认测试、14 项无桌面功能库测试、29 项 macOS 原生窗口回归、工作区和 Windows x64 MSVC 交叉严格 Clippy。1CRN 的 gzip TPR 与 GROMACS 2025.2 `gmx dump` 的 642 个原子及 652 条键一致，最大坐标差为 1.2 × 10⁻⁶ Å。移走 TPR 和 XTC 后重开内嵌会话，第 2 帧的 Metal 视口 PNG 逐像素一致。1.13 单源及含 TPR 的 1.6、1.9 场景通过 JSON Schema 校验。
+
+- AMBER 和 CHARMM 配套导入通过 224 项工作区默认测试、14 项无桌面功能库测试、29 项 macOS 原生窗口回归以及工作区和 Windows x64 MSVC 交叉严格 Clippy。双水体系验证原子行序、部分电荷、三斜晶胞及错误配对。PSF + DCD 离线恢复第二帧，PNG 逐像素一致。两种 1.12 单源会话及内嵌 1.12 来源的 1.6、1.9 场景通过 JSON Schema 校验。
+
+- coreCIF 通过 220 项工作区默认测试、14 项无桌面功能库测试、19 项离屏 GPU 测试和 28 项 macOS 原生窗口回归。COD 岩盐使用 192 项源操作得到 4 个 Na 和 4 个 Cl 位点。非正交样本覆盖单位、占有率、同标签等价位点去重、独立位点及源键。岩盐重开离线会话的 PNG 与初始视口逐像素一致。1.11 单源和嵌入 1.11 记录的 1.6、1.9 场景通过 JSON Schema 校验。工作区和 Windows x64 MSVC 交叉严格 Clippy 通过。
+
+- BinaryCIF 通过 216 项工作区默认测试、14 项无桌面功能库测试、22 项离屏 Metal 测试和 27 项 macOS 原生窗口回归。工作区严格 Clippy 和 Windows x64 MSVC 交叉严格 Clippy 通过。RCSB 1CRN 两种格式保留相同的 327 个原子及坐标（Å）、晶胞、3 条显式二硫键和 4 段二级结构。移走 BinaryCIF 源后重开会话，视口 PNG 与两种格式的初始视口逐像素一致。
+- PDBQT 和 PQR 通过 210 项工作区默认测试、14 项无桌面功能库测试、23 项 Metal 测试、26 项 macOS 原生窗口回归、工作区严格 Clippy 和 Windows x64 MSVC 交叉严格 Clippy。Vina v1.2.7 的四个 pose 各保留 40 原子和 7 个分支，APBS v3.4.1 的单离子保留 +1 e、3 Å。移走源文件后重开会话，第 4 个 pose 的视口 PNG 逐像素一致。1.10 单源及 1.6、1.9 混合会话通过 JSON Schema 校验。Windows 原生窗口待实机验证。
+- JOB1 通过 205 项工作区默认测试、14 项无桌面功能库测试、22 项 Metal 测试、26 项 macOS 原生窗口回归、工作区严格 Clippy 与 Windows x64 MSVC 交叉 Clippy。启动时传入缺失的结构路径会报告路径并以状态码 1 退出。透明双表面会话重开后的 PNG 回归容许最多 0.01% 的像素有差异，每个颜色通道最多相差 1 级。同一帧的整窗裁剪仍按逐像素相等验证。
+- DOC1 通过 200 项工作区默认测试、14 项无桌面库测试、23 项 Metal 测试、26 项 macOS 原生窗口测试以及 macOS 和 Windows x64 MSVC 严格 Clippy。两表面交叠时拾取归属随视角正确变化，原始文件移走后会话重开仍得到 6.00 Å，视口 PNG 逐像素一致。桌面写出的 1.6 和 1.9 会话通过 Draft 2020-12 Schema 校验。
+- GROMACS 配套导入通过 198 项工作区默认测试、14 项无桌面功能库测试、macOS 工作区和 Windows x64 MSVC 交叉严格 Clippy。使用 `gmx grompp -pp` 展开 Amber99SB 和 CHARMM27 力场的四水体系，均在 macOS 原生窗口读得 12 原子和 8 键。会话重开前后视口 PNG 逐像素一致，链接 XTC 会话恢复到第 2 帧。1.8 单源及嵌套在 1.6 多源中的 1.8 数据通过 JSON Schema 校验。
+- 选择语法回归覆盖拓扑求值、控制台活动对象与整场景选择、命名选择及表示范围。119 项默认应用测试、14 项无桌面功能库测试、格式检查及严格 Clippy 通过。22 项 GPU 测试和 24 项原生窗口测试按默认设置跳过。
 
 - 序列条覆盖残基 10 与 10A、跨链拖选、Shift 范围与 Ctrl/⌘ 多选、对象切换和选区命令。1CRN Metal 整窗截图核对序列选区、右栏 63 个原子及 3D 黄色轮廓。103 项默认应用测试、119 项含离屏 Metal 的桌面测试、23 项 macOS 原生窗口回归、macOS 和 Windows x64 MSVC 严格 Clippy 通过。Windows 原生窗口交互尚待实机验证。
 - Appearance 的 egui 回归覆盖命令同步、预设、滑块拖动、背景按钮、关闭和多面板并存。macOS AppKit 验证菜单勾选，1CRN Metal 截图核对当前光照和背景。101 项应用默认测试、23 项 macOS 原生窗口回归、格式检查以及 macOS 和 Windows x64 MSVC 严格 Clippy 通过。
@@ -161,6 +226,7 @@
 - 本轮通过格式检查、严格工作区 Clippy、154 项工作区默认测试、5 项无桌面 feature 领域测试和 54 项桌面自检。Apple M1 Pro Metal 上通过 87 项桌面测试和 21 项原生窗口测试，跳过性能基准。
 - 正交会话重开后恢复相机与表面，视口 PNG 与同一合成帧的整窗裁剪一致。Metal 测试核对透视和正交下的命中坐标与实际网格三角形，并覆盖透明网格、实体、采样点和前景遮挡。
 - `cargo clippy --locked --workspace --all-targets -- -D warnings` 通过，覆盖桌面二进制与测试目标。
+- 选择模块合并后，格式检查和 `cargo test --locked -p axmol-app` 通过，包含 11 项库测试及 102 项桌面应用测试。无桌面 feature 下的 11 项库测试通过。应用严格 Clippy 在 macOS 和 Windows x64 MSVC 目标通过。22 项 GPU/adapter 测试与 24 项原生窗口集成测试按要求忽略，未启动 GUI 窗口。
 - 格式检查、147 项工作区默认测试和 54 项桌面自检通过。Apple M1 Pro Metal 上 82 项桌面二进制测试和 20 项原生窗口测试通过，跳过性能基准。
 - 表面容量回归在 Apple M1 Pro Metal 上通过。1TII 的 5,684 个原子以 0.50 Å 请求时实际使用 0.781 Å，首次 PNG 即包含表面。以 0.25 Å 请求时实际使用 0.763 Å。离屏回归以 0.78125 Å 验证扩容复用标量场。
 - 表面容量修复通过格式检查、67 项 app 默认测试、81 项含离屏 Metal 的桌面二进制测试和 20 项原生窗口测试。cartoon 用例首次整组运行的像素断言失败，原提交和修改后单独复跑通过，修改后整组复跑通过。
@@ -176,29 +242,33 @@
 - 原生窗口：Apple M1 Pro Metal 上切换 XTC 第 1、2 帧时，距离从 1.00 Å 变为 2.00 Å。拒绝截断输入后原轨迹仍可切帧。内嵌和链接会话均恢复第 2 帧，视口画面逐像素一致。
 - 未完成：Measurements、Volume、Load → Add、对象列表、轨迹绑定和播放控件及 Save linked session 的 macOS 原生鼠标操作。
 - MDL 写出的第三方工具兼容性待验。
-- Python 包与帮助仅完成路线和文档规划。现有桌面控制台 `help` 定向测试通过，1CRN 示例生成 1708 × 1528 视口 PNG 和 2400 × 1560 整窗 PNG。
 
 ## 验收边界
 
+- 本地 CCD 适用于文件方式导入的 mmCIF 和 BinaryCIF。需要事先放置每个组件的字典文件。配位虚线使用输入拓扑显式提供的配位类型。 [使用说明](../user-guide/desktop-commands.md#键级与配位键)
+- 无窗口 PNG 覆盖 sticks、spheres、蛋白与核酸 cartoon 和默认水点。输出尺寸由像素数和 adapter 纹理上限约束。取景使用当前帧选区，显式取景后可在切帧时重新取景或沿用该相机。 [Python 快速开始](../user-guide/python-quickstart.md)
+- Python `distance` 以当前帧的场景坐标计算笛卡尔距离并返回 Å。每个端点必须唯一匹配一个有坐标的原子。当前 wheel 验证覆盖 macOS arm64 的常规 CPython 3.11 和 3.14。Linux 和 Windows wheel 尚未验收。
 - 内置 DSSP 使用当前帧 N、Cα、C、O 的双精度笛卡尔 Å 坐标，不使用周期镜像。缺失主链、TER 和肽键断点切段，跨链 β 桥可正常识别。每个载入源缓存最近一次活动记录与帧的结果。计算模式和派生结果在当前桌面会话内生效。兼容对照固定为 4.6.1，覆盖二级结构赋值，溶剂可及性未纳入。
 - 周期距离搜索遇到极端斜晶胞的遍历超限或数值问题时返回错误。替代构象的成键校验限同一残基。
 - 分子网格自动回退最多至 1.0 Å，仍超过预算时提示缩小目标集合。OpenDX 固定网格保留原顶点上限。
-- 轨迹按用户提供的原子行序绑定，校验轨迹记录长度以及可用的原子数；`.mdcrd` 按配套结构的原子数检查行宽。轨迹索引上限为 100 万源帧，解码缓存上限为 256 MiB 和 64 帧。建索引和手动跳帧同步执行，播放读帧在后台执行。TRR、DCD、AMBER NetCDF 和 AMBER ASCII 会话使用内嵌保存，在 128 MiB 解压 JSON 预算内保存坐标、晶胞、可用时间和活动帧。
-- 链接会话保存和重开均同步读取完整 XTC 计算 SHA-256。搬迁需保持 XTC 与会话的相对目录布局。
+- 轨迹按用户提供的原子行序绑定，校验轨迹记录长度以及可用的原子数；`.mdcrd` 按配套结构的原子数检查行宽。轨迹索引上限为 100 万源帧，解码缓存上限为 256 MiB 和 64 帧。建索引和播放读帧在后台执行，手动跳帧同步读取。TRR、DCD、AMBER NetCDF 和 AMBER ASCII 会话使用内嵌保存，在 128 MiB 解压 JSON 预算内保存坐标、晶胞、可用时间和活动帧。
+- 链接会话保存时同步计算 XTC 的 SHA-256，重开时在后台核验。搬迁需保持 XTC 与会话的相对目录布局。
 - 兼容帧切换保持对象、实例及原子键，缺坐标原子随帧从绘制与拾取中消失或恢复。PDB 中原子集合变化的 MODEL 作为独立记录。
-- `.axmol` 1.6 保存多来源及对象树。普通单源视图继续使用适用的 1.0–1.5 会话版本。1.6 的每个来源沿用独立会话视图的数据和约束。
+- `.axmol` 1.6 保存多来源及对象树，1.9 同时保存场景测量及其来源、记录、原子持久 ID。单源会话和场景内各来源按能力使用 1.0–1.5、1.7、1.8、1.10–1.15。1.8 保留 GROMACS 配套记录的原子类型、部分电荷和显式键表。1.10 保留 PDBQT 的扭转树与原子类型，以及 PQR 的原子半径和两种格式的电荷来源。1.11 保留 coreCIF 的晶胞和单晶胞展开结果。1.12 保存 AMBER 和 CHARMM 的显式拓扑、部分电荷、原子类型与坐标帧。1.13 保存 TPR 的显式拓扑、A 状态部分电荷和原子类型、坐标及晶胞。1.14 保存 CML 源原子 ID、显式键、电荷、同位素和坐标维数。1.15 保存 Maestro 的源原子行号、残基、坐标、显式键和已导入属性。
 
 ## 风险与阻塞
 
 - Windows 原生菜单和文件对话框尚未在 Windows 上交互验收。
-- macOS 原生窗口复跑中，XTC 播放用例曾在 PNG 写出后的 winit 窗口关闭阶段崩溃。该用例单独复跑通过。
-- GPU 分子表面与桌面测量以活动对象为范围。原生鼠标验收受当前执行进程的 macOS 事件发送权限限制。
+- Windows x64 MSVC 交叉 Clippy 在编译 InChI 参考库时缺少目标平台的 C 标准库头文件 `stdio.h`。
+- Linux x86_64 CPython 容器可在本机 QEMU 下启动，报告 CPython 3.11.18 与 glibc 2.36。Docker Hub Rust 镜像超时；maturin 官方 GHCR 镜像拉取约 4 分钟无下载进度后取消，尚未生成 Linux wheel。Debian 包索引和依赖下载速度很低，无法据此完成 Vulkan 验收。
+- 最新 wheel 的 CycloneDX SBOM 有 461 个组件，其中 3 个内部 crate 缺少 SPDX 许可表达式。仓库尚未声明 AXMol 项目自身的发行许可，公开分发名仍待项目方确认。
+- macOS 事件发送权限限制了系统级鼠标自动化。DOC1 的鼠标路径通过 Metal 像素读回、拾取归属和桌面拾取回调回归验证。
 
 ## 下一步
 
-- 继续多对象表面、跨对象测量及可取消后台任务。
-- 格式任务中的 11g 先验证 GROMACS `.top` / `.itp` 与 GRO。API1-CMD 从 `load`、`select`、`color` 提取库层共享执行和帮助描述，供 Python 与 CLI 使用。
+- M5 结构编辑的下一项是构象构建。
+- 完成 API1 第 5 步的 Linux 与 Windows wheel、安装和原生 GPU 验收，再由项目方确认公开分发名和项目许可。 [Python API 实施计划](../benchmark-grounded-method-research/rust-molecular-viewer/python-api-plan.md#5-实施顺序与验收)
 
 ## 最后更新时间
 
-- 2026-12-06 07:02 +0800
+- 2026-12-07
