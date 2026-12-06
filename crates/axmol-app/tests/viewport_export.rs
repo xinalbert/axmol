@@ -147,6 +147,65 @@ fn desktop_append_draws_both_objects_and_focus_keeps_the_scene() {
 
 #[test]
 #[ignore = "opens a native desktop window"]
+fn desktop_frames_all_and_orients_a_named_object() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("left.xyz"),
+        "2\nleft\nC -20 -10 0\nC 0 10 0\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("right.xyz"), "1\nright\nO 65 0 0\n").unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command.current_dir(dir.path()).args([
+        "--open",
+        "left.xyz",
+        "--run",
+        "show spheres",
+        "--run",
+        "append right.xyz",
+        "--run",
+        "show spheres",
+        "--run",
+        "projection orthographic",
+        "--run",
+        "zoom all",
+        "--run",
+        "save all.png",
+        "--run",
+        "orient \"left.xyz\"",
+        "--run",
+        "save oriented.png",
+        "--screenshot",
+        "window.png",
+    ]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    let all = Image::read(&dir.path().join("all.png"));
+    let oriented = Image::read(&dir.path().join("oriented.png"));
+    let has_oxygen = |image: &Image| {
+        image
+            .rgba
+            .chunks_exact(4)
+            .any(|p| p[0] > p[1].saturating_add(40) && p[0] > p[2].saturating_add(40))
+    };
+    assert!(has_oxygen(&all));
+    assert!(!has_oxygen(&oriented));
+    let y = oriented.height / 2;
+    let background = oriented.pixel(0, 0);
+    for range in [0..oriented.width / 2, oriented.width / 2..oriented.width] {
+        assert!(
+            range
+                .into_iter()
+                .any(|x| oriented.pixel(x, y) != background)
+        );
+    }
+    assert_viewport_crop(&oriented, &Image::read(&dir.path().join("window.png")));
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
 fn desktop_scene_script_restores_a_hidden_active_object_and_group_style() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();

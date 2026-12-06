@@ -2,6 +2,7 @@ mod completion;
 mod syntax;
 
 use self::completion::Completion;
+use crate::object_tree::Node;
 use std::collections::VecDeque;
 
 pub(super) use syntax::log as log_text;
@@ -34,7 +35,7 @@ struct TabCycle {
 }
 
 impl Console {
-    pub(super) fn show(&mut self, ui: &mut Ui) -> Option<String> {
+    pub(super) fn show(&mut self, ui: &mut Ui, nodes: &[Node]) -> Option<String> {
         let id = Id::new("console_command");
         if !self.initialized {
             ui.memory_mut(|memory| memory.request_focus(id));
@@ -107,7 +108,7 @@ impl Console {
         {
             ui.ctx().request_repaint();
         }
-        if complete && let Some(cursor) = self.complete(cursor) {
+        if complete && let Some(cursor) = self.complete(cursor, nodes) {
             self.set_cursor(ui, id, cursor);
             ui.ctx().request_repaint();
         }
@@ -125,7 +126,7 @@ impl Console {
         }
     }
 
-    fn complete(&mut self, cursor: usize) -> Option<usize> {
+    fn complete(&mut self, cursor: usize, nodes: &[Node]) -> Option<usize> {
         self.recall = None;
         if let Some(tab) = &mut self.tab
             && tab.cursor == cursor
@@ -138,7 +139,7 @@ impl Console {
             return Some(tab.cursor);
         }
         self.tab = None;
-        let mut completion = Completion::at(&self.input, cursor)?;
+        let mut completion = Completion::at(&self.input, cursor, nodes)?;
         if completion.choices.len() == 1 {
             return Some(completion.replace(&mut self.input, Some(0), true));
         }
@@ -234,7 +235,7 @@ mod tests {
                         ..Default::default()
                     },
                     |ui| {
-                        submitted = console.show(ui);
+                        submitted = console.show(ui, &[]);
                     },
                 )
                 .drop_without_applying_deltas();
@@ -277,16 +278,41 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            console.complete("show car".len()),
+            console.complete("show car".len(), &[]),
             Some("show cartoon".len())
         );
         assert_eq!(console.input, "show cartoon, chain 蛋白");
-        assert!(Completion::at("open \"demo 蛋白", "open \"demo 蛋白".len()).is_none());
+        assert!(Completion::at("open \"demo 蛋白", "open \"demo 蛋白".len(), &[]).is_none());
         console.input = "appearance win".into();
-        console.complete(console.input.len());
+        console.complete(console.input.len(), &[]);
         assert_eq!(console.input, "appearance window ");
         console.input.push('h');
-        console.complete(console.input.len());
+        console.complete(console.input.len(), &[]);
         assert_eq!(console.input, "appearance window hide ");
+    }
+
+    #[test]
+    fn camera_completion_includes_defaults_names_and_ids() {
+        let mut tree = crate::object_tree::ObjectTree::default();
+        tree.add("蛋白 complex", false).unwrap();
+        let mut console = Console {
+            input: "zoom al".into(),
+            ..Default::default()
+        };
+        let nodes = tree.nodes();
+        let choices = Completion::at("orient ", 7, nodes).unwrap().choices;
+        assert_eq!(choices, ["all", "active", "sele", "\"蛋白 complex\""]);
+        for (before, after) in [
+            ("zoom al", "zoom all "),
+            ("orient #", "orient #1 "),
+            ("orient \"蛋白 c", "orient \"蛋白 complex\" "),
+        ] {
+            console.input = before.into();
+            assert_eq!(
+                console.complete(console.input.len(), nodes),
+                Some(after.len())
+            );
+            assert_eq!(console.input, after);
+        }
     }
 }

@@ -367,10 +367,7 @@ impl AxmolApp {
                     .0;
                 self.focus_object(Some(&key.get().to_string()))?;
             }
-            S::Fit => {
-                self.fit_scene();
-                self.dirty = true;
-            }
+            S::Fit => self.frame_target(crate::command::CameraTarget::All, false)?,
             S::Undo => self.undo_scene()?,
             S::Color(id, palette) => self.change_scene_objects(id, Some(palette), None)?,
             S::Representation(id, kind, show) => {

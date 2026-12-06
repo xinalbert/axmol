@@ -35,7 +35,53 @@ pub(super) enum Command<'a> {
     Orientation([[f32; 3]; 3]),
     Pan([f32; 2]),
     Zoom(f32),
+    Frame(CameraTarget<'a>, bool),
     Panel(Option<SidebarPanel>),
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum CameraTarget<'a> {
+    All,
+    Active,
+    Selected,
+    Node(NodeId),
+    Name(&'a str),
+}
+
+impl<'a> CameraTarget<'a> {
+    pub(super) const KEYWORDS: [&'static str; 3] = ["all", "active", "sele"];
+
+    fn parse(argument: &'a str) -> Result<Self, String> {
+        if let Some(quoted) = argument.strip_prefix('"') {
+            return quoted
+                .strip_suffix('"')
+                .filter(|name| !name.is_empty())
+                .map(Self::Name)
+                .ok_or_else(|| "usage: quote the complete scene name".into());
+        }
+        if let Some(id) = argument.strip_prefix('#') {
+            return id
+                .parse()
+                .map(Self::Node)
+                .map_err(|_| "usage: # followed by an ID from scene list".into());
+        }
+        Ok(match argument.to_ascii_lowercase().as_str() {
+            "" | "all" => Self::All,
+            "active" => Self::Active,
+            "sele" | "(sele)" => Self::Selected,
+            _ => Self::Name(argument),
+        })
+    }
+
+    pub(super) fn console_text(self) -> String {
+        match self {
+            Self::All => "all".into(),
+            Self::Active => "active".into(),
+            Self::Selected => "sele".into(),
+            Self::Node(id) => format!("#{id}"),
+            Self::Name(name) => format!("\"{name}\""),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -136,12 +182,15 @@ impl<'a> Command<'a> {
                     _ => Err(pan_usage()),
                 }
             }
-            "zoom" => arguments
-                .parse::<f32>()
-                .ok()
-                .filter(|value| value.is_finite())
-                .map(|value| Self::Zoom(value.max(0.05)))
-                .ok_or_else(|| "zoom requires a finite scale".into()),
+            "zoom" | "orient" => match arguments.parse::<f32>() {
+                Ok(value) if name == "zoom" && !value.is_finite() => {
+                    Err("zoom scale must be finite".into())
+                }
+                // Integer scene IDs use an explicit prefix to keep `zoom N` replayable.
+                Ok(value) if name == "zoom" => Ok(Self::Zoom(value.max(0.05))),
+                _ => CameraTarget::parse(arguments)
+                    .map(|target| Self::Frame(target, name == "orient")),
+            },
             "panel" => {
                 if arguments == "hide" {
                     Ok(Self::Panel(None))
@@ -244,6 +293,10 @@ impl Command<'_> {
             }
             Self::Pan([x, y]) => format!("pan {x} {y}"),
             Self::Zoom(value) => format!("zoom {value}"),
+            Self::Frame(target, orient) => {
+                let command = if orient { "orient" } else { "zoom" };
+                format!("{command} {}", target.console_text())
+            }
             Self::Panel(panel) => format!(
                 "panel {}",
                 panel.map_or_else(|| "hide".into(), |panel| panel.title().to_ascii_lowercase())
@@ -412,6 +465,7 @@ impl AxmolApp {
                 self.dirty = true;
                 Ok(())
             }
+            Command::Frame(target, orient) => self.frame_target(target, orient),
             Command::Panel(panel) => {
                 self.sidebar_panel = panel;
                 Ok(())

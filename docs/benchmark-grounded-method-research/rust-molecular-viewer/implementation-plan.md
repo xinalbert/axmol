@@ -173,6 +173,7 @@ Python 或第三方工具可以用于生成固定回归样本和比较解析输�
 M0 曾用双球原型验证 color/depth pass。当前桌面 GPU 视口已绘制真实分子，PNG 读取含 egui 叠加层的显示帧。
 
 3. 桌面 OrbitCamera 已支持透视和正交投影。两种投影共享视口坐标变换、裁剪与拾取，正交模式可保存到会话 1.4。左键拖动旋转，右键拖动整体平移，释放时以 `pan X Y` 记录最终平移偏移量。
+   `zoom` 和 `orient` 默认适配所有可见对象，也接受 `active`、`sele`、对象或组的名称及 `#ID`。`orient` 按当前帧目标原子坐标的未加权主轴调整朝向。桌面菜单的 Fit Scene 等同于 `zoom all`。
 4. 桌面 `Command::Load`、`Command::Select`、`Command::Color` 已接入控制台、GUI 和相应的启动入口。库层共享执行由 M5 的 API1-CMD 承接。
 5. PDB adapter 已覆盖作者编号、插入码、altloc、occupancy、B-factor、CRYST1、CONECT、TER 与按身份匹配的多 model。基础 mmCIF adapter 已覆盖 `_atom_site`、`_cell`、`_struct_conn` 和同一身份的多 model 对齐。二者都保留蛋白螺旋与 β 链文件区间。固定的 RCSB 1CRN PDB/mmCIF snapshot 已验证这些当前范围；其余 mmCIF category 或第三方 parser 的适配成本尚未评估。
 6. 用 GPU 绘制球实例并验证整数 ID 附件和异步读回。

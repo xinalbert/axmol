@@ -29,6 +29,7 @@
 | DROP1 | completed | 窗口消费 egui 文件拖放事件并执行 Open 或 Add | 通过 egui 拖放事件回归及 3 项原生打开／追加回归。用户的 1HQ3 通过原生 `--open` 载入并导出 PNG | Finder 手势未自动复测 |
 | CAM1 | completed | 透视与正交投影 | CPU、Metal、拾取、原生 PNG 和旧会话兼容通过 | 默认透视，正交状态存入 1.4 |
 | CAM2 | completed | 右键拖动平移场景，左键拖动旋转 | 2× DPI 鼠标手势、视口边界与命令重放，macOS Metal 和 CPU 原生窗口像素对照通过 | `pan X Y` 使用现有会话相机字段 |
+| CAM3 | completed | `zoom` 和 `orient` 支持全场景、活动对象、选区和指定对象或组 | 目标解析、正交和透视主轴取景、Tab 补全、Metal PNG 与会话重开通过 | 默认 `all`，[命令速查](../user-guide/desktop-commands.md#相机取景) |
 | BOND1 | completed | 线框键级、半键及键拾取 | 双键、三键、芳香虚实线、C–O 分色及相同源原子编号的双对象拾取 | 各线段共享其所属键的拾取身份 |
 | DSSP1 | completed | `mkdssp` 逐帧计算、来源切换和 cartoon 接入 | 1CRN 的 46 个原码全部吻合，缺失主链和旧任务失效回归及 Metal 双帧 PNG 通过 | 参考版本 4.6.1，保留原文件注释 |
 | DSSP2 | completed | 无二级结构注释的蛋白记录默认计算 DSSP | 文件注释优先、配体跳过、默认逐帧 PNG、命令切换 | 使用已有后台计算 |

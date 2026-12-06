@@ -845,6 +845,114 @@ impl Camera {
     }
 }
 
+pub(super) fn fit_atoms(
+    camera: &Camera,
+    atoms: &[&AtomView],
+    aspect: f32,
+    orient: bool,
+) -> Option<Camera> {
+    let mut lo = [f32::INFINITY; 3];
+    let mut hi = [f32::NEG_INFINITY; 3];
+    for atom in atoms {
+        for axis in 0..3 {
+            lo[axis] = lo[axis].min(atom.pos[axis] - atom.radius);
+            hi[axis] = hi[axis].max(atom.pos[axis] + atom.radius);
+        }
+    }
+    let center = std::array::from_fn(|axis| lo[axis].midpoint(hi[axis]));
+    let radius = atoms.iter().fold(0.0_f32, |radius, atom| {
+        let offset = std::array::from_fn(|axis| atom.pos[axis] - center[axis]);
+        radius.max(dot(offset, offset).sqrt() + atom.radius)
+    });
+    if atoms.is_empty() || !center.into_iter().all(f32::is_finite) || !radius.is_finite() {
+        return None;
+    }
+
+    let mut camera = camera.clone();
+    if orient && let Some(axes) = principal_axes(atoms, center) {
+        camera.set_orientation(axes).ok()?;
+    }
+    let slope = (camera.fov_deg.to_radians() * 0.5).tan().max(1e-3) * aspect.min(1.0);
+    let radius = radius * 1.1;
+    let distance = if camera.projection.is_perspective() {
+        // The limiting ray is tangent to the bounding sphere.
+        (radius / slope).hypot(radius)
+    } else {
+        radius / slope
+    };
+    if !distance.is_finite() {
+        return None;
+    }
+    camera.fit_at(center, radius);
+    camera.distance = distance.max(10.0);
+    Some(camera)
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "unit eigenvectors fit in the f32 camera basis"
+)]
+fn principal_axes(atoms: &[&AtomView], origin: [f32; 3]) -> Option<[[f32; 3]; 3]> {
+    // Center in f64 before computing the unweighted covariance of atom positions.
+    let offset = |atom: &AtomView, axis: usize| f64::from(atom.pos[axis]) - f64::from(origin[axis]);
+    let count = atoms.iter().map(|_| 1.0).sum::<f64>();
+    let mean: [f64; 3] = std::array::from_fn(|axis| {
+        atoms.iter().map(|atom| offset(atom, axis)).sum::<f64>() / count
+    });
+    let mut covariance = [[0.0; 3]; 3];
+    for atom in atoms {
+        let delta: [f64; 3] = std::array::from_fn(|axis| offset(atom, axis) - mean[axis]);
+        for (i, row) in covariance.iter_mut().enumerate() {
+            for (j, entry) in row.iter_mut().enumerate() {
+                *entry += delta[i] * delta[j];
+            }
+        }
+    }
+    let trace = covariance[0][0] + covariance[1][1] + covariance[2][2];
+    if trace <= f64::EPSILON {
+        return None;
+    }
+
+    // Jacobi rotations diagonalize the symmetric 3×3 covariance matrix.
+    let mut axes = [[1.0_f64, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    for _ in 0..10 {
+        for (i, j) in [(0, 1), (0, 2), (1, 2)] {
+            let off = covariance[i][j];
+            if off.abs() <= trace * 1e-12 {
+                continue;
+            }
+            let delta = covariance[j][j] - covariance[i][i];
+            let tangent = 2.0 * off / (delta + delta.hypot(2.0 * off).copysign(delta));
+            let cosine = 1.0 / tangent.hypot(1.0);
+            let sine = tangent * cosine;
+            covariance[i][i] -= tangent * off;
+            covariance[j][j] += tangent * off;
+            covariance[i][j] = 0.0;
+            covariance[j][i] = 0.0;
+            let k = 3 - i - j;
+            let [a, b] = [covariance[k][i], covariance[k][j]];
+            covariance[k][i] = cosine * a - sine * b;
+            covariance[i][k] = covariance[k][i];
+            covariance[k][j] = sine * a + cosine * b;
+            covariance[j][k] = covariance[k][j];
+            let [a, b] = [axes[i], axes[j]];
+            axes[i] = std::array::from_fn(|k| cosine * a[k] - sine * b[k]);
+            axes[j] = std::array::from_fn(|k| sine * a[k] + cosine * b[k]);
+        }
+    }
+    let mut order = [0, 1, 2];
+    order.sort_by(|&a, &b| covariance[b][b].total_cmp(&covariance[a][a]));
+    let [right, up, _] = order.map(|index| {
+        let direction = axes[index];
+        let largest = direction
+            .into_iter()
+            .max_by(|a, b| a.abs().total_cmp(&b.abs()))
+            .unwrap_or(1.0);
+        direction.map(|value| (value * 1.0_f64.copysign(largest)) as f32)
+    });
+    Some([right, up, cross(right, up)])
+}
+
 fn trackball_point([x, y]: [f32; 2]) -> [f32; 3] {
     let radius_squared = x * x + y * y;
     if radius_squared < 1.0 {
@@ -893,7 +1001,42 @@ pub(crate) fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
 
 #[cfg(test)]
 mod camera_tests {
-    use super::Camera;
+    use super::{Camera, Molecule, ProjectionMode, dot, fit_atoms};
+
+    #[test]
+    fn principal_axis_fit_respects_projection_and_narrow_aspect() {
+        use axmol_io::{ImportFormat, import_text};
+        let xyz = "4\ntilted rectangle\nC 14 26 10\nC 16 24 10\nC 6 14 10\nC 4 16 10\n";
+        let result = import_text(ImportFormat::Xyz, xyz).unwrap();
+        let mol = Molecule::from_structure(&result.structures()[0], 0, "tilted rectangle");
+        let atoms = mol.atoms.iter().collect::<Vec<_>>();
+        for projection in [ProjectionMode::Perspective, ProjectionMode::Orthographic] {
+            let camera = Camera {
+                projection,
+                ..Camera::default()
+            };
+            let oriented = fit_atoms(&camera, &atoms, 0.4, true).unwrap();
+            let diagonal = std::f32::consts::FRAC_1_SQRT_2;
+            assert!(dot(oriented.axes[0], [diagonal, diagonal, 0.0]).abs() > 0.9999);
+            assert!(oriented.axes[2][2].abs() > 0.9999);
+            assert_eq!(oriented.target, Some([10.0, 20.0, 10.0]));
+            let fitted = fit_atoms(&oriented, &atoms, 0.4, false).unwrap();
+            assert_eq!(fitted.axes, oriented.axes);
+            assert_eq!(fitted.projection, projection);
+            for atom in &atoms {
+                for basis in fitted.axes {
+                    for sign in [-1.0, 1.0] {
+                        let end = std::array::from_fn(|axis| {
+                            atom.pos[axis] + sign * atom.radius * basis[axis]
+                        });
+                        let point = fitted.project(end, mol.center, 200.0, 500.0).unwrap();
+                        assert!((0.0..200.0).contains(&point.x));
+                        assert!((0.0..500.0).contains(&point.y));
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn trackball_follows_drag_in_screen_coordinates() {

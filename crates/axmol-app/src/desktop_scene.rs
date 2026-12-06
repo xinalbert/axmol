@@ -6,8 +6,9 @@ use axmol_app::{Document, InstanceKey, ObjectKey, SceneAtomRef};
 use axmol_io::ImportResult;
 
 use crate::{
-    AxmolApp, LoadedFile, Measure, Measurement, Molecule, Style, representation::Backbone,
-    selection::SelStore, view_edit::History, viewport::RenderObject,
+    AxmolApp, LoadedFile, Measure, Measurement, Molecule, Style, command::CameraTarget,
+    representation::Backbone, scene::fit_atoms, selection::SelStore, view_edit::History,
+    viewport::RenderObject,
 };
 
 impl LoadedFile {
@@ -302,6 +303,62 @@ impl AxmolApp {
                 label
             });
         }
+    }
+
+    pub(super) fn frame_target(
+        &mut self,
+        target: CameraTarget<'_>,
+        orient: bool,
+    ) -> Result<(), String> {
+        let nodes = match target {
+            CameraTarget::All | CameraTarget::Selected => None,
+            CameraTarget::Active => {
+                Some(vec![self.loaded.as_ref().ok_or("no active object")?.node])
+            }
+            CameraTarget::Node(id) => Some(self.object_tree.targets(id)?),
+            CameraTarget::Name(name) => {
+                let mut matches = self
+                    .object_tree
+                    .nodes()
+                    .iter()
+                    .filter(|node| node.name == name);
+                let node = matches
+                    .next()
+                    .ok_or_else(|| format!("unknown scene name {name:?}; use scene list"))?;
+                if matches.next().is_some() {
+                    return Err(format!(
+                        "ambiguous scene name {name:?}; use #ID from scene list"
+                    ));
+                }
+                Some(self.object_tree.targets(node.id)?)
+            }
+        };
+        let atoms = self
+            .visible_objects()
+            .filter(|(file, _)| nodes.as_ref().is_none_or(|ids| ids.contains(&file.node)))
+            .flat_map(|(_, view)| {
+                let molecule = view.molecule;
+                molecule
+                    .atoms
+                    .iter()
+                    .zip(&molecule.visible)
+                    .zip(&molecule.selected)
+            })
+            .filter(|&((atom, visible), selected)| {
+                atom.present && *visible && (!matches!(target, CameraTarget::Selected) || *selected)
+            })
+            .map(|((atom, _), _)| atom)
+            .collect::<Vec<_>>();
+        let camera = fit_atoms(
+            &self.cam,
+            &atoms,
+            self.viewport.aspect_ratio().unwrap_or(1.0),
+            orient,
+        )
+        .ok_or("camera target has no visible atom coordinates to fit")?;
+        self.cam = camera;
+        self.dirty = true;
+        Ok(())
     }
 
     pub(super) fn fit_scene(&mut self) {

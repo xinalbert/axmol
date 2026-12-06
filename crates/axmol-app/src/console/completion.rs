@@ -2,7 +2,9 @@ use std::ops::Range;
 
 use crate::{
     appearance::{Appearance, Light, Lighting},
+    command::CameraTarget,
     elements,
+    object_tree::Node,
     scalar_color::ScalarField,
     scene::Representation,
     surface::{SurfaceDrawMode, SurfaceKind},
@@ -46,6 +48,7 @@ pub(super) const COMMANDS: &[&str] = &[
     "objects",
     "open",
     "open_session",
+    "orient",
     "orientation",
     "pan",
     "panel",
@@ -146,10 +149,12 @@ fn candidates(before: &str) -> Vec<&'static str> {
             "background",
             "bg_color",
             "lighting",
+            "orient",
             "scene",
             "select",
             "sele",
             "sequence",
+            "zoom",
         ],
         ("open" | "load", []) => vec!["demo"],
         ("projection", []) => vec!["perspective", "orthographic"],
@@ -212,9 +217,17 @@ pub(super) struct Completion {
 }
 
 impl Completion {
-    pub fn at(input: &str, cursor: usize) -> Option<Self> {
+    pub fn at(input: &str, cursor: usize, nodes: &[Node]) -> Option<Self> {
         let left = input.get(..cursor)?;
         let right = input.get(cursor..)?;
+        let command = input.trim_start();
+        if let Some((name, argument)) = command.split_once(char::is_whitespace)
+            && (name.eq_ignore_ascii_case("zoom") || name.eq_ignore_ascii_case("orient"))
+        {
+            let start = input.len() - argument.trim_start().len();
+            let prefix = input.get(start..cursor)?;
+            return Self::camera_target(start..input.len(), prefix, nodes);
+        }
         if left.matches('"').count() % 2 != 0 {
             return None;
         }
@@ -229,6 +242,38 @@ impl Completion {
             .map(str::to_owned)
             .collect();
         Self::from_choices(start..end, choices)
+    }
+
+    fn camera_target(range: Range<usize>, prefix: &str, nodes: &[Node]) -> Option<Self> {
+        let quoted = prefix.starts_with('"');
+        let prefix = prefix.trim().trim_matches('"').to_ascii_lowercase();
+        let mut choices = Vec::new();
+        if !quoted {
+            choices.extend(
+                CameraTarget::KEYWORDS
+                    .into_iter()
+                    .filter(|name| name.starts_with(&prefix))
+                    .map(str::to_owned),
+            );
+        }
+        for node in nodes {
+            if !quoted && prefix.starts_with('#') {
+                let id = CameraTarget::Node(node.id).console_text();
+                if id.starts_with(&prefix) {
+                    choices.push(id);
+                }
+            } else if node.name.to_ascii_lowercase().starts_with(&prefix) {
+                choices.push(CameraTarget::Name(&node.name).console_text());
+            }
+        }
+        let mut completion = Self::from_choices(range, choices)?;
+        completion.choices.sort_by_key(|choice| {
+            CameraTarget::KEYWORDS
+                .iter()
+                .position(|&keyword| keyword == choice)
+                .unwrap_or(CameraTarget::KEYWORDS.len())
+        });
+        Some(completion)
     }
 
     fn from_choices(range: Range<usize>, mut choices: Vec<String>) -> Option<Self> {

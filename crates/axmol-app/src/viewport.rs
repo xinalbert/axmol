@@ -526,6 +526,17 @@ impl Viewport {
         changed
     }
 
+    pub(super) fn aspect_ratio(&self) -> Option<f32> {
+        self.layout.map(|layout| {
+            let rect = layout.rect();
+            if rect.width() > 0.0 && rect.height() > 0.0 {
+                rect.width() / rect.height()
+            } else {
+                1.0
+            }
+        })
+    }
+
     pub fn clear(&mut self) {
         self.picks.invalidate();
         self.cpu_texture = None;

@@ -66,6 +66,58 @@ fn two_objects() -> AxmolApp {
     app
 }
 
+#[test]
+fn camera_commands_fit_visible_scene_targets_and_preserve_focus() {
+    let mut app = two_objects();
+    let active = app.loaded.as_ref().unwrap().node;
+    let left = app.other_objects[0].file.node;
+    let original_axes = app.cam.axes;
+    app.run_command("zoom ALL");
+    let all_distance = app.cam.distance;
+    let all_x = app.cam.target.unwrap()[0];
+    assert!(all_x.abs() < 1.0);
+    app.run_command("pan 20 40");
+    app.run_command("zoom");
+    assert_eq!(app.cam.pan.map(f32::to_bits), [0; 2]);
+    assert_eq!(app.cam.distance.to_bits(), all_distance.to_bits());
+
+    app.run_command("zoom active");
+    assert_eq!(app.cam.target, Some([3.0, 0.0, 0.0]));
+    assert!(app.cam.distance < all_distance);
+    app.run_command("zoom fixture.pdb");
+    assert!(app.log.last().unwrap().contains("ambiguous scene name"));
+    assert_eq!(app.cam.target, Some([3.0, 0.0, 0.0]));
+
+    app.run_command(&format!("zoom #{left}"));
+    assert_eq!(app.cam.target, Some([-3.0, 0.0, 0.0]));
+    let group = app.object_tree.add("Left side", true).unwrap();
+    app.object_tree.move_into(left, Some(group)).unwrap();
+    app.run_command("zoom \"Left side\"");
+    assert_eq!(app.cam.target, Some([-3.0, 0.0, 0.0]));
+    app.run_command(&format!("scene hide {group}"));
+    app.run_command("scene fit");
+    assert_eq!(app.cam.target, Some([3.0, 0.0, 0.0]));
+
+    app.run_command(&format!("scene show {group}"));
+    app.run_command("select sele, elem C");
+    app.run_command("zoom (sele)");
+    assert_eq!(app.cam.target, Some([-3.0, 0.0, 0.0]));
+    app.other_objects[0].molecule.visible[0] = false;
+    app.run_command("orient sele");
+    assert!(
+        app.log
+            .last()
+            .unwrap()
+            .contains("no visible atom coordinates")
+    );
+    assert_eq!(app.cam.target, Some([-3.0, 0.0, 0.0]));
+
+    app.run_command("zoom 2");
+    assert_eq!(app.cam.zoom.to_bits(), 2.0_f32.to_bits());
+    assert_eq!(app.cam.axes, original_axes);
+    assert_eq!(app.loaded.as_ref().unwrap().node, active);
+}
+
 fn frame<'a>(app: &'a AxmolApp, additional: &'a [RenderObject<'a>]) -> viewport::Frame<'a> {
     viewport::Frame {
         active_visible: true,

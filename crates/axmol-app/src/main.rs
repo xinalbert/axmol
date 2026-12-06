@@ -74,6 +74,11 @@ use crate::{
 };
 
 const DEMO_PDB: &str = include_str!("../assets/1tii.pdb");
+const CAMERA_HELP: [&str; 3] = [
+    "zoom [TARGET] | scene fit  fit the visible atoms and keep the camera orientation",
+    "orient [TARGET]  fit the visible atoms and align their principal axes",
+    "zoom N  replay a zoom scale; TARGET defaults to all and accepts active, sele, a scene name, or #ID",
+];
 
 #[derive(Default)]
 struct Measure {
@@ -1333,6 +1338,11 @@ impl AxmolApp {
                 }
             }
             "help" if args.as_slice() == ["sequence"] => self.say(sequence_panel::HELP),
+            "help" if matches!(args.as_slice(), ["zoom" | "orient"]) => {
+                for line in CAMERA_HELP {
+                    self.say(line);
+                }
+            }
             "help" => {
                 for h in [
                     "select <expr>    e.g. select elem C, chain A, resi 10-20",
@@ -1350,7 +1360,9 @@ impl AxmolApp {
                     "projection [perspective|orthographic]  camera projection",
                     "orientation RX RY RZ UX UY UZ BX BY BZ  camera axes",
                     "pan X Y          absolute viewport offset in pixels (right and down positive)",
-                    "zoom N           replay a zoom scale",
+                    CAMERA_HELP[0],
+                    CAMERA_HELP[1],
+                    CAMERA_HELP[2],
                     "console width N | sequence height N | scene panel width N",
                     "panel scene|representation|measurements|load|hide",
                     "import_text FORMAT [\"name\",\"contents\"]",
@@ -2360,6 +2372,23 @@ impl eframe::App for AxmolApp {
             && !self.playback.is_playing()
             && !self.dssp_pending()
         {
+            if self.viewport.aspect_ratio().is_none()
+                && self.commands.front().is_some_and(|raw| {
+                    let raw = raw.trim();
+                    let line = raw.strip_prefix("> ").unwrap_or(raw).trim();
+                    let (name, args) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+                    matches!(
+                        Command::parse(&name.to_ascii_lowercase(), args.trim()),
+                        Some(Ok(
+                            Command::Frame(..) | Command::Scene(object_panel::SceneCommand::Fit)
+                        ))
+                    )
+                })
+            {
+                // Let the viewport lay out the loaded scene before computing its fit.
+                ctx.request_repaint();
+                break;
+            }
             let Some(command) = self.commands.pop_front() else {
                 break;
             };
@@ -2468,7 +2497,7 @@ impl AxmolApp {
         }
         panel.show(ui, |ui| {
             egui::Panel::bottom("console_input").show(ui, |ui| {
-                if let Some(command) = self.console.show(ui) {
+                if let Some(command) = self.console.show(ui, self.object_tree.nodes()) {
                     self.run_command(&command);
                     ui.ctx().request_repaint();
                 }
