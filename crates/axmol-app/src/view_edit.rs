@@ -2,8 +2,8 @@ use std::collections::VecDeque;
 
 use crate::{
     AxmolApp,
-    measurement::{MEASUREMENT_LIMIT, Measurement, valid_name},
-    scene::{Molecule, Representation},
+    measurement::{MEASUREMENT_LIMIT, Measurement, SceneMeasurement, valid_name},
+    scene::{Molecule, Representation, Style},
     selection::is_water_residue,
 };
 
@@ -16,6 +16,10 @@ pub(super) enum ViewEdit<'a> {
     Measurement {
         name: String,
         value: Option<Measurement>,
+    },
+    SceneMeasurement {
+        name: String,
+        value: Option<SceneMeasurement>,
     },
     Undo,
 }
@@ -75,6 +79,36 @@ pub(super) struct History {
 impl History {
     pub(super) fn is_empty(&self) -> bool {
         self.patches.is_empty()
+    }
+
+    pub(super) fn edit_scoped_representation(
+        &mut self,
+        molecule: &mut Molecule,
+        style: &Style,
+        kind: Representation,
+        slots: &[usize],
+        show: bool,
+    ) {
+        if slots
+            .iter()
+            .all(|&slot| molecule.representation_at(style, kind, slot) == show)
+        {
+            return;
+        }
+        let enabled = style.representation(kind);
+        let previous = &mut molecule.representation_masks[kind as usize];
+        let mut next = previous
+            .clone()
+            .unwrap_or_else(|| vec![enabled; molecule.atoms.len()]);
+        for &slot in slots {
+            next[slot] = show;
+        }
+        let mask = previous.replace(next);
+        self.push(Patch::Representations(vec![RepresentationPatch {
+            kind,
+            show: enabled,
+            mask,
+        }]));
     }
 
     fn push(&mut self, patch: Patch) -> bool {
@@ -137,6 +171,9 @@ impl AxmolApp {
                 self.dirty = true;
                 Patch::Measurement(name, previous)
             }
+            ViewEdit::SceneMeasurement { name, value } => {
+                return self.edit_scene_measurement(name, value);
+            }
             ViewEdit::Undo => return self.undo_view(),
         };
         if !self.history.push(patch) {
@@ -189,6 +226,13 @@ impl AxmolApp {
                 mask: next,
             });
             self.style.set_representation(kind, new_show);
+            if kind == Representation::Surface
+                && !show
+                && scope.is_none()
+                && let Some(file) = &self.loaded
+            {
+                self.viewport.forget_surface(file.node);
+            }
             if show
                 && (kind.is_backbone() || kind == Representation::Surface)
                 && !self.viewport.gpu_enabled()

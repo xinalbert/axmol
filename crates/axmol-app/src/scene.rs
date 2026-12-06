@@ -5,9 +5,11 @@
 //! existing `axmol-io` parsers; per-atom state (selection/visibility/colour)
 //! lives here, not in the topology.
 
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 
-use axmol_core::{Atom, BondOrder, BondSource, ResidueKey};
+use crate::commands::Color;
+
+use axmol_core::{Atom, BondKind, BondOrder, BondSource, ResidueKey};
 use axmol_io::{ImportFormat, ImportedStructure};
 
 use crate::{
@@ -48,13 +50,13 @@ pub struct BondView {
     pub a: usize,
     pub b: usize,
     pub order: BondOrder,
+    pub kind: BondKind,
     pub source: BondSource,
 }
 
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
-)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(feature = "desktop", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "desktop", serde(rename_all = "snake_case"))]
 pub enum Representation {
     Sticks,
     Spheres,
@@ -103,7 +105,7 @@ pub struct Molecule {
     pub atoms: Vec<AtomView>,
     pub bonds: Vec<BondView>,
     pub explicit_bond_table: bool,
-    pub draw_unbonded_xyz_atoms: bool,
+    pub draw_unbonded_atoms: bool,
     pub selected: Vec<bool>,
     pub highlight_selection: bool,
     pub visible: Vec<bool>,
@@ -128,9 +130,9 @@ impl Molecule {
                     .atoms
                     .iter()
                     .map(|atom| {
-                        !crate::selection::is_water_residue(&atom.residue_name)
+                        !crate::residue_class::is_water_residue(&atom.residue_name)
                             && (!cartoon
-                                || !crate::selection::is_polymer_residue(&atom.residue_name))
+                                || !crate::residue_class::is_polymer_residue(&atom.residue_name))
                     })
                     .collect();
                 let visible = mask.iter().any(|&show| show);
@@ -214,17 +216,19 @@ impl Molecule {
                     a: ia,
                     b: ib,
                     order: b.order(),
+                    kind: b.kind(),
                     source: b.source(),
                 })
             })
             .collect();
         let explicit_bond_table = structure.has_explicit_bond_table();
+        let format = structure.provenance().format();
         let mut mol = Molecule {
             name: name.to_string(),
             atoms,
             bonds,
             explicit_bond_table,
-            draw_unbonded_xyz_atoms: structure.provenance().format() == ImportFormat::Xyz,
+            draw_unbonded_atoms: draw_unbonded_atoms(format),
             selected: vec![false; n],
             highlight_selection: true,
             visible: vec![true; n],
@@ -234,27 +238,7 @@ impl Molecule {
             center: [0.0; 3],
             radius: 10.0,
         };
-        mol.bonds.retain(|b| b.a < n && b.b < n);
-        // A real molecule has about as many bonds as atoms. PDB files with no
-        // (or almost no) CONECT records need distance-derived bonding, which is
-        // also what the target does for files lacking connectivity.
-        if !explicit_bond_table && mol.bonds.is_empty() {
-            mol.bonds = infer_bonds(&mol.atoms, topo.atoms(), CONNECT_CUTOFF);
-        } else if !explicit_bond_table && mol.bonds.len() * 4 < n {
-            let mut have: Vec<(usize, usize)> = mol
-                .bonds
-                .iter()
-                .map(|b| (b.a.min(b.b), b.a.max(b.b)))
-                .collect();
-            have.sort_unstable();
-            have.dedup();
-            for b in infer_bonds(&mol.atoms, topo.atoms(), CONNECT_CUTOFF) {
-                let key = (b.a.min(b.b), b.a.max(b.b));
-                if have.binary_search(&key).is_err() {
-                    mol.bonds.push(b);
-                }
-            }
-        }
+        infer_missing_bond_views(&mut mol, structure);
 
         mol.color = mol
             .atoms
@@ -323,9 +307,7 @@ impl Molecule {
     }
 
     pub fn color_cpk(&mut self) {
-        for (i, a) in self.atoms.iter().enumerate() {
-            self.color[i] = elements::cpk_color(&a.symbol);
-        }
+        self.color = self.palette(Color::Element);
         self.explicit_color.fill(true);
     }
 
@@ -335,16 +317,15 @@ impl Molecule {
     }
 
     pub fn chain_colors(&self) -> Vec<[f32; 3]> {
-        let chains: BTreeSet<_> = self.atoms.iter().map(|a| a.chain_id.as_str()).collect();
-        let palette: std::collections::HashMap<_, _> = chains
-            .into_iter()
-            .enumerate()
-            .map(|(index, chain)| (chain, chain_color(index)))
-            .collect();
-        self.atoms
-            .iter()
-            .map(|atom| palette[atom.chain_id.as_str()])
-            .collect()
+        self.palette(Color::Chain)
+    }
+
+    pub fn palette(&self, color: Color) -> Vec<[f32; 3]> {
+        color.palette(
+            self.atoms
+                .iter()
+                .map(|atom| (atom.z, atom.chain_id.as_str())),
+        )
     }
 
     pub fn selection_report(&self) -> String {
@@ -360,32 +341,8 @@ impl Molecule {
 
 impl AtomView {
     pub fn is_water_oxygen(&self) -> bool {
-        self.z == 8 && crate::selection::is_water_residue(&self.residue_name)
+        self.z == 8 && crate::residue_class::is_water_residue(&self.residue_name)
     }
-}
-
-const CHAIN_PALETTE: [[f32; 3]; 8] = [
-    [0.95, 0.35, 0.35],
-    [0.35, 0.75, 0.95],
-    [0.45, 0.85, 0.45],
-    [0.95, 0.75, 0.30],
-    [0.80, 0.45, 0.90],
-    [0.40, 0.85, 0.80],
-    [0.95, 0.55, 0.75],
-    [0.70, 0.75, 0.35],
-];
-
-fn chain_color(index: usize) -> [f32; 3] {
-    if let Some(&color) = CHAIN_PALETTE.get(index) {
-        return color;
-    }
-    // Space additional hues around the color wheel without repeating the palette.
-    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
-    let hue = ((index as f64 * 0.618_033_988_749_895).fract()) as f32;
-    [0.0, 2.0 / 3.0, 1.0 / 3.0].map(|offset| {
-        let phase = (hue + offset).fract();
-        0.90 - 0.48 * (6.0 * (phase - 0.5).abs() - 1.0).clamp(0.0, 1.0)
-    })
 }
 
 /// Bond capacity of an element, mirroring the clamp the target applies to
@@ -395,6 +352,65 @@ fn chain_color(index: usize) -> [f32; 3] {
 /// negative or missing becomes 6. Label: observed.
 fn max_bonds(z: u8) -> u8 {
     elements::max_bonds(z)
+}
+
+fn infer_missing_bond_views(mol: &mut Molecule, structure: &ImportedStructure) {
+    // PDB files with no (or almost no) CONECT records need distance-derived
+    // bonding. Component templates can be sparse, so they do not satisfy the
+    // legacy connectivity threshold on their own.
+    if !structure.infers_missing_bonds() {
+        return;
+    }
+
+    let topology = structure.topology();
+    let suppressed: HashSet<_> = structure
+        .suppressed_bonds()
+        .iter()
+        .filter_map(|&[a, b]| {
+            let a = topology.atom_index(a)?.get();
+            let b = topology.atom_index(b)?.get();
+            Some((a.min(b), a.max(b)))
+        })
+        .collect();
+    let mut template_atoms = vec![false; mol.atoms.len()];
+    let existing: std::collections::HashSet<_> = mol
+        .bonds
+        .iter()
+        .map(|bond| {
+            if bond.source == BondSource::ComponentDictionary {
+                template_atoms[bond.a] = true;
+                template_atoms[bond.b] = true;
+            }
+            (bond.a.min(bond.b), bond.a.max(bond.b))
+        })
+        .collect();
+    let inferred = infer_bonds(
+        &mol.atoms,
+        topology.atoms(),
+        CONNECT_CUTOFF,
+        &template_atoms,
+        &suppressed,
+    );
+    mol.bonds.extend(
+        inferred
+            .into_iter()
+            .filter(|bond| !existing.contains(&(bond.a, bond.b))),
+    );
+}
+
+fn draw_unbonded_atoms(format: ImportFormat) -> bool {
+    matches!(
+        format,
+        ImportFormat::Xyz
+            | ImportFormat::Pdbqt
+            | ImportFormat::Pqr
+            | ImportFormat::CrystalCif
+            | ImportFormat::Cml
+            | ImportFormat::Maestro
+            | ImportFormat::AmberTopology
+            | ImportFormat::CharmmTopology
+            | ImportFormat::Tpr
+    )
 }
 
 fn viewport_positions(
@@ -444,7 +460,13 @@ fn viewport_positions(
 /// Label: observed for the rule and constants, derived for the ordering (the
 /// target's exact neighbour enumeration depends on `connect_mode`, which we
 /// approximate with a plain all-pairs scan).
-fn infer_bonds(atoms: &[AtomView], source: &[Atom], cutoff: f32) -> Vec<BondView> {
+fn infer_bonds(
+    atoms: &[AtomView],
+    source: &[Atom],
+    cutoff: f32,
+    template_atoms: &[bool],
+    suppressed: &HashSet<(usize, usize)>,
+) -> Vec<BondView> {
     let mut left: Vec<u8> = atoms.iter().map(|a| max_bonds(a.z)).collect();
     let mut out = Vec::new();
     for i in 0..atoms.len() {
@@ -455,11 +477,11 @@ fn infer_bonds(atoms: &[AtomView], source: &[Atom], cutoff: f32) -> Vec<BondView
             // Altloc labels describe mutually exclusive conformers within a
             // residue. Unlabelled atoms can belong to either conformer.
             if source[i].residue() == source[j].residue()
-                && let (Some(a), Some(b)) = (
-                    source[i].alternate_location(),
-                    source[j].alternate_location(),
-                )
-                && a != b
+                && ((template_atoms[i] && template_atoms[j])
+                    || source[i]
+                        .alternate_location()
+                        .zip(source[j].alternate_location())
+                        .is_some_and(|(a, b)| a != b))
             {
                 continue;
             }
@@ -480,11 +502,14 @@ fn infer_bonds(atoms: &[AtomView], source: &[Atom], cutoff: f32) -> Vec<BondView
             if atoms[i].z == 1 && atoms[j].z == 1 {
                 continue;
             }
-            if dist - mean <= bond_margin(atoms[i].z, atoms[j].z, cutoff) {
+            if dist - mean <= bond_margin(atoms[i].z, atoms[j].z, cutoff)
+                && !suppressed.contains(&(i, j))
+            {
                 out.push(BondView {
                     a: i,
                     b: j,
                     order: BondOrder::Single,
+                    kind: BondKind::Covalent,
                     source: BondSource::GeometryInferred,
                 });
                 left[i] -= 1;
@@ -510,7 +535,7 @@ fn infer_bonds(atoms: &[AtomView], source: &[Atom], cutoff: f32) -> Vec<BondView
 ///
 /// Label: observed (the 0.2 offsets are the literal immediates 0x3e4ccccd,
 /// 0xbe4ccccd and the `s9`/`s11` sums built at 0x24c150-0x24c17c).
-pub(crate) fn bond_margin(zi: u8, zj: u8, cutoff: f32) -> f32 {
+pub fn bond_margin(zi: u8, zj: u8, cutoff: f32) -> f32 {
     if zi == 1 {
         return cutoff - 0.2;
     }
@@ -522,6 +547,49 @@ pub(crate) fn bond_margin(zi: u8, zj: u8, cutoff: f32) -> f32 {
         margin = cutoff - 0.2;
     }
     margin
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "desktop", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "desktop", serde(rename_all = "snake_case"))]
+pub enum BondValence {
+    #[default]
+    Offset,
+    Symmetric,
+    Off,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "desktop", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "desktop", serde(rename_all = "snake_case"))]
+pub enum AromaticStyle {
+    #[default]
+    Dashed,
+    Solid,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "desktop", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "desktop", serde(deny_unknown_fields))]
+pub struct BondDisplay {
+    pub valence: BondValence,
+    pub aromatic: AromaticStyle,
+    /// Separation as a multiplier of the default lane spacing.
+    pub spacing: f32,
+}
+
+impl BondDisplay {
+    pub const SPACING: std::ops::RangeInclusive<f32> = 0.5..=3.0;
+}
+
+impl Default for BondDisplay {
+    fn default() -> Self {
+        Self {
+            valence: BondValence::Offset,
+            aromatic: AromaticStyle::Dashed,
+            spacing: 1.0,
+        }
+    }
 }
 
 /// Rendering style (mirrors a subset of the target's settings table).
@@ -550,6 +618,7 @@ pub struct Style {
     pub gaussian_radius_scale: f32,
     pub gaussian_isovalue: f32,
     pub surface_opacity: f32,
+    pub bond_display: BondDisplay,
     pub stick_radius: f32,
     pub sphere_scale: f32,
     pub line_width: f32,
@@ -623,6 +692,7 @@ impl Default for Style {
             gaussian_radius_scale: 0.60,
             gaussian_isovalue: 0.20,
             surface_opacity: 1.0,
+            bond_display: BondDisplay::default(),
             stick_radius: 0.25,
             sphere_scale: 1.0,
             line_width: 1.49,
@@ -638,8 +708,9 @@ impl Default for Style {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[cfg_attr(feature = "desktop", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "desktop", serde(rename_all = "snake_case"))]
 pub enum ProjectionMode {
     #[default]
     Perspective,
@@ -647,6 +718,13 @@ pub enum ProjectionMode {
 }
 
 impl ProjectionMode {
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        [Self::Perspective, Self::Orthographic]
+            .into_iter()
+            .find(|mode| name.eq_ignore_ascii_case(mode.name()))
+    }
+
     pub fn is_perspective(self) -> bool {
         self == Self::Perspective
     }
@@ -659,14 +737,14 @@ impl ProjectionMode {
     }
 }
 
-pub(crate) const NEAR: f32 = 1.0e-3;
+pub const NEAR: f32 = 1.0e-3;
 
 /// Orbit camera with distance in angstroms.
 #[derive(Clone, Debug)]
 pub struct Camera {
     /// Camera right, up and backward axes in model space.
-    pub(super) axes: [[f32; 3]; 3],
-    pub(super) target: Option<[f32; 3]>,
+    pub axes: [[f32; 3]; 3],
+    pub target: Option<[f32; 3]>,
     pub distance: f32,
     pub zoom: f32,
     pub fov_deg: f32,
@@ -706,7 +784,7 @@ impl Camera {
         self.axes = Self::axes_from_angles(yaw, pitch);
     }
 
-    pub(super) fn set_orientation(&mut self, axes: [[f32; 3]; 3]) -> Result<(), String> {
+    pub fn set_orientation(&mut self, axes: [[f32; 3]; 3]) -> Result<(), String> {
         let [right, up, back] = axes;
         if !axes.into_iter().flatten().all(f32::is_finite)
             || axes
@@ -822,7 +900,7 @@ impl Camera {
         })
     }
 
-    pub(crate) fn unproject(
+    pub fn unproject(
         &self,
         [x, y]: [f32; 2],
         depth: f32,
@@ -845,33 +923,51 @@ impl Camera {
     }
 }
 
-pub(super) fn fit_atoms(
+pub fn fit_atoms(
     camera: &Camera,
     atoms: &[&AtomView],
     aspect: f32,
     orient: bool,
 ) -> Option<Camera> {
+    let points = atoms.iter().map(|atom| FitPoint {
+        position: atom.pos,
+        radius: atom.radius,
+    });
+    let mut camera = fit_points(camera, points, aspect)?;
+    if orient && let Some(axes) = principal_axes(atoms, camera.target?) {
+        camera.set_orientation(axes).ok()?;
+    }
+    Some(camera)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct FitPoint {
+    pub position: [f32; 3],
+    pub radius: f32,
+}
+
+pub fn fit_points(
+    camera: &Camera,
+    points: impl Iterator<Item = FitPoint> + Clone,
+    aspect: f32,
+) -> Option<Camera> {
     let mut lo = [f32::INFINITY; 3];
     let mut hi = [f32::NEG_INFINITY; 3];
-    for atom in atoms {
+    for point in points.clone() {
         for axis in 0..3 {
-            lo[axis] = lo[axis].min(atom.pos[axis] - atom.radius);
-            hi[axis] = hi[axis].max(atom.pos[axis] + atom.radius);
+            lo[axis] = lo[axis].min(point.position[axis] - point.radius);
+            hi[axis] = hi[axis].max(point.position[axis] + point.radius);
         }
     }
     let center = std::array::from_fn(|axis| lo[axis].midpoint(hi[axis]));
-    let radius = atoms.iter().fold(0.0_f32, |radius, atom| {
-        let offset = std::array::from_fn(|axis| atom.pos[axis] - center[axis]);
-        radius.max(dot(offset, offset).sqrt() + atom.radius)
-    });
-    if atoms.is_empty() || !center.into_iter().all(f32::is_finite) || !radius.is_finite() {
+    if !center.into_iter().all(f32::is_finite) {
         return None;
     }
-
+    let radius = points.fold(0.0_f32, |radius, point| {
+        let offset = std::array::from_fn(|axis| point.position[axis] - center[axis]);
+        radius.max(dot(offset, offset).sqrt() + point.radius)
+    });
     let mut camera = camera.clone();
-    if orient && let Some(axes) = principal_axes(atoms, center) {
-        camera.set_orientation(axes).ok()?;
-    }
     let slope = (camera.fov_deg.to_radians() * 0.5).tan().max(1e-3) * aspect.min(1.0);
     let radius = radius * 1.1;
     let distance = if camera.projection.is_perspective() {
@@ -988,14 +1084,14 @@ fn normalize(v: [f32; 3]) -> [f32; 3] {
     let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).max(1e-9).sqrt();
     [v[0] / l, v[1] / l, v[2] / l]
 }
-pub(crate) fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+pub fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
         a[0] * b[1] - a[1] * b[0],
     ]
 }
-pub(crate) fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+pub fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 

@@ -24,6 +24,192 @@ fn junction() -> Molecule {
 }
 
 #[test]
+fn component_templates_allow_inference_between_adjacent_residues() {
+    use axmol_core::BondSource;
+
+    let input = include_str!("../../tests/fixtures/ring_valence.cif");
+    let (columns, _) = input.split_once("HETATM").unwrap();
+    let peptide = format!(
+        "{columns}ATOM 1 C CA . GLY A 1 CA GLY A 1 ? 0.000 0.000 0.000 1 0 1\n\
+         ATOM 2 C C . GLY A 1 C GLY A 1 ? 1.520 0.000 0.000 1 0 1\n\
+         ATOM 3 N N . ALA A 2 N ALA A 2 ? 2.850 0.000 0.000 1 0 1\n\
+         ATOM 4 C CA . ALA A 2 CA ALA A 2 ? 4.300 0.000 0.000 1 0 1\n\
+         loop_\n_chem_comp_bond.comp_id\n_chem_comp_bond.atom_id_1\n\
+         _chem_comp_bond.atom_id_2\n_chem_comp_bond.value_order\nGLY CA C sing\nALA N CA sing\n",
+    );
+    let imported = axmol_io::import_text(axmol_io::ImportFormat::Mmcif, &peptide).unwrap();
+    let molecule = Molecule::from_structure(&imported.structures()[0], 0, "peptide");
+    assert_eq!(molecule.bonds.len(), 3);
+    assert!(
+        molecule.bonds.iter().any(|bond| {
+            [bond.a, bond.b] == [1, 2] && bond.source == BondSource::GeometryInferred
+        })
+    );
+}
+
+#[test]
+fn component_rings_get_inner_sticks_and_untemplated_bonds_are_inferred() {
+    use crate::render_data::{Primitive, primitives};
+    use axmol_core::{BondOrder, BondSource};
+
+    let input = include_str!("../../tests/fixtures/ring_valence.cif");
+    let imported = axmol_io::import_text(axmol_io::ImportFormat::Mmcif, input).unwrap();
+    let molecule = Molecule::from_structure(&imported.structures()[0], 0, "ring valence");
+    assert_eq!(molecule.bonds.len(), 14);
+    assert_eq!(
+        molecule
+            .bonds
+            .iter()
+            .filter(|bond| bond.order == BondOrder::Aromatic
+                && bond.source == BondSource::ComponentDictionary)
+            .count(),
+        6
+    );
+    assert_eq!(
+        molecule
+            .bonds
+            .iter()
+            .filter(|bond| bond.order == BondOrder::Double
+                && bond.source == BondSource::ComponentDictionary)
+            .count(),
+        3
+    );
+    assert!(
+        molecule
+            .bonds
+            .iter()
+            .any(|bond| [bond.a, bond.b] == [11, 12] && bond.source == BondSource::GeometryInferred)
+    );
+
+    let draw_data = primitives(&molecule, &Style::default(), 0);
+    let cylinders = draw_data
+        .iter()
+        .filter_map(|primitive| match primitive {
+            Primitive::Cylinder {
+                ends,
+                radius,
+                materials,
+            } => Some((*ends, *radius, *materials)),
+            Primitive::Line(_) | Primitive::Sphere { .. } => None,
+        })
+        .collect::<Vec<_>>();
+    let inner_sticks = cylinders
+        .iter()
+        .filter(|(_, radius, materials)| {
+            *radius < 0.1
+                && materials.iter().all(|material| material.slot < 11)
+                && materials[0].slot / 6 == materials[1].slot / 6
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(inner_sticks.len(), 14);
+    for (ends, _, materials) in inner_sticks {
+        let [a, b] = materials.map(|material| material.slot);
+        let center_x = if a < 6 { 0.0 } else { 5.0 };
+        let distance = |p: [f32; 3]| (p[0] - center_x).hypot(p[1]);
+        let midpoint =
+            |[p, q]: [[f32; 3]; 2]| std::array::from_fn(|axis| (p[axis] + q[axis]) * 0.5);
+        let distance_to_center = distance(midpoint(*ends));
+        if a == b {
+            assert!(distance_to_center < 1.1);
+        } else {
+            assert!(distance_to_center < distance(midpoint([a, b].map(|i| molecule.atoms[i].pos))));
+        }
+    }
+
+    let thin_bonds = |primitives: &[Primitive], first: usize, second: usize| {
+        primitives
+            .iter()
+            .filter(|primitive| {
+                matches!(
+                    primitive,
+                    Primitive::Cylinder {
+                        radius,
+                        materials,
+                        ..
+                    } if *radius < 0.1
+                        && ((materials[0].slot == first && materials[1].slot == second)
+                            || (materials[0].slot == second && materials[1].slot == first))
+                )
+            })
+            .count()
+    };
+    assert_eq!(thin_bonds(&draw_data, 13, 14), 1);
+
+    let mut triple_bond = molecule.clone();
+    let bond = triple_bond
+        .bonds
+        .iter_mut()
+        .find(|bond| [bond.a, bond.b] == [13, 14])
+        .unwrap();
+    bond.order = BondOrder::Triple;
+    let triple_primitives = primitives(&triple_bond, &Style::default(), 0);
+    assert_eq!(thin_bonds(&triple_primitives, 13, 14), 2);
+}
+
+#[test]
+fn isolated_valence_and_coordination_have_distinct_geometry() {
+    use crate::{
+        render_data::{Primitive, primitives},
+        scene::{AromaticStyle, BondValence},
+    };
+    use axmol_core::{BondKind, BondOrder};
+
+    let mut mol = junction();
+    mol.bonds.retain(|bond| [bond.a, bond.b] == [0, 1]);
+    mol.atoms[0].pos = [0.0; 3];
+    mol.atoms[1].pos = [4.0, 0.0, 0.0];
+    let cylinders = |mol: &Molecule, style: &Style| {
+        primitives(mol, style, 0)
+            .into_iter()
+            .filter_map(|primitive| match primitive {
+                Primitive::Cylinder {
+                    ends, materials, ..
+                } => Some((ends, materials.map(|material| material.slot))),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let mut style = Style::default();
+    mol.bonds[0].order = BondOrder::Double;
+    let offset = cylinders(&mol, &style);
+    assert_eq!(offset.len(), 2);
+    assert!(offset[0].0[0][1].abs() < f32::EPSILON);
+    assert!(offset[1].0[0][1] > 0.0);
+    style.bond_display.valence = BondValence::Symmetric;
+    style.bond_display.spacing = 2.0;
+    let symmetric = cylinders(&mol, &style);
+    assert_eq!(symmetric.len(), 2);
+    assert!((symmetric[0].0[0][1] + symmetric[1].0[0][1]).abs() < f32::EPSILON);
+    assert!((symmetric[1].0[0][1] - offset[1].0[0][1]).abs() < f32::EPSILON);
+    style.bond_display.valence = BondValence::Off;
+    assert_eq!(cylinders(&mol, &style).len(), 1);
+
+    style.bond_display.valence = BondValence::Offset;
+    mol.bonds[0].order = BondOrder::Aromatic;
+    let dashed = cylinders(&mol, &style);
+    assert_eq!(dashed.len(), 3);
+    assert_eq!(dashed[1].1, [0, 0]);
+    assert_eq!(dashed[2].1, [1, 1]);
+    assert!(dashed[1].0[1][0] < dashed[2].0[0][0]);
+    style.bond_display.aromatic = AromaticStyle::Solid;
+    assert_eq!(cylinders(&mol, &style).len(), 2);
+
+    mol.bonds[0].kind = BondKind::Coordination;
+    let coordination = cylinders(&mol, &style);
+    assert_eq!(coordination.len(), 6);
+    assert!(coordination[..3].iter().all(|(_, slots)| *slots == [0, 0]));
+    assert!(coordination[3..].iter().all(|(_, slots)| *slots == [1, 1]));
+    style.sticks = false;
+    style.lines = true;
+    let lines = primitives(&mol, &style, 0);
+    assert_eq!(lines.len(), 6);
+    assert!(lines.iter().all(|primitive| matches!(
+        primitive, Primitive::Line(line) if line.pick_slot == Some(mol.atoms.len())
+    )));
+}
+
+#[test]
 fn wireframe_keeps_bond_order_colours_and_the_visible_half() {
     use crate::render_data::{Primitive, primitives};
     use axmol_core::BondOrder;

@@ -1,14 +1,14 @@
 //! Desktop projection of Document objects and their per-object view state.
 
-use std::{collections::BTreeMap, path::Path};
+use std::collections::BTreeMap;
 
-use axmol_app::{Document, InstanceKey, ObjectKey, SceneAtomRef};
+use axmol_app::{Document, InstanceKey, ObjectKey, SceneAtomRef, commands::register_structure};
 use axmol_io::ImportResult;
 
 use crate::{
     AxmolApp, LoadedFile, Measure, Measurement, Molecule, Style, command::CameraTarget,
-    representation::Backbone, scene::fit_atoms, selection::SelStore, view_edit::History,
-    viewport::RenderObject,
+    object_tree::NodeId, representation::Backbone, scene::fit_atoms, selection::SelStore,
+    view_edit::History, viewport::RenderObject,
 };
 
 impl LoadedFile {
@@ -23,7 +23,6 @@ impl LoadedFile {
                 identities.push(None);
                 continue;
             }
-            let frame = structure.load_frame(0).map_err(|error| error.to_string())?;
             let base = Self::molecule_name(structure, &name);
             let mut unique = base.to_owned();
             let mut suffix = 2;
@@ -35,8 +34,7 @@ impl LoadedFile {
                 unique = format!("{base} ({suffix})");
                 suffix += 1;
             }
-            let key = document
-                .add_object(unique, structure.shared_topology(), frame)
+            let key = register_structure(document, unique, structure, false)
                 .map_err(|error| error.to_string())?;
             let instance = document
                 .identity_instance(key)
@@ -105,6 +103,7 @@ impl ObjectWorkspace {
 
     pub(super) fn render_object(&self) -> RenderObject<'_> {
         RenderObject {
+            node: self.file.node,
             molecule: &self.molecule,
             style: &self.style,
             backbone: self
@@ -116,26 +115,18 @@ impl ObjectWorkspace {
 }
 
 pub(super) struct ObjectPick {
+    pub node: crate::object_tree::NodeId,
     pub identity: SceneAtomRef,
     pub slot: usize,
     pub label: String,
 }
 
 impl AxmolApp {
-    pub(super) fn append_path(&mut self, path: &Path) -> Result<(), String> {
-        if path.as_os_str().is_empty() {
-            return Err("usage: append <structure file>".into());
-        }
-        let result =
-            axmol_io::import_file(path).map_err(|error| format!("{}: {error}", path.display()))?;
-        let name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("molecule");
-        self.append_result(result, name.to_owned())
-    }
-
-    fn append_result(&mut self, result: ImportResult, name: String) -> Result<(), String> {
+    pub(super) fn append_result(
+        &mut self,
+        result: ImportResult,
+        name: String,
+    ) -> Result<(), String> {
         let structure = result
             .structures()
             .first()
@@ -146,9 +137,8 @@ impl AxmolApp {
         molecule.highlight_selection = self.sele.highlight;
         let mut document = self.document.clone();
         let mut file = LoadedFile::register(&mut document, name, result)?;
-        file.active = Some((0, 0));
         file.node = self.object_tree.add_source(&file.name)?;
-        let (object, instance) = file.identity().ok_or("missing object identity")?;
+        let (object, instance) = file.identities[0].ok_or("missing object identity")?;
         for diagnostic in file.result.diagnostics() {
             self.say(format!(
                 "{}:{}: {}",
@@ -157,27 +147,86 @@ impl AxmolApp {
                 diagnostic.message()
             ));
         }
-        let mut style = Style::default();
-        crate::appearance::copy_appearance(&self.style, &mut style);
-        self.prepare_backbone();
-        if let Some(previous) = self.take_object() {
-            self.other_objects.push(previous);
-        }
         let message = format!(
             "added {} (object {}, instance {})",
             file.name,
             object.get(),
             instance.get()
         );
+        self.install_appended(document, file, molecule);
+        self.say(message);
+        Ok(())
+    }
+
+    pub(super) fn install_appended(
+        &mut self,
+        document: Document,
+        mut file: LoadedFile,
+        molecule: Molecule,
+    ) {
+        file.active = Some((0, 0));
+        let mut style = Style::default();
+        crate::appearance::copy_appearance(&self.style, &mut style);
+        self.prepare_backbone();
+        if let Some(previous) = self.take_object() {
+            self.other_objects.push(previous);
+        }
         self.document = document;
+        self.graph_view.visible = false;
         self.loaded = Some(file);
         self.mol = Some(molecule);
         self.style = style;
         self.set_initial_representation();
         self.fit_scene();
         self.invalidate_geometry();
-        self.say(message);
-        Ok(())
+    }
+
+    pub(super) fn delete_source(&mut self, node: NodeId) -> Result<String, String> {
+        let name = self.object_tree.node(node)?.name.clone();
+        let mut tree = self.object_tree.clone();
+        tree.remove_source(node)?;
+        let active = self.loaded.as_ref().filter(|file| file.node == node);
+        let other = self
+            .other_objects
+            .iter()
+            .position(|entry| entry.file.node == node);
+        let file = active
+            .or_else(|| other.map(|index| &self.other_objects[index].file))
+            .ok_or("object has no desktop source")?;
+        let mut document = self.document.clone();
+        for (object, _) in file.identities.iter().flatten() {
+            document
+                .remove_object(*object)
+                .map_err(|error| error.to_string())?;
+        }
+        self.document = document;
+        self.object_tree = tree;
+        if let Some(index) = other {
+            self.other_objects.remove(index);
+        } else {
+            self.take_object();
+            if let Some((key, _)) = self
+                .other_objects
+                .last()
+                .and_then(|entry| entry.file.identity())
+            {
+                self.focus_object(Some(&key.get().to_string()))?;
+            } else {
+                self.backbone = None;
+                self.sel_store = crate::selection::SelStore::default();
+                self.measure = crate::Measure::default();
+                self.graph_view.visible = false;
+                self.clear_measurement_workspace();
+            }
+        }
+        self.scene_measurements
+            .retain(|_, measurement| measurement.slots().iter().all(|point| point.source != node));
+        self.measure_pick = None;
+        self.scene_history = crate::object_panel::SceneHistory::default();
+        self.viewport.forget_surface(node);
+        self.sele.needs_redraw = true;
+        self.invalidate_geometry();
+        Ok(name)
     }
 
     pub(super) fn take_object(&mut self) -> Option<ObjectWorkspace> {
@@ -247,6 +296,7 @@ impl AxmolApp {
                 (
                     file,
                     RenderObject {
+                        node: file.node,
                         molecule,
                         style: &self.style,
                         backbone: self
@@ -305,17 +355,13 @@ impl AxmolApp {
         }
     }
 
-    pub(super) fn frame_target(
-        &mut self,
-        target: CameraTarget<'_>,
-        orient: bool,
-    ) -> Result<(), String> {
-        let nodes = match target {
-            CameraTarget::All | CameraTarget::Selected => None,
-            CameraTarget::Active => {
-                Some(vec![self.loaded.as_ref().ok_or("no active object")?.node])
-            }
-            CameraTarget::Node(id) => Some(self.object_tree.targets(id)?),
+    fn camera_target_nodes(&self, target: CameraTarget<'_>) -> Result<Option<Vec<NodeId>>, String> {
+        match target {
+            CameraTarget::All | CameraTarget::Selected => Ok(None),
+            CameraTarget::Active => Ok(Some(vec![
+                self.loaded.as_ref().ok_or("no active object")?.node,
+            ])),
+            CameraTarget::Node(id) => self.object_tree.targets(id).map(Some),
             CameraTarget::Name(name) => {
                 let mut matches = self
                     .object_tree
@@ -330,25 +376,54 @@ impl AxmolApp {
                         "ambiguous scene name {name:?}; use #ID from scene list"
                     ));
                 }
-                Some(self.object_tree.targets(node.id)?)
+                self.object_tree.targets(node.id).map(Some)
             }
-        };
-        let atoms = self
+        }
+    }
+
+    fn camera_target_atoms(
+        &self,
+        target: CameraTarget<'_>,
+    ) -> Result<Vec<&crate::scene::AtomView>, String> {
+        let nodes = self.camera_target_nodes(target)?;
+        Ok(self
             .visible_objects()
             .filter(|(file, _)| nodes.as_ref().is_none_or(|ids| ids.contains(&file.node)))
             .flat_map(|(_, view)| {
-                let molecule = view.molecule;
-                molecule
+                view.molecule
                     .atoms
                     .iter()
-                    .zip(&molecule.visible)
-                    .zip(&molecule.selected)
+                    .zip(&view.molecule.visible)
+                    .zip(&view.molecule.selected)
             })
             .filter(|&((atom, visible), selected)| {
                 atom.present && *visible && (!matches!(target, CameraTarget::Selected) || *selected)
             })
             .map(|((atom, _), _)| atom)
-            .collect::<Vec<_>>();
+            .collect())
+    }
+
+    pub(super) fn center_target(&mut self, target: CameraTarget<'_>) -> Result<(), String> {
+        let atoms = self.camera_target_atoms(target)?;
+        let camera = fit_atoms(
+            &self.cam,
+            &atoms,
+            self.viewport.aspect_ratio().unwrap_or(1.0),
+            false,
+        )
+        .ok_or("camera target has no visible atom coordinates to center")?;
+        self.cam.target = camera.target;
+        self.cam.pan = [0.0; 2];
+        self.dirty = true;
+        Ok(())
+    }
+
+    pub(super) fn frame_target(
+        &mut self,
+        target: CameraTarget<'_>,
+        orient: bool,
+    ) -> Result<(), String> {
+        let atoms = self.camera_target_atoms(target)?;
         let camera = fit_atoms(
             &self.cam,
             &atoms,
@@ -428,6 +503,7 @@ impl AxmolApp {
                 crate::raster::describe_atom(view.molecule, slot)
             };
             return Some(ObjectPick {
+                node: file.node,
                 identity,
                 slot,
                 label,

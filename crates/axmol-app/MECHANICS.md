@@ -267,8 +267,8 @@ That means the target's organic test is a **bonded-neighbour** test, not "the re
 carbon". I have not walked the raw disassembly of that region (the pseudocode is mangled by stack-slot
 reuse and overlapping `fmov sN,wN` moves), so the row for the filing rule stays `estimated`.
 
-On the app side, the `axmol-select` crate parses the whole grammar but evaluates only topology-only
-predicates: `crates/axmol-select/src/lib.rs:425` documents and line 480 returns
+On the app side, `axmol_app::select` parses the whole grammar but evaluates only topology-only
+predicates: `crates/axmol-app/src/select.rs:425` documents and line 480 returns
 `StaticSelectionError::RequiresSceneContext` for object, instance, named, within, around and byres. So
 AXMol walks the parsed tree itself in `crates/axmol-app/src/selection.rs` against the live scene, which is what makes
 `within`/`around`/`byres`/`named` work. Three grammar gaps are bridged in `normalize_selection()`: the

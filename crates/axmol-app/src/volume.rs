@@ -162,6 +162,7 @@ mod tests {
         let mut app = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
         let original = app.mol.as_ref().unwrap().atoms.len();
         app.run_command(&format!("open \"{}\"", map.display()));
+        app.wait_for_imports();
         assert_eq!(app.mol.as_ref().unwrap().atoms.len(), original);
         assert_eq!(
             app.volume.as_ref().unwrap().level.to_bits(),

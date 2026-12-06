@@ -2,25 +2,36 @@
 
 use std::path::Path;
 
-use axmol_io::ImportFormat;
+use axmol_io::{GraphFormat, ImportFormat};
 
 use crate::{
-    AxmolApp, DEMO_PDB, SidebarPanel,
+    AxmolApp, CAMERA_PRESETS, DEMO_PDB, SidebarPanel,
     appearance::Appearance,
     dssp_job, elements,
+    graph_view::GraphCommand,
     labels::LabelContent,
     named_color,
     object_panel::SelectionStyle,
     object_tree::{NodeId, Palette},
     scalar_color::ScalarField,
-    scene::{ProjectionMode, Representation},
+    scene::{AromaticStyle, BondDisplay, BondValence, ProjectionMode, Representation},
     selection_ui::{PickMode, is_sele},
     sequence_panel::SequenceCommand,
 };
 
+pub(super) const GROMACS_HELP: &str =
+    "open_gromacs \"TOPOLOGY.top|itp\" \"COORDINATES.gro\"   load a processed topology and GRO";
+
+pub(super) const MD_TOPOLOGY_HELP: &str = "open_topology \"TOPOLOGY.prmtop|parm7|psf\" \"COORDINATES.inpcrd|rst7|pdb|dcd\"   load a paired MD structure";
+
 #[derive(Clone, Copy)]
 pub(super) enum Command<'a> {
     Load(&'a Path),
+    LoadTopology {
+        gromacs: bool,
+        topology: &'a Path,
+        coordinates: &'a Path,
+    },
     Append(&'a Path),
     LoadText {
         text: &'a str,
@@ -29,16 +40,70 @@ pub(super) enum Command<'a> {
     },
     Select(Selection<'a>),
     Sequence(SequenceCommand<'a>),
+    LoadGraph(GraphFormat, &'a str),
+    Graph(GraphCommand),
     Color(Color<'a>),
     Projection(ProjectionMode),
     Appearance(Appearance),
+    BondDisplay(BondDisplaySetting),
     Scene(crate::object_panel::SceneCommand<'a>),
     Dssp(dssp_job::Action),
+    Jobs(bool),
     Orientation([[f32; 3]; 3]),
     Pan([f32; 2]),
     Zoom(f32),
+    Center(CameraTarget<'a>),
     Frame(CameraTarget<'a>, bool),
     Panel(Option<SidebarPanel>),
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum BondDisplaySetting {
+    Valence(BondValence),
+    Aromatic(AromaticStyle),
+    Spacing(f32),
+}
+
+impl BondDisplaySetting {
+    pub(super) fn parse(name: &str, value: &str) -> Option<Result<Self, &'static str>> {
+        Some(match (name, value) {
+            ("bond_valence", "offset") => Ok(Self::Valence(BondValence::Offset)),
+            ("bond_valence", "symmetric") => Ok(Self::Valence(BondValence::Symmetric)),
+            ("bond_valence", "off") => Ok(Self::Valence(BondValence::Off)),
+            ("bond_valence", _) => Err("set bond_valence: expected offset, symmetric, or off"),
+            ("aromatic_style", "dashed") => Ok(Self::Aromatic(AromaticStyle::Dashed)),
+            ("aromatic_style", "solid") => Ok(Self::Aromatic(AromaticStyle::Solid)),
+            ("aromatic_style", _) => Err("set aromatic_style: expected dashed or solid"),
+            ("bond_spacing", _) => value
+                .parse::<f32>()
+                .map(Self::Spacing)
+                .map_err(|_| "set bond_spacing: expected a multiplier from 0.5 to 3.0"),
+            _ => return None,
+        })
+    }
+
+    fn words(self) -> (&'static str, String) {
+        match self {
+            Self::Valence(mode) => (
+                "bond_valence",
+                match mode {
+                    BondValence::Offset => "offset",
+                    BondValence::Symmetric => "symmetric",
+                    BondValence::Off => "off",
+                }
+                .into(),
+            ),
+            Self::Aromatic(mode) => (
+                "aromatic_style",
+                match mode {
+                    AromaticStyle::Dashed => "dashed",
+                    AromaticStyle::Solid => "solid",
+                }
+                .into(),
+            ),
+            Self::Spacing(value) => ("bond_spacing", value.to_string()),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -90,6 +155,7 @@ impl<'a> CameraTarget<'a> {
 pub(super) enum Selection<'a> {
     Expression(&'a str),
     SceneExpression(&'a str),
+    Named(&'a str, &'a str),
     Toggle(axmol_app::SceneAtomRef),
     ToggleAt(NodeId, usize),
     Count,
@@ -97,8 +163,8 @@ pub(super) enum Selection<'a> {
     Invert,
     Mode(PickMode),
     Highlight(bool),
-    LabelBy(LabelContent),
     Labels(bool),
+    LabelBy(LabelContent),
     Display(Representation, bool),
     Color(Palette),
 }
@@ -131,22 +197,26 @@ impl<'a> Command<'a> {
                 match (name, path) {
                     ("append", _) => Ok(Self::Append(Path::new(path))),
                     (_, "demo") => Ok(Self::demo()),
-                    (_, "") => Err("usage: open <structure, .axmol session or .dx file>".into()),
+                    (_, "") => Err(
+                        "usage: open <structure, FASTA, SMILES, InChI, .axmol session or .dx file>"
+                            .into(),
+                    ),
                     _ => Ok(Self::Load(Path::new(path))),
                 }
             }
+            "open_smiles" => parse_graph(GraphFormat::Smiles, arguments),
+            "open_inchi" => parse_graph(GraphFormat::Inchi, arguments),
+            "graph" => GraphCommand::parse(arguments).map(Self::Graph),
+            "open_gromacs" => parse_topology_paths(arguments, true),
+            "open_topology" => parse_topology_paths(arguments, false),
             "demo" => Ok(Self::demo()),
-            "select" => Ok(Self::Select(
-                if let Some((target, expression)) = arguments.split_once(',')
-                    && is_sele(target)
-                {
-                    Selection::SceneExpression(expression.trim())
-                } else if is_sele(arguments) {
-                    Selection::Count
-                } else {
-                    Selection::Expression(arguments)
-                },
-            )),
+            "jobs" => match arguments.to_ascii_lowercase().as_str() {
+                "" => Ok(Self::Jobs(false)),
+                "cancel" => Ok(Self::Jobs(true)),
+                _ => Err("usage: jobs [cancel]".into()),
+            },
+            "select" => Selection::parse_expression(arguments).map(Self::Select),
+            "create" => Selection::parse_named(arguments).map(Self::Select),
             "sele" => Selection::parse_control(arguments).map(Self::Select),
             "sequence" => SequenceCommand::parse(arguments).map(Self::Sequence),
             "unselect" => Ok(Self::Select(Selection::Clear)),
@@ -175,16 +245,7 @@ impl<'a> Command<'a> {
             }
             "scene" => crate::object_panel::SceneCommand::parse(arguments).map(Self::Scene),
             "orientation" => parse_orientation(arguments).map(Self::Orientation),
-            "pan" => {
-                let mut values = arguments.split_whitespace();
-                match (values.next(), values.next(), values.next()) {
-                    (Some(x), Some(y), None) => x
-                        .parse()
-                        .and_then(|x| y.parse().map(|y| Self::Pan([x, y])))
-                        .map_err(|_| pan_usage()),
-                    _ => Err(pan_usage()),
-                }
-            }
+            "pan" => parse_pan(arguments).map(Self::Pan),
             "zoom" | "orient" => match arguments.parse::<f32>() {
                 Ok(value) if name == "zoom" && !value.is_finite() => {
                     Err("zoom scale must be finite".into())
@@ -194,6 +255,14 @@ impl<'a> Command<'a> {
                 _ => CameraTarget::parse(arguments)
                     .map(|target| Self::Frame(target, name == "orient")),
             },
+            "center" | "centre"
+                if !arguments.is_empty()
+                    && !CAMERA_PRESETS
+                        .iter()
+                        .any(|(direction, _, _)| direction.eq_ignore_ascii_case(arguments)) =>
+            {
+                CameraTarget::parse(arguments).map(Self::Center)
+            }
             "panel" => {
                 if arguments == "hide" {
                     Ok(Self::Panel(None))
@@ -216,7 +285,78 @@ impl<'a> Command<'a> {
     }
 }
 
-impl Selection<'_> {
+fn parse_graph(format: GraphFormat, arguments: &str) -> Result<Command<'_>, String> {
+    if arguments.is_empty() {
+        return Err(match format {
+            GraphFormat::Smiles => crate::graph_view::SMILES_HELP,
+            GraphFormat::Inchi => crate::graph_view::INCHI_HELP,
+        }
+        .into());
+    }
+    Ok(Command::LoadGraph(format, arguments))
+}
+
+fn parse_topology_paths(arguments: &str, gromacs: bool) -> Result<Command<'_>, String> {
+    fn take_path(input: &str) -> Option<(&Path, &str)> {
+        let (path, rest) = if let Some(quoted) = input.strip_prefix('"') {
+            let (path, rest) = quoted.split_once('"')?;
+            if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+                return None;
+            }
+            (path, rest)
+        } else {
+            input.split_once(char::is_whitespace).unwrap_or((input, ""))
+        };
+        (!path.is_empty()).then(|| (Path::new(path), rest.trim_start()))
+    }
+    let help = if gromacs {
+        GROMACS_HELP
+    } else {
+        MD_TOPOLOGY_HELP
+    };
+    let usage = || format!("usage: {help}");
+    let (topology, rest) = take_path(arguments).ok_or_else(usage)?;
+    let (coordinates, tail) = take_path(rest).ok_or_else(usage)?;
+    if !tail.is_empty() {
+        return Err(usage());
+    }
+    Ok(Command::LoadTopology {
+        gromacs,
+        topology,
+        coordinates,
+    })
+}
+
+impl<'a> Selection<'a> {
+    fn parse_expression(arguments: &'a str) -> Result<Self, String> {
+        if let Some((target, expression)) = arguments.split_once(',')
+            && !target.trim().contains(char::is_whitespace)
+            && !target.contains('"')
+        {
+            if is_sele(target) {
+                Ok(Self::SceneExpression(expression.trim()))
+            } else {
+                Self::parse_named(arguments)
+            }
+        } else if is_sele(arguments) {
+            Ok(Self::Count)
+        } else {
+            Ok(Self::Expression(arguments))
+        }
+    }
+
+    fn parse_named(arguments: &'a str) -> Result<Self, String> {
+        let (name, expression) = arguments
+            .split_once(',')
+            .map(|(name, expression)| (name.trim(), expression.trim()))
+            .filter(|(name, expression)| !name.is_empty() && !expression.is_empty())
+            .ok_or("usage: select NAME, EXPR (or create NAME, EXPR)")?;
+        if is_sele(name) {
+            return Err("sele is the current selection; use select sele, EXPR".into());
+        }
+        Ok(Self::Named(name, expression))
+    }
+
     fn parse_control(arguments: &str) -> Result<Self, String> {
         match arguments.split_whitespace().collect::<Vec<_>>().as_slice() {
             [] | ["count"] => Ok(Self::Count),
@@ -252,6 +392,17 @@ fn parse_orientation(arguments: &str) -> Result<[[f32; 3]; 3], String> {
     Ok([[rx, ry, rz], [ux, uy, uz], [bx, by, bz]])
 }
 
+fn parse_pan(arguments: &str) -> Result<[f32; 2], String> {
+    let mut values = arguments.split_whitespace();
+    match (values.next(), values.next(), values.next()) {
+        (Some(x), Some(y), None) => x
+            .parse()
+            .and_then(|x| y.parse().map(|y| [x, y]))
+            .map_err(|_| pan_usage()),
+        _ => Err(pan_usage()),
+    }
+}
+
 fn pan_usage() -> String {
     "usage: pan <finite X offset> <finite Y offset> in viewport pixels".into()
 }
@@ -276,6 +427,20 @@ impl Command<'_> {
     pub(super) fn console_text(self, app: &AxmolApp) -> String {
         match self {
             Self::Load(path) => format!("open \"{}\"", path.display()),
+            Self::LoadTopology {
+                gromacs,
+                topology,
+                coordinates,
+            } => format!(
+                "{} \"{}\" \"{}\"",
+                if gromacs {
+                    "open_gromacs"
+                } else {
+                    "open_topology"
+                },
+                topology.display(),
+                coordinates.display()
+            ),
             Self::Append(path) => format!("append \"{}\"", path.display()),
             Self::LoadText {
                 text,
@@ -287,18 +452,27 @@ impl Command<'_> {
                 format!("import_text {format} {payload}")
             }
             Self::Select(selection) => selection.console_text(app),
+            Self::LoadGraph(GraphFormat::Smiles, text) => format!("open_smiles {text}"),
+            Self::LoadGraph(GraphFormat::Inchi, text) => format!("open_inchi {text}"),
+            Self::Graph(command) => command.console_text(),
             Self::Sequence(sequence) => sequence.console_text(),
             Self::Color(color) => format!("color {}", color.console_text()),
             Self::Projection(mode) => format!("projection {}", mode.name()),
             Self::Appearance(appearance) => appearance.console_text(),
+            Self::BondDisplay(setting) => {
+                let (name, value) = setting.words();
+                format!("set {name} {value}")
+            }
             Self::Scene(scene) => scene.console_text(),
             Self::Dssp(action) => format!("dssp {}", action.name()),
+            Self::Jobs(cancel) => if cancel { "jobs cancel" } else { "jobs" }.into(),
             Self::Orientation(axes) => {
                 let [right, up, back] = axes.map(rgb_text);
                 format!("orientation {right} {up} {back}")
             }
             Self::Pan([x, y]) => format!("pan {x} {y}"),
             Self::Zoom(value) => format!("zoom {value}"),
+            Self::Center(target) => format!("center {}", target.console_text()),
             Self::Frame(target, orient) => {
                 let command = if orient { "orient" } else { "zoom" };
                 format!("{command} {}", target.console_text())
@@ -316,6 +490,7 @@ impl Selection<'_> {
         match self {
             Self::Expression(expression) => format!("select {expression}"),
             Self::SceneExpression(expression) => format!("select sele, {expression}"),
+            Self::Named(name, expression) => format!("select {name}, {expression}"),
             Self::Toggle(atom) => app
                 .displayed_objects()
                 .find(|(file, _)| file.identity() == Some((atom.object(), atom.instance())))
@@ -337,8 +512,8 @@ impl Selection<'_> {
                 }
             ),
             Self::Highlight(show) => format!("sele highlight {}", show_hide(show)),
-            Self::LabelBy(content) => format!("sele label by {}", content.name()),
             Self::Labels(show) => format!("sele label {}", show_hide(show)),
+            Self::LabelBy(content) => format!("sele label by {}", content.name()),
             Self::Display(kind, show) => format!("{} {}, sele", show_hide(show), kind.name()),
             Self::Color(palette) => format!("color {}, sele", palette_text(palette)),
         }
@@ -427,18 +602,46 @@ fn unknown_color(label: &str) -> String {
 
 impl AxmolApp {
     pub(super) fn execute(&mut self, command: Command<'_>) -> Result<(), String> {
+        use crate::import_jobs::{Mode, Request};
+
         match command {
-            Command::Load(path) => self
-                .load_path(path)
-                .map_err(|error| format!("load failed: {error}")),
-            Command::Append(path) => self
-                .append_path(path)
-                .map_err(|error| format!("append failed: {error}")),
-            Command::LoadText { text, format, name } => axmol_io::import_text(format, text)
-                .map_err(|error| error.to_string())
-                .and_then(|result| self.load_result(result, name.to_owned()))
-                .map_err(|error| format!("load failed: {error}")),
+            Command::Load(path) => self.queue_import(Request::Path(path.to_path_buf()), Mode::Open),
+            Command::LoadTopology {
+                gromacs,
+                topology,
+                coordinates,
+            } => self.queue_import(
+                Request::Topology {
+                    gromacs,
+                    topology: topology.to_path_buf(),
+                    coordinates: coordinates.to_path_buf(),
+                },
+                Mode::Open,
+            ),
+            Command::Append(path) => {
+                self.queue_import(Request::Path(path.to_path_buf()), Mode::Append)
+            }
+            Command::LoadText { text, format, name } => self.queue_import(
+                Request::Text {
+                    text: text.to_owned(),
+                    format,
+                    name: name.to_owned(),
+                },
+                Mode::Open,
+            ),
+            Command::Jobs(cancel) => {
+                if cancel {
+                    self.cancel_jobs();
+                } else {
+                    self.job_status();
+                }
+                Ok(())
+            }
             Command::Select(selection) => self.apply_selection(selection),
+            Command::LoadGraph(format, text) => {
+                self.queue_import(Request::Graph(format, text.to_owned()), Mode::Open)
+            }
+            Command::Graph(command) => self.execute_graph(command),
             Command::Sequence(command) => self.execute_sequence(command),
             Command::Projection(mode) => {
                 if self.cam.projection != mode {
@@ -450,6 +653,25 @@ impl AxmolApp {
             Command::Color(color) => self.apply_color(color),
             Command::Appearance(appearance) => {
                 self.execute_appearance(appearance);
+                Ok(())
+            }
+            Command::BondDisplay(setting) => {
+                let display = &mut self.style.bond_display;
+                match setting {
+                    BondDisplaySetting::Valence(mode) => display.valence = mode,
+                    BondDisplaySetting::Aromatic(mode) => display.aromatic = mode,
+                    BondDisplaySetting::Spacing(value) => {
+                        if !BondDisplay::SPACING.contains(&value) {
+                            return Err(
+                                "set bond_spacing: expected a multiplier from 0.5 to 3.0".into()
+                            );
+                        }
+                        display.spacing = value;
+                    }
+                }
+                self.invalidate_geometry();
+                let (name, value) = setting.words();
+                self.say(format!("set {name} = {value}"));
                 Ok(())
             }
             Command::Dssp(action) => self.set_dssp(action),
@@ -472,6 +694,7 @@ impl AxmolApp {
                 self.dirty = true;
                 Ok(())
             }
+            Command::Center(target) => self.center_target(target),
             Command::Frame(target, orient) => self.frame_target(target, orient),
             Command::Panel(panel) => {
                 self.sidebar_panel = panel;
@@ -508,6 +731,7 @@ impl AxmolApp {
         match selection {
             Selection::Expression(expression) => return self.select_expr(expression),
             Selection::SceneExpression(expression) => return self.select_scene(expression),
+            Selection::Named(name, expression) => return self.define_selection(name, expression),
             Selection::Toggle(atom) => return self.toggle_selected(atom),
             Selection::ToggleAt(node, slot) => {
                 let (object, instance) = self
@@ -589,6 +813,100 @@ mod tests {
     use super::*;
 
     #[test]
+    fn center_targets_and_standard_views_keep_distinct_command_paths() {
+        assert!(matches!(
+            Command::parse("center", "#3"),
+            Some(Ok(Command::Center(CameraTarget::Node(3))))
+        ));
+        assert!(matches!(
+            Command::parse("centre", "all"),
+            Some(Ok(Command::Center(CameraTarget::All)))
+        ));
+        for direction in ["front", "rear", "left", "right", "top", "bottom"] {
+            assert!(Command::parse("center", direction).is_none());
+            assert!(Command::parse("centre", direction).is_none());
+        }
+    }
+
+    #[test]
+    fn crambin_selection_and_color_match_the_windowless_session() {
+        use axmol_app::{
+            DistanceMode,
+            commands::{Color as AtomColor, Command as SessionCommand, SelectionQuery, Session},
+        };
+
+        let path = Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../axmol-io/tests/fixtures/rcsb/1crn.pdb"
+        ));
+        let query = "chain A and name CA";
+        let mut session = Session::new();
+        session
+            .execute(SessionCommand::Load {
+                path,
+                name: Some("crambin"),
+                replace: false,
+            })
+            .unwrap();
+        session
+            .execute(SessionCommand::Select {
+                name: "trace",
+                expression: query,
+            })
+            .unwrap();
+        session
+            .execute(SessionCommand::Color {
+                color: AtomColor::parse("cyan").unwrap(),
+                selection: Some("trace"),
+            })
+            .unwrap();
+
+        let mut app = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
+        app.execute(Command::Load(path)).unwrap();
+        app.wait_for_imports();
+        app.run_command(&format!("select {query}"));
+        let active_mask = app.mol.as_ref().unwrap().selected.clone();
+        app.run_command(&format!("create trace, {query}"));
+        assert_eq!(app.sel_store.get("trace"), Some(&active_mask));
+        app.run_command("select sele, trace");
+        app.run_command("color cyan, sele");
+
+        let document = session.document();
+        let topology = document.objects()[0].topology();
+        let selected = SelectionQuery("trace")
+            .evaluate(document, DistanceMode::Cartesian)
+            .unwrap()
+            .atom_refs(document)
+            .unwrap();
+        let slots: Vec<_> = selected
+            .iter()
+            .map(|atom| topology.atom_index(atom.atom()).unwrap().get())
+            .collect();
+        let molecule = app.mol.as_ref().unwrap();
+        let desktop_slots: Vec<_> = molecule
+            .selected
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, &selected)| selected.then_some(slot))
+            .collect();
+        assert_eq!(slots.len(), 46);
+        assert_eq!(desktop_slots, slots);
+        assert_eq!(molecule.selected, active_mask);
+        for atom in SelectionQuery("all")
+            .evaluate(document, DistanceMode::Cartesian)
+            .unwrap()
+            .atom_refs(document)
+            .unwrap()
+        {
+            let slot = topology.atom_index(atom.atom()).unwrap().get();
+            assert_eq!(
+                molecule.color[slot].map(f32::to_bits),
+                session.atom_color(atom).unwrap().map(f32::to_bits)
+            );
+        }
+    }
+
+    #[test]
     fn color_by_accepts_element_and_chain() {
         assert!(matches!(Color::parse("by element"), Ok(Color::Element)));
         assert!(matches!(Color::parse("by chain"), Ok(Color::Chain)));
@@ -614,8 +932,9 @@ mod tests {
         )
         .unwrap();
         typed.execute(Command::Load(&path)).unwrap();
+        typed.wait_for_imports();
         typed
-            .execute(Command::Select(Selection::Expression("elem O")))
+            .execute(Command::Select(Selection::Expression("r. LIG&e. O+N")))
             .unwrap();
         typed
             .execute(Command::Color(Color::Solid {
@@ -625,10 +944,11 @@ mod tests {
             .unwrap();
         for command in [
             format!(r#"open "{}""#, path.display()),
-            "select elem O".into(),
+            "select r. LIG&e. O+N".into(),
             "color 1 0 0".into(),
         ] {
             console.run_command(&command);
+            console.wait_for_imports();
         }
         assert_eq!(typed.loaded.as_ref().unwrap().name, "two atoms.pdb");
         assert!(
@@ -637,7 +957,9 @@ mod tests {
                 .is_err()
         );
         let missing = dir.path().join("missing.pdb");
-        assert!(typed.execute(Command::Load(&missing)).is_err());
+        typed.execute(Command::Load(&missing)).unwrap();
+        typed.wait_for_imports();
+        assert!(typed.log.last().unwrap().starts_with("load failed:"));
         assert_eq!(typed.loaded.as_ref().unwrap().name, "two atoms.pdb");
         let expected = typed.mol.as_ref().unwrap();
         assert_eq!(expected.selected, [false, true]);
@@ -647,5 +969,56 @@ mod tests {
         console.run_command("select (");
         assert_eq!(expected.selected, console.mol.as_ref().unwrap().selected);
         assert_eq!(expected.color, console.mol.as_ref().unwrap().color);
+    }
+
+    #[test]
+    fn selection_syntax_is_shared_and_invalid_commands_preserve_selection() {
+        let mut app = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
+        app.load_text(
+            concat!(
+                "ATOM      1  CA  GLY A   1       0.000   0.000   0.000  1.00  0.00           C\n",
+                "ATOM      2  N   GLY A   1       1.200   0.000   0.000  1.00  0.00           N\n",
+                "END\n",
+            ),
+            ImportFormat::Pdb,
+            "selection.pdb",
+        );
+
+        app.run_command("select ca");
+        assert_eq!(app.mol.as_ref().unwrap().selected, [true, false]);
+        app.run_command("select sele, c. A & i. 1+2 & !(n. CA | r. ALA)");
+        assert_eq!(app.mol.as_ref().unwrap().selected, [false, true]);
+        app.run_command("create nitrogen, e. N & resn GLY+ALA");
+        assert_eq!(app.sel_store.get("nitrogen").unwrap(), &[false, true]);
+        app.run_command("select trace, name CA");
+        assert_eq!(app.sel_store.get("trace").unwrap(), &[true, false]);
+        assert_eq!(app.mol.as_ref().unwrap().selected, [false, true]);
+        app.run_command("select trace");
+        assert_eq!(app.mol.as_ref().unwrap().selected, [true, false]);
+        app.run_command("select trace, elem N");
+        assert_eq!(app.sel_store.get("trace").unwrap(), &[false, true]);
+        app.run_command("select trace");
+        assert_eq!(app.mol.as_ref().unwrap().selected, [false, true]);
+        app.run_command("show spheres, r. GLY & n. N");
+        let molecule = app.mol.as_ref().unwrap();
+        assert!(!molecule.representation_at(&app.style, Representation::Spheres, 0));
+        assert!(molecule.representation_at(&app.style, Representation::Spheres, 1));
+
+        for command in [
+            "select resi missing",
+            "select name CA+",
+            "select sele, name CA | |",
+            "select trace, name CA+",
+            "create nitrogen, e. N++O",
+        ] {
+            app.run_command(command);
+            assert_eq!(app.mol.as_ref().unwrap().selected, [false, true]);
+            assert_eq!(app.sel_store.get("nitrogen").unwrap(), &[false, true]);
+            assert_eq!(app.sel_store.get("trace").unwrap(), &[false, true]);
+            assert!(app.log.last().unwrap().contains("at byte"));
+        }
+        app.run_command("select all, none");
+        assert!(app.sel_store.get("all").is_none());
+        assert!(app.log.last().unwrap().contains("selection name"));
     }
 }

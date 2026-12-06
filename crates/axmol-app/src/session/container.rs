@@ -12,18 +12,20 @@ use serde::{
     de::{MapAccess, SeqAccess, Visitor},
 };
 
+use crate::jobs::Cancellation;
+
 const PREFIX: &[u8; 12] = b"AXMOL\0\r\n\x01\0\x01\0";
 pub(super) const LIMIT: u64 = 128 * 1024 * 1024;
 
-pub(super) fn read(path: &Path) -> Result<Vec<u8>, String> {
-    let bytes = read_payload(path)?;
+pub(super) fn read(path: &Path, cancel: &Cancellation) -> Result<Vec<u8>, String> {
+    let bytes = read_payload(path, cancel)?;
     let mut json = serde_json::Deserializer::from_slice(&bytes);
     json.deserialize_any(UniqueFields).map_err(message)?;
     json.end().map_err(message)?;
     Ok(bytes)
 }
 
-fn read_payload(path: &Path) -> Result<Vec<u8>, String> {
+fn read_payload(path: &Path, cancel: &Cancellation) -> Result<Vec<u8>, String> {
     let file = File::open(path).map_err(message)?;
     if file.metadata().map_err(message)?.len() > LIMIT + 1024 * 1024 {
         return Err("compressed session exceeds the file size limit".into());
@@ -51,11 +53,16 @@ fn read_payload(path: &Path) -> Result<Vec<u8>, String> {
     }
     let mut decoder = GzDecoder::new(reader);
     let mut bytes = Vec::new();
-    decoder
-        .by_ref()
-        .take(length + 1)
-        .read_to_end(&mut bytes)
-        .map_err(message)?;
+    let mut payload = decoder.by_ref().take(length + 1);
+    let mut chunk = vec![0; 64 * 1024];
+    loop {
+        cancel.check()?;
+        let count = payload.read(&mut chunk).map_err(message)?;
+        if count == 0 {
+            break;
+        }
+        bytes.extend_from_slice(&chunk[..count]);
+    }
     if bytes.len() as u64 != length {
         return Err(format!(
             "session payload length differs from declared {length} bytes"
@@ -197,9 +204,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("case.axmol");
         let value = serde_json::json!({"a": 1});
+        let cancel = Cancellation::default();
         write(&path, &value).unwrap();
         let good = fs::read(&path).unwrap();
-        assert_eq!(read(&path).unwrap(), b"{\"a\":1}");
+        assert_eq!(read(&path, &cancel).unwrap(), b"{\"a\":1}");
 
         let mut checksum = good.clone();
         let checksum_byte = checksum.len() - 8;
@@ -221,7 +229,7 @@ mod tests {
             good[..good.len() - 1].to_vec(),
         ] {
             fs::write(&path, broken).unwrap();
-            assert!(read(&path).is_err());
+            assert!(read(&path, &cancel).is_err());
         }
 
         let json = br#"{"unknown":[{"field":5,"field":6}]}"#;
@@ -231,7 +239,11 @@ mod tests {
         let mut gzip = GzEncoder::new(file, Compression::default());
         gzip.write_all(json).unwrap();
         gzip.finish().unwrap();
-        assert!(read(&path).unwrap_err().contains("duplicate JSON field"));
+        assert!(
+            read(&path, &cancel)
+                .unwrap_err()
+                .contains("duplicate JSON field")
+        );
     }
 
     #[test]

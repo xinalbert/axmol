@@ -1,10 +1,14 @@
-//! Ordered atom measurements on the active record's original coordinates.
+//! Ordered atom measurements on original coordinates in Å.
+
+mod scene;
+pub(super) use scene::{SceneEndpoint, SceneMeasurement};
 
 #[cfg(test)]
 mod tests;
 
 use axmol_core::{CoordinateFrame, PositionAngstrom, Topology};
 use egui::{Align2, Color32, FontId, Painter, Rect, Stroke, Ui, vec2};
+use serde::{Deserialize, Serialize};
 
 use crate::{
     AxmolApp,
@@ -12,12 +16,22 @@ use crate::{
 };
 
 pub(super) const MEASUREMENT_LIMIT: usize = 1024;
+pub(super) const HELP: &[&str] = &[
+    "dist A B | angle A B C | dihedral A B C D",
+    "measure NAME distance|angle|dihedral A B [C D]",
+    "measure kind KIND | measure pick NAME KIND | measure point A | measure cancel",
+    "measure list | measure delete [local|scene] NAME | measure clear",
+    "Atom indices start at 0 in the active record. Use #SOURCE:ATOM for a scene endpoint.",
+    "Find source IDs with scene list. Example: measure gap distance #1:0 #2:0",
+    "Undo scene measurements with scene undo and local measurements with undo.",
+];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Measurement {
-    Distance([usize; 2]),
-    Angle([usize; 3]),
-    Dihedral([usize; 4]),
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "atoms", rename_all = "snake_case")]
+pub(super) enum Measurement<T = usize> {
+    Distance([T; 2]),
+    Angle([T; 3]),
+    Dihedral([T; 4]),
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -30,6 +44,13 @@ pub(super) enum Kind {
 
 impl Kind {
     pub(super) const ALL: [Self; 3] = [Self::Distance, Self::Angle, Self::Dihedral];
+
+    fn parse(value: &str) -> Result<Self, String> {
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.name().eq_ignore_ascii_case(value))
+            .ok_or_else(|| format!("unknown measurement kind {value}"))
+    }
 
     pub(super) const fn name(self) -> &'static str {
         match self {
@@ -55,7 +76,7 @@ impl Kind {
         }
     }
 
-    pub(super) fn bind(self, slots: &[usize]) -> Result<Measurement, String> {
+    pub(super) fn bind<T: Copy>(self, slots: &[T]) -> Result<Measurement<T>, String> {
         match (self, slots) {
             (Self::Distance, [a, b]) => Ok(Measurement::Distance([*a, *b])),
             (Self::Angle, [a, b, c]) => Ok(Measurement::Angle([*a, *b, *c])),
@@ -69,8 +90,8 @@ impl Kind {
     }
 }
 
-impl Measurement {
-    pub(super) const fn kind(self) -> Kind {
+impl<T> Measurement<T> {
+    pub(super) const fn kind(&self) -> Kind {
         match self {
             Self::Distance(_) => Kind::Distance,
             Self::Angle(_) => Kind::Angle,
@@ -78,7 +99,7 @@ impl Measurement {
         }
     }
 
-    pub(super) fn slots(&self) -> &[usize] {
+    pub(super) fn slots(&self) -> &[T] {
         match self {
             Self::Distance(slots) => slots,
             Self::Angle(slots) => slots,
@@ -86,23 +107,25 @@ impl Measurement {
         }
     }
 
-    pub(super) fn evaluate(
+    pub(super) fn try_map<U>(
         self,
-        topology: &Topology,
-        frame: &CoordinateFrame,
+        mut convert: impl FnMut(T) -> Result<U, String>,
+    ) -> Result<Measurement<U>, String> {
+        Ok(match self {
+            Self::Distance([a, b]) => Measurement::Distance([convert(a)?, convert(b)?]),
+            Self::Angle([a, b, c]) => Measurement::Angle([convert(a)?, convert(b)?, convert(c)?]),
+            Self::Dihedral([a, b, c, d]) => {
+                Measurement::Dihedral([convert(a)?, convert(b)?, convert(c)?, convert(d)?])
+            }
+        })
+    }
+
+    fn evaluate_positions(
+        self,
+        position: impl Fn(T) -> Result<PositionAngstrom, String>,
     ) -> Result<f64, String> {
-        let position = |slot: usize| {
-            let index = topology
-                .atoms()
-                .get(slot)
-                .and_then(|atom| topology.atom_index(atom.key()))
-                .ok_or_else(|| format!("atom index {slot} out of range"))?;
-            frame
-                .position(index)
-                .ok_or_else(|| format!("coordinates missing for atom {slot} in this frame"))
-        };
         let value = match self {
-            Self::Distance([a, b]) => length(sub(position(a)?, position(b)?)),
+            Self::Distance([a, b]) => axmol_app::cartesian_distance(position(a)?, position(b)?),
             Self::Angle([a, b, c]) => {
                 let middle = position(b)?;
                 let left = direction(sub(position(a)?, middle))?;
@@ -135,13 +158,44 @@ impl Measurement {
         }
     }
 
-    pub(super) fn format(self, value: f64) -> String {
+    pub(super) fn format(&self, value: f64) -> String {
         let unit = match self {
             Self::Distance(_) => "Å",
             Self::Angle(_) | Self::Dihedral(_) => "°",
         };
         format!("{value:.2} {unit}")
     }
+}
+
+impl Measurement {
+    pub(super) fn evaluate(
+        self,
+        topology: &Topology,
+        frame: &CoordinateFrame,
+    ) -> Result<f64, String> {
+        self.evaluate_positions(|slot| {
+            let index = topology
+                .atoms()
+                .get(slot)
+                .and_then(|atom| topology.atom_index(atom.key()))
+                .ok_or_else(|| format!("atom index {slot} out of range"))?;
+            frame
+                .position(index)
+                .ok_or_else(|| format!("coordinates missing for atom {slot} in this frame"))
+        })
+    }
+}
+
+fn bind_local(kind: Kind, indices: &[&str]) -> Result<Measurement, String> {
+    let slots = indices
+        .iter()
+        .map(|value| {
+            value
+                .parse::<usize>()
+                .map_err(|_| format!("invalid zero-based atom index {value}"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    kind.bind(&slots)
 }
 
 pub(super) fn valid_name(name: &str) -> bool {
@@ -184,7 +238,7 @@ fn cross(left: PositionAngstrom, right: PositionAngstrom) -> PositionAngstrom {
 pub(super) struct PickDraft {
     kind: Kind,
     name: String,
-    slots: Vec<usize>,
+    endpoints: Vec<SceneEndpoint>,
 }
 
 impl AxmolApp {
@@ -205,23 +259,6 @@ impl AxmolApp {
         command: &str,
         args: &[&str],
     ) -> Result<(), String> {
-        let kind = |value: &str| {
-            Kind::ALL
-                .into_iter()
-                .find(|kind| kind.name().eq_ignore_ascii_case(value))
-                .ok_or_else(|| format!("unknown measurement kind {value}"))
-        };
-        let bind = |kind: Kind, slots: &[&str]| {
-            let slots = slots
-                .iter()
-                .map(|value| {
-                    value
-                        .parse::<usize>()
-                        .map_err(|_| format!("invalid zero-based atom index {value}"))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            kind.bind(&slots)
-        };
         match (command.to_ascii_lowercase().as_str(), args) {
             ("undo", []) => self.edit_view(ViewEdit::Undo),
             ("undo", _) => Err("usage: undo".into()),
@@ -231,22 +268,40 @@ impl AxmolApp {
                     .iter()
                     .map(|(name, &value)| format!("{name} = {}", self.measurement_text(value)))
                     .collect::<Vec<_>>();
+                lines.extend(self.scene_measurements.iter().map(|(name, &value)| {
+                    format!("{name} = {} [scene]", self.scene_measurement_text(value))
+                }));
                 if lines.is_empty() {
                     lines.push("no named measurements".into());
                 }
                 self.say(lines.join("\n"));
                 Ok(())
             }
-            ("measure", ["delete", name]) => self.edit_view(ViewEdit::Measurement {
+            ("measure", ["delete", "scene", name]) => self.edit_view(ViewEdit::SceneMeasurement {
                 name: (*name).to_owned(),
                 value: None,
             }),
+            ("measure", ["delete", name])
+                if !self.named_measurements.contains_key(*name)
+                    && self.scene_measurements.contains_key(*name) =>
+            {
+                self.edit_view(ViewEdit::SceneMeasurement {
+                    name: (*name).to_owned(),
+                    value: None,
+                })
+            }
+            ("measure", ["delete", name] | ["delete", "local", name]) => {
+                self.edit_view(ViewEdit::Measurement {
+                    name: (*name).to_owned(),
+                    value: None,
+                })
+            }
             ("measure", ["kind", variant]) => {
-                self.measure_kind = kind(variant)?;
+                self.measure_kind = Kind::parse(variant)?;
                 Ok(())
             }
             ("measure", ["pick", name, variant]) => {
-                self.start_measurement_pick(name, kind(variant)?)
+                self.start_measurement_pick(name, Kind::parse(variant)?)
             }
             ("measure", ["cancel"]) => {
                 self.cancel_measurement_pick();
@@ -259,31 +314,35 @@ impl AxmolApp {
                 self.say("cleared measurement");
                 Ok(())
             }
-            ("measure", ["point", index]) => {
-                let slot = index
-                    .parse::<usize>()
-                    .map_err(|_| "expected a zero-based atom index")?;
-                let atom = self
-                    .mol
-                    .as_ref()
-                    .and_then(|mol| mol.atoms.get(slot))
-                    .ok_or("atom index is outside the active record")?;
-                if !atom.present {
-                    return Err("atom is absent from the active frame".into());
-                }
-                let label = format!("{} {}", atom.symbol, atom.name);
-                if !self.pick_measurement_atom(slot, &label) {
+            ("measure", ["point", reference]) => {
+                if self.measure_pick.is_none() {
                     return Err("start a measurement with measure pick first".into());
                 }
-                Ok(())
+                let (endpoint, label) = self.measurement_endpoint(reference)?;
+                self.pick_measurement_atom(endpoint, &label)
+            }
+            ("measure", [name, variant, indices @ ..])
+                if indices.iter().any(|reference| reference.contains(':')) =>
+            {
+                let value = self.bind_scene_measurement(Kind::parse(variant)?, indices)?;
+                self.edit_view(ViewEdit::SceneMeasurement {
+                    name: (*name).to_owned(),
+                    value: Some(value),
+                })
             }
             ("measure", [name, variant, indices @ ..]) => self.edit_view(ViewEdit::Measurement {
                 name: (*name).to_owned(),
-                value: Some(bind(kind(variant)?, indices)?),
+                value: Some(bind_local(Kind::parse(variant)?, indices)?),
             }),
             ("measure", _) => Err("usage: measure NAME distance|angle|dihedral A B [C D]".into()),
+            (command, indices) if indices.iter().any(|reference| reference.contains(':')) => {
+                let value = self.bind_scene_measurement(Kind::parse(command)?, indices)?;
+                let number = self.scene_measurement_value(value)?;
+                self.say(format!("{command} = {}", value.format(number)));
+                Ok(())
+            }
             (command, indices) => {
-                let value = bind(kind(command)?, indices)?;
+                let value = bind_local(Kind::parse(command)?, indices)?;
                 let number = self.measurement_value(value)?;
                 self.say(format!("{command} = {}", value.format(number)));
                 Ok(())
@@ -303,7 +362,7 @@ impl AxmolApp {
         self.measure_pick = Some(PickDraft {
             kind,
             name: name.to_owned(),
-            slots: Vec::new(),
+            endpoints: Vec::new(),
         });
         self.dirty = true;
         Ok(())
@@ -321,30 +380,43 @@ impl AxmolApp {
         }
     }
 
-    pub(super) fn pick_measurement_atom(&mut self, slot: usize, label: &str) -> bool {
-        let Some(mut draft) = self.measure_pick.take() else {
-            return false;
-        };
-        draft.slots.push(slot);
+    fn pick_measurement_atom(
+        &mut self,
+        endpoint: SceneEndpoint,
+        label: &str,
+    ) -> Result<(), String> {
+        let mut draft = self
+            .measure_pick
+            .take()
+            .ok_or("start a measurement with measure pick first")?;
+        draft.endpoints.push(endpoint);
         self.say(format!(
             "pick {}/{}: {label}",
-            draft.slots.len(),
+            draft.endpoints.len(),
             draft.kind.count()
         ));
-        if draft.slots.len() == draft.kind.count() {
-            let applied = draft.kind.bind(&draft.slots).and_then(|value| {
-                self.edit_view(ViewEdit::Measurement {
-                    name: draft.name,
-                    value: Some(value),
-                })
-            });
-            if let Err(error) = applied {
-                self.say(error);
-            }
-        } else {
+        if draft.endpoints.len() < draft.kind.count() {
             self.measure_pick = Some(draft);
+            return Ok(());
         }
-        true
+        let value = draft.kind.bind(&draft.endpoints)?;
+        if let Some(file) = self.loaded.as_ref()
+            && draft
+                .endpoints
+                .iter()
+                .all(|point| point.source == file.node)
+        {
+            let value = value.try_map(|point| point.active_slot(file))?;
+            self.edit_view(ViewEdit::Measurement {
+                name: draft.name,
+                value: Some(value),
+            })
+        } else {
+            self.edit_view(ViewEdit::SceneMeasurement {
+                name: draft.name,
+                value: Some(value),
+            })
+        }
     }
 
     pub(super) fn measurement_controls(&mut self, ui: &mut Ui) {
@@ -369,7 +441,7 @@ impl AxmolApp {
                 if ui
                     .button(format!(
                         "Cancel {}/{}",
-                        draft.slots.len(),
+                        draft.endpoints.len(),
                         draft.kind.count()
                     ))
                     .clicked()
@@ -405,14 +477,30 @@ impl AxmolApp {
                     .on_hover_text("Delete measurement")
                     .clicked()
                 {
-                    remove = Some(name.clone());
+                    remove = Some((name.clone(), "local"));
                 }
                 ui.label(format!("{name}  {}", self.measurement_text(value)))
                     .on_hover_text(format!("{} {:?}", value.kind().label(), value.slots()));
             });
         }
-        if let Some(name) = remove {
-            self.run_command(&format!("measure delete {name}"));
+        for (name, &value) in &self.scene_measurements {
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .small_button("×")
+                    .on_hover_text("Delete scene measurement")
+                    .clicked()
+                {
+                    remove = Some((name.clone(), "scene"));
+                }
+                ui.label(format!(
+                    "{name}  {}  (scene)",
+                    self.scene_measurement_text(value)
+                ))
+                .on_hover_text(self.scene_measurement_references(value));
+            });
+        }
+        if let Some((name, scope)) = remove {
+            self.run_command(&format!("measure delete {scope} {name}"));
         }
     }
 
@@ -420,44 +508,83 @@ impl AxmolApp {
         &self,
         painter: &Painter,
         rect: Rect,
-        w: f32,
-        h: f32,
+        size: [f32; 2],
         scale: f32,
+        active_visible: bool,
     ) {
         let Some(mol) = &self.mol else { return };
-        let color = Color32::from_rgb(240, 230, 120);
-        for (name, &measurement) in &self.named_measurements {
-            let Ok(value) = self.measurement_value(measurement) else {
+        let [w, h] = size;
+        let project = |position| {
+            let pin = self.cam.project(position, mol.center, w, h)?;
+            Some(rect.min + vec2(pin.x / scale, pin.y / scale))
+        };
+        if active_visible {
+            for (name, &measurement) in &self.named_measurements {
+                let Ok(value) = self.measurement_value(measurement) else {
+                    continue;
+                };
+                let points = measurement
+                    .slots()
+                    .iter()
+                    .map(|&slot| project(mol.atoms.get(slot)?.pos))
+                    .collect::<Option<Vec<_>>>();
+                if let Some(points) = points {
+                    paint_measurement(
+                        painter,
+                        &points,
+                        measurement.kind(),
+                        name,
+                        &measurement.format(value),
+                    );
+                }
+            }
+        }
+        for (name, &measurement) in &self.scene_measurements {
+            let Ok(value) = self.scene_measurement_value(measurement) else {
                 continue;
             };
-            let projected = measurement
+            let points = measurement
                 .slots()
                 .iter()
-                .map(|&slot| {
-                    let atom = mol.atoms.get(slot)?;
-                    let pin = self.cam.project(atom.pos, mol.center, w, h)?;
-                    Some(rect.min + vec2(pin.x / scale, pin.y / scale))
-                })
+                .map(|&endpoint| project(self.scene_measurement_display_position(endpoint)?))
                 .collect::<Option<Vec<_>>>();
-            let Some(points) = projected else { continue };
-            for pair in points.windows(2) {
-                painter.line_segment([pair[0], pair[1]], Stroke::new(1.25, color));
+            if let Some(points) = points {
+                paint_measurement(
+                    painter,
+                    &points,
+                    measurement.kind(),
+                    name,
+                    &measurement.format(value),
+                );
             }
-            for &point in &points {
-                painter.circle_filled(point, 2.0, color);
-            }
-            let anchor = match measurement {
-                Measurement::Angle(_) => points[1],
-                Measurement::Distance(_) => points[0].lerp(points[1], 0.5),
-                Measurement::Dihedral(_) => points[1].lerp(points[2], 0.5),
-            };
-            painter.text(
-                anchor - vec2(0.0, 3.0),
-                Align2::CENTER_BOTTOM,
-                format!("{name}  {}", measurement.format(value)),
-                FontId::proportional(13.0),
-                color,
-            );
         }
     }
+}
+
+fn paint_measurement(
+    painter: &Painter,
+    points: &[egui::Pos2],
+    kind: Kind,
+    name: &str,
+    result: &str,
+) {
+    let color = Color32::from_rgb(240, 230, 120);
+    for pair in points.windows(2) {
+        painter.line_segment([pair[0], pair[1]], Stroke::new(1.25, color));
+    }
+    for &point in points {
+        painter.circle_filled(point, 2.0, color);
+    }
+    let anchor = match kind {
+        Kind::Distance => points[0].lerp(points[1], 0.5),
+        Kind::Angle => points[1],
+        Kind::Dihedral => points[1].lerp(points[2], 0.5),
+    };
+    painter.text(
+        anchor - vec2(0.0, 3.0),
+        Align2::CENTER_BOTTOM,
+        format!("{name}  {result}"),
+        FontId::proportional(13.0),
+        color,
+    );
 }

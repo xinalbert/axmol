@@ -1,6 +1,6 @@
 //! Scene-aware selection evaluation.
 //!
-//! The `axmol-select` crate parses the grammar. It can also evaluate a handful
+//! The `axmol_app::select` module parses the grammar. It can also evaluate a handful
 //! of topology-only predicates, but it needs stable atom keys for that, and the
 //! app's render view stores only display fields. So this module evaluates the
 //! parsed tree itself, directly against [`crate::scene::Molecule`] — which lets
@@ -13,7 +13,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use axmol_select::SelectionExpr;
+use axmol_app::select::SelectionExpr;
 
 use crate::scene::Molecule;
 
@@ -50,6 +50,9 @@ pub fn eval(mol: &Molecule, store: &SelStore, expr: &SelectionExpr) -> Vec<bool>
         SelectionExpr::AtomName(name) => {
             map(atoms, atom_count, |a| a.name.eq_ignore_ascii_case(name))
         }
+        SelectionExpr::ResidueName(name) => map(atoms, atom_count, |a| {
+            a.residue_name.eq_ignore_ascii_case(name)
+        }),
         SelectionExpr::Element(e) => {
             // The loader stores unrecognized elements with atomic number zero.
             let atomic_number = e.atomic_number().unwrap_or(0);
@@ -159,6 +162,9 @@ fn named(mol: &Molecule, store: &SelStore, name: &str) -> Vec<bool> {
     {
         return m.clone();
     }
+    if name.eq_ignore_ascii_case("ca") {
+        return map(&mol.atoms, n, |a| a.name.eq_ignore_ascii_case("CA"));
+    }
     keyword_mask(mol, &name.to_ascii_lowercase())
 }
 
@@ -193,31 +199,9 @@ fn dist2(atoms: &[crate::scene::AtomView], i: usize, j: usize) -> f32 {
     dx * dx + dy * dy + dz * dz
 }
 
-/// Standard amino-acid residues plus the modified and alias forms the target
-/// accepts. Transcribed branch by branch from `AtomInfoKnownProteinResName`
-/// @0x1ab5d4 in `_cmd.cpython-311-darwin.so`: a binary trie on the first
-/// character with per-letter nodes, three of which are bitmasks on the third
-/// character (`0xfd` for AS{N,P}, `0x881` for GL{N,U,Y}, `0x9003` for
-/// HI{D,E,P,S}); the M node accepts MET/MEE/MSE and the P node PHE/PRO/PTR. See MECHANICS.md section 4; evidence
-/// `ev_0e28b8fc633e69a8dac8158434a6cc22744aa0b2182058421dc2c4ba710d1396`.
-/// Label: observed. The target compares uppercase ASCII only (case-sensitive);
-/// we match case-insensitively on purpose so lowercase input still works.
-pub fn is_protein_residue(name: &str) -> bool {
-    const AA: [&str; 27] = [
-        "ALA", "ARG", "ASN", "ASP", "CYS", "CYX", "GLN", "GLU", "GLY", "HID", "HIE", "HIP", "HIS",
-        "ILE", "LEU", "LYS", "MET", "MEE", "MSE", "PHE", "PRO", "PTR", "SER", "THR", "TRP", "TYR",
-        "VAL",
-    ];
-    AA.iter().any(|a| a.eq_ignore_ascii_case(name))
-}
-
-/// Water and the common water models, from `AtomInfoKnownWaterResName`
-/// @0x1ab420 (MECHANICS.md section 4). Label: observed.
-pub fn is_water_residue(name: &str) -> bool {
-    crate::elements::WATER_RESIDUES
-        .iter()
-        .any(|w| w.eq_ignore_ascii_case(name))
-}
+pub use axmol_app::residue_class::{
+    is_nucleic_residue, is_pna_residue, is_polymer_residue, is_protein_residue, is_water_residue,
+};
 
 /// Is this atom part of a residue whose name is an element symbol, i.e. a free
 /// ion rather than a bonded group? `organic` excludes those too.
@@ -226,71 +210,7 @@ pub fn is_ion(residue_name: &str, symbol: &str) -> bool {
     !r.is_empty() && r.len() <= 2 && r.len() == symbol.len() && r.eq_ignore_ascii_case(symbol)
 }
 
-/// Synthetic-DNA residue names: the five string views `AtomInfoKnownPNAResName`
-/// @0x1ab974 reads straight out of `__const` 0x4142c0. Label: observed.
-pub fn is_pna_residue(name: &str) -> bool {
-    const PNA: [&str; 5] = ["APN", "CPN", "GPN", "TPN", "IPN"];
-    PNA.iter().any(|p| p.eq_ignore_ascii_case(name))
-}
-
-/// Nucleic-acid residues, from `AtomInfoKnownNucleicResName` @0x1ab8fc: it
-/// first calls the PNA test, then skips one optional leading `D` (the `csel` at
-/// 0x1ab934) and requires the next character to land on a bit of the mask
-/// 0x00180145 (bits 0,2,6,8,19,20 = A C G I T U) with the name ending right
-/// there (`ldrb w8,[x8,#1]` / `cbz` at 0x1ab95c). So exactly A C G I T U and
-/// DA DC DG DI DT DU, plus the five PNA names. See MECHANICS.md section 4;
-/// evidence `ev_ad51fc013ee9fc27a3240f71786ad12302d011ec83d6cc22c9b845a30cb66b7f`.
-/// Label: observed.
-pub fn is_nucleic_residue(name: &str) -> bool {
-    is_pna_residue(name) || is_nucleic_base(name)
-}
-
-/// The shared optional-`D` + single-base-letter test used by both the nucleic
-/// and the polymer predicates.
-fn is_nucleic_base(name: &str) -> bool {
-    let up = name.to_ascii_uppercase();
-    let base = up.strip_prefix('D').unwrap_or(&up);
-    matches!(base, "A" | "C" | "G" | "I" | "T" | "U")
-}
-
-/// `polymer` in the target: `AtomInfoKnownPolymerResName` @0x1ab54c calls the
-/// protein test, then the PNA test, then the *same* optional-`D` base-letter
-/// block as the nucleic function - so polymer = protein + nucleic, with no
-/// extra names. Label: observed.
-pub fn is_polymer_residue(name: &str) -> bool {
-    is_protein_residue(name) || is_nucleic_residue(name)
-}
-
-/// Does this word name a class rather than a saved selection? Kept next to
-/// `keyword_mask` so the two can never drift apart again.
-pub fn is_keyword(lw: &str) -> bool {
-    matches!(
-        lw,
-        "all"
-            | "none"
-            | "protein"
-            | "polymer"
-            | "pol."
-            | "poly"
-            | "polymer.protein"
-            | "polymer.nucleic"
-            | "ligand"
-            | "organic"
-            | "org."
-            | "inorganic"
-            | "ino."
-            | "solvent"
-            | "sol."
-            | "water"
-            | "ions"
-            | "ion"
-            | "het"
-            | "hetatm"
-    )
-}
-
-/// The keyword selections, defined once so the same word means the same thing
-/// whether it reaches the evaluator as a `Named` node or as a bare word.
+/// The built-in class selections resolved from bare words.
 ///
 /// The set of names, and each one's short form with a trailing dot, is
 /// `observed` in the target: `__data` holds a run of selector keywords reading
@@ -335,5 +255,54 @@ pub fn keyword_mask(mol: &Molecule, lw: &str) -> Vec<bool> {
         "ions" | "ion" => map(&mol.atoms, n, |a| is_ion(&a.residue_name, &a.symbol)),
         "het" | "hetatm" => map(&mol.atoms, n, |a| !is_protein_residue(&a.residue_name)),
         _ => vec![false; n],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parse_selection;
+    use axmol_io::{ImportFormat, import_text};
+
+    const CRAMBIN: &str = include_str!("../../axmol-io/tests/fixtures/rcsb/1crn.pdb");
+
+    fn molecule() -> Molecule {
+        let imported = import_text(ImportFormat::Pdb, CRAMBIN).unwrap();
+        Molecule::from_structure(&imported.structures()[0], 0, "selection fixture")
+    }
+
+    #[test]
+    fn pymol_selector_aliases_and_boolean_symbols_match_long_forms() {
+        let molecule = molecule();
+        let store = SelStore::default();
+        let evaluate = |expression: &str| {
+            let parsed = parse_selection(expression).unwrap();
+            eval(&molecule, &store, &parsed)
+        };
+
+        assert_eq!(
+            evaluate("c. A & i. 1-10 & n. CA"),
+            evaluate("chain A and resi 1-10 and name CA")
+        );
+        assert_eq!(evaluate("r. GLY"), evaluate("resn GLY"));
+        assert_eq!(evaluate("n. CA+CB"), evaluate("name CA or name CB"));
+        assert_eq!(evaluate("e. C+N"), evaluate("elem C or element N"));
+        assert_eq!(
+            evaluate("! solvent | water"),
+            evaluate("not solvent or water")
+        );
+        assert_eq!(evaluate("ca"), evaluate("name CA"));
+    }
+
+    #[test]
+    fn named_selection_ca_takes_precedence_over_the_atom_name_convenience() {
+        let molecule = molecule();
+        let mut store = SelStore::default();
+        let mut explicit = vec![false; molecule.atoms.len()];
+        explicit[0] = true;
+        store.define("ca", explicit.clone());
+
+        let expression = parse_selection("ca").unwrap();
+        assert_eq!(eval(&molecule, &store, &expression), explicit);
     }
 }

@@ -11,6 +11,7 @@ fn attached() -> (AxmolApp, tempfile::TempDir, mpsc::Receiver<ReadRequest>) {
     let path = dir.path().join("source.xtc");
     std::fs::write(&path, XTC).unwrap();
     app.attach_trajectory(&path).unwrap();
+    app.wait_for_imports();
     let (sender, receiver) = mpsc::sync_channel(1);
     app.playback.worker = Some(sender);
     (app, dir, receiver)

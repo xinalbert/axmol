@@ -28,11 +28,11 @@ fn app() -> AxmolApp {
 }
 
 fn payload(path: &Path) -> Value {
-    serde_json::from_slice(&container::read(path).unwrap()).unwrap()
+    serde_json::from_slice(&container::read(path, &Cancellation::default()).unwrap()).unwrap()
 }
 
 #[test]
-fn label_styles_round_trip_through_older_object_tree_sessions() {
+fn label_styles_round_trip_with_and_without_scene_measurements() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("labels.axmol");
     let mut viewer = app();
@@ -55,35 +55,49 @@ fn label_styles_round_trip_through_older_object_tree_sessions() {
     assert!(style.leader);
     assert!(viewer.object_tree.node(2).unwrap().label_style.is_default());
     assert!(viewer.object_tree.node(1).unwrap().label);
+    for with_measurements in [false, true] {
+        if with_measurements {
+            viewer
+                .measurement_command("measure", &["gap", "distance", "#1:0", "#1:1"])
+                .unwrap();
+        }
+        viewer.save_session(&path, false).unwrap();
+        let saved = payload(&path);
+        let mut features = vec![OBJECT_TREE, LABEL_STYLE];
+        if with_measurements {
+            features.push(SCENE_MEASUREMENTS);
+        }
+        assert_eq!(saved["schema_minor"], LABEL_STYLE_MINOR);
+        assert_eq!(saved["required_features"], json!(features));
+        let mut reopened = app();
+        reopened.open_session(&path).unwrap();
+        assert_eq!(reopened.object_tree.node(1).unwrap().label_style, style);
+        assert!(reopened.object_tree.node(1).unwrap().label);
+        assert_eq!(
+            reopened.scene_measurements.contains_key("gap"),
+            with_measurements
+        );
+        reopened.run_command("scene label 2 style reset");
+        assert!(
+            reopened
+                .object_tree
+                .node(1)
+                .unwrap()
+                .label_style
+                .is_default()
+        );
+        reopened.run_command("scene undo");
+        assert_eq!(reopened.object_tree.node(1).unwrap().label_style, style);
+    }
+    viewer.run_command("scene label 2 style reset");
     viewer.save_session(&path, false).unwrap();
-    let saved = payload(&path);
-    assert_eq!(saved["schema_minor"], LABEL_STYLE_MINOR);
-    assert_eq!(
-        saved["required_features"],
-        json!([OBJECT_TREE, LABEL_STYLE])
-    );
-    let mut reopened = app();
-    reopened.open_session(&path).unwrap();
-    assert_eq!(reopened.object_tree.node(1).unwrap().label_style, style);
-    assert!(reopened.object_tree.node(1).unwrap().label);
-
-    reopened.run_command("scene label 2 style reset");
-    assert!(
-        reopened
-            .object_tree
-            .node(1)
-            .unwrap()
-            .label_style
-            .is_default()
-    );
-    reopened.save_session(&path, false).unwrap();
-    assert_eq!(payload(&path)["schema_minor"], OBJECT_TREE_MINOR);
-    reopened.run_command("scene undo");
-    assert_eq!(reopened.object_tree.node(1).unwrap().label_style, style);
+    assert_eq!(payload(&path)["schema_minor"], SCENE_MEASUREMENTS_MINOR);
+    viewer.open_session(&path).unwrap();
+    assert!(viewer.object_tree.node(1).unwrap().label_style.is_default());
 }
 
 #[test]
-fn molecular_labels_round_trip() {
+fn molecular_labels_round_trip_as_scene_state_and_clear_with_undo() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("molecular-labels.axmol");
     let mut viewer = app();
@@ -116,6 +130,78 @@ fn molecular_labels_round_trip() {
         viewer.object_tree.node(1).unwrap().label_content,
         Some(LabelContent::Residues)
     );
+}
+
+#[test]
+fn scene_measurements_round_trip_by_source_record_and_atom() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("scene.axmol");
+    let right = dir.path().join("models.pdb");
+    fs::write(&right, MODELS).unwrap();
+    let mut viewer = app();
+    viewer.load_text(
+        "1\nfirst\nC -3 0 0\n1\nsecond\nC -10 0 0\n",
+        ImportFormat::Xyz,
+        "left.xyz",
+    );
+    viewer.append_path(&right).unwrap();
+    viewer
+        .measurement_command("measure", &["gap", "distance", "#1:0", "#2:1"])
+        .unwrap();
+    let distance =
+        |viewer: &AxmolApp| viewer.scene_measurement_value(viewer.scene_measurements["gap"]);
+    assert!((distance(&viewer).unwrap() - 4.42).abs() < 1e-12);
+    viewer.activate_record(0, 1).unwrap();
+    assert!((distance(&viewer).unwrap() - 5.84).abs() < 1e-12);
+    viewer.run_command("scene focus 1");
+    viewer.activate_record(1, 0).unwrap();
+    assert!(distance(&viewer).unwrap_err().contains("display record 1"));
+    viewer.save_session(&path, false).unwrap();
+    let saved = payload(&path);
+    assert_eq!(saved["schema_minor"], SCENE_MEASUREMENTS_MINOR);
+    assert_eq!(
+        saved["required_features"],
+        json!([OBJECT_TREE, SCENE_MEASUREMENTS])
+    );
+    assert_eq!(
+        saved["scene_measurements"]["gap"],
+        json!({
+            "kind": "distance",
+            "atoms": [
+                {"source": 1, "record": "record-1", "atom": "atom-1"},
+                {"source": 2, "record": "record-1", "atom": "atom-2"},
+            ]
+        })
+    );
+    fs::remove_file(right).unwrap();
+    let mut reopened = app();
+    reopened.open_session(&path).unwrap();
+    assert!(
+        distance(&reopened)
+            .unwrap_err()
+            .contains("display record 1")
+    );
+    reopened.activate_record(0, 0).unwrap();
+    assert!((distance(&reopened).unwrap() - 5.84).abs() < 1e-12);
+
+    for (field, invalid) in [
+        ("source", json!(900)),
+        ("record", json!("unknown-record")),
+        ("atom", json!("unknown-atom")),
+    ] {
+        let mut tampered = saved.clone();
+        tampered["scene_measurements"]["gap"]["atoms"][0][field] = invalid;
+        container::write(&path, &tampered).unwrap();
+        let error = reopened.open_session(&path).unwrap_err();
+        assert!(
+            error.contains(&format!("unknown measurement {field}")),
+            "{error}"
+        );
+        assert!((distance(&reopened).unwrap() - 5.84).abs() < 1e-12);
+    }
+    reopened.run_command("measure delete scene gap");
+    reopened.save_session(&path, false).unwrap();
+    assert_eq!(payload(&path)["schema_minor"], OBJECT_TREE_MINOR);
 }
 
 #[test]
@@ -157,6 +243,66 @@ fn surface_color_overrides_survive_session_restore_and_frame_changes() {
             .contains("surface color overrides")
     );
     assert_eq!(materials(&viewer), elemental);
+}
+
+#[test]
+fn bond_display_round_trips_per_object_and_legacy_sessions_use_defaults() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bonds.axmol");
+    let input = dir.path().join("extra.xyz");
+    fs::write(&input, "1\noxygen\nO 3 0 0\n").unwrap();
+    let mut viewer = app();
+    viewer.load_text(MODELS, ImportFormat::Pdb, "models.pdb");
+    viewer.save_session(&path, false).unwrap();
+    let old = payload(&path);
+    assert_eq!(old["schema_minor"], 0);
+    assert!(old.get("bond_display").is_none());
+
+    for command in [
+        "set bond_valence symmetric",
+        "set aromatic_style solid",
+        "set bond_spacing 1.5",
+        "set bond_spacing 4",
+    ] {
+        viewer.run_command(command);
+    }
+    let settings = viewer.style.bond_display;
+    assert_eq!(settings.valence, crate::scene::BondValence::Symmetric);
+    assert_eq!(settings.aromatic, crate::scene::AromaticStyle::Solid);
+    assert_eq!(settings.spacing, 1.5);
+    viewer.save_session(&path, false).unwrap();
+    let mut encoded = payload(&path);
+    assert_eq!(encoded["schema_minor"], BOND_DISPLAY_MINOR);
+    assert_eq!(encoded["required_features"], json!([BOND_DISPLAY]));
+    viewer.open_session(&path).unwrap();
+    assert_eq!(viewer.style.bond_display, settings);
+    viewer.append_path(&input).unwrap();
+    assert_eq!(viewer.style.bond_display, BondDisplay::default());
+    viewer.save_session(&path, false).unwrap();
+    let data = payload(&path);
+    assert_eq!(data["schema_minor"], OBJECT_TREE_MINOR);
+    let first_object = data["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|source| source["id"] == 1)
+        .unwrap();
+    assert_eq!(first_object["state"]["schema_minor"], BOND_DISPLAY_MINOR);
+    viewer.open_session(&path).unwrap();
+    assert_eq!(viewer.other_objects[0].style.bond_display, settings);
+    assert_eq!(viewer.style.bond_display, BondDisplay::default());
+
+    encoded["bond_display"]["spacing"] = json!(4.0);
+    container::write(&path, &encoded).unwrap();
+    assert!(
+        viewer
+            .open_session(&path)
+            .unwrap_err()
+            .contains("bond display")
+    );
+    container::write(&path, &old).unwrap();
+    viewer.open_session(&path).unwrap();
+    assert_eq!(viewer.style.bond_display, BondDisplay::default());
 }
 
 #[test]
@@ -222,6 +368,7 @@ fn xyz_records_restore_independent_topologies_from_the_session() {
     viewer
         .execute(crate::command::Command::Load(&file))
         .unwrap();
+    viewer.wait_for_imports();
     assert_eq!(
         viewer.mol.as_ref().unwrap().bonds[0].source,
         axmol_core::BondSource::GeometryInferred
@@ -258,6 +405,147 @@ fn xyz_records_restore_independent_topologies_from_the_session() {
             .contains("XYZ records")
     );
     assert_eq!(restored.cam.projection, ProjectionMode::Perspective);
+}
+
+#[test]
+fn crystal_cif_restores_the_unit_cell_and_explicit_bonds_offline() {
+    const CIF: &str = include_str!("../../../axmol-io/tests/fixtures/crystal/skew.cif");
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("skew.cif");
+    let session = dir.path().join("skew.axmol");
+    fs::write(&input, CIF).unwrap();
+
+    let mut viewer = app();
+    viewer
+        .execute(crate::command::Command::Load(&input))
+        .unwrap();
+    viewer.wait_for_imports();
+    let molecule = viewer.mol.as_ref().unwrap();
+    assert!(molecule.draw_unbonded_atoms);
+    assert_eq!(molecule.bonds.len(), 2);
+    viewer.save_session(&session, false).unwrap();
+
+    let mut data = payload(&session);
+    assert_eq!(data["schema_minor"], 11);
+    assert_eq!(data["required_features"], json!(["crystal_cif_records"]));
+    assert_eq!(data["records"][0]["format"], "crystal_cif");
+    fs::remove_file(&input).unwrap();
+
+    let mut restored = app();
+    restored.open_session(&session).unwrap();
+    let record = &restored.loaded.as_ref().unwrap().result.structures()[0];
+    assert_eq!(
+        record.provenance().format(),
+        axmol_io::ImportFormat::CrystalCif
+    );
+    assert_eq!(record.record().unwrap().name, "skew");
+    assert_eq!(record.topology().atoms().len(), 6);
+    let before = &viewer.loaded.as_ref().unwrap().result.structures()[0];
+    assert_eq!(
+        record.frames()[0].unit_cell(),
+        before.frames()[0].unit_cell()
+    );
+    assert_eq!(restored.mol.as_ref().unwrap().bonds.len(), 2);
+
+    data["required_features"] = json!([]);
+    container::write(&session, &data).unwrap();
+    assert!(
+        restored
+            .open_session(&session)
+            .unwrap_err()
+            .contains("crystal CIF records")
+    );
+}
+
+#[test]
+fn pdb_variants_restore_pose_data_and_pqr_parameters_offline() {
+    const PDBQT: &str = include_str!("../../../axmol-io/tests/fixtures/pdb_variants/poses.pdbqt");
+    const PQR: &str = "ATOM 1 C1 LIG A 1 0 0 0 0.15 1.7\nATOM 2 O1 LIG A 1 1.25 0 0 -0.15 1.45\n";
+    let dir = tempfile::tempdir().unwrap();
+    let poses = dir.path().join("poses.pdbqt");
+    let charges = dir.path().join("charges.pqr");
+    let single = dir.path().join("poses.axmol");
+    let scene = dir.path().join("both.axmol");
+    fs::write(&poses, PDBQT).unwrap();
+    fs::write(&charges, PQR).unwrap();
+
+    let mut viewer = app();
+    viewer
+        .execute(crate::command::Command::Load(&poses))
+        .unwrap();
+    viewer.wait_for_imports();
+    let molecule = viewer.mol.as_ref().unwrap();
+    assert_eq!(molecule.bonds.len(), 3);
+    assert_eq!(
+        molecule
+            .bonds
+            .iter()
+            .filter(|bond| bond.source == axmol_core::BondSource::GeometryInferred)
+            .count(),
+        1
+    );
+    viewer.activate_record(1, 0).unwrap();
+    viewer.save_session(&single, false).unwrap();
+    let mut data = payload(&single);
+    assert_eq!(data["schema_minor"], 10);
+    assert_eq!(data["required_features"], json!(["pdb_variant_records"]));
+    assert_eq!(data["active_record"], "record-2");
+    assert_eq!(
+        data["records"][0]["pdbqt_torsion_trees"][0]["branches"][1]["axis"],
+        json!([31, 44])
+    );
+
+    viewer
+        .execute(crate::command::Command::Append(&charges))
+        .unwrap();
+    viewer.wait_for_imports();
+    viewer.save_session(&scene, false).unwrap();
+    assert_eq!(payload(&scene)["schema_minor"], OBJECT_TREE_MINOR);
+    fs::remove_file(&poses).unwrap();
+    fs::remove_file(&charges).unwrap();
+
+    let mut restored = app();
+    restored.open_session(&single).unwrap();
+    let records = restored.loaded.as_ref().unwrap().result.structures();
+    assert_eq!(
+        records[1].record().unwrap().atoms[0].partial_charge,
+        Some(-0.475)
+    );
+    assert_eq!(
+        records[0].record().unwrap().atoms[1].source_type.as_deref(),
+        Some("CG0")
+    );
+    assert_eq!(records[0].pdbqt_torsion_trees()[0].branches[1].atoms, [44]);
+    assert_eq!(restored.loaded.as_ref().unwrap().active, Some((1, 0)));
+
+    restored.open_session(&scene).unwrap();
+    let source = restored.loaded.as_ref().unwrap();
+    assert_eq!(source.name, "charges.pqr");
+    let atom = &source.result.structures()[0].record().unwrap().atoms[1];
+    assert_eq!(atom.partial_charge, Some(-0.15));
+    assert_eq!(
+        atom.partial_charge_source,
+        Some(axmol_io::PartialChargeSource::Pqr)
+    );
+    assert_eq!(atom.radius_angstrom, Some(1.45));
+    restored.run_command("atoms");
+    assert!(
+        restored
+            .log
+            .last()
+            .unwrap()
+            .contains("partial_charge=-0.15 charge_source=PQR radius=1.45 Å")
+    );
+
+    data["records"][0]["pdbqt_torsion_trees"][0]["branches"][1]["axis"] = json!([31, 999]);
+    container::write(&single, &data).unwrap();
+    assert!(
+        restored
+            .open_session(&single)
+            .unwrap_err()
+            .contains("invalid PDBQT branch axis")
+    );
+    assert_eq!(restored.loaded.as_ref().unwrap().name, "charges.pqr");
 }
 
 #[test]
@@ -426,6 +714,11 @@ fn bad_references_and_versions_do_not_change_the_view() {
     for (pointer, value, message) in [
         ("/schema_major", json!(2), "unsupported session schema"),
         (
+            "/schema_minor",
+            json!(SCENE_MEASUREMENTS_MINOR),
+            "requires the object_tree feature",
+        ),
+        (
             "/required_features",
             json!(["unknown"]),
             "unsupported required session features",
@@ -452,7 +745,7 @@ fn bad_references_and_versions_do_not_change_the_view() {
         assert_eq!(file.active, Some((1, 0)));
     }
     let mut future = good;
-    future["schema_minor"] = json!(SCHEMA_MINOR + 1);
+    future["schema_minor"] = json!(SOURCE_SCHEMA_MINOR + 1);
     future["notes"] = json!({"nested": ["unknown optional data"]});
     container::write(&path, &future).unwrap();
     let original = fs::read(&path).unwrap();
@@ -569,7 +862,250 @@ fn gro_session_uses_schema_1_2_and_restores_the_snapshot() {
 }
 
 const WATER_GRO: &str = include_str!("../../../axmol-io/tests/fixtures/water-topology.gro");
+const WATER_TOP: &str = include_str!("../../../axmol-io/tests/fixtures/water-topology.top");
 const WATER_XTC: &[u8] = include_bytes!("../../../axmol-io/tests/fixtures/water-trajectory.xtc");
+
+#[test]
+fn cml_sessions_retain_source_ids_and_reject_missing_feature() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("molecules.axmol");
+    let cml = include_str!("../../../axmol-io/tests/fixtures/cml/arrays.cml");
+    let mut viewer = app();
+    viewer.load_text(cml, ImportFormat::Cml, "molecules.cml");
+    viewer.activate_record(1, 0).unwrap();
+    let malformed = dir.path().join("malformed.cml");
+    fs::write(&malformed, cml.replace("Ne_b", "C.1")).unwrap();
+    viewer.run_command(&format!("open \"{}\"", malformed.display()));
+    viewer.wait_for_imports();
+    assert_eq!(viewer.loaded.as_ref().unwrap().active, Some((1, 0)));
+    assert_eq!(viewer.mol.as_ref().unwrap().atoms.len(), 2);
+
+    viewer.save_session(&path, false).unwrap();
+    let data = payload(&path);
+    assert_eq!(data["schema_minor"], CML_MINOR);
+    assert_eq!(data["required_features"], json!([CML_RECORDS]));
+    assert_eq!(data["records"][1]["format"], "cml");
+    assert_eq!(data["records"][1]["atoms"][1]["file_atom_id"], "Ne_b");
+
+    let mut reopened = app();
+    reopened.open_session(&path).unwrap();
+    assert_eq!(reopened.loaded.as_ref().unwrap().active, Some((1, 0)));
+    let restored = reopened.active_structure().unwrap();
+    assert!(restored.has_explicit_bond_table());
+    assert_eq!(restored.provenance().format(), ImportFormat::Cml);
+
+    let mut tampered = data;
+    tampered["required_features"] = json!([]);
+    container::write(&path, &tampered).unwrap();
+    let error = reopened.open_session(&path).unwrap_err();
+    assert!(error.contains("CML records"), "{error}");
+    assert_eq!(reopened.loaded.as_ref().unwrap().active, Some((1, 0)));
+}
+
+#[test]
+fn maestro_session_roundtrip_retains_charges_and_failed_import_keeps_scene() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = dir.path().join("molecule.axmol");
+    let mae = include_str!("../../../axmol-io/tests/fixtures/maestro/residue-fields.mae");
+    let input = serde_json::to_string(&["residue-fields.mae", mae]).unwrap();
+    let mut viewer = app();
+    viewer.run_command(&format!("import_text mae {input}"));
+    viewer.wait_for_imports();
+    viewer.run_command("select chain B and name CA");
+    assert_eq!(viewer.mol.as_ref().unwrap().atoms.len(), 4);
+
+    let malformed = dir.path().join("broken.mae");
+    fs::write(&malformed, mae.replace("m_atom[4]", "m_atom[5]")).unwrap();
+    viewer.run_command(&format!("open \"{}\"", malformed.display()));
+    viewer.wait_for_imports();
+    assert_eq!(viewer.loaded.as_ref().unwrap().name, "residue-fields.mae");
+    assert!(viewer.log.iter().any(|line| line.contains("Maestro line")));
+
+    viewer.save_session(&session, false).unwrap();
+    let data = payload(&session);
+    assert_eq!(data["schema_minor"], MAESTRO_MINOR);
+    assert_eq!(
+        data["required_features"],
+        json!([WATER_DOTS, MAESTRO_RECORDS])
+    );
+    assert_eq!(data["records"][0]["format"], "maestro");
+    assert_eq!(data["records"][0]["atoms"][0]["file_atom_id"], "1");
+    assert_eq!(
+        data["records"][0]["atoms"][0]["ligand"]["partial_charge_source"],
+        "maestro"
+    );
+
+    let mut reopened = app();
+    reopened.open_session(&session).unwrap();
+    let restored = reopened.active_structure().unwrap();
+    assert_eq!(restored.provenance().format(), ImportFormat::Maestro);
+    assert_eq!(
+        restored.record().unwrap().atoms[0].partial_charge,
+        Some(-0.2)
+    );
+    assert_eq!(restored.record().unwrap().atoms[1].partial_charge, None);
+
+    let mut invalid_charge = data.clone();
+    invalid_charge["records"][0]["atoms"][0]["ligand"]["partial_charge_source"] = json!("tpr");
+    container::write(&session, &invalid_charge).unwrap();
+    assert!(
+        reopened
+            .open_session(&session)
+            .unwrap_err()
+            .contains("Maestro charge")
+    );
+    let mut missing_feature = data;
+    missing_feature["required_features"] = json!([WATER_DOTS]);
+    container::write(&session, &missing_feature).unwrap();
+    assert!(
+        reopened
+            .open_session(&session)
+            .unwrap_err()
+            .contains("Maestro records")
+    );
+}
+
+#[test]
+fn tpr_session_reopens_the_active_xtc_frame_with_the_original_topology() {
+    let dir = tempfile::tempdir().unwrap();
+    let topology = dir.path().join("water topology.tpr");
+    let trajectory = dir.path().join("water.xtc");
+    let session = dir.path().join("water.axmol");
+    fs::write(
+        &topology,
+        include_bytes!("../../../axmol-io/tests/fixtures/tpr/tpr-2025.2-mixed.tpr"),
+    )
+    .unwrap();
+    fs::write(&trajectory, WATER_XTC).unwrap();
+    let mut viewer = app();
+    viewer.run_command(&format!("open \"{}\"", topology.display()));
+    viewer.wait_for_imports();
+    assert_eq!(viewer.mol.as_ref().unwrap().bonds.len(), 8);
+    viewer.attach_trajectory(&trajectory).unwrap();
+    viewer.wait_for_imports();
+    viewer.activate_record(0, 1).unwrap();
+    let position = viewer.mol.as_ref().unwrap().atoms[1].pos;
+    viewer.save_session(&session, true).unwrap();
+    let mut data = payload(&session);
+    assert_eq!(data["schema_minor"], 13);
+    assert_eq!(
+        data["required_features"],
+        json!([EXTERNAL_XTC, WATER_DOTS, TPR_RECORDS])
+    );
+    assert_eq!(data["records"][0]["format"], "tpr");
+    fs::remove_file(&topology).unwrap();
+    let mut reopened = app();
+    reopened.open_session(&session).unwrap();
+    assert_eq!(reopened.loaded.as_ref().unwrap().active, Some((0, 1)));
+    assert_eq!(reopened.mol.as_ref().unwrap().atoms[1].pos, position);
+    assert_eq!(reopened.mol.as_ref().unwrap().bonds.len(), 8);
+    let structure = reopened.active_structure().unwrap();
+    assert!(structure.has_explicit_bond_table());
+    let atom = &structure.record().unwrap().atoms[0];
+    assert_eq!(
+        atom.partial_charge_source,
+        Some(axmol_io::PartialChargeSource::Tpr)
+    );
+    assert!((atom.partial_charge.unwrap() + 0.834).abs() < 1e-6);
+    data["required_features"] = json!([EXTERNAL_XTC, WATER_DOTS]);
+    container::write(&session, &data).unwrap();
+    assert!(
+        reopened
+            .open_session(&session)
+            .unwrap_err()
+            .contains("TPR records")
+    );
+    assert_eq!(reopened.mol.as_ref().unwrap().atoms[1].pos, position);
+}
+
+#[test]
+fn gromacs_topology_session_reopens_the_active_xtc_frame() {
+    let dir = tempfile::tempdir().unwrap();
+    let topology = dir.path().join("water topology.top");
+    let coordinates = dir.path().join("water coordinates.gro");
+    let trajectory = dir.path().join("water.xtc");
+    let session = dir.path().join("water.axmol");
+    fs::write(&topology, WATER_TOP).unwrap();
+    fs::write(&coordinates, WATER_GRO).unwrap();
+    fs::write(&trajectory, WATER_XTC).unwrap();
+    let mut viewer = app();
+    viewer.run_command(&format!(
+        "open_gromacs \"{}\" \"{}\"",
+        topology.display(),
+        coordinates.display()
+    ));
+    viewer.wait_for_imports();
+    assert_eq!(viewer.mol.as_ref().unwrap().bonds.len(), 8);
+    viewer.attach_trajectory(&trajectory).unwrap();
+    viewer.wait_for_imports();
+    viewer.activate_record(0, 1).unwrap();
+    let position = viewer.mol.as_ref().unwrap().atoms[1].pos;
+    let invalid = dir.path().join("wrong.top");
+    fs::write(&invalid, WATER_TOP.replace("SOL 4", "SOL 3")).unwrap();
+    assert!(
+        viewer
+            .load_gromacs(&invalid, &coordinates)
+            .unwrap_err()
+            .contains("atom count mismatch")
+    );
+    assert_eq!(viewer.loaded.as_ref().unwrap().active, Some((0, 1)));
+    assert_eq!(viewer.mol.as_ref().unwrap().atoms[1].pos, position);
+
+    viewer.save_session(&session, true).unwrap();
+    let mut data = payload(&session);
+    assert_eq!(data["schema_minor"], 8);
+    assert_eq!(
+        data["required_features"],
+        json!([EXTERNAL_XTC, WATER_DOTS, GRO_TOPOLOGY_RECORDS])
+    );
+    assert_eq!(data["records"][0]["format"], "gro_topology");
+    assert_eq!(data["records"][0]["bonds"].as_array().unwrap().len(), 8);
+    fs::remove_file(&topology).unwrap();
+    fs::remove_file(&coordinates).unwrap();
+    let mut reopened = app();
+    reopened.open_session(&session).unwrap();
+    assert_eq!(reopened.loaded.as_ref().unwrap().active, Some((0, 1)));
+    assert_eq!(reopened.mol.as_ref().unwrap().atoms[1].pos, position);
+    assert_eq!(reopened.mol.as_ref().unwrap().bonds.len(), 8);
+    assert_eq!(
+        reopened.active_structure().unwrap().record().unwrap().atoms[0].partial_charge,
+        Some(-0.834)
+    );
+    data["required_features"] = json!([EXTERNAL_XTC, WATER_DOTS]);
+    container::write(&session, &data).unwrap();
+    assert!(
+        reopened
+            .open_session(&session)
+            .unwrap_err()
+            .contains("GROMACS topology records")
+    );
+}
+
+#[test]
+fn explicit_empty_gromacs_bonds_stay_empty_after_reopening() {
+    let dir = tempfile::tempdir().unwrap();
+    let topology = dir.path().join("empty-bonds.top");
+    let coordinates = dir.path().join("water.gro");
+    let session = dir.path().join("empty-bonds.axmol");
+    fs::write(
+        &topology,
+        WATER_TOP.replace("[ settles ]\n1 1 0.1 0.1633", ""),
+    )
+    .unwrap();
+    fs::write(&coordinates, WATER_GRO).unwrap();
+    let mut viewer = app();
+    viewer.load_gromacs(&topology, &coordinates).unwrap();
+    assert!(viewer.mol.as_ref().unwrap().bonds.is_empty());
+    viewer.run_command("hide water_dots");
+    viewer.save_session(&session, false).unwrap();
+    assert_eq!(
+        payload(&session)["required_features"],
+        json!([GRO_TOPOLOGY_RECORDS])
+    );
+    let mut reopened = app();
+    reopened.open_session(&session).unwrap();
+    assert!(reopened.mol.as_ref().unwrap().bonds.is_empty());
+}
 
 #[test]
 fn linked_xtc_keeps_frame_identity_and_view_when_moved() {
@@ -582,6 +1118,7 @@ fn linked_xtc_keeps_frame_identity_and_view_when_moved() {
     let mut viewer = app();
     viewer.load_text(WATER_GRO, ImportFormat::Gro, "water.gro");
     viewer.attach_trajectory(&source).unwrap();
+    viewer.wait_for_imports();
     viewer.activate_record(0, 1).unwrap();
     viewer
         .sel_store
@@ -670,6 +1207,7 @@ fn invalid_linked_sources_do_not_replace_the_current_workspace_or_session() {
     let mut viewer = app();
     viewer.load_text(WATER_GRO, ImportFormat::Gro, "water.gro");
     viewer.attach_trajectory(&source).unwrap();
+    viewer.wait_for_imports();
     viewer.activate_record(0, 1).unwrap();
     viewer.save_session(&session, true).unwrap();
     let original = fs::read(&session).unwrap();
@@ -781,6 +1319,7 @@ fn links_a_trajectory_larger_than_the_inline_session_budget() {
     let mut viewer = app();
     viewer.load_text(&gro, ImportFormat::Gro, "large.gro");
     viewer.attach_trajectory(&path).unwrap();
+    viewer.wait_for_imports();
     let last = usize::try_from(FRAMES - 1).unwrap();
     viewer.activate_record(0, last).unwrap();
     let session = dir.path().join("large.axmol");
@@ -817,6 +1356,7 @@ fn restores_amber_netcdf_time_and_cell_without_the_original_files() {
     let mut viewer = app();
     viewer.load_path(&topology).unwrap();
     viewer.attach_trajectory(&source).unwrap();
+    viewer.wait_for_imports();
     viewer.activate_record(0, 1).unwrap();
     let before = viewer.active_frame().unwrap();
     let expected_cell = before.unit_cell();
@@ -920,6 +1460,7 @@ fn viewport_appearance_survives_append_focus_and_session_restore() {
     viewer.run_command("background NaN 0 0");
     assert_eq!(crate::raster::to_u8(viewer.style.background), [32, 48, 64]);
     viewer.run_command(&format!("append \"{}\"", source.display()));
+    viewer.wait_for_imports();
     assert_eq!(viewer.loaded.as_ref().unwrap().node, 2);
     assert_eq!(viewer.style.ambient, 0.65);
     assert_eq!(viewer.style.specular, 0.0);
@@ -934,10 +1475,226 @@ fn viewport_appearance_survives_append_focus_and_session_restore() {
     restored
         .session_command(SessionCommand::Open(&path))
         .unwrap();
+    restored.wait_for_imports();
     assert_eq!(restored.style.ambient, 0.65);
     assert_eq!(restored.style.specular, 0.0);
     assert_eq!(
         crate::raster::to_u8(restored.style.background),
         [32, 48, 64]
     );
+}
+
+#[test]
+fn paired_md_session_restores_dcd_frames_and_parameters_without_source_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let psf = dir.path().join("water system.psf");
+    let dcd = dir.path().join("water motion.dcd");
+    let path = dir.path().join("water.axmol");
+    fs::write(
+        &psf,
+        include_bytes!("../../../axmol-io/tests/fixtures/md_topology/water.psf"),
+    )
+    .unwrap();
+    fs::write(
+        &dcd,
+        include_bytes!("../../../axmol-io/tests/fixtures/md_topology/water.dcd"),
+    )
+    .unwrap();
+    let mut viewer = app();
+    viewer.run_command(&format!(
+        "open_topology \"{}\" \"{}\"",
+        psf.display(),
+        dcd.display()
+    ));
+    viewer.wait_for_imports();
+    viewer.run_command("frame 2");
+    viewer.wait_for_imports();
+    assert_eq!(viewer.loaded.as_ref().unwrap().active, Some((0, 1)));
+    assert_eq!(viewer.mol.as_ref().unwrap().bonds.len(), 4);
+    viewer.save_session(&path, false).unwrap();
+    let saved = payload(&path);
+    assert_eq!(saved["schema_minor"], 12);
+    assert_eq!(
+        saved["required_features"],
+        json!(["water_dots", "md_topology_records"])
+    );
+    assert_eq!(saved["records"][0]["format"], "charmm_topology");
+    assert_eq!(
+        saved["records"][0]["atoms"][0]["ligand"]["partial_charge_source"],
+        "charmm_topology"
+    );
+
+    fs::remove_file(psf).unwrap();
+    fs::remove_file(dcd).unwrap();
+    let mut restored = app();
+    restored.open_session(&path).unwrap();
+    assert_eq!(restored.loaded.as_ref().unwrap().active, Some((0, 1)));
+    let record = restored.active_structure().unwrap();
+    assert!(record.has_explicit_bond_table());
+    assert_eq!(record.frame_count(), 2);
+    assert_eq!(
+        record.record().unwrap().atoms[0].partial_charge,
+        Some(-0.834)
+    );
+    assert_eq!(
+        restored
+            .active_frame()
+            .unwrap()
+            .present_positions()
+            .next()
+            .unwrap()
+            .1[0],
+        2.5
+    );
+}
+#[test]
+fn desktop_bond_edits_preserve_inference_and_survive_a_session_round_trip() {
+    let mut viewer = app();
+    viewer.load_text(
+        concat!(
+            "MODEL        1\n",
+            "HETATM    1  C1  LIG A   1       0.000   0.000   0.000  1.00 20.00           C\n",
+            "HETATM    2  C2  LIG A   1       1.500   0.000   0.000  1.00 20.00           C\n",
+            "HETATM    3  C3  LIG A   1       8.000   0.000   0.000  1.00 20.00           C\n",
+            "HETATM    4  C4  LIG A   1       9.500   0.000   0.000  1.00 20.00           C\n",
+            "ENDMDL\nMODEL        2\n",
+            "HETATM    1  C1  LIG A   1       0.000   1.000   0.000  1.00 20.00           C\n",
+            "HETATM    2  C2  LIG A   1       1.500   1.000   0.000  1.00 20.00           C\n",
+            "HETATM    3  C3  LIG A   1       8.000   1.000   0.000  1.00 20.00           C\n",
+            "HETATM    4  C4  LIG A   1       9.500   1.000   0.000  1.00 20.00           C\n",
+            "ENDMDL\n",
+            "END\n",
+        ),
+        axmol_io::ImportFormat::Pdb,
+        "bond-edit.pdb",
+    );
+    let node = viewer.loaded.as_ref().unwrap().node;
+    viewer.run_command(&format!("scene rename {node} sample"));
+    assert_eq!(viewer.mol.as_ref().unwrap().bonds.len(), 2);
+
+    viewer.run_command("ax bond set sample --selection 'name C1+C2' --order double");
+    viewer.activate_record(0, 1).unwrap();
+    let mol = viewer.mol.as_ref().unwrap();
+    assert_eq!(mol.bonds.len(), 2);
+    assert_eq!(mol.bonds[0].order, axmol_core::BondOrder::Double);
+    let dir = tempfile::tempdir().unwrap();
+    let cif = dir.path().join("bond-edit.cif");
+    viewer.export_structure(cif.to_str().unwrap()).unwrap();
+    let mut imported = app();
+    imported.load_text(
+        &std::fs::read_to_string(cif).unwrap(),
+        axmol_io::ImportFormat::Mmcif,
+        "bond-edit.cif",
+    );
+    assert_eq!(
+        imported.active_structure().unwrap().topology().bonds()[0].order(),
+        axmol_core::BondOrder::Double
+    );
+
+    viewer.run_command("ax bond delete sample --selection 'name C1+C2'");
+    let mol = viewer.mol.as_ref().unwrap();
+    assert_eq!(mol.bonds.len(), 1);
+    assert_eq!((mol.bonds[0].a, mol.bonds[0].b), (2, 3));
+    viewer.run_command("ax bond delete sample --selection 'name C3+C4'");
+    viewer.activate_record(0, 0).unwrap();
+    assert!(viewer.mol.as_ref().unwrap().bonds.is_empty());
+    viewer.run_command("ax atom set sample --selection 'name C3' --name CX");
+
+    let path = dir.path().join("bond-edit.axmol");
+    viewer.save_session(&path, false).unwrap();
+    let wire = payload(&path);
+    let state = &wire["sources"][0]["state"];
+    assert_eq!(state["schema_minor"], BOND_INFERENCE_EDITS_MINOR);
+    assert_eq!(
+        state["records"][0]["suppressed_bonds"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let mut reopened = app();
+    reopened.open_session(&path).unwrap();
+    assert!(reopened.mol.as_ref().unwrap().bonds.is_empty());
+    reopened.run_command("ax bond add sample --selection 'name CX+C4' --order single");
+    let mol = reopened.mol.as_ref().unwrap();
+    assert_eq!(mol.bonds.len(), 1);
+    assert_eq!((mol.bonds[0].a, mol.bonds[0].b), (2, 3));
+}
+
+#[test]
+fn desktop_structural_edits_survive_a_session_round_trip() {
+    let mut viewer = app();
+    viewer.load_text(
+        concat!(
+            "ATOM      1  CA  GLY A   1       1.000   0.000   0.000  1.00 20.00           C\n",
+            "ATOM      2  N   GLY A   1       0.000   0.000   0.000  1.00 20.00           N\n",
+            "ATOM      3  CA  ALA A   2       3.500   0.000   0.000  1.00 20.00           C\n",
+            "TER       4      ALA A   2\n",
+            "CONECT    1    2\n",
+            "END\n",
+        ),
+        axmol_io::ImportFormat::Pdb,
+        "edit.pdb",
+    );
+    let node = viewer.loaded.as_ref().unwrap().node;
+    viewer.run_command(&format!("scene rename {node} example"));
+    viewer.run_command("select keep, name CA");
+    viewer.run_command("select sele, name N");
+    viewer.run_command("ax atom set example --selection sele --position 0,-1,0");
+    viewer.run_command("ax atom delete example --selection sele");
+    assert_eq!(viewer.sel_store.get("keep").unwrap(), &[true, true]);
+    assert!(
+        viewer
+            .active_structure()
+            .unwrap()
+            .topology()
+            .bonds()
+            .is_empty()
+    );
+    viewer.run_command("ax residue rename example --selection 'resi 2' --name SER");
+    viewer.run_command("ax residue add example --chain B --number 9 --name HOH --atom-name O --element O --position 9,0,0");
+    viewer.run_command("ax atom add example --selection 'chain A and resi 2' --name CB --element C --position 5,0,0");
+    let topology = viewer.active_structure().unwrap().topology();
+    assert_eq!((topology.atoms().len(), topology.residues().len()), (4, 3));
+    let dir = tempfile::tempdir().unwrap();
+    let exported_path = dir.path().join("edited.pdb");
+    viewer
+        .export_structure(exported_path.to_str().unwrap())
+        .unwrap();
+    let pdb = std::fs::read_to_string(exported_path).unwrap();
+    let added = pdb.find("CB  SER A").unwrap();
+    let terminator = pdb.find("\nTER ").unwrap();
+    let water = pdb.find("HOH B").unwrap();
+    assert!(added < terminator && terminator < water);
+    let path = dir.path().join("edited.axmol");
+    viewer.save_session(&path, false).unwrap();
+    let mut reopened = app();
+    reopened.open_session(&path).unwrap();
+    let topology = reopened.active_structure().unwrap().topology();
+    assert_eq!((topology.atoms().len(), topology.residues().len()), (4, 3));
+    assert!(
+        topology
+            .residues()
+            .iter()
+            .any(|residue| residue.name() == "SER")
+    );
+    assert!(topology.bonds().is_empty());
+    let oxygen = topology
+        .atoms()
+        .iter()
+        .find(|atom| atom.name() == "O")
+        .unwrap();
+    let slot = topology.atom_index(oxygen.key()).unwrap();
+    assert_eq!(
+        reopened
+            .active_frame()
+            .unwrap()
+            .position(slot)
+            .unwrap()
+            .map(f64::to_bits),
+        [9.0_f64, 0.0, 0.0].map(f64::to_bits)
+    );
+    reopened.run_command(&format!("scene delete {node}"));
+    assert!(reopened.document.objects().is_empty());
+    assert!(reopened.loaded.is_none());
 }

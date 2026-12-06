@@ -1,0 +1,200 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AXMol session payload 1.12",
+  "type": "object",
+  "properties": {
+    "schema_major": {"const":1},
+    "schema_minor": {"const":12},
+    "required_features": {
+      "type": "array",
+      "items": {"enum":["named_measurements","gro_records","external_xtc","orthographic_camera","xyz_records","surface_color_overrides","water_dots","gro_topology_records","pdb_variant_records","crystal_cif_records","md_topology_records"]},
+      "contains": {"const":"md_topology_records"},
+      "uniqueItems": true
+    },
+    "source_name": {"type":"string"},
+    "display_bond_policy": {"const":"axmol_v1"},
+    "records": {
+      "type": "array",
+      "items": {"$ref":"#/$defs/record"},
+      "contains": {"properties":{"format":{"enum":["amber_topology","charmm_topology"]}}},
+      "minItems": 1
+    },
+    "external_xtc": {
+      "type": "array",
+      "items": {"$ref":"session-1.5.schema.json#/$defs/external_xtc"},
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "active_record": {"type":"string","minLength":1},
+    "active_frame": {"type":"string","minLength":1},
+    "view": {"type":"object"}
+  },
+  "required": [
+    "schema_major",
+    "schema_minor",
+    "required_features",
+    "source_name",
+    "display_bond_policy",
+    "records",
+    "active_record",
+    "active_frame",
+    "view"
+  ],
+  "allOf": [
+    {
+      "if": {"properties":{"required_features":{"contains":{"const":"crystal_cif_records"}}}},
+      "then": {"properties":{"records":{"contains":{"properties":{"format":{"const":"crystal_cif"}}}}}},
+      "else": {"properties":{"records":{"items":{"properties":{"format":{"not":{"const":"crystal_cif"}}}}}}}
+    },
+    {
+      "if": {"properties":{"required_features":{"contains":{"const":"pdb_variant_records"}}}},
+      "then": {"properties":{"records":{"contains":{"properties":{"format":{"enum":["pdbqt","pqr"]}}}}}},
+      "else": {"properties":{"records":{"items":{"properties":{"format":{"not":{"enum":["pdbqt","pqr"]}}}}}}}
+    },
+    {
+      "if": {"properties":{"required_features":{"contains":{"const":"water_dots"}}}},
+      "then": {"properties":{"view":{"$ref":"session-1.7.schema.json#/$defs/view"}}},
+      "else": {
+        "if": {"properties":{"required_features":{"contains":{"const":"surface_color_overrides"}}}},
+        "then": {"properties":{"view":{"$ref":"session-1.5.schema.json#/$defs/view"}}},
+        "else": {"properties":{"view":{"$ref":"session-1.4.schema.json#/$defs/view"}}}
+      }
+    },
+    {
+      "if": {"properties":{"required_features":{"contains":{"const":"external_xtc"}}}},
+      "then": {"required":["external_xtc"]},
+      "else": {"properties":{"external_xtc":false}}
+    },
+    {
+      "if": {"properties":{"required_features":{"contains":{"const":"named_measurements"}}}},
+      "then": {"properties":{"view":{"required":["named_measurements"]}}},
+      "else": {"properties":{"view":{"properties":{"named_measurements":false}}}}
+    },
+    {
+      "if": {"properties":{"required_features":{"contains":{"const":"gro_records"}}}},
+      "then": {"properties":{"records":{"contains":{"properties":{"format":{"const":"gro"}}}}}},
+      "else": {"properties":{"records":{"items":{"properties":{"format":{"not":{"const":"gro"}}}}}}}
+    },
+    {
+      "if": {"properties":{"required_features":{"contains":{"const":"xyz_records"}}}},
+      "then": {"properties":{"records":{"contains":{"properties":{"format":{"const":"xyz"}}}}}},
+      "else": {"properties":{"records":{"items":{"properties":{"format":{"not":{"const":"xyz"}}}}}}}
+    },
+    {
+      "if": {"properties":{"required_features":{"contains":{"const":"gro_topology_records"}}}},
+      "then": {"properties":{"records":{"contains":{"properties":{"format":{"const":"gro_topology"}}}}}},
+      "else": {"properties":{"records":{"items":{"properties":{"format":{"not":{"const":"gro_topology"}}}}}}}
+    },
+    {
+      "if": {"properties":{"required_features":{"contains":{"const":"orthographic_camera"}}}},
+      "then": {"properties":{"view":{"properties":{"camera":{"required":["projection"]}}}}},
+      "else": {"properties":{"view":{"properties":{"camera":{"properties":{"projection":false}}}}}}
+    },
+    {
+      "if": {"properties":{"required_features":{"contains":{"const":"surface_color_overrides"}}}},
+      "then": {"properties":{"view":{"properties":{"atoms":{"contains":{"required":["explicit_color"]}}}}}},
+      "else": {"properties":{"view":{"properties":{"atoms":{"items":{"properties":{"explicit_color":false}}}}}}}
+    }
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "md_atom": {
+      "type": "object",
+      "properties": {
+        "id": {"type":"string","minLength":1},
+        "residue": {"type":"string","minLength":1},
+        "name": {"type":"string"},
+        "atomic_number": {"anyOf":[{"type":"integer","minimum":1,"maximum":118},{"type":"null"}]},
+        "alternate_location": {"anyOf":[{"type":"string"},{"type":"null"}]},
+        "formal_charge": {"anyOf":[{"type":"integer","minimum":-128,"maximum":127},{"type":"null"}]},
+        "serial": {"type":"integer","minimum":1,"maximum":2147483647},
+        "file_atom_id": {"anyOf":[{"type":"string"},{"type":"null"}]},
+        "coordinate_record": {"anyOf":[{"enum":["atom","hetatm","other"]},{"type":"null"}]},
+        "cif_labels": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {"atom":{"type":"string"},"residue":{"type":"string"}},
+              "required": ["atom","residue"],
+              "additionalProperties": false
+            },
+            {"type":"null"}
+          ]
+        },
+        "ligand": {
+          "type": "object",
+          "properties": {
+            "partial_charge": {"type":"number"},
+            "partial_charge_source": {"enum":["amber_topology","charmm_topology"]},
+            "source_type": {"type":"string","minLength":1},
+            "stereo_code": {"type":"null"},
+            "isotope": {"type":"null"}
+          },
+          "required": ["partial_charge","partial_charge_source","source_type"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["id","residue","name","serial","ligand"],
+      "additionalProperties": false
+    },
+    "record": {
+      "type": "object",
+      "properties": {
+        "id": {"type":"string","minLength":1},
+        "format": {"enum":["pdb","pdbqt","pqr","mmcif","mol","sdf","mol2","gro","xyz","gro_topology","crystal_cif","amber_topology","charmm_topology"]},
+        "chains": {"type":"array","items":{"$ref":"session-1.5.schema.json#/$defs/chain"},"minItems":1},
+        "residues": {"type":"array","items":{"$ref":"session-1.5.schema.json#/$defs/residue"},"minItems":1},
+        "atoms": {"type":"array","minItems":1},
+        "bonds": {"type":"array","items":{"$ref":"session-1.5.schema.json#/$defs/bond"}},
+        "frames": {"type":"array","items":{"$ref":"session-1.5.schema.json#/$defs/frame"},"minItems":1},
+        "secondary_structure": {"type":"array","items":{"$ref":"session-1.5.schema.json#/$defs/secondary"}},
+        "ligand": {"anyOf":[{"$ref":"session-1.5.schema.json#/$defs/ligand"},{"type":"null"}]},
+        "mdl": {"anyOf":[{"$ref":"session-1.5.schema.json#/$defs/mdl"},{"type":"null"}]},
+        "mol2_molecule_type": {"anyOf":[{"type":"string"},{"type":"null"}]},
+        "pdbqt_torsion_trees": {"type":"array","minItems":1,"items":{"$ref":"session-1.10.schema.json#/$defs/torsion_tree"}}
+      },
+      "required": ["id","format","chains","residues","atoms","bonds","frames","secondary_structure"],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties":{"format":{"const":"pdbqt"}}},
+          "then": {
+            "properties":{
+              "ligand":{"$ref":"session-1.5.schema.json#/$defs/ligand"},
+              "atoms":{"items":{"$ref":"session-1.10.schema.json#/$defs/pdbqt_atom"}}
+            },
+            "required":["ligand"]
+          },
+          "else": {"properties":{"pdbqt_torsion_trees":false}}
+        },
+        {
+          "if": {"properties":{"format":{"const":"pqr"}}},
+          "then": {
+            "properties":{
+              "ligand":{"$ref":"session-1.5.schema.json#/$defs/ligand"},
+              "atoms":{"items":{"$ref":"session-1.10.schema.json#/$defs/pqr_atom"}}
+            },
+            "required":["ligand"]
+          }
+        },
+        {
+          "if": {"properties":{"format":{"enum":["amber_topology","charmm_topology"]}}},
+          "then": {
+            "properties":{
+              "ligand":{"$ref":"session-1.5.schema.json#/$defs/ligand"},
+              "atoms":{"items":{"$ref":"#/$defs/md_atom"}}
+            },
+            "required":["ligand"],
+            "if":{"properties":{"format":{"const":"amber_topology"}}},
+            "then":{"properties":{"atoms":{"items":{"properties":{"ligand":{"properties":{"partial_charge_source":{"const":"amber_topology"}}}}}}}},
+            "else":{"properties":{"atoms":{"items":{"properties":{"ligand":{"properties":{"partial_charge_source":{"const":"charmm_topology"}}}}}}}}
+          }
+        },
+        {
+          "if": {"properties":{"format":{"not":{"enum":["pdbqt","pqr","amber_topology","charmm_topology"]}}}},
+          "then": {"properties":{"atoms":{"items":{"$ref":"session-1.5.schema.json#/$defs/atom"}}}}
+        }
+      ]
+    }
+  }
+}

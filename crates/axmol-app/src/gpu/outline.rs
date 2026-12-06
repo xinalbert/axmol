@@ -1,6 +1,6 @@
 //! Composites the selected silhouette from the resolved, visible pick IDs.
 
-use eframe::wgpu::{self, util::DeviceExt as _};
+use wgpu::{self, util::DeviceExt as _};
 
 use super::{COLOR, Targets, target, vec4};
 

@@ -29,21 +29,21 @@ enum ResidueState {
     Complete { alt: Option<String>, code: Code },
 }
 
-pub(crate) struct Assignment {
-    pub(crate) version: &'static str,
+pub struct Assignment {
+    pub version: &'static str,
     states: Vec<ResidueState>,
     segments: Vec<Vec<usize>>,
 }
 
 impl Assignment {
-    pub(crate) fn assigned_count(&self) -> usize {
+    pub fn assigned_count(&self) -> usize {
         self.states
             .iter()
             .filter(|state| matches!(state, ResidueState::Complete { .. }))
             .count()
     }
 
-    pub(crate) fn describe(&self, key: ResidueKey) -> Option<String> {
+    pub fn describe(&self, key: ResidueKey) -> Option<String> {
         match &self.states[index(key)] {
             ResidueState::NonProtein => None,
             ResidueState::MissingBackbone => Some("missing backbone".into()),
@@ -187,7 +187,7 @@ impl Input {
     }
 }
 
-pub(crate) fn calculate(
+pub fn calculate(
     topology: &Topology,
     frame: &CoordinateFrame,
     terminated: &[ResidueKey],

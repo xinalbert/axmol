@@ -1,6 +1,9 @@
 //! Bounded molecular surface inputs in angstroms.
 
-use crate::scene::{Molecule, Representation, Style};
+use crate::{
+    jobs::Cancellation,
+    scene::{Molecule, Representation, Style},
+};
 use std::hash::{Hash as _, Hasher as _};
 
 mod ses;
@@ -105,6 +108,7 @@ pub struct SurfaceAtom {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct GaussianField {
     pub radius_scale: f32,
+    #[cfg_attr(not(feature = "offscreen"), allow(dead_code))]
     pub isovalue: f32,
 }
 
@@ -123,6 +127,7 @@ pub struct PreparedSurface {
     pub bin_offsets: Vec<u32>,
     pub bin_atom_indices: Vec<u32>,
     pub(super) ses: Option<SesSeeds>,
+    #[cfg_attr(not(feature = "offscreen"), allow(dead_code))]
     pub(super) gaussian: Option<GaussianField>,
 }
 
@@ -145,7 +150,17 @@ impl PreparedSurfaceDots {
         hasher.finish()
     }
 
+    #[cfg(test)]
     pub fn build(molecule: &Molecule, style: &Style) -> Result<Option<Self>, String> {
+        Self::build_cancellable(molecule, style, &Cancellation::default())
+    }
+
+    pub fn build_cancellable(
+        molecule: &Molecule,
+        style: &Style,
+        cancel: &Cancellation,
+    ) -> Result<Option<Self>, String> {
+        cancel.check()?;
         if !style.surface_kind.supports_dots()
             && molecule.has_representation(style, Representation::Surface)
         {
@@ -158,8 +173,9 @@ impl PreparedSurfaceDots {
         if !spacing.is_finite() || !(0.5..=4.0).contains(&spacing) {
             return Err("surface dot spacing must be between 0.5 and 4.0 Å".into());
         }
-        let Some(surface) = PreparedSurface::build_with_spacing(molecule, style, spacing, false)
-            .map_err(|error| error.to_string())?
+        let Some(surface) =
+            PreparedSurface::build_with_spacing(molecule, style, spacing, false, cancel)
+                .map_err(|error| error.to_string())?
         else {
             return Ok(None);
         };
@@ -178,6 +194,7 @@ impl PreparedSurfaceDots {
             .map_err(|error| format!("cannot allocate surface dot samples: {error}"))?;
         let golden_angle = std::f64::consts::PI * (3.0 - 5.0_f64.sqrt());
         for (atom_index, atom) in surface.atoms.iter().enumerate() {
+            cancel.check()?;
             let count = dot_sample_count(atom.radius, spacing).ok_or_else(|| {
                 format!(
                     "surface dot sampling exceeds the {MAX_SURFACE_DOTS}-point budget; increase surface_dot_spacing or narrow the selection"
@@ -271,9 +288,18 @@ impl PreparedSurface {
     }
 
     /// Build a padded grid and atom bins for the current visible surface target.
+    #[cfg(test)]
     pub fn build(molecule: &Molecule, style: &Style) -> Result<Option<Self>, SurfaceError> {
+        Self::build_cancellable(molecule, style, &Cancellation::default())
+    }
+
+    pub fn build_cancellable(
+        molecule: &Molecule,
+        style: &Style,
+        cancel: &Cancellation,
+    ) -> Result<Option<Self>, SurfaceError> {
         let Some(mut prepared) =
-            Self::build_with_spacing(molecule, style, style.surface_spacing, true)?
+            Self::build_with_spacing(molecule, style, style.surface_spacing, true, cancel)?
         else {
             return Ok(None);
         };
@@ -282,11 +308,11 @@ impl PreparedSurface {
                 // Closing an isolated sphere by a spherical probe preserves its radius.
                 let atom_slot = atom.atom_slot as usize;
                 atom.radius = molecule.atoms[atom_slot].vdw;
-                let (offsets, indices) = atom_bins(&prepared.atoms, prepared.grid, 1.0)?;
+                let (offsets, indices) = atom_bins(&prepared.atoms, prepared.grid, 1.0, cancel)?;
                 prepared.bin_offsets = offsets;
                 prepared.bin_atom_indices = indices;
             } else {
-                prepared.ses = Some(SesSeeds::build(&prepared, SAS_PROBE_RADIUS)?);
+                prepared.ses = Some(SesSeeds::build(&prepared, SAS_PROBE_RADIUS, cancel)?);
             }
         }
         Ok(Some(prepared))
@@ -297,7 +323,9 @@ impl PreparedSurface {
         style: &Style,
         spacing: f32,
         enforce_field_budget: bool,
+        cancel: &Cancellation,
     ) -> Result<Option<Self>, SurfaceError> {
+        cancel.check()?;
         if !molecule.has_representation(style, Representation::Surface) {
             return Ok(None);
         }
@@ -332,6 +360,9 @@ impl PreparedSurface {
         };
         let mut atoms = Vec::new();
         for (slot, atom) in molecule.atoms.iter().enumerate() {
+            if slot.is_multiple_of(1024) {
+                cancel.check()?;
+            }
             if !atom.present
                 || !molecule.visible[slot]
                 || !molecule.representation_at(style, Representation::Surface, slot)
@@ -357,7 +388,7 @@ impl PreparedSurface {
 
         let support_scale = gaussian.map_or(1.0, |field| GAUSSIAN_CUTOFF * field.radius_scale);
         let grid = grid_for_atoms(&atoms, spacing, enforce_field_budget, support_scale)?;
-        let bin_offsets_and_indices = atom_bins(&atoms, grid, support_scale)?;
+        let bin_offsets_and_indices = atom_bins(&atoms, grid, support_scale, cancel)?;
         Ok(Some(Self {
             grid,
             atoms,
@@ -499,7 +530,9 @@ fn atom_bins(
     atoms: &[SurfaceAtom],
     grid: SurfaceGrid,
     support_scale: f32,
+    cancel: &Cancellation,
 ) -> Result<(Vec<u32>, Vec<u32>), SurfaceError> {
+    cancel.check()?;
     let bin_width = grid.spacing * BIN_CELLS_AS_F32;
     let margin = 1.732_050_8 * grid.spacing;
     let bin_count = grid
@@ -516,6 +549,9 @@ fn atom_bins(
 
     let mut reference_count = 0_usize;
     for (atom_index, atom) in atoms.iter().enumerate() {
+        if atom_index.is_multiple_of(1024) {
+            cancel.check()?;
+        }
         let support = atom.radius * support_scale;
         let lower: [u32; 3] = std::array::from_fn(|axis| {
             let position = ((atom.center[axis] - support - margin - grid.origin[axis]) / bin_width)
@@ -561,7 +597,10 @@ fn atom_bins(
     let mut offsets = Vec::with_capacity(bin_count + 1);
     let mut indices = Vec::with_capacity(reference_count);
     offsets.push(0);
-    for bin in bins {
+    for (index, bin) in bins.into_iter().enumerate() {
+        if index.is_multiple_of(1024) {
+            cancel.check()?;
+        }
         indices.extend(bin);
         offsets.push(
             u32::try_from(indices.len())
@@ -588,6 +627,39 @@ fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
         .map(|value| value * value)
         .sum::<f32>()
         .sqrt()
+}
+
+pub enum SurfaceGeometry {
+    Mesh(Option<PreparedSurface>),
+    Dots(Option<PreparedSurfaceDots>),
+}
+
+impl SurfaceGeometry {
+    pub fn prepare(
+        molecule: &Molecule,
+        mut style: Style,
+        cancel: &Cancellation,
+    ) -> Result<Self, SurfaceError> {
+        if style.surface_draw_mode == SurfaceDrawMode::Dots {
+            return PreparedSurfaceDots::build_cancellable(molecule, &style, cancel)
+                .map(Self::Dots)
+                .map_err(SurfaceError::from);
+        }
+        loop {
+            let result = PreparedSurface::build_cancellable(molecule, &style, cancel);
+            if matches!(result, Err(SurfaceError::Budget(_)))
+                && let Some(next) = coarser_surface_spacing(style.surface_spacing)
+            {
+                style.surface_spacing = next;
+                continue;
+            }
+            return result.map(Self::Mesh);
+        }
+    }
+}
+
+pub fn coarser_surface_spacing(spacing: f32) -> Option<f32> {
+    (spacing < 1.0).then(|| (spacing * 1.25).min(1.0))
 }
 
 #[cfg(test)]
@@ -822,6 +894,7 @@ mod tests {
             &style,
             style.surface_dot_spacing,
             false,
+            &Cancellation::default(),
         )
         .unwrap()
         .unwrap();

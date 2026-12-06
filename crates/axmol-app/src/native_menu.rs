@@ -35,6 +35,8 @@ enum Action {
 #[derive(Clone, Copy)]
 enum FileAction {
     Open,
+    OpenGromacs,
+    OpenTopology,
     Append,
     Attach,
     SaveSession,
@@ -56,7 +58,7 @@ pub(super) struct NativeMenu {
 impl NativeMenu {
     pub(super) fn install(cc: &eframe::CreationContext<'_>) -> Result<Self, String> {
         let file = Submenu::new("&File", true);
-        let selection = Submenu::new("&Selection", true);
+        let selection = Submenu::new("Selection", true);
         let view = Submenu::new("&View", true);
         let representation = Submenu::new("&Representation", true);
         let measure = Submenu::new("&Measurements", true);
@@ -82,7 +84,7 @@ impl NativeMenu {
                 .map_err(|error| error.to_string())?;
         }
 
-        menu.append_items(&[&file, &selection, &view, &representation, &measure])
+        menu.append_items(&[&file, &view, &representation, &measure])
             .map_err(|error| error.to_string())?;
         let (send, events) = mpsc::channel();
         let mut native = Self {
@@ -99,7 +101,7 @@ impl NativeMenu {
             .populate_file(&file)
             .map_err(|error| error.to_string())?;
         native
-            .populate_display(&view, &representation, &projection, &color)
+            .populate_display(&view, &selection, &representation, &projection, &color)
             .map_err(|error| error.to_string())?;
         native
             .add_items(
@@ -152,7 +154,12 @@ impl NativeMenu {
             file,
             &[
                 ("&Open…", Action::File(FileAction::Open)),
-                ("&Add Structure…", Action::File(FileAction::Append)),
+                ("Open GROMACS…", Action::File(FileAction::OpenGromacs)),
+                (
+                    "Open AMBER / CHARMM…",
+                    Action::File(FileAction::OpenTopology),
+                ),
+                ("&Add…", Action::File(FileAction::Append)),
                 ("Attach Trajectory…", Action::File(FileAction::Attach)),
             ],
         )?;
@@ -189,6 +196,7 @@ impl NativeMenu {
     fn populate_display(
         &mut self,
         view: &Submenu,
+        selection: &Submenu,
         representation: &Submenu,
         projection: &Submenu,
         color: &Submenu,
@@ -206,6 +214,7 @@ impl NativeMenu {
             self.projections.push((item, mode));
         }
         view.append(projection)?;
+        view.append(selection)?;
         self.add_items(
             view,
             &[
@@ -334,17 +343,55 @@ impl AxmolApp {
         match action {
             FileAction::Open => {
                 if let Some(path) = dialog
-                    .set_title("Open Structure, Session or Map")
+                    .set_title("Open Structure, FASTA, SMILES, InChI, Session or Map")
                     .pick_file()
                 {
                     self.submit(Command::Load(&path));
                 }
             }
             FileAction::Append => {
-                if let Some(paths) = dialog.set_title("Add Structures").pick_files() {
+                if let Some(paths) = dialog
+                    .set_title("Add Structures, FASTA, SMILES or InChI")
+                    .pick_files()
+                {
                     for path in paths {
                         self.submit(Command::Append(&path));
                     }
+                }
+            }
+            FileAction::OpenGromacs | FileAction::OpenTopology => {
+                let gromacs = matches!(action, FileAction::OpenGromacs);
+                let (top_label, top_extensions, coord_label, coord_extensions): (_, &[_], _, &[_]) =
+                    if gromacs {
+                        (
+                            "GROMACS topology",
+                            &["top", "itp", "gz"],
+                            "GRO snapshot",
+                            &["gro", "gz"],
+                        )
+                    } else {
+                        (
+                            "AMBER or CHARMM topology",
+                            &["prmtop", "parm7", "psf", "gz"],
+                            "Matching coordinates",
+                            &["inpcrd", "rst7", "restrt", "pdb", "ent", "dcd", "gz"],
+                        )
+                    };
+                if let Some(topology) = dialog
+                    .set_title(top_label)
+                    .add_filter(top_label, top_extensions)
+                    .pick_file()
+                    && let Some(coordinates) = FileDialog::new()
+                        .set_parent(frame)
+                        .set_title(coord_label)
+                        .add_filter(coord_label, coord_extensions)
+                        .pick_file()
+                {
+                    self.submit(Command::LoadTopology {
+                        gromacs,
+                        topology: &topology,
+                        coordinates: &coordinates,
+                    });
                 }
             }
             FileAction::Attach => {

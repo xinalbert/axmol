@@ -8,7 +8,9 @@
     "required_features": {
       "enum":[
         ["object_tree","label_content"],
-        ["object_tree","label_content","label_style"]
+        ["object_tree","label_content","label_style"],
+        ["object_tree","label_content","scene_measurements"],
+        ["object_tree","label_content","label_style","scene_measurements"]
       ]
     },
     "active_source": {"$ref":"session-1.6.schema.json#/$defs/node_id"},
@@ -20,10 +22,20 @@
     "sources": {
       "type":"array", "minItems":1, "maxItems":4096,
       "items":{"$ref":"session-1.6.schema.json#/$defs/source"}
+    },
+    "scene_measurements": {
+      "type":"object", "minProperties":1, "maxProperties":1024,
+      "propertyNames":{"pattern":"^[a-zA-Z0-9_-]{1,64}$"},
+      "additionalProperties":{"$ref":"session-1.9.schema.json#/$defs/measurement"}
     }
   },
   "required": ["schema_major", "schema_minor", "required_features", "active_source", "tree", "sources"],
   "allOf":[
+    {
+      "if":{"properties":{"required_features":{"contains":{"const":"scene_measurements"}}}},
+      "then":{"required":["scene_measurements"]},
+      "else":{"not":{"required":["scene_measurements"]}}
+    },
     {
       "if":{"properties":{"required_features":{"contains":{"const":"label_style"}}}},
       "then":{"properties":{"tree":{"contains":{"required":["label_style"]}}}},

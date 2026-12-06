@@ -326,12 +326,15 @@ fn vs_sweep(sweep: Sweep, @builtin(vertex_index) vertex: u32) -> TriangleFragmen
     return triangle_vertex(position, normal, sweep.color, sweep.ids.x);
 }
 
-struct SurfaceMaterial {
-    color: vec4f,
+struct SurfaceMaterials {
+    pick_base: u32,
+    opacity: f32,
+    padding: vec2u,
+    colors: array<vec4f>,
 }
 
 @group(1) @binding(0)
-var<storage, read> surface_materials: array<SurfaceMaterial>;
+var<storage, read> surface_materials: SurfaceMaterials;
 
 struct SurfaceVertexInput {
     @location(0) position: vec3f,
@@ -345,12 +348,12 @@ fn vs_surface(input: SurfaceVertexInput, @builtin(vertex_index) index: u32) -> T
     if input.owner == 0xffffffffu {
         return triangle_vertex(input.position, input.normal.xyz, vec3f(0.39, 0.73, 0.89), 0xffffffffu);
     }
-    let material = surface_materials[input.color_owner];
+    let material = surface_materials.colors[input.color_owner];
     var fragment = triangle_vertex(
         input.position,
         input.normal.xyz,
-        material.color.xyz,
-        input.owner + 1u,
+        material.xyz,
+        surface_materials.pick_base + input.owner + 1u,
     );
     let corner = index % 3u;
     fragment.primitive = index / 3u + 1u;
@@ -420,7 +423,7 @@ struct OitOutput {
 }
 
 fn oit_output(color: vec3f, reversed_depth: f32) -> OitOutput {
-    let alpha = clamp(view.lighting.w, 0.0, 1.0);
+    let alpha = clamp(surface_materials.opacity, 0.0, 1.0);
     var linear_depth = NEAR / max(reversed_depth, 1e-6);
     if orthographic() {
         linear_depth = view.viewport.w - reversed_depth * (view.viewport.w - NEAR);
@@ -463,17 +466,17 @@ fn vs_surface_dot(input: SurfaceDotInput, @builtin(vertex_index) vertex: u32, @b
         vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0),
     );
     let center = to_view(input.center.xyz);
-    let material = surface_materials[input.owner];
-    let base = triangle_vertex(input.center.xyz, vec3f(0.0, 0.0, -1.0), material.color.xyz, input.owner + 1u);
+    let material = surface_materials.colors[input.owner];
+    let base = triangle_vertex(input.center.xyz, vec3f(0.0, 0.0, -1.0), material.xyz, surface_materials.pick_base + input.owner + 1u);
     if center.z <= NEAR {
-        return SurfaceDotFragment(vec4f(2.0, 2.0, 0.0, 1.0), corners[vertex % 6u], material.color.xyz, input.owner + 1u, instance + 1u, center.z);
+        return SurfaceDotFragment(vec4f(2.0, 2.0, 0.0, 1.0), corners[vertex % 6u], material.xyz, surface_materials.pick_base + input.owner + 1u, instance + 1u, center.z);
     }
     let corner = corners[vertex % 6u];
     let offset = vec2f(
         corner.x * 1.75 * 2.0 * base.position.w / view.viewport.x,
         -corner.y * 1.75 * 2.0 * base.position.w / view.viewport.y,
     );
-    return SurfaceDotFragment(base.position + vec4f(offset, 0.0, 0.0), corner, material.color.xyz, input.owner + 1u, instance + 1u, center.z);
+    return SurfaceDotFragment(base.position + vec4f(offset, 0.0, 0.0), corner, material.xyz, surface_materials.pick_base + input.owner + 1u, instance + 1u, center.z);
 }
 
 fn dot_pick(fragment: SurfaceDotFragment) -> vec4u {

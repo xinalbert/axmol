@@ -12,10 +12,12 @@ use crate::{
 };
 
 const HELP: &[&str] = &[
+    "scene delete ID: delete one object and its source records",
     "scene list / scene panel show|hide|width POINTS / scene expand ID / scene collapse ID",
     "scene group NAME / scene rename ID NAME / scene ungroup ID",
     "scene move ID GROUP|root / scene before ID SIBLING / scene focus ID",
     "scene show ID / scene hide ID / scene fit",
+    "scene atoms ID show|hide hydrogens|water   change atom visibility",
     "scene color ID COLOR   named color, RGB (0..1), element or chain",
     "scene repr ID show|hide sticks|spheres|lines|cartoon|ribbon|putty|water_dots",
     "scene label ID ...   label objects, residues, chains or atoms (help scene label)",
@@ -42,6 +44,14 @@ const LABEL_HELP: &[&str] = &[
     "Example: scene label 1 by residues",
 ];
 
+const ATOM_VISIBILITY_HELP: &[&str] = &[
+    "scene atoms ID show|hide hydrogens|water",
+    "Change atom visibility on one object or every molecular object in a group.",
+    "Hydrogens matches atoms with atomic number 1. Water matches every atom in a recognized water residue.",
+    "Water dots follow water atom visibility. Use scene repr ID show|hide water_dots to control the water-dot representation.",
+    "Examples: scene atoms 1 hide hydrogens, scene atoms 2 show water",
+];
+
 #[derive(Clone, Copy)]
 pub(super) enum SceneCommand<'a> {
     List,
@@ -54,6 +64,7 @@ pub(super) enum SceneCommand<'a> {
     Move(NodeId, Option<NodeId>),
     Before(NodeId, NodeId),
     Focus(NodeId),
+    Delete(NodeId),
     Visibility(NodeId, bool),
     Label(NodeId, bool),
     LabelBy(NodeId, LabelContent),
@@ -61,8 +72,31 @@ pub(super) enum SceneCommand<'a> {
     LabelStyle(NodeId, LabelStyleProperty),
     Color(NodeId, Palette),
     Representation(NodeId, Representation, bool),
+    AtomVisibility(NodeId, AtomCategory, bool),
     Fit,
     Undo,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AtomCategory {
+    Hydrogens,
+    Water,
+}
+
+impl AtomCategory {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Hydrogens => "hydrogens",
+            Self::Water => "water",
+        }
+    }
+
+    fn matches(self, atom: &crate::scene::AtomView) -> bool {
+        match self {
+            Self::Hydrogens => atom.z == 1,
+            Self::Water => crate::selection::is_water_residue(&atom.residue_name),
+        }
+    }
 }
 
 impl<'a> SceneCommand<'a> {
@@ -80,6 +114,7 @@ impl<'a> SceneCommand<'a> {
             Self::Move(id, None) => format!("move {id} root"),
             Self::Before(id, sibling) => format!("before {id} {sibling}"),
             Self::Focus(id) => format!("focus {id}"),
+            Self::Delete(id) => format!("delete {id}"),
             Self::Visibility(id, show) => format!("{} {id}", show_hide(show)),
             Self::Label(id, show) => format!("label {id} {}", show_hide(show)),
             Self::LabelBy(id, content) => format!("label {id} by {}", content.name()),
@@ -102,6 +137,9 @@ impl<'a> SceneCommand<'a> {
             Self::Color(id, palette) => format!("color {id} {}", palette_text(palette)),
             Self::Representation(id, kind, show) => {
                 format!("repr {id} {} {}", show_hide(show), kind.name())
+            }
+            Self::AtomVisibility(id, category, show) => {
+                format!("atoms {id} {} {}", show_hide(show), category.name())
             }
             Self::Fit => "fit".into(),
             Self::Undo => "undo".into(),
@@ -171,7 +209,23 @@ impl<'a> SceneCommand<'a> {
                     )?;
                 Self::Representation(id, kind, display_flag(flag)?)
             }
+            "atoms" => {
+                let (flag, rest) = split_word(rest);
+                let (name, trailing) = split_word(rest);
+                if !trailing.is_empty() {
+                    return Err("usage: scene atoms ID show|hide hydrogens|water".into());
+                }
+                let category = match name {
+                    "hydrogen" | "hydrogens" => AtomCategory::Hydrogens,
+                    "water" | "waters" => AtomCategory::Water,
+                    _ => {
+                        return Err("usage: scene atoms ID show|hide hydrogens|water".into());
+                    }
+                };
+                Self::AtomVisibility(id, category, display_flag(flag)?)
+            }
             "focus" if rest.is_empty() => Self::Focus(id),
+            "delete" | "remove" if rest.is_empty() => Self::Delete(id),
             "ungroup" if rest.is_empty() => Self::Ungroup(id),
             "show" | "hide" if rest.is_empty() => Self::Visibility(id, display_flag(verb)?),
             "expand" | "collapse" if rest.is_empty() => Self::Expand(id, verb == "expand"),
@@ -182,6 +236,7 @@ impl<'a> SceneCommand<'a> {
             }
         })
     }
+
     fn parse_label(id: NodeId, arguments: &str) -> Result<Self, String> {
         let (action, value) = split_word(arguments);
         match action {
@@ -322,9 +377,11 @@ pub(super) struct SceneHistory {
     bytes: usize,
 }
 
+#[derive(Default)]
 struct ScenePatch {
     tree: Option<ObjectTree>,
     objects: Vec<ObjectPatch>,
+    measurement: Option<(String, Option<crate::measurement::SceneMeasurement>)>,
 }
 
 enum ObjectPatch {
@@ -345,6 +402,11 @@ enum ObjectPatch {
         enabled: bool,
         mask: Option<Vec<bool>>,
     },
+    AtomVisibility {
+        id: NodeId,
+        record: usize,
+        visible: Vec<bool>,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -361,16 +423,22 @@ impl ScenePatch {
                 .map(|node| std::mem::size_of::<Node>() + node.name.len())
                 .sum()
         });
-        tree + self
-            .objects
-            .iter()
-            .map(|patch| match patch {
-                ObjectPatch::Color {
-                    colors, explicit, ..
-                } => colors.len() * std::mem::size_of::<[f32; 3]>() + explicit.len(),
-                ObjectPatch::Representation { mask, .. } => mask.as_ref().map_or(0, Vec::len),
-            })
-            .sum::<usize>()
+        let measurement = self
+            .measurement
+            .as_ref()
+            .map_or(0, |(name, value)| name.len() + std::mem::size_of_val(value));
+        tree + measurement
+            + self
+                .objects
+                .iter()
+                .map(|patch| match patch {
+                    ObjectPatch::Color {
+                        colors, explicit, ..
+                    } => colors.len() * std::mem::size_of::<[f32; 3]>() + explicit.len(),
+                    ObjectPatch::Representation { mask, .. } => mask.as_ref().map_or(0, Vec::len),
+                    ObjectPatch::AtomVisibility { visible, .. } => visible.len(),
+                })
+                .sum::<usize>()
     }
 }
 
@@ -414,8 +482,10 @@ impl ObjectView<'_> {
 
 impl AxmolApp {
     pub(super) fn replace_object_tree(&mut self, tree: ObjectTree) {
+        self.viewport.invalidate_surfaces();
         self.object_tree = tree;
         self.scene_history = SceneHistory::default();
+        self.scene_measurements.clear();
         self.object_panel.collapsed.clear();
         self.object_panel.name_edit = None;
         self.sele.highlight = true;
@@ -430,6 +500,12 @@ impl AxmolApp {
 
     pub(super) fn scene_label_help(&mut self) {
         for &line in LABEL_HELP {
+            self.say(line);
+        }
+    }
+
+    pub(super) fn scene_atom_visibility_help(&mut self) {
+        for &line in ATOM_VISIBILITY_HELP {
             self.say(line);
         }
     }
@@ -490,11 +566,18 @@ impl AxmolApp {
                     .0;
                 self.focus_object(Some(&key.get().to_string()))?;
             }
+            S::Delete(id) => {
+                let name = self.delete_source(id)?;
+                self.say(format!("deleted object {name}"));
+            }
             S::Fit => self.frame_target(crate::command::CameraTarget::All, false)?,
             S::Undo => self.undo_scene()?,
             S::Color(id, palette) => self.change_scene_objects(id, Some(palette), None)?,
             S::Representation(id, kind, show) => {
                 self.change_scene_objects(id, None, Some((kind, show)))?;
+            }
+            S::AtomVisibility(id, category, show) => {
+                self.change_scene_atom_visibility(id, category, show)?;
             }
             edit => self.edit_scene_tree(edit)?,
         }
@@ -544,7 +627,7 @@ impl AxmolApp {
             let previous = std::mem::replace(&mut self.object_tree, next);
             self.record_scene_patch(ScenePatch {
                 tree: Some(previous),
-                objects: Vec::new(),
+                ..ScenePatch::default()
             });
             if !matches!(
                 command,
@@ -626,8 +709,94 @@ impl AxmolApp {
         }
         if !patches.is_empty() {
             self.record_scene_patch(ScenePatch {
-                tree: None,
                 objects: patches,
+                ..ScenePatch::default()
+            });
+            self.invalidate_geometry();
+        }
+        Ok(())
+    }
+
+    fn atom_category_visible(&self, id: NodeId, category: AtomCategory) -> Option<bool> {
+        let targets = self.object_tree.targets(id).ok()?;
+        let mut found = false;
+        let mut visible = false;
+        for (file, view) in self.displayed_objects() {
+            if !targets.contains(&file.node) {
+                continue;
+            }
+            for (atom, &is_visible) in view.molecule.atoms.iter().zip(&view.molecule.visible) {
+                if category.matches(atom) {
+                    found = true;
+                    visible |= is_visible;
+                }
+            }
+        }
+        found.then_some(visible)
+    }
+
+    fn change_scene_atom_visibility(
+        &mut self,
+        id: NodeId,
+        category: AtomCategory,
+        show: bool,
+    ) -> Result<(), String> {
+        let targets = self.object_tree.targets(id)?;
+        if targets.is_empty() {
+            return Err("this group has no molecular objects".into());
+        }
+        let eligible: Vec<_> = self
+            .displayed_objects()
+            .filter(|(file, view)| {
+                targets.contains(&file.node)
+                    && view
+                        .molecule
+                        .atoms
+                        .iter()
+                        .any(|atom| category.matches(atom))
+            })
+            .filter_map(|(file, _)| file.active.map(|(record, _)| (file.node, record)))
+            .collect();
+        if eligible.is_empty() {
+            return Err(format!("no {} atoms in the target", category.name()));
+        }
+
+        let mut patches = Vec::new();
+        for (object, record) in eligible {
+            let Some(view) = find_object_view(
+                &mut self.loaded,
+                &mut self.mol,
+                &mut self.style,
+                &mut self.backbone,
+                &mut self.other_objects,
+                object,
+            ) else {
+                continue;
+            };
+            if view.file.active.is_none_or(|(active, _)| active != record) {
+                continue;
+            }
+            let previous = view.molecule.visible.clone();
+            let mut changed = false;
+            for (atom, visible) in view.molecule.atoms.iter().zip(&mut view.molecule.visible) {
+                if category.matches(atom) && *visible != show {
+                    *visible = show;
+                    changed = true;
+                }
+            }
+            if changed {
+                // Save the pre-edit mask so scene undo restores this object's visibility.
+                patches.push(ObjectPatch::AtomVisibility {
+                    id: object,
+                    record,
+                    visible: previous,
+                });
+            }
+        }
+        if !patches.is_empty() {
+            self.record_scene_patch(ScenePatch {
+                objects: patches,
+                ..ScenePatch::default()
             });
             self.invalidate_geometry();
         }
@@ -718,8 +887,8 @@ impl AxmolApp {
         }
         if !patches.is_empty() {
             self.record_scene_patch(ScenePatch {
-                tree: None,
                 objects: patches,
+                ..ScenePatch::default()
             });
             self.invalidate_geometry();
             if !gpu
@@ -728,6 +897,42 @@ impl AxmolApp {
                 self.say("cartoon, ribbon and putty need the wgpu viewport");
             }
         }
+        Ok(())
+    }
+
+    pub(super) fn edit_scene_measurement(
+        &mut self,
+        name: String,
+        value: Option<crate::measurement::SceneMeasurement>,
+    ) -> Result<(), String> {
+        use crate::measurement::{MEASUREMENT_LIMIT, valid_name};
+
+        if !valid_name(&name) {
+            return Err(
+                "measurement name must have 1–64 letters, digits, underscores or hyphens".into(),
+            );
+        }
+        let previous = self.scene_measurements.get(&name).copied();
+        if let Some(value) = value {
+            if previous == Some(value) {
+                return Ok(());
+            }
+            if previous.is_none() && self.scene_measurements.len() == MEASUREMENT_LIMIT {
+                return Err(format!(
+                    "at most {MEASUREMENT_LIMIT} scene measurements are supported"
+                ));
+            }
+            let number = self.scene_measurement_value(value)?;
+            self.scene_measurements.insert(name.clone(), value);
+            self.say(format!("{name} = {} [scene]", value.format(number)));
+        } else if self.scene_measurements.remove(&name).is_none() {
+            return Err(format!("unknown scene measurement {name}"));
+        }
+        self.record_scene_patch(ScenePatch {
+            measurement: Some((name, previous)),
+            ..ScenePatch::default()
+        });
+        self.dirty = true;
         Ok(())
     }
 
@@ -749,6 +954,19 @@ impl AxmolApp {
         history.patches.push_back(patch);
     }
 
+    fn restore_scene_measurement(
+        &mut self,
+        name: String,
+        previous: Option<crate::measurement::SceneMeasurement>,
+    ) {
+        if let Some(previous) = previous {
+            self.scene_measurements.insert(name, previous);
+        } else {
+            self.scene_measurements.remove(&name);
+        }
+        self.dirty = true;
+    }
+
     fn undo_scene(&mut self) -> Result<(), String> {
         let patch = self
             .scene_history
@@ -756,12 +974,24 @@ impl AxmolApp {
             .pop_back()
             .ok_or("nothing to undo in the scene")?;
         self.scene_history.bytes -= patch.bytes();
+        if let Some((name, previous)) = patch.measurement {
+            self.restore_scene_measurement(name, previous);
+            self.say("undid last scene edit");
+            return Ok(());
+        }
         if let Some(mut previous) = patch.tree {
             // New imports are independent of tree edits and remain in the scene.
             previous.keep_new_sources(&self.object_tree);
             self.object_tree = previous;
         }
-        for patch in patch.objects {
+        self.undo_scene_objects(patch.objects)?;
+        self.invalidate_geometry();
+        self.say("undid last scene edit");
+        Ok(())
+    }
+
+    fn undo_scene_objects(&mut self, patches: Vec<ObjectPatch>) -> Result<(), String> {
+        for patch in patches {
             let (id, edited, scoped) = match &patch {
                 ObjectPatch::Color {
                     id, record, scoped, ..
@@ -769,6 +999,7 @@ impl AxmolApp {
                 | ObjectPatch::Representation {
                     id, record, scoped, ..
                 } => (*id, *record, *scoped),
+                ObjectPatch::AtomVisibility { id, record, .. } => (*id, *record, true),
             };
             if scoped {
                 let current = self
@@ -788,6 +1019,7 @@ impl AxmolApp {
                         node.representations.remove(kind);
                     }
                 }
+                ObjectPatch::AtomVisibility { .. } => {}
             }
             let document = &self.document;
             let gpu = self.viewport.gpu_enabled();
@@ -843,10 +1075,13 @@ impl AxmolApp {
                         view.prepare_backbone(document);
                     }
                 }
+                ObjectPatch::AtomVisibility { visible, .. } => {
+                    if record == edited {
+                        view.molecule.visible = visible;
+                    }
+                }
             }
         }
-        self.invalidate_geometry();
-        self.say("undid last scene edit");
         Ok(())
     }
 
@@ -1156,6 +1391,53 @@ impl AxmolApp {
     }
 
     fn object_menu(&mut self, ui: &mut egui::Ui, node: &Node) {
+        let id = node.id;
+        let can_target = self
+            .object_tree
+            .targets(id)
+            .is_ok_and(|targets| !targets.is_empty());
+        if ui
+            .add_enabled(can_target, egui::Button::new("Zoom to"))
+            .clicked()
+        {
+            self.submit(Command::Frame(
+                crate::command::CameraTarget::Node(id),
+                false,
+            ));
+            ui.close();
+        }
+        if ui
+            .add_enabled(can_target, egui::Button::new("Orient"))
+            .clicked()
+        {
+            self.submit(Command::Frame(crate::command::CameraTarget::Node(id), true));
+            ui.close();
+        }
+        if ui
+            .add_enabled(can_target, egui::Button::new("Center on"))
+            .clicked()
+        {
+            self.submit(Command::Center(crate::command::CameraTarget::Node(id)));
+            ui.close();
+        }
+        ui.separator();
+        for (category, label) in [
+            (AtomCategory::Hydrogens, "hydrogens"),
+            (AtomCategory::Water, "water atoms"),
+        ] {
+            if let Some(any_visible) = self.atom_category_visible(id, category) {
+                let action = if any_visible { "Hide" } else { "Show" };
+                if ui.button(format!("{action} {label}")).clicked() {
+                    self.submit(Command::Scene(SceneCommand::AtomVisibility(
+                        id,
+                        category,
+                        !any_visible,
+                    )));
+                    ui.close();
+                }
+            }
+        }
+        ui.separator();
         if ui.button("Rename…").clicked() {
             self.object_panel.name_edit = Some(NameEdit {
                 id: Some(node.id),
@@ -1492,6 +1774,15 @@ fn find_object_view<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axmol_io::{ImportFormat, import_text};
+
+    const ATOM_CATEGORIES: &str = concat!(
+        "HETATM    1  C1  LIG A   1       0.000   0.000   0.000  1.00  0.00           C\n",
+        "HETATM    2  H1  LIG A   1       1.000   0.000   0.000  1.00  0.00           H\n",
+        "HETATM    3  O   HOH A   2       4.000   0.000   0.000  1.00  0.00           O\n",
+        "HETATM    4  H1  HOH A   2       5.000   0.000   0.000  1.00  0.00           H\n",
+        "END\n",
+    );
 
     #[test]
     fn label_style_commands_round_trip_and_reject_invalid_values() {
@@ -1532,6 +1823,57 @@ mod tests {
                 SceneCommand::parse(&format!("label 1 style {input}")).is_err(),
                 "{input}"
             );
+        }
+    }
+
+    #[test]
+    fn atom_visibility_commands_apply_to_groups_and_undo_each_category() {
+        let mut app = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
+        app.load_text(ATOM_CATEGORIES, ImportFormat::Pdb, "atoms.pdb");
+        app.append_result(
+            import_text(ImportFormat::Pdb, ATOM_CATEGORIES).unwrap(),
+            "atoms-copy.pdb".into(),
+        )
+        .unwrap();
+        app.run_command("scene group Both");
+        app.run_command("scene move 1 3");
+        app.run_command("scene move 2 3");
+
+        assert_eq!(
+            SceneCommand::parse("atoms 3 hide hydrogens")
+                .unwrap()
+                .console_text(),
+            "scene atoms 3 hide hydrogens"
+        );
+        app.run_command("scene atoms 3 hide hydrogens");
+        assert!(
+            app.log
+                .iter()
+                .any(|line| line == "> scene atoms 3 hide hydrogens")
+        );
+        for (file, view) in app.displayed_objects() {
+            if file.node == 1 || file.node == 2 {
+                assert_eq!(view.molecule.visible, [true, false, true, false]);
+            }
+        }
+        app.run_command("scene undo");
+        for (file, view) in app.displayed_objects() {
+            if file.node == 1 || file.node == 2 {
+                assert!(view.molecule.visible.iter().all(|&visible| visible));
+            }
+        }
+
+        app.run_command("scene atoms 3 hide water");
+        for (file, view) in app.displayed_objects() {
+            if file.node == 1 || file.node == 2 {
+                assert_eq!(view.molecule.visible, [true, true, false, false]);
+            }
+        }
+        app.run_command("scene undo");
+        for (file, view) in app.displayed_objects() {
+            if file.node == 1 || file.node == 2 {
+                assert!(view.molecule.visible.iter().all(|&visible| visible));
+            }
         }
     }
 
@@ -1591,7 +1933,19 @@ mod tests {
     fn label_menu_keeps_style_controls_open_during_edits() {
         let mut app = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
         let context = egui::Context::default();
-        let draw = |app: &mut AxmolApp, events| draw_tree(&context, app, events);
+        let draw = |app: &mut AxmolApp, events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1200.0, 720.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut output = context.run_ui(input, |ui| app.draw_object_panel(ui));
+            output.textures_delta.clear();
+            output.shapes
+        };
         draw(&mut app, Vec::new());
         let mut shapes = draw(&mut app, Vec::new());
         for label in ["L", "Monospace", "Connector line", "Text color"] {
@@ -1724,6 +2078,38 @@ mod tests {
             locate(&shapes, "Clear selection").unwrap().center(),
         );
         assert_eq!(app.selection_count(), 0);
+    }
+
+    #[test]
+    fn object_menu_dispatches_camera_and_atom_visibility_commands() {
+        let mut app = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
+        app.load_text(ATOM_CATEGORIES, ImportFormat::Pdb, "atoms.pdb");
+        app.run_command("scene panel width 184");
+        let context = egui::Context::default();
+        draw_tree(&context, &mut app, Vec::new());
+        let mut shapes = draw_tree(&context, &mut app, Vec::new());
+        for (label, command) in [
+            ("Zoom to", "zoom #1"),
+            ("Orient", "orient #1"),
+            ("Center on", "center #1"),
+            ("Hide hydrogens", "scene atoms 1 hide hydrogens"),
+            ("Hide water atoms", "scene atoms 1 hide water"),
+        ] {
+            let action = label_bounds(&shapes, "A").unwrap().center();
+            shapes = click_tree(&context, &mut app, action);
+            let item = label_bounds(&shapes, label).unwrap().center();
+            shapes = click_tree(&context, &mut app, item);
+            assert_eq!(app.log.last().unwrap(), &format!("> {command}"));
+        }
+        assert_eq!(
+            app.mol.as_ref().unwrap().visible,
+            [true, false, false, false]
+        );
+        app.run_command("scene undo");
+        assert_eq!(
+            app.mol.as_ref().unwrap().visible,
+            [true, false, true, false]
+        );
     }
 
     fn draw_tree(

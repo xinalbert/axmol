@@ -423,7 +423,6 @@ version = "0.1.0"
 dependencies = [
  "axmol-core",
  "axmol-io",
- "axmol-select",
  "bytemuck",
  "eframe",
  "egui",
@@ -436,6 +435,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "wgpu",
  "winit",
 ]
 
@@ -459,13 +459,6 @@ dependencies = [
  "serde",
  "sha2",
  "tempfile",
-]
-
-[[package]]
-name = "axmol-select"
-version = "0.1.0"
-dependencies = [
- "axmol-core",
 ]
 
 [[package]]

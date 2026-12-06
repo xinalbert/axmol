@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 use crate::{
+    CAMERA_PRESETS,
     appearance::{Appearance, Light, Lighting},
     command::CameraTarget,
     elements,
@@ -21,6 +22,7 @@ pub(super) const COMMANDS: &[&str] = &[
     "attach_netcdf",
     "attach_trr",
     "attach_xtc",
+    "ax",
     "background",
     "bg_color",
     "center",
@@ -37,10 +39,12 @@ pub(super) const COMMANDS: &[&str] = &[
     "dssp",
     "export_structure",
     "frame",
+    "graph",
     "help",
     "hide",
     "import_text",
     "invert",
+    "jobs",
     "lighting",
     "load",
     "log",
@@ -48,7 +52,11 @@ pub(super) const COMMANDS: &[&str] = &[
     "object",
     "objects",
     "open",
+    "open_gromacs",
+    "open_inchi",
     "open_session",
+    "open_smiles",
+    "open_topology",
     "orient",
     "orientation",
     "pan",
@@ -88,6 +96,9 @@ pub(super) const SETTINGS: &[&str] = &[
     "power",
     "sphere_scale",
     "stick_radius",
+    "bond_valence",
+    "aromatic_style",
+    "bond_spacing",
     "surface_dot_spacing",
     "surface_opacity",
     "surface_spacing",
@@ -114,6 +125,7 @@ pub(super) const SELECTION: &[&str] = &[
     "polymer",
     "protein",
     "resi",
+    "resn",
     "sel",
     "sele",
     "solvent",
@@ -134,6 +146,8 @@ fn candidates(before: &str) -> Vec<&'static str> {
     match (command.to_ascii_lowercase().as_str(), args) {
         ("appearance", []) => vec!["window"],
         ("appearance", ["window"]) | ("sele", ["highlight"]) => vec!["hide", "show"],
+        ("sele", ["label"]) => vec!["by", "clear", "hide", "show"],
+        ("sele", ["label", "by"]) => LabelContent::OPTIONS.map(|(_, name, _)| name).to_vec(),
         ("lighting", []) => Lighting::ALL.map(Lighting::name).to_vec(),
         ("background" | "bg_color", []) => Appearance::BACKGROUNDS
             .iter()
@@ -145,24 +159,13 @@ fn candidates(before: &str) -> Vec<&'static str> {
             .copied()
             .chain(Light::ALL.map(Light::name))
             .collect(),
-        ("help", []) => vec![
-            "appearance",
-            "background",
-            "bg_color",
-            "lighting",
-            "orient",
-            "scene",
-            "select",
-            "sele",
-            "sequence",
-            "zoom",
-        ],
-        ("help", ["scene"]) => vec!["label"],
+        ("set", ["bond_valence"]) => vec!["offset", "symmetric", "off"],
+        ("set", ["aromatic_style"]) => vec!["dashed", "solid"],
+        ("help", []) => COMMANDS.to_vec(),
+        ("help", ["scene"]) => vec!["atoms", "group", "label"],
         ("open" | "load", []) => vec!["demo"],
         ("projection", []) => vec!["perspective", "orthographic"],
-        ("view" | "center" | "centre", []) => {
-            vec!["front", "rear", "left", "right", "top", "bottom"]
-        }
+        ("view", []) => CAMERA_PRESETS.iter().map(|&(name, _, _)| name).collect(),
         ("surface_mode", []) => SurfaceKind::ALL.map(SurfaceKind::name).to_vec(),
         ("surface_display", []) => [
             SurfaceDrawMode::Solid,
@@ -182,17 +185,42 @@ fn candidates(before: &str) -> Vec<&'static str> {
         ("select", _) => SELECTION.to_vec(),
         ("color" | "show" | "hide" | "create", _) if before.contains(',') => SELECTION.to_vec(),
         ("scene", _) => scene_candidates(args),
-        ("sele", ["label"]) => vec!["by", "clear", "hide", "show"],
-        ("sele", ["label", "by"]) => LabelContent::OPTIONS.map(|(_, name, _)| name).to_vec(),
         ("sele", []) => vec!["clear", "count", "highlight", "label", "mode", "toggle"],
         ("sele", ["mode"]) => vec!["atom", "residue"],
-        ("sequence", []) => vec!["add", "height", "hide", "select", "show", "toggle"],
+        ("graph", []) => vec!["clear", "hide", "record", "show"],
+        ("sequence", []) => vec![
+            "add",
+            "clear",
+            "fasta",
+            "height",
+            "hide",
+            "record",
+            "select",
+            "show",
+            "structure",
+            "toggle",
+        ],
+        ("measure", ["delete"]) => vec!["local", "scene"],
         ("measure", []) => vec!["cancel", "clear", "delete", "kind", "list", "pick", "point"],
         ("play", []) => vec!["fps"],
         ("console", []) => vec!["width"],
         ("panel", []) => vec!["hide", "load", "measurements", "representation", "scene"],
         ("measure", ["pick", _] | [_]) => vec!["angle", "dihedral", "distance"],
         ("volume", []) => vec!["close", "fit", "level", "name", "unit"],
+        ("save" | "png", _) => {
+            let options = ["--width", "--height"];
+            let words = axmol_app::commands::parse_line(before).unwrap_or_default();
+            let mut args = words.iter().skip(1);
+            while let Some(arg) = args.next() {
+                if options.contains(&arg.as_str()) && args.next().is_none() {
+                    return Vec::new();
+                }
+            }
+            options
+                .into_iter()
+                .filter(|&option| !words.iter().any(|word| word == option))
+                .collect()
+        }
         ("save_session", []) => vec!["--external-xtc"],
         ("export_structure", _) => vec!["--all-frames", "--all-records", "--frame", "--selected"],
         ("attach_mdcrd", []) => vec!["--box"],
@@ -204,13 +232,10 @@ fn candidates(before: &str) -> Vec<&'static str> {
 fn scene_candidates(args: &[&str]) -> Vec<&'static str> {
     let colors = || elements::NAMED_COLORS.iter().map(|&(name, _)| name);
     match args {
-        [] => vec![
-            "before", "collapse", "color", "expand", "fit", "focus", "group", "hide", "label",
-            "list", "move", "panel", "rename", "repr", "show", "undo", "ungroup",
-        ],
+        [] => scene_commands(),
         ["panel"] => vec!["hide", "show", "width"],
-        ["label", _, "by"] => LabelContent::OPTIONS.map(|(_, name, _)| name).to_vec(),
         ["label", _] => vec!["by", "clear", "hide", "show", "style"],
+        ["label", _, "by"] => LabelContent::OPTIONS.map(|(_, name, _)| name).to_vec(),
         ["label", _, "style"] => vec![
             "color",
             "font",
@@ -223,17 +248,23 @@ fn scene_candidates(args: &[&str]) -> Vec<&'static str> {
         ],
         ["label", _, "style", "font"] => vec!["mono", "sans"],
         ["label", _, "style", "color" | "line-color"] => colors().collect(),
-        ["label", _, "style", "line"] | ["repr", _] => {
-            vec!["hide", "show"]
-        }
+        ["label", _, "style", "line"] | ["repr" | "atoms", _] => vec!["hide", "show"],
         ["color", _] => ["element", "chain"].into_iter().chain(colors()).collect(),
         ["repr", _, "show" | "hide"] => Representation::ALL
             .into_iter()
             .map(Representation::name)
             .collect(),
+        ["atoms", _, "hide" | "show"] => vec!["hydrogens", "water"],
         ["move", _] => vec!["root"],
         _ => Vec::new(),
     }
+}
+
+fn scene_commands() -> Vec<&'static str> {
+    vec![
+        "atoms", "before", "collapse", "color", "delete", "expand", "fit", "focus", "group",
+        "hide", "label", "list", "move", "panel", "rename", "repr", "show", "undo", "ungroup",
+    ]
 }
 
 fn delimiter(ch: char) -> bool {
@@ -251,11 +282,15 @@ impl Completion {
         let right = input.get(cursor..)?;
         let command = input.trim_start();
         if let Some((name, argument)) = command.split_once(char::is_whitespace)
-            && (name.eq_ignore_ascii_case("zoom") || name.eq_ignore_ascii_case("orient"))
+            && (name.eq_ignore_ascii_case("zoom")
+                || name.eq_ignore_ascii_case("orient")
+                || name.eq_ignore_ascii_case("center")
+                || name.eq_ignore_ascii_case("centre"))
         {
             let start = input.len() - argument.trim_start().len();
             let prefix = input.get(start..cursor)?;
-            return Self::camera_target(start..input.len(), prefix, nodes);
+            let center = name.eq_ignore_ascii_case("center") || name.eq_ignore_ascii_case("centre");
+            return Self::camera_target(start..input.len(), prefix, nodes, center);
         }
         if left.matches('"').count() % 2 != 0 {
             return None;
@@ -273,7 +308,12 @@ impl Completion {
         Self::from_choices(start..end, choices)
     }
 
-    fn camera_target(range: Range<usize>, prefix: &str, nodes: &[Node]) -> Option<Self> {
+    fn camera_target(
+        range: Range<usize>,
+        prefix: &str,
+        nodes: &[Node],
+        include_presets: bool,
+    ) -> Option<Self> {
         let quoted = prefix.starts_with('"');
         let prefix = prefix.trim().trim_matches('"').to_ascii_lowercase();
         let mut choices = Vec::new();
@@ -281,6 +321,15 @@ impl Completion {
             choices.extend(
                 CameraTarget::KEYWORDS
                     .into_iter()
+                    .filter(|name| name.starts_with(&prefix))
+                    .map(str::to_owned),
+            );
+        }
+        if include_presets && !quoted {
+            choices.extend(
+                CAMERA_PRESETS
+                    .iter()
+                    .map(|&(name, _, _)| name)
                     .filter(|name| name.starts_with(&prefix))
                     .map(str::to_owned),
             );

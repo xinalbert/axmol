@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AXMol session payload 1.8",
+  "type": "object",
+  "properties": {
+    "schema_major": {"const":1},
+    "schema_minor": {"const":8},
+    "required_features": {
+      "type": "array",
+      "items": {"enum":["named_measurements","gro_records","external_xtc","orthographic_camera","xyz_records","surface_color_overrides","water_dots","gro_topology_records"]},
+      "contains": {"const":"gro_topology_records"},
+      "uniqueItems": true
+    },
+    "source_name": {"type":"string"},
+    "display_bond_policy": {"const":"axmol_v1"},
+    "records": {
+      "type": "array",
+      "items": {"$ref":"#/$defs/record"},
+      "contains": {"properties":{"format":{"const":"gro_topology"}}},
+      "minItems": 1
+    },
+    "external_xtc": {
+      "type": "array",
+      "items": {"$ref":"session-1.5.schema.json#/$defs/external_xtc"},
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "active_record": {"type":"string","minLength":1},
+    "active_frame": {"type":"string","minLength":1},
+    "view": {"type":"object"}
+  },
+  "required": [
+    "schema_major",
+    "schema_minor",
+    "required_features",
+    "source_name",
+    "display_bond_policy",
+    "records",
+    "active_record",
+    "active_frame",
+    "view"
+  ],
+  "allOf": [
+    {
+      "if": {"properties":{"required_features":{"contains":{"const":"water_dots"}}}},
+      "then": {"properties":{"view":{"$ref":"session-1.7.schema.json#/$defs/view"}}},
+      "else": {
+        "if": {"properties":{"required_features":{"contains":{"const":"surface_color_overrides"}}}},
+        "then": {"properties":{"view":{"$ref":"session-1.5.schema.json#/$defs/view"}}},
+        "else": {"properties":{"view":{"$ref":"session-1.4.schema.json#/$defs/view"}}}
+      }
+    },
+    {
+      "if": {"properties":{"required_features":{"contains":{"const":"external_xtc"}}}},
+      "then": {"required":["external_xtc"]},
+      "else": {"properties":{"external_xtc":false}}
+    },
+    {
+      "if": {"properties":{"required_features":{"contains":{"const":"named_measurements"}}}},
+      "then": {"properties":{"view":{"required":["named_measurements"]}}},
+      "else": {"properties":{"view":{"properties":{"named_measurements":false}}}}
+    },
+    {
+      "if": {"properties":{"required_features":{"contains":{"const":"gro_records"}}}},
+      "then": {"properties":{"records":{"contains":{"properties":{"format":{"const":"gro"}}}}}},
+      "else": {"properties":{"records":{"items":{"properties":{"format":{"not":{"const":"gro"}}}}}}}
+    },
+    {
+      "if": {"properties":{"required_features":{"contains":{"const":"xyz_records"}}}},
+      "then": {"properties":{"records":{"contains":{"properties":{"format":{"const":"xyz"}}}}}},
+      "else": {"properties":{"records":{"items":{"properties":{"format":{"not":{"const":"xyz"}}}}}}}
+    },
+    {
+      "if": {"properties":{"required_features":{"contains":{"const":"orthographic_camera"}}}},
+      "then": {"properties":{"view":{"properties":{"camera":{"required":["projection"]}}}}},
+      "else": {"properties":{"view":{"properties":{"camera":{"properties":{"projection":false}}}}}}
+    },
+    {
+      "if": {"properties":{"required_features":{"contains":{"const":"surface_color_overrides"}}}},
+      "then": {"properties":{"view":{"properties":{"atoms":{"contains":{"required":["explicit_color"]}}}}}},
+      "else": {"properties":{"view":{"properties":{"atoms":{"items":{"properties":{"explicit_color":false}}}}}}}
+    }
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "record": {
+      "type": "object",
+      "properties": {
+        "id": {"type":"string","minLength":1},
+        "format": {"enum":["pdb","mmcif","mol","sdf","mol2","gro","xyz","gro_topology"]},
+        "chains": {"type":"array","items":{"$ref":"session-1.5.schema.json#/$defs/chain"},"minItems":1},
+        "residues": {"type":"array","items":{"$ref":"session-1.5.schema.json#/$defs/residue"},"minItems":1},
+        "atoms": {"type":"array","items":{"$ref":"session-1.5.schema.json#/$defs/atom"},"minItems":1},
+        "bonds": {"type":"array","items":{"$ref":"session-1.5.schema.json#/$defs/bond"}},
+        "frames": {"type":"array","items":{"$ref":"session-1.5.schema.json#/$defs/frame"},"minItems":1},
+        "secondary_structure": {"type":"array","items":{"$ref":"session-1.5.schema.json#/$defs/secondary"}},
+        "ligand": {"anyOf":[{"$ref":"session-1.5.schema.json#/$defs/ligand"},{"type":"null"}]},
+        "mdl": {"anyOf":[{"$ref":"session-1.5.schema.json#/$defs/mdl"},{"type":"null"}]},
+        "mol2_molecule_type": {"anyOf":[{"type":"string"},{"type":"null"}]}
+      },
+      "required": ["id","format","chains","residues","atoms","bonds","frames","secondary_structure"],
+      "additionalProperties": false
+    }
+  }
+}

@@ -3,11 +3,72 @@ use crate::{
     render_data::{self, Material},
     scene::Molecule,
 };
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 const JUNCTION: &str = include_str!("../../tests/fixtures/stick_junction.pdb");
 const CRAMBIN: &str = include_str!("../../../axmol-io/tests/fixtures/rcsb/1crn.pdb");
 const DNA: &str = include_str!("../../tests/fixtures/1bna.pdb");
+
+#[test]
+#[ignore = "requires a native wgpu adapter"]
+fn ring_valence_sticks_render_inside_both_rings() {
+    let data = axmol_io::import_text(
+        axmol_io::ImportFormat::Mmcif,
+        include_str!("../../tests/fixtures/ring_valence.cif"),
+    )
+    .unwrap();
+    let mut mol = Molecule::from_structure(&data.structures()[0], 0, "ring valence");
+    let (adapter, device, queue) = device();
+    let mut renderer = Renderer::new(&adapter, &device).unwrap();
+    let mut camera = Camera {
+        distance: 33.0,
+        projection: crate::scene::ProjectionMode::Orthographic,
+        ..Camera::default()
+    };
+    camera.set_angles(0.0, 0.0);
+    let size = [960, 540];
+    let mut targets = Targets::new(&device, size).unwrap();
+    let style = Style::default();
+    let mut render = |mol: &Molecule| {
+        renderer
+            .upload(&device, &queue, &render_data::primitives(mol, &style, 0))
+            .unwrap();
+        renderer
+            .prepare_frame(&queue, &targets, &camera, mol.center, &style, None)
+            .unwrap();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer.encode(&device, &mut encoder, &mut targets, &style, None);
+        queue.submit([encoder.finish()]);
+        pixels(&device, &queue, &targets.id, size)
+    };
+    let ring_ids = render(&mol);
+    for bond in &mut mol.bonds {
+        if bond.a < 11 && bond.b < 11 {
+            bond.order = axmol_core::BondOrder::Single;
+        }
+    }
+    let single_ids = render(&mol);
+    let mut inner_pixels = [0, 0];
+    for (with_order, single) in ring_ids
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(single_ids.as_chunks::<4>().0)
+    {
+        if *single == [0; 4] {
+            match u32::from_le_bytes(*with_order) {
+                1..=6 => inner_pixels[0] += 1,
+                7..=11 => inner_pixels[1] += 1,
+                0 => {}
+                id => panic!("unexpected new pick ID: {id}"),
+            }
+        }
+    }
+    assert!(
+        inner_pixels.into_iter().all(|count| count > 10),
+        "{inner_pixels:?}"
+    );
+}
 
 fn molecule(input: &str) -> Molecule {
     let data = axmol_io::import_text(axmol_io::ImportFormat::Pdb, input).unwrap();
@@ -16,25 +77,11 @@ fn molecule(input: &str) -> Molecule {
 }
 
 pub(crate) fn device() -> (wgpu::Adapter, wgpu::Device, wgpu::Queue) {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let adapter =
-        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-            .unwrap();
-    let desc = wgpu::DeviceDescriptor {
-        required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
-        ..Default::default()
-    };
-    let (device, queue) = pollster::block_on(adapter.request_device(&desc)).unwrap();
-    (adapter, device, queue)
+    offscreen::request_device(wgpu::Features::TIMESTAMP_QUERY).unwrap()
 }
 
 pub(crate) fn wait(device: &wgpu::Device) {
-    device
-        .poll(wgpu::PollType::Wait {
-            submission_index: None,
-            timeout: Some(Duration::from_secs(30)),
-        })
-        .unwrap();
+    offscreen::wait(device, None).unwrap();
 }
 
 fn mapped(device: &wgpu::Device, buffer: &wgpu::Buffer) -> Vec<u8> {
@@ -386,8 +433,8 @@ fn viewport_benchmark() {
         });
     for (name, input, size) in [
         ("1crn", CRAMBIN, [1920, 1080]),
-        ("1tii", crate::DEMO_PDB, [1280, 720]),
-        ("1tii", crate::DEMO_PDB, [1920, 1080]),
+        ("1tii", include_str!("../../assets/1tii.pdb"), [1280, 720]),
+        ("1tii", include_str!("../../assets/1tii.pdb"), [1920, 1080]),
     ] {
         let mol = molecule(input);
         let mut camera = Camera::default();

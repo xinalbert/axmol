@@ -14,7 +14,31 @@ use std::{
 };
 
 use axmol_core::{AtomKey, CoordinateFrame, PositionAngstrom, Topology, UnitCell};
-use axmol_select::{
+
+pub mod commands;
+pub mod elements;
+pub mod residue_class;
+pub mod select;
+
+#[cfg(feature = "offscreen")]
+#[doc(hidden)]
+pub mod gpu;
+#[doc(hidden)]
+pub mod jobs;
+#[doc(hidden)]
+pub mod raster;
+#[doc(hidden)]
+pub mod render_data;
+#[doc(hidden)]
+pub mod representation;
+#[doc(hidden)]
+pub mod scalar_color;
+#[doc(hidden)]
+pub mod scene;
+#[doc(hidden)]
+pub mod surface;
+
+use crate::select::{
     AtomSet, AtomSetError, SelectionExpr, StaticSelectionError, evaluate_selection,
 };
 
@@ -287,7 +311,7 @@ impl Document {
         }
     }
 
-    /// Returns the revision that invalidates frozen scene selections.
+    /// Returns the revision that invalidates evaluated scene selections.
     #[must_use]
     pub const fn scene_revision(&self) -> SceneRevision {
         self.revision
@@ -343,6 +367,127 @@ impl Document {
         Ok(())
     }
 
+    /// Removes one object, its instances, and their members in named snapshots.
+    ///
+    /// # Errors
+    ///
+    /// Reports an unknown object or revision exhaustion.
+    pub fn remove_object(&mut self, object: ObjectKey) -> Result<(), DocumentError> {
+        self.object(object)?;
+        self.bump_revision()?;
+        let removed: HashSet<_> = self
+            .instances
+            .iter()
+            .filter(|instance| instance.object == object)
+            .map(|instance| instance.key)
+            .collect();
+        self.objects.retain(|entry| entry.key != object);
+        self.instances.retain(|instance| instance.object != object);
+        for selection in self.named.values_mut() {
+            if let NamedSelection::Frozen(selection) = selection {
+                selection
+                    .entries
+                    .retain(|entry| !removed.contains(&entry.instance));
+            }
+        }
+        Ok(())
+    }
+
+    /// Installs an edited record while retaining the scene object and its instances.
+    ///
+    /// # Errors
+    ///
+    /// Reports an unknown object, incompatible frame, invalid slot mapping or revision exhaustion.
+    pub fn install_edited_record(
+        &mut self,
+        object: ObjectKey,
+        edited: &axmol_io::EditedRecord,
+        frame: Arc<CoordinateFrame>,
+    ) -> Result<(), DocumentError> {
+        let index = self
+            .objects
+            .iter()
+            .position(|entry| entry.key == object)
+            .ok_or(DocumentError::UnknownObject { object })?;
+        let old = self.objects[index].topology.as_ref();
+        let topology = edited.structure.shared_topology();
+        if !frame.is_compatible_with(&topology)
+            || edited.previous_slots.len() != topology.atom_count()
+        {
+            return Err(DocumentError::FrameTopologyMismatch);
+        }
+        let mut remapped = HashMap::new();
+        for (atom, slot) in topology.atoms().iter().zip(&edited.previous_slots) {
+            if let Some(slot) = slot {
+                let prior = old
+                    .atoms()
+                    .get(*slot)
+                    .ok_or(DocumentError::FrameTopologyMismatch)?;
+                if remapped.insert(prior.key(), atom.key()).is_some() {
+                    return Err(DocumentError::FrameTopologyMismatch);
+                }
+            }
+        }
+        let mut named = self.named.clone();
+        for selection in named.values_mut() {
+            if let NamedSelection::Frozen(selection) = selection {
+                for entry in &mut selection.entries {
+                    if self
+                        .instances
+                        .iter()
+                        .any(|instance| instance.key == entry.instance && instance.object == object)
+                    {
+                        let keys = entry.atoms.atom_keys(old).map_err(DocumentError::AtomSet)?;
+                        let atoms = AtomSet::from_atom_keys(
+                            &topology,
+                            keys.filter_map(|key| remapped.get(&key).copied()),
+                        )
+                        .map_err(DocumentError::AtomSet)?;
+                        entry.atoms = atoms;
+                    }
+                }
+            }
+        }
+        self.bump_revision()?;
+        self.objects[index].topology = topology;
+        self.objects[index].frame = frame;
+        self.named = named;
+        Ok(())
+    }
+
+    /// Creates a one-instance selection from atom slots of its current topology.
+    ///
+    /// # Errors
+    /// Rejects unknown instances and slots outside the topology.
+    pub fn selection_at_slots(
+        &self,
+        instance: InstanceKey,
+        slots: impl IntoIterator<Item = usize>,
+    ) -> Result<SceneAtomSet, DocumentError> {
+        let topology = self.object(self.instance(instance)?.object)?.topology();
+        let keys = slots
+            .into_iter()
+            .map(|slot| {
+                topology
+                    .atoms()
+                    .get(slot)
+                    .map(axmol_core::Atom::key)
+                    .ok_or(DocumentError::FrameTopologyMismatch)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let atoms = AtomSet::from_atom_keys(topology, keys).map_err(DocumentError::AtomSet)?;
+        Ok(SceneAtomSet {
+            scene_revision: self.revision,
+            entries: vec![ScopedAtomSet { instance, atoms }],
+        })
+    }
+
+    /// Returns whether a selection name is already defined.
+    #[must_use]
+    pub fn has_named_selection(&self, name: &str) -> bool {
+        self.named.contains_key(name)
+    }
+
     /// Adds an object and its identity instance.
     ///
     /// # Errors
@@ -354,27 +499,52 @@ impl Document {
         topology: Arc<Topology>,
         frame: Arc<CoordinateFrame>,
     ) -> Result<ObjectKey, DocumentError> {
-        let name = name.into();
-        if self.objects.iter().any(|object| object.name == name) {
+        self.insert_object(name.into(), topology, frame, false)
+    }
+
+    fn insert_object(
+        &mut self,
+        name: String,
+        topology: Arc<Topology>,
+        frame: Arc<CoordinateFrame>,
+        replace: bool,
+    ) -> Result<ObjectKey, DocumentError> {
+        let existing = self.objects.iter().position(|object| object.name == name);
+        if existing.is_some() && !replace {
             return Err(DocumentError::DuplicateObjectName { name });
         }
         if !frame.is_compatible_with(&topology) {
             return Err(DocumentError::FrameTopologyMismatch);
         }
-        let key = self.allocate_object()?;
-        self.objects.push(MolecularObject {
+        let key = ObjectKey(self.next_object);
+        let instance = InstanceKey(self.next_instance);
+        let next_object = key.0.checked_add(1).ok_or(DocumentError::KeyExhausted)?;
+        let next_instance = instance
+            .0
+            .checked_add(1)
+            .ok_or(DocumentError::KeyExhausted)?;
+        self.bump_revision()?;
+        self.next_object = next_object;
+        self.next_instance = next_instance;
+
+        let object = MolecularObject {
             key,
             name,
             topology,
             frame,
-        });
-        let instance = self.allocate_instance()?;
+        };
+        if let Some(index) = existing {
+            let previous = std::mem::replace(&mut self.objects[index], object);
+            self.instances
+                .retain(|instance| instance.object != previous.key);
+        } else {
+            self.objects.push(object);
+        }
         self.instances.push(SceneInstance {
             key: instance,
             object: key,
             transform: InstanceTransform::identity(),
         });
-        self.bump_revision()?;
         Ok(key)
     }
 
@@ -399,7 +569,7 @@ impl Document {
         Ok(key)
     }
 
-    /// Stores a named frozen selection at the current scene revision.
+    /// Stores named members by instance and immutable topology identity.
     ///
     /// # Errors
     ///
@@ -407,9 +577,11 @@ impl Document {
     pub fn define_named_snapshot(
         &mut self,
         name: impl Into<String>,
-        selection: SceneAtomSet,
+        mut selection: SceneAtomSet,
     ) -> Result<(), DocumentError> {
         self.ensure_selection_revision(&selection)?;
+        selection.entries.retain(|entry| !entry.atoms.is_empty());
+        self.validate_snapshot(&selection)?;
         self.named
             .insert(name.into(), NamedSelection::Frozen(selection));
         Ok(())
@@ -450,6 +622,11 @@ impl Document {
             }
             SelectionExpr::Instance(raw) => {
                 Ok(self.filter_instances(|_, instance| instance.key.get() == *raw))
+            }
+            SelectionExpr::Named(name)
+                if name.eq_ignore_ascii_case("ca") && !self.named.contains_key(name) =>
+            {
+                self.evaluate_static(expression)
             }
             SelectionExpr::Named(name) => self.resolve_named(name, distance_mode, resolving),
             SelectionExpr::Within {
@@ -524,8 +701,13 @@ impl Document {
             })?;
         match named {
             NamedSelection::Frozen(selection) => {
-                self.ensure_selection_revision(selection)?;
-                Ok(selection.clone())
+                if selection.scene_revision != self.revision {
+                    self.validate_snapshot(selection)?;
+                }
+                Ok(SceneAtomSet {
+                    scene_revision: self.revision,
+                    entries: selection.entries.clone(),
+                })
             }
             NamedSelection::Live(expression) => {
                 if !resolving.insert(name.to_owned()) {
@@ -538,6 +720,24 @@ impl Document {
                 evaluated
             }
         }
+    }
+
+    fn validate_snapshot(&self, selection: &SceneAtomSet) -> Result<(), DocumentError> {
+        for entry in &selection.entries {
+            let topology = self
+                .instance(entry.instance)
+                .and_then(|instance| self.object(instance.object));
+            if !topology.is_ok_and(|object| {
+                object.topology.identity() == entry.atoms.topology_identity()
+                    && object.topology.revision() == entry.atoms.topology_revision()
+            }) {
+                return Err(DocumentError::StaleSelection {
+                    expected: self.revision,
+                    found: selection.scene_revision,
+                });
+            }
+        }
+        Ok(())
     }
 
     fn all_atoms(&self) -> SceneAtomSet {
@@ -824,14 +1024,6 @@ impl Document {
             .copied()
             .ok_or(DocumentError::UnknownInstance { instance: key })
     }
-    fn allocate_object(&mut self) -> Result<ObjectKey, DocumentError> {
-        let key = ObjectKey(self.next_object);
-        self.next_object = self
-            .next_object
-            .checked_add(1)
-            .ok_or(DocumentError::KeyExhausted)?;
-        Ok(key)
-    }
     fn allocate_instance(&mut self) -> Result<InstanceKey, DocumentError> {
         let key = InstanceKey(self.next_instance);
         self.next_instance = self
@@ -867,6 +1059,13 @@ struct PositionedAtom {
 
 fn subtract(left: PositionAngstrom, right: PositionAngstrom) -> PositionAngstrom {
     [left[0] - right[0], left[1] - right[1], left[2] - right[2]]
+}
+
+/// Returns the Euclidean distance in Å between two Cartesian scene positions.
+#[must_use]
+pub fn cartesian_distance(first: PositionAngstrom, second: PositionAngstrom) -> f64 {
+    let [x, y, z] = subtract(first, second);
+    x.hypot(y).hypot(z)
 }
 fn dot(left: PositionAngstrom, right: PositionAngstrom) -> f64 {
     left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
@@ -974,12 +1173,12 @@ impl Error for DocumentError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::select::parse_selection;
     use axmol_core::{
         AtomSpec, ChainSpec, FrameProperties, ResidueNumber, ResidueSpec, TopologyBuilder, UnitCell,
     };
-    use axmol_select::parse_selection;
 
-    fn structure(
+    pub(super) fn structure(
         positions: Vec<Option<[f64; 3]>>,
         cell: bool,
     ) -> (Arc<Topology>, Arc<CoordinateFrame>) {
@@ -1110,6 +1309,51 @@ mod tests {
     }
 
     #[test]
+    fn bare_ca_falls_back_to_atom_name_and_yields_to_a_named_selection() {
+        let (topology, frame) = structure(
+            vec![
+                Some([0.0, 0.0, 0.0]),
+                Some([1.0, 0.0, 0.0]),
+                Some([2.0, 0.0, 0.0]),
+            ],
+            false,
+        );
+        let ca = topology.atoms()[0].key();
+        let cb = topology.atoms()[1].key();
+        let mut document = Document::new();
+        document.add_object("molecule", topology, frame).unwrap();
+        let expression = parse_selection("ca").unwrap();
+        let alpha_carbon = document
+            .evaluate(&expression, DistanceMode::Cartesian)
+            .unwrap();
+        assert_eq!(alpha_carbon.len(), 1);
+        assert_eq!(
+            alpha_carbon
+                .atom_refs(&document)
+                .unwrap()
+                .first()
+                .copied()
+                .map(SceneAtomRef::atom),
+            Some(ca)
+        );
+
+        document.define_named_query("ca", parse_selection("name CB").unwrap());
+        let named = document
+            .evaluate(&expression, DistanceMode::Cartesian)
+            .unwrap();
+        assert_eq!(named.len(), 1);
+        assert_eq!(
+            named
+                .atom_refs(&document)
+                .unwrap()
+                .first()
+                .copied()
+                .map(SceneAtomRef::atom),
+            Some(cb)
+        );
+    }
+
+    #[test]
     fn minimum_image_is_explicit_and_requires_one_untransformed_instance() {
         let (topology, frame) = structure(
             vec![
@@ -1173,7 +1417,41 @@ mod tests {
     }
 
     #[test]
-    fn frozen_and_live_named_selections_reject_stale_and_cycles() {
+    fn named_snapshots_count_members_without_coordinates() {
+        let (topology, frame) = structure(
+            vec![Some([0.0, 0.0, 0.0]), Some([1.0, 0.0, 0.0]), None],
+            false,
+        );
+        let mut document = Document::new();
+        let object = document
+            .add_object("molecule", topology.clone(), frame)
+            .unwrap();
+        let query = parse_selection("all within 0 of name CA").unwrap();
+        let selection = document.evaluate(&query, DistanceMode::Cartesian).unwrap();
+        let members = selection.atom_refs(&document).unwrap();
+        document.define_named_snapshot("trace", selection).unwrap();
+        let frame = CoordinateFrame::from_optional_positions(
+            &topology,
+            vec![None, Some([1.0, 0.0, 0.0]), None],
+            axmol_core::FrameProperties::default(),
+        )
+        .unwrap();
+        document.set_object_frame(object, Arc::new(frame)).unwrap();
+        assert!(
+            document
+                .evaluate(&query, DistanceMode::Cartesian)
+                .unwrap()
+                .is_empty()
+        );
+        let snapshot = document
+            .evaluate(&parse_selection("trace").unwrap(), DistanceMode::Cartesian)
+            .unwrap();
+        assert_eq!(snapshot.len(), 1);
+        assert_eq!(snapshot.atom_refs(&document).unwrap(), members);
+    }
+
+    #[test]
+    fn named_snapshots_keep_members_after_append_and_live_queries_reject_cycles() {
         let (topology, frame) = structure(
             vec![
                 Some([0.0, 0.0, 0.0]),
@@ -1192,12 +1470,19 @@ mod tests {
                 DistanceMode::Cartesian,
             )
             .unwrap();
-        document.define_named_snapshot("frozen", snapshot).unwrap();
+        let members = snapshot.atom_refs(&document).unwrap();
+        document
+            .define_named_snapshot("frozen", snapshot.clone())
+            .unwrap();
         document.add_object("second", topology, frame).unwrap();
         assert!(matches!(
-            document.evaluate(&parse_selection("frozen").unwrap(), DistanceMode::Cartesian),
+            snapshot.atom_refs(&document),
             Err(DocumentError::StaleSelection { .. })
         ));
+        let refreshed = document
+            .evaluate(&parse_selection("frozen").unwrap(), DistanceMode::Cartesian)
+            .unwrap();
+        assert_eq!(refreshed.atom_refs(&document).unwrap(), members);
         document.define_named_query("a", parse_selection("b").unwrap());
         document.define_named_query("b", parse_selection("a").unwrap());
         assert!(matches!(

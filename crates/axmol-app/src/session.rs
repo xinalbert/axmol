@@ -6,7 +6,7 @@ mod tests;
 mod trajectory;
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     path::Path,
 };
 
@@ -20,18 +20,30 @@ use trajectory::ExternalXtc;
 use crate::{
     AxmolApp, LoadedFile, Measure,
     desktop_scene::ObjectWorkspace,
-    measurement::{MEASUREMENT_LIMIT, Measurement, valid_name},
+    jobs::Cancellation,
+    measurement::{MEASUREMENT_LIMIT, Measurement, SceneEndpoint, SceneMeasurement, valid_name},
     object_tree::{NodeId, ObjectTree},
-    scene::{Camera, Molecule, ProjectionMode, Representation, Style},
+    scene::{BondDisplay, Camera, Molecule, ProjectionMode, Representation, Style},
     selection::SelStore,
     surface::{SurfaceDrawMode, SurfaceKind},
 };
 
 const SCHEMA_MAJOR: u16 = 1;
-const SCHEMA_MINOR: u16 = 7;
+const GRO_TOPOLOGY_MINOR: u16 = 8;
+const PDB_VARIANT_MINOR: u16 = 10;
+const CRYSTAL_CIF_MINOR: u16 = 11;
+const MD_TOPOLOGY_MINOR: u16 = 12;
+const TPR_MINOR: u16 = 13;
+const CML_MINOR: u16 = 14;
+const MAESTRO_MINOR: u16 = 15;
+const BOND_INFERENCE_EDITS_MINOR: u16 = 18;
+const BOND_DISPLAY_MINOR: u16 = 19;
+const SOURCE_SCHEMA_MINOR: u16 = BOND_DISPLAY_MINOR;
 const OBJECT_TREE_MINOR: u16 = 6;
+const SCENE_MEASUREMENTS_MINOR: u16 = 9;
 const LABEL_STYLE_MINOR: u16 = 16;
 const LABEL_CONTENT_MINOR: u16 = 17;
+const SCENE_MEASUREMENTS: &str = "scene_measurements";
 const LABEL_STYLE: &str = "label_style";
 const LABEL_CONTENT: &str = "label_content";
 const OBJECT_TREE: &str = "object_tree";
@@ -42,6 +54,15 @@ const ORTHOGRAPHIC_CAMERA: &str = "orthographic_camera";
 const XYZ_RECORDS: &str = "xyz_records";
 const SURFACE_COLOR_OVERRIDES: &str = "surface_color_overrides";
 const WATER_DOTS: &str = "water_dots";
+const GRO_TOPOLOGY_RECORDS: &str = "gro_topology_records";
+const PDB_VARIANT_RECORDS: &str = "pdb_variant_records";
+const CRYSTAL_CIF_RECORDS: &str = "crystal_cif_records";
+const TPR_RECORDS: &str = "tpr_records";
+const CML_RECORDS: &str = "cml_records";
+const MAESTRO_RECORDS: &str = "maestro_records";
+const BOND_INFERENCE_EDITS: &str = "bond_inference_edits";
+const BOND_DISPLAY: &str = "bond_display";
+const MD_TOPOLOGY_RECORDS: &str = "md_topology_records";
 const SELECTION_SLOT_LIMIT: usize = 128 * 1024 * 1024;
 
 pub(super) struct SessionState {
@@ -64,12 +85,17 @@ struct Version {
 }
 
 impl Version {
-    fn for_scene(tree: &ObjectTree) -> Self {
+    fn for_scene(tree: &ObjectTree, has_measurements: bool) -> Self {
         let mut required_features = vec![OBJECT_TREE.into()];
         let mut schema_minor = OBJECT_TREE_MINOR;
         for (enabled, feature, minor) in [
             (tree.has_label_content(), LABEL_CONTENT, LABEL_CONTENT_MINOR),
             (tree.has_label_styles(), LABEL_STYLE, LABEL_STYLE_MINOR),
+            (
+                has_measurements,
+                SCENE_MEASUREMENTS,
+                SCENE_MEASUREMENTS_MINOR,
+            ),
         ] {
             if enabled {
                 required_features.push(feature.into());
@@ -104,6 +130,53 @@ impl Version {
                 SURFACE_COLOR_OVERRIDES,
             ),
             (view.has_water_dots(), 7, WATER_DOTS),
+            (
+                contains_format(structures, ImportFormat::GroTopology),
+                GRO_TOPOLOGY_MINOR,
+                GRO_TOPOLOGY_RECORDS,
+            ),
+            (
+                contains_pdb_variants(structures),
+                PDB_VARIANT_MINOR,
+                PDB_VARIANT_RECORDS,
+            ),
+            (
+                contains_format(structures, ImportFormat::CrystalCif),
+                CRYSTAL_CIF_MINOR,
+                CRYSTAL_CIF_RECORDS,
+            ),
+            (
+                contains_md_topologies(structures),
+                MD_TOPOLOGY_MINOR,
+                MD_TOPOLOGY_RECORDS,
+            ),
+            (
+                contains_format(structures, ImportFormat::Tpr),
+                TPR_MINOR,
+                TPR_RECORDS,
+            ),
+            (
+                contains_format(structures, ImportFormat::Cml),
+                CML_MINOR,
+                CML_RECORDS,
+            ),
+            (
+                contains_format(structures, ImportFormat::Maestro),
+                MAESTRO_MINOR,
+                MAESTRO_RECORDS,
+            ),
+            (
+                structures
+                    .iter()
+                    .any(ImportedStructure::has_bond_inference_edits),
+                BOND_INFERENCE_EDITS_MINOR,
+                BOND_INFERENCE_EDITS,
+            ),
+            (
+                view.style.bond_display != BondDisplay::default(),
+                BOND_DISPLAY_MINOR,
+                BOND_DISPLAY,
+            ),
         ];
         let mut version = Self {
             schema_major: SCHEMA_MAJOR,
@@ -129,43 +202,51 @@ impl Version {
         Ok(())
     }
 
-    fn validate(&self, view: &View) -> Result<(bool, bool, bool), String> {
-        let mut has_measurements = false;
-        let mut has_gro = false;
-        let mut has_external = false;
-        let mut orthographic = false;
-        let mut has_xyz = false;
-        let mut has_surface_colors = false;
-        let mut has_water_dots = false;
+    fn validate(
+        &self,
+        view: &View,
+        bond_display: Option<BondDisplay>,
+    ) -> Result<HashSet<&str>, String> {
+        let mut features = HashSet::new();
         for feature in &self.required_features {
-            match feature.as_str() {
-                NAMED_MEASUREMENTS if self.schema_minor >= 1 && !has_measurements => {
-                    has_measurements = true;
-                }
-                GRO_RECORDS if self.schema_minor >= 2 && !has_gro => has_gro = true,
-                EXTERNAL_XTC if self.schema_minor >= 3 && !has_external => has_external = true,
-                ORTHOGRAPHIC_CAMERA if self.schema_minor >= 4 && !orthographic => {
-                    orthographic = true;
-                }
-                XYZ_RECORDS if self.schema_minor >= 4 && !has_xyz => has_xyz = true,
-                SURFACE_COLOR_OVERRIDES if self.schema_minor >= 5 && !has_surface_colors => {
-                    has_surface_colors = true;
-                }
-                WATER_DOTS if self.schema_minor >= 7 && !has_water_dots => has_water_dots = true,
-                _ => {
-                    return Err(format!(
-                        "unsupported required session features {:?}",
-                        self.required_features
-                    ));
-                }
+            let minimum = match feature.as_str() {
+                NAMED_MEASUREMENTS => 1,
+                GRO_RECORDS => 2,
+                EXTERNAL_XTC => 3,
+                ORTHOGRAPHIC_CAMERA | XYZ_RECORDS => 4,
+                SURFACE_COLOR_OVERRIDES => 5,
+                WATER_DOTS => 7,
+                GRO_TOPOLOGY_RECORDS => GRO_TOPOLOGY_MINOR,
+                PDB_VARIANT_RECORDS => PDB_VARIANT_MINOR,
+                CRYSTAL_CIF_RECORDS => CRYSTAL_CIF_MINOR,
+                MD_TOPOLOGY_RECORDS => MD_TOPOLOGY_MINOR,
+                TPR_RECORDS => TPR_MINOR,
+                CML_RECORDS => CML_MINOR,
+                MAESTRO_RECORDS => MAESTRO_MINOR,
+                BOND_INFERENCE_EDITS => BOND_INFERENCE_EDITS_MINOR,
+                BOND_DISPLAY => BOND_DISPLAY_MINOR,
+                _ => u16::MAX,
+            };
+            if minimum == u16::MAX
+                || self.schema_minor < minimum
+                || !features.insert(feature.as_str())
+            {
+                return Err(format!(
+                    "unsupported required session features {:?}",
+                    self.required_features
+                ));
             }
         }
+        let orthographic = features.contains(ORTHOGRAPHIC_CAMERA);
+        let has_surface_colors = features.contains(SURFACE_COLOR_OVERRIDES);
+        let has_measurements = features.contains(NAMED_MEASUREMENTS);
+        let has_water_dots = features.contains(WATER_DOTS);
         if view.camera.projection != orthographic.then_some(ProjectionMode::Orthographic) {
             return Err(
                 "session camera projection does not match the schema and required features".into(),
             );
         }
-        if self.schema_minor == 4 && !orthographic && !has_xyz {
+        if self.schema_minor == 4 && !orthographic && !features.contains(XYZ_RECORDS) {
             return Err("session schema 1.4 requires an orthographic camera or XYZ records".into());
         }
         if has_surface_colors != view.has_surface_color_overrides()
@@ -186,7 +267,14 @@ impl Version {
         if has_water_dots != view.has_water_dots() || (self.schema_minor == 7 && !has_water_dots) {
             return Err("session water dots do not match the schema and required features".into());
         }
-        Ok((has_gro, has_external, has_xyz))
+        let has_bond_display = features.contains(BOND_DISPLAY);
+        if has_bond_display != bond_display.is_some()
+            || (self.schema_minor == BOND_DISPLAY_MINOR && !has_bond_display)
+            || bond_display.is_some_and(|style| !BondDisplay::SPACING.contains(&style.spacing))
+        {
+            return Err("session bond display does not match the schema or valid settings".into());
+        }
+        Ok(features)
     }
 }
 
@@ -194,6 +282,24 @@ fn contains_format(structures: &[ImportedStructure], format: ImportFormat) -> bo
     structures
         .iter()
         .any(|structure| structure.provenance().format() == format)
+}
+
+fn contains_md_topologies(structures: &[ImportedStructure]) -> bool {
+    structures.iter().any(|structure| {
+        matches!(
+            structure.provenance().format(),
+            ImportFormat::AmberTopology | ImportFormat::CharmmTopology
+        )
+    })
+}
+
+fn contains_pdb_variants(structures: &[ImportedStructure]) -> bool {
+    structures.iter().any(|structure| {
+        matches!(
+            structure.provenance().format(),
+            ImportFormat::Pdbqt | ImportFormat::Pqr
+        )
+    })
 }
 
 #[derive(Serialize, Deserialize)]
@@ -214,6 +320,8 @@ struct Session {
     active_record: String,
     active_frame: String,
     view: View,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bond_display: Option<BondDisplay>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -223,6 +331,72 @@ struct SceneSession {
     active_source: NodeId,
     tree: ObjectTree,
     sources: Vec<SceneSource>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    scene_measurements: BTreeMap<String, Measurement<SceneEndpointRow>>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SceneEndpointRow {
+    source: NodeId,
+    record: String,
+    atom: String,
+}
+
+impl SceneEndpointRow {
+    fn capture(
+        endpoint: SceneEndpoint,
+        file: &LoadedFile,
+        state: &Session,
+    ) -> Result<Self, String> {
+        let record = state
+            .records
+            .get(endpoint.record)
+            .ok_or("unknown measurement record")?;
+        let slot = endpoint.slot(file)?;
+        Ok(Self {
+            source: endpoint.source,
+            record: record.record_id().into(),
+            atom: record
+                .atom_id(slot)
+                .ok_or("unknown measurement atom")?
+                .into(),
+        })
+    }
+
+    fn restore(self, file: &LoadedFile) -> Result<SceneEndpoint, String> {
+        let ids = &file
+            .session
+            .as_ref()
+            .ok_or("missing source session IDs")?
+            .ids;
+        let (record, ids) = ids
+            .iter()
+            .enumerate()
+            .find(|(_, ids)| ids.record() == self.record)
+            .ok_or_else(|| {
+                format!(
+                    "unknown measurement record {:?} on source #{}",
+                    self.record, self.source
+                )
+            })?;
+        let slot = ids
+            .atoms()
+            .iter()
+            .position(|id| *id == self.atom)
+            .ok_or_else(|| {
+                format!(
+                    "unknown measurement atom {:?} on source #{}",
+                    self.atom, self.source
+                )
+            })?;
+        let atom = file.result.structures()[record].topology().atoms()[slot].key();
+        Ok(SceneEndpoint {
+            source: self.source,
+            record,
+            atom,
+        })
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -239,6 +413,15 @@ struct RestoredSource {
     frame: usize,
     record_count: usize,
     read_only: bool,
+}
+
+pub(super) struct RestoredSession {
+    document: axmol_app::Document,
+    tree: ObjectTree,
+    active: RestoredSource,
+    others: Vec<ObjectWorkspace>,
+    measurements: BTreeMap<String, SceneMeasurement>,
+    message: String,
 }
 
 struct SourceView<'a> {
@@ -314,6 +497,8 @@ struct StyleRow {
     gaussian_radius_scale: f32,
     gaussian_isovalue: f32,
     surface_opacity: f32,
+    #[serde(skip)]
+    bond_display: BondDisplay,
     stick_radius: f32,
     sphere_scale: f32,
     line_width: f32,
@@ -659,7 +844,7 @@ pub(super) fn is_session_path(path: &Path) -> bool {
 impl AxmolApp {
     pub(super) fn session_command(&mut self, command: SessionCommand<'_>) -> Result<(), String> {
         let (path, message) = match command {
-            SessionCommand::Open(path) => (path, self.open_session(path)),
+            SessionCommand::Open(path) => return self.queue_session(path),
             SessionCommand::Save(path) => (path, self.save_session(path, false)),
             SessionCommand::SaveLinked(path) => (path, self.save_session(path, true)),
         };
@@ -686,7 +871,9 @@ impl AxmolApp {
             measure: &self.measure,
             measurements: &self.named_measurements,
         };
-        if self.other_objects.is_empty() && self.object_tree.is_plain_source(file.node, &file.name)
+        if self.other_objects.is_empty()
+            && self.scene_measurements.is_empty()
+            && self.object_tree.is_plain_source(file.node, &file.name)
         {
             let data = capture_source(&active, &self.cam, path, link_xtc)?;
             if link_xtc && data.external_xtc.is_empty() {
@@ -720,34 +907,70 @@ impl AxmolApp {
             {
                 return Err("attach an indexed XTC before saving a linked session".into());
             }
+            let files: HashMap<_, _> = self
+                .displayed_objects()
+                .map(|(file, _)| (file.node, file))
+                .collect();
+            let states: HashMap<_, _> = sources
+                .iter()
+                .map(|source| (source.id, &source.state))
+                .collect();
+            let scene_measurements = self
+                .scene_measurements
+                .iter()
+                .map(|(name, &value)| {
+                    let value = value.try_map(|endpoint| {
+                        let file = files
+                            .get(&endpoint.source)
+                            .ok_or("unknown measurement source")?;
+                        SceneEndpointRow::capture(endpoint, file, states[&endpoint.source])
+                    })?;
+                    Ok::<_, String>((name.clone(), value))
+                })
+                .collect::<Result<BTreeMap<_, _>, _>>()?;
             let data = SceneSession {
-                version: Version::for_scene(&self.object_tree),
+                version: Version::for_scene(&self.object_tree, !scene_measurements.is_empty()),
                 active_source: file.node,
                 tree: self.object_tree.clone(),
                 sources,
+                scene_measurements,
             };
             container::write(path, &data)?;
         }
         Ok(format!("saved session {}", path.display()))
     }
 
+    #[cfg(test)]
     fn open_session(&mut self, path: &Path) -> Result<String, String> {
-        let bytes = container::read(path)?;
+        let restored = Self::prepare_session(path, &Cancellation::default())?;
+        Ok(self.commit_session(restored))
+    }
+
+    pub(super) fn prepare_session(
+        path: &Path,
+        cancel: &Cancellation,
+    ) -> Result<RestoredSession, String> {
+        cancel.check()?;
+        let bytes = container::read(path, cancel)?;
+        cancel.check()?;
         let version: Version = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
         version.validate_major()?;
         let mut document = axmol_app::Document::default();
-        let (tree, active, mut others) = if version
+        let (tree, active, others, measurements) = if version
             .required_features
             .iter()
             .any(|name| name == OBJECT_TREE)
         {
             let scene: SceneSession =
                 serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-            let expected = Version::for_scene(&scene.tree);
+            let expected = Version::for_scene(&scene.tree, !scene.scene_measurements.is_empty());
             if version.schema_minor != expected.schema_minor
                 || version.required_features != expected.required_features
             {
                 return Err("unsupported object tree session version or required features".into());
+            }
+            if scene.scene_measurements.len() > MEASUREMENT_LIMIT {
+                return Err("too many scene measurements".into());
             }
             let ids: std::collections::HashSet<_> =
                 scene.sources.iter().map(|source| source.id).collect();
@@ -758,27 +981,32 @@ impl AxmolApp {
             let mut active = None;
             let mut others = Vec::new();
             for source in scene.sources {
+                cancel.check()?;
                 if source.state.version.schema_minor == OBJECT_TREE_MINOR
-                    || source.state.version.schema_minor > SCHEMA_MINOR
+                    || source.state.version.schema_minor == SCENE_MEASUREMENTS_MINOR
+                    || source.state.version.schema_minor > SOURCE_SCHEMA_MINOR
                 {
                     return Err("unsupported nested source session version".into());
                 }
-                let restored = restore_source(path, &mut document, source.id, source.state)?;
+                let restored =
+                    restore_source(path, &mut document, source.id, source.state, cancel)?;
                 if source.id == scene.active_source {
                     active = Some(restored);
                 } else {
                     others.push(restored.object);
                 }
             }
-            (
-                scene.tree,
-                active.ok_or("missing active scene source")?,
-                others,
-            )
+            let active = active.ok_or("missing active scene source")?;
+            let measurements =
+                restore_scene_measurements(scene.scene_measurements, &active.object, &others)?;
+            (scene.tree, active, others, measurements)
         } else {
             if matches!(
                 version.schema_minor,
-                OBJECT_TREE_MINOR | LABEL_STYLE_MINOR | LABEL_CONTENT_MINOR
+                OBJECT_TREE_MINOR
+                    | SCENE_MEASUREMENTS_MINOR
+                    | LABEL_STYLE_MINOR
+                    | LABEL_CONTENT_MINOR
             ) {
                 return Err(format!(
                     "session schema 1.{} requires the object_tree feature",
@@ -787,10 +1015,11 @@ impl AxmolApp {
             }
             let state: Session =
                 serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+            cancel.check()?;
             let mut tree = ObjectTree::default();
             let id = tree.add_source(&state.source_name)?;
-            let active = restore_source(path, &mut document, id, state)?;
-            (tree, active, Vec::new())
+            let active = restore_source(path, &mut document, id, state, cancel)?;
+            (tree, active, Vec::new(), BTreeMap::new())
         };
         let message = format!(
             "opened {}session {}: record {}/{}, frame {}/{}",
@@ -801,6 +1030,26 @@ impl AxmolApp {
             active.frame + 1,
             active.frame_count,
         );
+        cancel.check()?;
+        Ok(RestoredSession {
+            document,
+            tree,
+            active,
+            others,
+            measurements,
+            message,
+        })
+    }
+
+    pub(super) fn commit_session(&mut self, restored: RestoredSession) -> String {
+        let RestoredSession {
+            document,
+            tree,
+            active,
+            mut others,
+            measurements,
+            message,
+        } = restored;
         if self.viewport.gpu_enabled() {
             for object in &mut others {
                 object.prepare_backbone(&document);
@@ -812,18 +1061,46 @@ impl AxmolApp {
         self.other_objects = others;
         self.loaded = Some(active.object.file);
         self.mol = Some(active.object.molecule);
+        self.sequence_panel.show_structure();
+        self.graph_view.visible = false;
         self.style = active.object.style;
         self.cam = active.camera;
         self.sel_store = active.object.selections;
         self.measure = active.object.measure;
         self.clear_measurement_workspace();
         self.named_measurements = active.object.measurements;
+        self.scene_measurements = measurements;
         self.volume = None;
         self.backbone = None;
         self.viewport.clear();
         self.invalidate_geometry();
-        Ok(message)
+        message
     }
+}
+
+fn restore_scene_measurements(
+    rows: BTreeMap<String, Measurement<SceneEndpointRow>>,
+    active: &ObjectWorkspace,
+    others: &[ObjectWorkspace],
+) -> Result<BTreeMap<String, SceneMeasurement>, String> {
+    let files: HashMap<_, _> = std::iter::once(active)
+        .chain(others)
+        .map(|object| (object.file.node, &object.file))
+        .collect();
+    rows.into_iter()
+        .map(|(name, value)| {
+            if !valid_name(&name) {
+                return Err(format!("invalid scene measurement name {name:?}"));
+            }
+            let value = value.try_map(|endpoint| {
+                let file = files
+                    .get(&endpoint.source)
+                    .ok_or_else(|| format!("unknown measurement source #{}", endpoint.source))?;
+                endpoint.restore(file)
+            })?;
+            Ok((name, value))
+        })
+        .collect()
 }
 
 fn capture_source(
@@ -883,8 +1160,71 @@ fn capture_source(
         external_xtc,
         active_record: ids[record].record().to_owned(),
         active_frame: ids[record].frame_id(frame).into_owned(),
+        bond_display: (view.style.bond_display != BondDisplay::default())
+            .then_some(view.style.bond_display),
         view,
     })
+}
+
+fn validate_record_features(
+    structures: &[ImportedStructure],
+    schema_minor: u16,
+    features: &HashSet<&str>,
+) -> Result<(), String> {
+    if features.contains(GRO_RECORDS) != contains_format(structures, ImportFormat::Gro)
+        || (schema_minor == 2 && !features.contains(GRO_RECORDS))
+    {
+        return Err("session GRO records do not match the schema and required features".into());
+    }
+    if features.contains(XYZ_RECORDS) != contains_format(structures, ImportFormat::Xyz) {
+        return Err("session XYZ records do not match the schema and required features".into());
+    }
+    if features.contains(GRO_TOPOLOGY_RECORDS)
+        != contains_format(structures, ImportFormat::GroTopology)
+        || (schema_minor == GRO_TOPOLOGY_MINOR && !features.contains(GRO_TOPOLOGY_RECORDS))
+    {
+        return Err("session GROMACS topology records do not match the required features".into());
+    }
+    if features.contains(PDB_VARIANT_RECORDS) != contains_pdb_variants(structures)
+        || (schema_minor == PDB_VARIANT_MINOR && !features.contains(PDB_VARIANT_RECORDS))
+    {
+        return Err("session PDBQT/PQR records do not match the required features".into());
+    }
+    if features.contains(CRYSTAL_CIF_RECORDS)
+        != contains_format(structures, ImportFormat::CrystalCif)
+        || (schema_minor == CRYSTAL_CIF_MINOR && !features.contains(CRYSTAL_CIF_RECORDS))
+    {
+        return Err("session crystal CIF records do not match the required features".into());
+    }
+    if features.contains(MD_TOPOLOGY_RECORDS) != contains_md_topologies(structures)
+        || (schema_minor == MD_TOPOLOGY_MINOR && !features.contains(MD_TOPOLOGY_RECORDS))
+    {
+        return Err("session MD topology records do not match the required features".into());
+    }
+    if features.contains(TPR_RECORDS) != contains_format(structures, ImportFormat::Tpr)
+        || (schema_minor == TPR_MINOR && !features.contains(TPR_RECORDS))
+    {
+        return Err("session TPR records do not match the required features".into());
+    }
+    if features.contains(CML_RECORDS) != contains_format(structures, ImportFormat::Cml)
+        || (schema_minor == CML_MINOR && !features.contains(CML_RECORDS))
+    {
+        return Err("session CML records do not match the required features".into());
+    }
+    if features.contains(MAESTRO_RECORDS) != contains_format(structures, ImportFormat::Maestro)
+        || (schema_minor == MAESTRO_MINOR && !features.contains(MAESTRO_RECORDS))
+    {
+        return Err("session Maestro records do not match the required features".into());
+    }
+    if features.contains(BOND_INFERENCE_EDITS)
+        != structures
+            .iter()
+            .any(ImportedStructure::has_bond_inference_edits)
+        || (schema_minor == BOND_INFERENCE_EDITS_MINOR && !features.contains(BOND_INFERENCE_EDITS))
+    {
+        return Err("session bond inference edits do not match the required features".into());
+    }
+    Ok(())
 }
 
 fn restore_source(
@@ -892,28 +1232,24 @@ fn restore_source(
     document: &mut axmol_app::Document,
     node: NodeId,
     data: Session,
+    cancel: &Cancellation,
 ) -> Result<RestoredSource, String> {
     let version = data.version;
     version.validate_major()?;
-    let (has_gro, has_external, has_xyz) = version.validate(&data.view)?;
-    let read_only = version.schema_minor > SCHEMA_MINOR;
+    let features = version.validate(&data.view, data.bond_display)?;
+    let read_only = version.schema_minor > SOURCE_SCHEMA_MINOR;
     let (mut result, ids) = restore_records(data.records)?;
-    if has_gro != contains_format(result.structures(), ImportFormat::Gro)
-        || (version.schema_minor == 2 && !has_gro)
-    {
-        return Err("session GRO records do not match the schema and required features".into());
-    }
-    if has_xyz != contains_format(result.structures(), ImportFormat::Xyz) {
-        return Err("session XYZ records do not match the schema and required features".into());
-    }
+    validate_record_features(result.structures(), version.schema_minor, &features)?;
     let has_external_rows = !data.external_xtc.is_empty();
-    if has_external != has_external_rows || (version.schema_minor == 3 && !has_external) {
+    if features.contains(EXTERNAL_XTC) != has_external_rows
+        || (version.schema_minor == 3 && !features.contains(EXTERNAL_XTC))
+    {
         return Err(
             "session external XTC references do not match the schema and required features".into(),
         );
     }
     for external in &data.external_xtc {
-        external.restore(path, &mut result, &ids)?;
+        external.restore(path, &mut result, &ids, cancel)?;
     }
     let record = ids
         .iter()
@@ -929,9 +1265,10 @@ fn restore_source(
     let mut molecule = match data.display_bond_policy {
         DisplayBondPolicy::AxmolV1 => Molecule::from_frame(structure, Some(&frame_data), name),
     };
-    let view = data
-        .view
-        .restore(&mut molecule, ids[record].atoms(), version.schema_minor < 5)?;
+    let mut view =
+        data.view
+            .restore(&mut molecule, ids[record].atoms(), version.schema_minor < 5)?;
+    view.style.bond_display = data.bond_display.unwrap_or_default();
     let frame_count = structure.frame_count();
     let record_count = ids.len();
     let mut file = LoadedFile::register(document, data.source_name, result)?;

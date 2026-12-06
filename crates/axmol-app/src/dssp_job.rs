@@ -91,6 +91,12 @@ impl State {
         }
     }
 
+    pub(super) fn refresh(&mut self, result: &ImportResult) {
+        let mode = self.mode;
+        *self = Self::new(result);
+        self.mode = mode;
+    }
+
     fn enabled(&self, record: usize) -> bool {
         match self.mode {
             Mode::Auto => self.auto_records[record],

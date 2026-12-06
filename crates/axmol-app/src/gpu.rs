@@ -1,7 +1,9 @@
 //! Instanced molecular primitives on the desktop's shared wgpu device.
 
+use std::collections::BTreeMap;
+
 use bytemuck::{Pod, Zeroable};
-use eframe::wgpu::{self, util::DeviceExt as _};
+use wgpu::util::DeviceExt as _;
 
 use crate::{
     raster,
@@ -10,6 +12,7 @@ use crate::{
     surface::{PreparedSurface, PreparedSurfaceDots, SurfaceDrawMode, SurfaceError},
 };
 
+pub mod offscreen;
 mod outline;
 mod surface;
 pub use surface::SurfaceProgress;
@@ -111,8 +114,30 @@ struct View {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct SurfaceMaterial {
-    color: [f32; 4],
+struct SurfaceParameters {
+    pick_base: u32,
+    opacity: f32,
+    padding: [u32; 2],
+}
+
+#[derive(Clone, Copy)]
+pub struct SurfaceDrawOptions {
+    pub mode: SurfaceDrawMode,
+    pub opacity: f32,
+    pub pick_base: u32,
+}
+
+struct SurfaceDraw {
+    geometry: surface::SurfaceRenderer,
+    material: Option<(wgpu::Buffer, wgpu::BindGroup)>,
+    mode: SurfaceDrawMode,
+    opacity: f32,
+}
+
+impl SurfaceDraw {
+    fn transparent(&self) -> bool {
+        self.opacity < 1.0 && self.material.is_some()
+    }
 }
 
 impl View {
@@ -142,12 +167,7 @@ impl View {
                 style.ambient,
                 style.direct,
             ],
-            lighting: [
-                style.specular,
-                style.reflect,
-                style.shininess,
-                style.surface_opacity,
-            ],
+            lighting: [style.specular, style.reflect, style.shininess, 0.0],
         }
     }
 }
@@ -280,7 +300,6 @@ impl Targets {
         Ok(())
     }
 
-    #[cfg(test)]
     fn color(&self) -> &wgpu::Texture {
         &self.color
     }
@@ -325,7 +344,7 @@ impl Targets {
     }
 }
 
-pub const VOLUME_PICK_SLOT: usize = u32::MAX as usize - 1;
+pub use crate::render_data::VOLUME_PICK_SLOT;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SurfacePrimitive {
@@ -402,10 +421,10 @@ pub struct Renderer {
     surface_transparency: Option<SurfaceTransparencyPipelines>,
     transparency_issue: Option<String>,
     surface_material_layout: wgpu::BindGroupLayout,
-    surface_material_buffer: Option<wgpu::Buffer>,
-    surface_material_group: Option<wgpu::BindGroup>,
-    surface: surface::SurfaceRenderer,
+    surface_template: surface::SurfaceRenderer,
+    surfaces: BTreeMap<u32, SurfaceDraw>,
     volume: Option<surface::SurfaceRenderer>,
+    volume_material: Option<wgpu::BindGroup>,
     sweeps: Option<wgpu::Buffer>,
     sweep_count: u32,
     uniforms: wgpu::Buffer,
@@ -542,10 +561,10 @@ impl Renderer {
             surface_transparency,
             transparency_issue: None,
             surface_material_layout,
-            surface_material_buffer: None,
-            surface_material_group: None,
-            surface: surface::SurfaceRenderer::new(device),
+            surface_template: surface::SurfaceRenderer::new(device),
+            surfaces: BTreeMap::new(),
             volume: None,
+            volume_material: None,
             sweeps: None,
             sweep_count: 0,
             uniforms,
@@ -621,30 +640,45 @@ impl Renderer {
         Ok(())
     }
 
+    fn surface(&mut self, id: u32) -> &mut SurfaceDraw {
+        self.surfaces.entry(id).or_insert_with(|| SurfaceDraw {
+            geometry: self.surface_template.fresh(),
+            material: None,
+            mode: SurfaceDrawMode::Solid,
+            opacity: 1.0,
+        })
+    }
+
     pub fn upload_surface(
         &mut self,
         device: &wgpu::Device,
+        id: u32,
         prepared: &PreparedSurface,
     ) -> Result<(), SurfaceError> {
-        self.surface.prepare(device, prepared)
+        self.surface(id).geometry.prepare(device, prepared)
     }
 
-    pub fn clear_surface(&mut self) {
-        self.surface.clear();
-        self.surface_material_group = None;
-        self.surface_material_buffer = None;
+    pub fn clear_surface(&mut self, id: u32) {
+        self.surfaces.remove(&id);
     }
 
-    pub fn surface_spacing(&self) -> Option<f32> {
-        self.surface.spacing()
+    pub fn retain_surfaces(&mut self, retain: impl Fn(u32) -> bool) {
+        self.surfaces.retain(|&id, _| retain(id));
+    }
+
+    pub fn surface_spacing(&self, id: u32) -> Option<f32> {
+        self.surfaces.get(&id)?.geometry.spacing()
     }
 
     pub fn upload_surface_dots(
         &mut self,
         device: &wgpu::Device,
-        prepared: Option<&PreparedSurfaceDots>,
+        id: u32,
+        prepared: &PreparedSurfaceDots,
     ) -> Result<(), String> {
-        self.surface.upload_dots(device, prepared)
+        self.surface(id)
+            .geometry
+            .upload_dots(device, Some(prepared))
     }
 
     pub fn upload_volume(
@@ -654,10 +688,20 @@ impl Renderer {
     ) -> Result<(), String> {
         if let Some((grid, level)) = volume {
             self.volume
-                .get_or_insert_with(|| surface::SurfaceRenderer::new(device))
+                .get_or_insert_with(|| self.surface_template.fresh())
                 .prepare_volume(device, grid, level)?;
+            self.volume_material.get_or_insert_with(|| {
+                let (buffer, group) = surface_material_binding(
+                    device,
+                    &self.surface_material_layout,
+                    SURFACE_MIN_MATERIAL_BYTES,
+                );
+                drop(buffer);
+                group
+            });
         } else {
             self.volume = None;
+            self.volume_material = None;
         }
         Ok(())
     }
@@ -670,65 +714,69 @@ impl Renderer {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        id: u32,
+        options: SurfaceDrawOptions,
         colors: &[[f32; 4]],
     ) -> Result<(), String> {
-        if colors.is_empty()
-            || (self.surface.draw_buffers().is_none()
-                && self.surface.dot_buffer().is_none()
-                && self.volume.is_none())
-        {
+        let Some(draw) = self.surfaces.get_mut(&id) else {
             return Ok(());
-        }
-        let materials: Vec<_> = colors
-            .iter()
-            .copied()
-            .map(|color| SurfaceMaterial { color })
-            .collect();
-        let bytes = bytemuck::cast_slice(&materials);
-        let size = u64::try_from(bytes.len()).map_err(|error| error.to_string())?;
+        };
+        let bytes = bytemuck::cast_slice(colors);
+        let header_size = size_of::<SurfaceParameters>() as u64;
+        let size = (header_size + bytes.len() as u64).max(SURFACE_MIN_MATERIAL_BYTES);
         if size > device.limits().max_storage_buffer_binding_size
             || size > device.limits().max_buffer_size
         {
             return Err(format!("surface materials need {size} GPU bytes"));
         }
-        let replace = self
-            .surface_material_buffer
+        if draw
+            .material
             .as_ref()
-            .is_none_or(|buffer| buffer.size() < size);
-        if replace {
-            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("AXMol surface atom materials"),
-                size: size.max(size_of::<SurfaceMaterial>() as u64),
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("AXMol surface atom materials"),
-                layout: &self.surface_material_layout,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: buffer.as_entire_binding(),
-                }],
-            });
-            self.surface_material_buffer = Some(buffer);
-            self.surface_material_group = Some(group);
+            .is_none_or(|(buffer, _)| buffer.size() < size)
+        {
+            draw.material = Some(surface_material_binding(
+                device,
+                &self.surface_material_layout,
+                size,
+            ));
         }
-        queue.write_buffer(
-            self.surface_material_buffer
-                .as_ref()
-                .expect("surface material buffer allocated"),
-            0,
-            bytes,
-        );
+        let (buffer, _) = draw.material.as_ref().expect("surface materials allocated");
+        let params = SurfaceParameters {
+            pick_base: options.pick_base,
+            opacity: options.opacity,
+            padding: [0; 2],
+        };
+        queue.write_buffer(buffer, 0, bytemuck::bytes_of(&params));
+        queue.write_buffer(buffer, header_size, bytes);
+        draw.mode = options.mode;
+        draw.opacity = options.opacity;
         Ok(())
+    }
+
+    pub fn update_surface_opacity(&mut self, queue: &wgpu::Queue, id: u32, opacity: f32) {
+        if let Some(draw) = self.surfaces.get_mut(&id)
+            && let Some((buffer, _)) = draw.material.as_ref()
+            && draw.opacity.to_bits() != opacity.to_bits()
+        {
+            queue.write_buffer(
+                buffer,
+                std::mem::offset_of!(SurfaceParameters, opacity) as u64,
+                bytemuck::bytes_of(&opacity),
+            );
+            draw.opacity = opacity;
+        }
     }
 
     pub fn poll_surface(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        id: u32,
     ) -> Option<Result<SurfaceProgress, SurfaceError>> {
-        self.surface.poll_status(device, queue)
+        self.surfaces
+            .get_mut(&id)?
+            .geometry
+            .poll_status(device, queue)
     }
 
     pub fn take_render_issue(
@@ -745,12 +793,20 @@ impl Renderer {
         })
     }
 
-    pub fn surface_status_pending(&self) -> bool {
-        self.surface.status_pending()
-            || self
-                .volume
-                .as_ref()
-                .is_some_and(surface::SurfaceRenderer::status_pending)
+    pub fn surface_exists(&self, id: u32) -> bool {
+        self.surfaces.contains_key(&id)
+    }
+
+    pub fn surface_pending(&self, id: u32) -> bool {
+        self.surfaces
+            .get(&id)
+            .is_some_and(|draw| draw.geometry.status_pending())
+    }
+
+    pub fn volume_status_pending(&self) -> bool {
+        self.volume
+            .as_ref()
+            .is_some_and(surface::SurfaceRenderer::status_pending)
     }
 
     pub fn upload_selection(&mut self, device: &wgpu::Device, slots: &[u32]) -> Result<(), String> {
@@ -764,10 +820,9 @@ impl Renderer {
         self.instance_count = 0;
         self.sweep_count = 0;
         self.overlay_visible = false;
-        self.surface.clear();
+        self.surfaces.clear();
         self.volume = None;
-        self.surface_material_group = None;
-        self.surface_material_buffer = None;
+        self.volume_material = None;
     }
 
     pub fn prepare_frame(
@@ -804,14 +859,16 @@ impl Renderer {
         style: &Style,
         timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
     ) {
-        self.surface.encode_compute(encoder);
+        for draw in self.surfaces.values_mut() {
+            draw.geometry.encode_compute(encoder);
+        }
         if let Some(volume) = &mut self.volume {
             volume.encode_compute(encoder);
         }
-        let use_transparency = self.prepare_surface_transparency(device, targets, style);
-        self.encode_opaque(encoder, targets, style, timestamps, !use_transparency);
+        let use_transparency = self.prepare_surface_transparency(device, targets);
+        self.encode_opaque(encoder, targets, style, timestamps, use_transparency);
         if use_transparency {
-            self.encode_weighted_transparency(device, encoder, targets, style);
+            self.encode_weighted_transparency(device, encoder, targets);
         }
         self.outline.encode(device, encoder, targets);
     }
@@ -820,15 +877,8 @@ impl Renderer {
         &mut self,
         device: &wgpu::Device,
         targets: &mut Targets,
-        style: &Style,
     ) -> bool {
-        let has_geometry = match style.surface_draw_mode {
-            SurfaceDrawMode::Solid | SurfaceDrawMode::Wireframe => {
-                self.surface.draw_buffers().is_some()
-            }
-            SurfaceDrawMode::Dots => self.surface.dot_buffer().is_some(),
-        };
-        if style.surface_opacity >= 1.0 || !has_geometry || self.surface_material_group.is_none() {
+        if !self.surfaces.values().any(SurfaceDraw::transparent) {
             self.transparency_issue = None;
             return false;
         }
@@ -856,7 +906,7 @@ impl Renderer {
         targets: &Targets,
         style: &Style,
         timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
-        draw_surface: bool,
+        use_transparency: bool,
     ) {
         let [r, g, b] = raster::to_u8(style.background).map(|value| f64::from(value) / 255.0);
         let color = wgpu::Color { r, g, b, a: 1.0 };
@@ -882,10 +932,10 @@ impl Renderer {
                 view: &targets.depth_view,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(0.0),
-                    store: if draw_surface {
-                        wgpu::StoreOp::Discard
-                    } else {
+                    store: if use_transparency {
                         wgpu::StoreOp::Store
+                    } else {
+                        wgpu::StoreOp::Discard
                     },
                 }),
                 stencil_ops: None,
@@ -904,7 +954,7 @@ impl Renderer {
             pass.set_vertex_buffer(0, sweeps.slice(..));
             pass.draw(0..SweepInstance::VERTICES, 0..self.sweep_count);
         }
-        if let Some(materials) = self.surface_material_group.as_ref()
+        if let Some(materials) = self.volume_material.as_ref()
             && let Some((vertices, control)) = self
                 .volume
                 .as_ref()
@@ -915,28 +965,17 @@ impl Renderer {
             pass.set_vertex_buffer(0, vertices.slice(..));
             pass.draw_indirect(control, 0);
         }
-        if let Some(materials) = self.surface_material_group.as_ref()
-            && draw_surface
-        {
-            pass.set_bind_group(1, materials, &[]);
-            if let Some((vertices, control)) = self.surface.draw_buffers() {
-                let pipeline = match style.surface_draw_mode {
-                    SurfaceDrawMode::Solid => Some(&self.surface_pipeline),
-                    SurfaceDrawMode::Wireframe => Some(&self.surface_wireframe_pipeline),
-                    SurfaceDrawMode::Dots => None,
-                };
-                if let Some(pipeline) = pipeline {
-                    pass.set_pipeline(pipeline);
-                    pass.set_vertex_buffer(0, vertices.slice(..));
-                    pass.draw_indirect(control, 0);
-                }
-            }
-            if style.surface_draw_mode == SurfaceDrawMode::Dots
-                && let Some((dots, count)) = self.surface.dot_buffer()
-            {
-                pass.set_pipeline(&self.surface_dots_pipeline);
-                pass.set_vertex_buffer(0, dots.slice(..));
-                pass.draw(0..6, 0..count);
+        for draw in self.surfaces.values() {
+            if !use_transparency || !draw.transparent() {
+                encode_surface(
+                    &mut pass,
+                    draw,
+                    [
+                        &self.surface_pipeline,
+                        &self.surface_wireframe_pipeline,
+                        &self.surface_dots_pipeline,
+                    ],
+                );
             }
         }
         if self.overlay_visible {
@@ -951,7 +990,6 @@ impl Renderer {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         targets: &Targets,
-        style: &Style,
     ) {
         let transparency = targets
             .transparency
@@ -972,16 +1010,15 @@ impl Renderer {
             },
             extent(targets.size),
         );
-        self.encode_transparency_accumulation(encoder, targets, style);
+        self.encode_transparency_accumulation(encoder, targets);
         self.encode_transparency_composite(device, encoder, targets);
-        self.encode_transparency_picking(encoder, targets, style);
+        self.encode_transparency_picking(encoder, targets);
     }
 
     fn encode_transparency_accumulation(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         targets: &Targets,
-        style: &Style,
     ) {
         let pipelines = self
             .surface_transparency
@@ -1027,31 +1064,12 @@ impl Renderer {
                 ..Default::default()
             });
             pass.set_bind_group(0, &self.view_group, &[]);
-            if let Some(materials) = self.surface_material_group.as_ref() {
-                pass.set_bind_group(1, materials, &[]);
-                match style.surface_draw_mode {
-                    SurfaceDrawMode::Solid => {
-                        if let Some((vertices, control)) = self.surface.draw_buffers() {
-                            pass.set_pipeline(&pipelines.solid);
-                            pass.set_vertex_buffer(0, vertices.slice(..));
-                            pass.draw_indirect(control, 0);
-                        }
-                    }
-                    SurfaceDrawMode::Wireframe => {
-                        if let Some((vertices, control)) = self.surface.draw_buffers() {
-                            pass.set_pipeline(&pipelines.wireframe);
-                            pass.set_vertex_buffer(0, vertices.slice(..));
-                            pass.draw_indirect(control, 0);
-                        }
-                    }
-                    SurfaceDrawMode::Dots => {
-                        if let Some((dots, count)) = self.surface.dot_buffer() {
-                            pass.set_pipeline(&pipelines.dots);
-                            pass.set_vertex_buffer(0, dots.slice(..));
-                            pass.draw(0..6, 0..count);
-                        }
-                    }
-                }
+            for draw in self.surfaces.values().filter(|draw| draw.transparent()) {
+                encode_surface(
+                    &mut pass,
+                    draw,
+                    [&pipelines.solid, &pipelines.wireframe, &pipelines.dots],
+                );
             }
         }
     }
@@ -1111,58 +1129,96 @@ impl Renderer {
         }
     }
 
-    fn encode_transparency_picking(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        targets: &Targets,
-        style: &Style,
-    ) {
-        if let Some(materials) = self.surface_material_group.as_ref() {
-            let id_attachment = [Some(wgpu::RenderPassColorAttachment {
-                view: &targets.id_view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
+    fn encode_transparency_picking(&self, encoder: &mut wgpu::CommandEncoder, targets: &Targets) {
+        let id_attachment = [Some(wgpu::RenderPassColorAttachment {
+            view: &targets.id_view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Load,
+                store: wgpu::StoreOp::Store,
+            },
+        })];
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("AXMol transparent surface picking"),
+            color_attachments: &id_attachment,
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &targets.depth_view,
+                depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Load,
                     store: wgpu::StoreOp::Store,
-                },
-            })];
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("AXMol transparent surface picking"),
-                color_attachments: &id_attachment,
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &targets.depth_view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
                 }),
-                timestamp_writes: None,
-                ..Default::default()
-            });
-            pass.set_bind_group(0, &self.view_group, &[]);
-            pass.set_bind_group(1, materials, &[]);
-            match style.surface_draw_mode {
-                SurfaceDrawMode::Solid | SurfaceDrawMode::Wireframe => {
-                    if let Some((vertices, control)) = self.surface.draw_buffers() {
-                        let pipeline = if style.surface_draw_mode == SurfaceDrawMode::Wireframe {
-                            &self.surface_wireframe_pick_pipeline
-                        } else {
-                            &self.surface_pick_pipeline
-                        };
-                        pass.set_pipeline(pipeline);
-                        pass.set_vertex_buffer(0, vertices.slice(..));
-                        pass.draw_indirect(control, 0);
-                    }
-                }
-                SurfaceDrawMode::Dots => {
-                    if let Some((dots, count)) = self.surface.dot_buffer() {
-                        pass.set_pipeline(&self.surface_dots_pick_pipeline);
-                        pass.set_vertex_buffer(0, dots.slice(..));
-                        pass.draw(0..6, 0..count);
-                    }
-                }
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            ..Default::default()
+        });
+        pass.set_bind_group(0, &self.view_group, &[]);
+        for draw in self.surfaces.values().filter(|draw| draw.transparent()) {
+            encode_surface(
+                &mut pass,
+                draw,
+                [
+                    &self.surface_pick_pipeline,
+                    &self.surface_wireframe_pick_pipeline,
+                    &self.surface_dots_pick_pipeline,
+                ],
+            );
+        }
+    }
+}
+
+const SURFACE_MIN_MATERIAL_BYTES: u64 =
+    (size_of::<SurfaceParameters>() + size_of::<[f32; 4]>()) as u64;
+
+fn surface_material_binding(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    size: u64,
+) -> (wgpu::Buffer, wgpu::BindGroup) {
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("AXMol surface atom materials"),
+        size,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("AXMol surface atom materials"),
+        layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: buffer.as_entire_binding(),
+        }],
+    });
+    (buffer, group)
+}
+
+fn encode_surface(
+    pass: &mut wgpu::RenderPass<'_>,
+    draw: &SurfaceDraw,
+    [solid, wireframe, dots]: [&wgpu::RenderPipeline; 3],
+) {
+    let Some((_, material)) = &draw.material else {
+        return;
+    };
+    pass.set_bind_group(1, material, &[]);
+    match draw.mode {
+        SurfaceDrawMode::Solid | SurfaceDrawMode::Wireframe => {
+            if let Some((vertices, control)) = draw.geometry.draw_buffers() {
+                pass.set_pipeline(if draw.mode == SurfaceDrawMode::Solid {
+                    solid
+                } else {
+                    wireframe
+                });
+                pass.set_vertex_buffer(0, vertices.slice(..));
+                pass.draw_indirect(control, 0);
+            }
+        }
+        SurfaceDrawMode::Dots => {
+            if let Some((vertices, count)) = draw.geometry.dot_buffer() {
+                pass.set_pipeline(dots);
+                pass.set_vertex_buffer(0, vertices.slice(..));
+                pass.draw(0..6, 0..count);
             }
         }
     }
@@ -1185,11 +1241,11 @@ fn create_surface_pipelines(
         label: Some("AXMol surface material layout"),
         entries: &[wgpu::BindGroupLayoutEntry {
             binding: 0,
-            visibility: wgpu::ShaderStages::VERTEX,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Storage { read_only: true },
                 has_dynamic_offset: false,
-                min_binding_size: wgpu::BufferSize::new(size_of::<SurfaceMaterial>() as u64),
+                min_binding_size: wgpu::BufferSize::new(SURFACE_MIN_MATERIAL_BYTES),
             },
             count: None,
         }],

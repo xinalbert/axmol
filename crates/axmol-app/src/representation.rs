@@ -1,6 +1,6 @@
 //! Polymer backbone controls in angstroms. The viewport extrudes these on the GPU.
 
-pub(super) mod dssp;
+pub mod dssp;
 mod nucleic;
 
 use std::collections::{BTreeMap, HashSet};
@@ -10,7 +10,7 @@ use axmol_core::{
 };
 use axmol_io::{ImportedStructure, SecondaryStructureKind};
 
-use crate::{render_data::Point, scene::Molecule, selection::is_protein_residue};
+use crate::{render_data::Point, residue_class::is_protein_residue, scene::Molecule};
 
 const SAMPLES: u16 = 8;
 const MAX_SPANS: usize = 250_000;

@@ -4,6 +4,8 @@ version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 publish = false
+default-run = "axmol-desktop-app"
+exclude = ["selftest-report.txt", "values-report.txt", "shots/**"]
 
 [[bin]]
 name = "axmol-desktop-app"
@@ -12,16 +14,16 @@ required-features = ["desktop"]
 
 [features]
 default = ["desktop"]
+offscreen = ["dep:bytemuck", "dep:png", "dep:pollster", "dep:tempfile", "dep:wgpu"]
 desktop = [
-    "dep:axmol-io", "dep:bytemuck", "dep:eframe", "dep:egui", "dep:png",
-    "dep:pollster", "dep:winit", "dep:flate2", "dep:serde", "dep:serde_json",
-    "dep:tempfile", "dep:muda", "dep:rfd", "dep:raw-window-handle",
+    "offscreen", "axmol-io/session", "dep:eframe", "dep:egui",
+    "dep:winit", "dep:flate2", "dep:serde", "dep:serde_json",
+    "dep:muda", "dep:rfd", "dep:raw-window-handle",
 ]
 
 [dependencies]
 axmol-core = { path = "../axmol-core" }
-axmol-select = { path = "../axmol-select" }
-axmol-io = { path = "../axmol-io", features = ["session"], optional = true }
+axmol-io = { path = "../axmol-io" }
 bytemuck = { version = "1", features = ["derive"], optional = true }
 eframe = { version = "0.36.2", optional = true }
 egui = { version = "0.36", optional = true }
@@ -31,6 +33,7 @@ pollster = { version = "1", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", features = ["float_roundtrip"], optional = true }
 tempfile = { version = "3", optional = true }
+wgpu = { version = "30.0.1", default-features = false, features = ["std", "parking_lot", "wgsl", "metal", "dx12", "vulkan"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 winit = { version = "0.30", default-features = false, optional = true }

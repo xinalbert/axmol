@@ -4,7 +4,7 @@ use std::{mem::size_of, sync::mpsc};
 
 use axmol_io::DxGrid;
 use bytemuck::{Pod, Zeroable};
-use eframe::wgpu::{self, util::DeviceExt as _};
+use wgpu::{self, util::DeviceExt as _};
 
 use crate::surface::{BIN_CELLS, PreparedSurface, PreparedSurfaceDots, SurfaceError, SurfaceGrid};
 
@@ -162,6 +162,20 @@ impl SurfaceRenderer {
             finalize_pipeline,
             bind_group_layout,
             ses_pipeline,
+            surface: None,
+            dots: None,
+            dot_count: 0,
+            pending_status: None,
+        }
+    }
+
+    pub fn fresh(&self) -> Self {
+        Self {
+            field_pipeline: self.field_pipeline.clone(),
+            surface_pipeline: self.surface_pipeline.clone(),
+            finalize_pipeline: self.finalize_pipeline.clone(),
+            bind_group_layout: self.bind_group_layout.clone(),
+            ses_pipeline: self.ses_pipeline.clone(),
             surface: None,
             dots: None,
             dot_count: 0,
@@ -501,13 +515,6 @@ impl SurfaceRenderer {
         Ok(())
     }
 
-    pub fn clear(&mut self) {
-        self.surface = None;
-        self.dots = None;
-        self.dot_count = 0;
-        self.pending_status = None;
-    }
-
     pub fn dot_buffer(&self) -> Option<(&wgpu::Buffer, u32)> {
         self.dots.as_ref().map(|buffer| (buffer, self.dot_count))
     }
@@ -832,7 +839,6 @@ mod tests {
         surface::{PreparedSurface, PreparedSurfaceDots, SurfaceDrawMode, SurfaceKind},
     };
     use axmol_io::{ImportFormat, import_text};
-    use eframe::wgpu;
 
     use super::SurfaceRenderer;
 
@@ -1028,6 +1034,14 @@ mod tests {
         a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
     }
 
+    fn surface_options(style: &Style) -> crate::gpu::SurfaceDrawOptions {
+        crate::gpu::SurfaceDrawOptions {
+            mode: style.surface_draw_mode,
+            opacity: style.surface_opacity,
+            pick_base: 0,
+        }
+    }
+
     fn render_surface(
         renderer: &mut SurfaceRenderer,
         device: &wgpu::Device,
@@ -1069,7 +1083,8 @@ mod tests {
     #[ignore = "requires a native wgpu adapter"]
     fn large_surface_grows_at_the_same_spacing_and_reuses_the_field() {
         let (_, device, queue) = crate::gpu::tests::device();
-        let imported = import_text(ImportFormat::Pdb, crate::DEMO_PDB).unwrap();
+        let imported =
+            import_text(ImportFormat::Pdb, include_str!("../../assets/1tii.pdb")).unwrap();
         let molecule = Molecule::from_structure(&imported.structures()[0], 0, "1tii.pdb");
         let style = Style {
             surface: true,
@@ -1161,9 +1176,6 @@ mod tests {
             ..Style::default()
         };
         let mut targets = Targets::new(&device, [64, 64]).unwrap();
-        renderer
-            .upload_surface_materials(&device, &queue, &[[0.0; 4]])
-            .unwrap();
         for (z, expected_id) in [(-3.8, u32::MAX), (-1.5, 1)] {
             renderer
                 .upload(
@@ -1547,14 +1559,14 @@ mod tests {
         style.surface_spacing = 0.5;
         let prepared = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
         renderer.upload(&device, &queue, &[]).unwrap();
-        renderer.upload_surface(&device, &prepared).unwrap();
+        renderer.upload_surface(&device, 1, &prepared).unwrap();
         let materials: Vec<_> = molecule
             .color
             .iter()
             .map(|color| [color[0], color[1], color[2], 1.0])
             .collect();
         renderer
-            .upload_surface_materials(&device, &queue, &materials)
+            .upload_surface_materials(&device, &queue, 1, surface_options(&style), &materials)
             .unwrap();
         let mut camera = Camera {
             distance: 8.0,
@@ -1580,7 +1592,7 @@ mod tests {
                 panic!("expected a triangle")
             };
             let world = camera.unproject([33.0, 31.0], surface.view_depth, center, [64.0; 2]);
-            let (vertices, control) = renderer.surface.draw_buffers().unwrap();
+            let (vertices, control) = renderer.surfaces[&1].geometry.draw_buffers().unwrap();
             let state = read_buffer(&device, &queue, control, 24);
             let count = u32::from_le_bytes(state[16..20].try_into().unwrap());
             assert!(index * 3 + 2 < count);
@@ -1637,11 +1649,13 @@ mod tests {
             ..Style::default()
         };
         let prepared = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
-        renderer.upload_surface(&device, &prepared).unwrap();
+        renderer.upload_surface(&device, 1, &prepared).unwrap();
         renderer
             .upload_surface_materials(
                 &device,
                 &queue,
+                1,
+                surface_options(&style),
                 &crate::render_data::surface_materials(&molecule),
             )
             .unwrap();
@@ -1693,7 +1707,7 @@ mod tests {
         };
         let key = PreparedSurface::cache_key(&molecule, &style);
         let prepared = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
-        renderer.upload_surface(&device, &prepared).unwrap();
+        renderer.upload_surface(&device, 1, &prepared).unwrap();
         let camera = Camera {
             distance: 8.0,
             ..Camera::default()
@@ -1702,7 +1716,7 @@ mod tests {
         let mut draw = |molecule: &Molecule, builds_mesh: bool| {
             let materials = crate::render_data::surface_materials(molecule);
             renderer
-                .upload_surface_materials(&device, &queue, &materials)
+                .upload_surface_materials(&device, &queue, 1, surface_options(&style), &materials)
                 .unwrap();
             renderer
                 .prepare_frame(&queue, &targets, &camera, center, &style, None)
@@ -1712,7 +1726,7 @@ mod tests {
             renderer.encode(&device, &mut encoder, &mut targets, &style, None);
             queue.submit([encoder.finish()]);
             let pixel = read_color_pixel(&device, &queue, &targets, [32, 32]);
-            let progress = renderer.poll_surface(&device, &queue);
+            let progress = renderer.poll_surface(&device, &queue, 1);
             if builds_mesh {
                 assert!(matches!(
                     progress,
@@ -1774,18 +1788,17 @@ mod tests {
             style.surface_draw_mode = mode;
             style.surface_opacity = opacity;
             if mode == SurfaceDrawMode::Dots {
-                renderer.clear_surface();
+                renderer.clear_surface(1);
                 let dots = PreparedSurfaceDots::build(&molecule, &style)
                     .unwrap()
                     .unwrap();
-                renderer.upload_surface_dots(&device, Some(&dots)).unwrap();
+                renderer.upload_surface_dots(&device, 1, &dots).unwrap();
             } else {
-                renderer.upload_surface_dots(&device, None).unwrap();
                 let prepared = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
-                renderer.upload_surface(&device, &prepared).unwrap();
+                renderer.upload_surface(&device, 1, &prepared).unwrap();
             }
             renderer
-                .upload_surface_materials(&device, &queue, &materials)
+                .upload_surface_materials(&device, &queue, 1, surface_options(&style), &materials)
                 .unwrap();
             renderer
                 .prepare_frame(&queue, &targets, &camera, center, &style, None)
@@ -1795,7 +1808,7 @@ mod tests {
             renderer.encode(&device, &mut encoder, &mut targets, &style, None);
             queue.submit([encoder.finish()]);
             wait(&device);
-            let progress = renderer.poll_surface(&device, &queue);
+            let progress = renderer.poll_surface(&device, &queue, 1);
             if mode == SurfaceDrawMode::Dots {
                 assert!(progress.is_none());
             } else {
@@ -1866,10 +1879,10 @@ mod tests {
             style.gaussian_isovalue = isovalue;
             let prepared = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
             renderer
-                .upload_surface(&device, &prepared)
+                .upload_surface(&device, 1, &prepared)
                 .unwrap();
             renderer
-                .upload_surface_materials(&device, &queue, &materials)
+                .upload_surface_materials(&device, &queue, 1, surface_options(&style), &materials)
                 .unwrap();
             renderer
                 .prepare_frame(&queue, &targets, &camera, center, &style, None)
@@ -1880,7 +1893,7 @@ mod tests {
             queue.submit([encoder.finish()]);
             wait(&device);
             assert!(matches!(
-                renderer.poll_surface(&device, &queue),
+                renderer.poll_surface(&device, &queue, 1),
                 Some(Ok(super::SurfaceProgress::Ready(_)))
             ));
             let ids = read_ids(&device, &queue, &targets);
@@ -1966,14 +1979,14 @@ mod tests {
         };
         let prepared = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
         renderer.upload(&device, &queue, &[]).unwrap();
-        renderer.upload_surface(&device, &prepared).unwrap();
+        renderer.upload_surface(&device, 1, &prepared).unwrap();
         let materials: Vec<_> = molecule
             .color
             .iter()
             .map(|color| [color[0], color[1], color[2], 1.0])
             .collect();
         renderer
-            .upload_surface_materials(&device, &queue, &materials)
+            .upload_surface_materials(&device, &queue, 1, surface_options(&style), &materials)
             .unwrap();
         let camera = Camera {
             distance: 8.0,
@@ -1992,6 +2005,15 @@ mod tests {
 
         let mut transparent_style = style.clone();
         transparent_style.surface_opacity = 0.5;
+        renderer
+            .upload_surface_materials(
+                &device,
+                &queue,
+                1,
+                surface_options(&transparent_style),
+                &materials,
+            )
+            .unwrap();
         let mut transparent_targets = Targets::new(&device, [64, 64]).unwrap();
         renderer
             .prepare_frame(

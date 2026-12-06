@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AXMol session payload 1.9",
+  "type": "object",
+  "properties": {
+    "schema_major": {"const":1},
+    "schema_minor": {"const":9},
+    "required_features": {"const":["object_tree","scene_measurements"]},
+    "active_source": {"$ref":"session-1.6.schema.json#/$defs/node_id"},
+    "tree": {
+      "type":"array", "minItems":1, "maxItems":4096,
+      "items":{"$ref":"session-1.6.schema.json#/$defs/node"}
+    },
+    "sources": {
+      "type":"array", "minItems":1, "maxItems":4096,
+      "items":{"$ref":"session-1.6.schema.json#/$defs/source"}
+    },
+    "scene_measurements": {
+      "type":"object", "minProperties":1, "maxProperties":1024,
+      "propertyNames":{"pattern":"^[a-zA-Z0-9_-]{1,64}$"},
+      "additionalProperties":{"$ref":"#/$defs/measurement"}
+    }
+  },
+  "required": ["schema_major", "schema_minor", "required_features", "active_source", "tree", "sources", "scene_measurements"],
+  "additionalProperties": false,
+  "$defs": {
+    "endpoint": {
+      "type":"object",
+      "properties": {
+        "source":{"$ref":"session-1.6.schema.json#/$defs/node_id"},
+        "record":{"type":"string","minLength":1},
+        "atom":{"type":"string","minLength":1}
+      },
+      "required":["source","record","atom"],
+      "additionalProperties":false
+    },
+    "measurement": {
+      "type":"object",
+      "properties": {
+        "kind":{"enum":["distance","angle","dihedral"]},
+        "atoms":{"type":"array","items":{"$ref":"#/$defs/endpoint"}}
+      },
+      "required":["kind","atoms"],
+      "additionalProperties":false,
+      "oneOf":[
+        {"properties":{"kind":{"const":"distance"},"atoms":{"minItems":2,"maxItems":2}}},
+        {"properties":{"kind":{"const":"angle"},"atoms":{"minItems":3,"maxItems":3}}},
+        {"properties":{"kind":{"const":"dihedral"},"atoms":{"minItems":4,"maxItems":4}}}
+      ]
+    }
+  }
+}

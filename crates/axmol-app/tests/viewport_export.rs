@@ -76,6 +76,538 @@ impl Image {
 
 #[test]
 #[ignore = "opens a native desktop window"]
+fn desktop_runs_ax_script_in_the_live_viewport() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../axmol-io/tests/fixtures/rcsb/1crn.pdb"),
+        dir.path().join("晶体 sample.pdb"),
+    )
+    .unwrap();
+    let script = dir.path().join("scene.axm");
+    std::fs::write(
+        &script,
+        r#"load "晶体 sample.pdb" --name "crambin sample"
+select trace --expr 'object "crambin sample" and chain A and ca'
+count --selection trace
+hide cartoon
+hide sticks
+show spheres --selection trace
+color cyan --selection trace
+measure distance --from "trace and resi 1" --to "trace and resi 2"
+view projection orthographic
+view fit --selection trace
+export png explicit.png --width 253 --height 419
+"#,
+    )
+    .unwrap();
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command.current_dir(dir.path()).args([
+        "--run",
+        "remove",
+        "--run",
+        "ax run scene.axm",
+        "--run",
+        "save \"sized figure.png\" --height 419 --width 253",
+        "--run",
+        "save spheres.png",
+        "--run",
+        "ax hide spheres --selection trace",
+        "--run",
+        "save hidden.png",
+        "--screenshot",
+        "window.png",
+    ]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    assert!(log.contains("46 atoms"), "{log}");
+    assert!(log.contains("3.793881 Å"), "{log}");
+    let spheres = Image::read(&dir.path().join("spheres.png"));
+    let explicit = Image::read(&dir.path().join("explicit.png"));
+    assert_eq!([explicit.width, explicit.height], [253, 419]);
+    let sized = Image::read(&dir.path().join("sized figure.png"));
+    assert_eq!([sized.width, sized.height], [253, 419]);
+    assert_eq!(sized.rgba, explicit.rgba);
+    let hidden = Image::read(&dir.path().join("hidden.png"));
+    let cyan = |image: &Image| {
+        image
+            .rgba
+            .chunks_exact(4)
+            .filter(|pixel| pixel[1] > 75 && pixel[2] > 75 && pixel[0] < 40)
+            .count()
+    };
+    assert!(cyan(&spheres) > 50);
+    assert!(cyan(&explicit) > 50);
+    assert_eq!(cyan(&hidden), 0);
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_opens_fasta_without_a_structure_and_switches_records() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("reference.fa"),
+        ">reference\naCGTNY-\n>reference\nMKxzoU*\n",
+    )
+    .unwrap();
+    for record in ["1", "2"] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+        command.current_dir(dir.path()).args([
+            "--open",
+            "reference.fa",
+            "--run",
+            &format!("sequence record {record}"),
+            "--screenshot",
+            &format!("record-{record}.png"),
+        ]);
+        let output = run_desktop(command, dir.path());
+        let log = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{log}");
+        assert!(log.contains("molecular viewport: wgpu"), "{log}");
+        assert!(
+            log.contains("loaded FASTA reference.fa: 2 sequence record(s)"),
+            "{log}"
+        );
+        assert!(!log.contains("loaded 1tii.pdb"), "{log}");
+    }
+    let first = Image::read(&dir.path().join("record-1.png"));
+    let second = Image::read(&dir.path().join("record-2.png"));
+    assert_eq!((first.width, first.height), (second.width, second.height));
+    // The headers have identical text. A change inside the sequence panel
+    // below the controls therefore verifies that the selected sequence changed.
+    assert!((first.height / 35..first.height / 7).any(|y| {
+        (first.width / 3..2 * first.width / 3).any(|x| first.pixel(x, y) != second.pixel(x, y))
+    }));
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_opens_smiles_and_captures_each_graph() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("sample.smi"),
+        "CCO Ethanol\nc1ccccc1 Benzene\n",
+    )
+    .unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command.current_dir(dir.path()).args([
+        "--open",
+        "sample.smi",
+        "--run",
+        "save ethanol.png",
+        "--run",
+        "graph record 2",
+        "--run",
+        "save benzene.png",
+        "--screenshot",
+        "window.png",
+    ]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    assert!(
+        log.contains("loaded SMILES sample.smi: 2 molecular graph(s), 9 atoms"),
+        "{log}"
+    );
+    assert!(!log.contains("loaded 1tii.pdb"), "{log}");
+
+    let first = Image::read(&dir.path().join("ethanol.png"));
+    let second = Image::read(&dir.path().join("benzene.png"));
+    assert_eq!((first.width, first.height), (second.width, second.height));
+    assert_ne!(first.rgba, second.rgba);
+    for graph in [&first, &second] {
+        let paper = graph.pixel(0, 0);
+        assert!(paper[..3].iter().all(|&value| value > 200));
+        assert!(graph.rgba.chunks_exact(4).any(|pixel| pixel[0] < 60));
+    }
+    assert_viewport_crop_with_background(
+        &second,
+        &Image::read(&dir.path().join("window.png")),
+        second.pixel(0, 0),
+    );
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_opens_inchi_and_captures_mixed_graphs() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("sample.inchi"),
+        "InChI=1S/C2H6O/c1-2-3/h3H,2H2,1H3 Ethanol\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("benzene.smi"), "c1ccccc1 Benzene\n").unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command.current_dir(dir.path()).args([
+        "--open",
+        "sample.inchi",
+        "--run",
+        "append benzene.smi",
+        "--run",
+        "save benzene.png",
+        "--run",
+        "graph record 1",
+        "--run",
+        "save ethanol.png",
+        "--screenshot",
+        "window.png",
+    ]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    assert!(
+        log.contains("loaded InChI sample.inchi: 1 molecular graph(s), 3 atoms"),
+        "{log}"
+    );
+    assert!(
+        log.contains("loaded SMILES benzene.smi: 1 molecular graph(s), 6 atoms"),
+        "{log}"
+    );
+    assert!(!log.contains("loaded 1tii.pdb"), "{log}");
+
+    let benzene = Image::read(&dir.path().join("benzene.png"));
+    let ethanol = Image::read(&dir.path().join("ethanol.png"));
+    assert_eq!(
+        (benzene.width, benzene.height),
+        (ethanol.width, ethanol.height)
+    );
+    assert_ne!(benzene.rgba, ethanol.rgba);
+    let paper = ethanol.pixel(0, 0);
+    assert!(paper[..3].iter().all(|&value| value > 200));
+    assert!(ethanol.rgba.chunks_exact(4).any(|pixel| pixel[0] < 60));
+    assert_viewport_crop_with_background(
+        &ethanol,
+        &Image::read(&dir.path().join("window.png")),
+        paper,
+    );
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_psf_dcd_switches_frames_and_restores_offline() {
+    let dir = tempfile::tempdir().unwrap();
+    let psf = dir.path().join("water.psf");
+    let dcd = dir.path().join("water.dcd");
+    std::fs::write(
+        &psf,
+        include_bytes!("../../axmol-io/tests/fixtures/md_topology/water.psf"),
+    )
+    .unwrap();
+    std::fs::write(
+        &dcd,
+        include_bytes!("../../axmol-io/tests/fixtures/md_topology/water.dcd"),
+    )
+    .unwrap();
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command.current_dir(dir.path()).args([
+        "--run",
+        "open_topology water.psf water.dcd",
+        "--run",
+        "show spheres",
+        "--run",
+        "save first.png",
+        "--run",
+        "frame 2",
+        "--run",
+        "save second.png",
+        "--run",
+        "save_session water.axmol",
+        "--screenshot",
+        "window.png",
+    ]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    assert!(log.contains("frame 1/2 | 6 atoms, 4 bonds"), "{log}");
+    let first = Image::read(&dir.path().join("first.png"));
+    let second = Image::read(&dir.path().join("second.png"));
+    assert_ne!(first.rgba, second.rgba);
+    assert_viewport_crop(&second, &Image::read(&dir.path().join("window.png")));
+
+    std::fs::remove_file(psf).unwrap();
+    std::fs::remove_file(dcd).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command.current_dir(dir.path()).args([
+        "--run",
+        "open_session water.axmol",
+        "--run",
+        "save restored.png",
+        "--screenshot",
+        "restored-window.png",
+    ]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert_eq!(
+        Image::read(&dir.path().join("restored.png")).rgba,
+        second.rgba
+    );
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_cml_switches_records_and_restores_offline() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("molecules.cml");
+    std::fs::write(
+        &input,
+        include_bytes!("../../axmol-io/tests/fixtures/cml/arrays.cml"),
+    )
+    .unwrap();
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command.current_dir(dir.path()).args([
+        "--open",
+        "molecules.cml",
+        "--run",
+        "save ring.png",
+        "--run",
+        "record 2",
+        "--run",
+        "save isolated.png",
+        "--run",
+        "save_session cml.axmol",
+        "--screenshot",
+        "window.png",
+    ]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    assert!(log.contains("6 atoms, 6 bonds"), "{log}");
+    assert!(log.contains("2 atoms, 0 bonds"), "{log}");
+    let ring = Image::read(&dir.path().join("ring.png"));
+    let isolated = Image::read(&dir.path().join("isolated.png"));
+    for image in [&ring, &isolated] {
+        assert!(
+            image
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p[..3] != [0, 0, 0])
+        );
+    }
+    assert_ne!(ring.rgba, isolated.rgba);
+    assert_viewport_crop(&isolated, &Image::read(&dir.path().join("window.png")));
+
+    std::fs::remove_file(input).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command.current_dir(dir.path()).args([
+        "--run",
+        "open_session cml.axmol",
+        "--run",
+        "save restored.png",
+        "--screenshot",
+        "restored-window.png",
+    ]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert_eq!(
+        Image::read(&dir.path().join("restored.png")).rgba,
+        isolated.rgba
+    );
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_maegz_displays_unbonded_record_and_restores_offline() {
+    use std::io::Write as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("molecules.maegz");
+    let mut gzip =
+        flate2::write::GzEncoder::new(File::create(&input).unwrap(), flate2::Compression::fast());
+    gzip.write_all(include_bytes!(
+        "../../axmol-io/tests/fixtures/maestro/rdkit.mae"
+    ))
+    .unwrap();
+    gzip.finish().unwrap();
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command.current_dir(dir.path()).args([
+        "--open",
+        "molecules.maegz",
+        "--run",
+        "save acetate.png",
+        "--run",
+        "record 3",
+        "--run",
+        "save neon.png",
+        "--run",
+        "save_session maestro.axmol",
+        "--screenshot",
+        "window.png",
+    ]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    assert!(log.contains("5 atoms, 3 bonds"), "{log}");
+    assert!(log.contains("1 atoms, 0 bonds"), "{log}");
+
+    let acetate = Image::read(&dir.path().join("acetate.png"));
+    let neon = Image::read(&dir.path().join("neon.png"));
+    assert_ne!(neon.rgba, acetate.rgba);
+    assert!(
+        neon.rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[..3] != [0, 0, 0])
+    );
+    assert_viewport_crop(&neon, &Image::read(&dir.path().join("window.png")));
+
+    std::fs::remove_file(input).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command.current_dir(dir.path()).args([
+        "--run",
+        "open_session maestro.axmol",
+        "--run",
+        "save restored.png",
+        "--screenshot",
+        "restored-window.png",
+    ]);
+    let output = run_desktop(command, dir.path());
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        Image::read(&dir.path().join("restored.png")).rgba,
+        neon.rgba
+    );
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_crystal_cif_displays_unbonded_sites_and_restores_offline() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("halite.cif");
+    std::fs::write(
+        &input,
+        include_bytes!("../../axmol-io/tests/fixtures/crystal/9008678.cif"),
+    )
+    .unwrap();
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command.current_dir(dir.path()).args([
+        "--open",
+        "halite.cif",
+        "--run",
+        "save crystal.png",
+        "--run",
+        "save_session crystal.axmol",
+        "--screenshot",
+        "window.png",
+    ]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    assert!(log.contains("8 atoms, 0 bonds"), "{log}");
+    let crystal = Image::read(&dir.path().join("crystal.png"));
+    assert!(
+        crystal
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[..3] != [0, 0, 0])
+    );
+    assert_viewport_crop(&crystal, &Image::read(&dir.path().join("window.png")));
+
+    std::fs::remove_file(input).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command.current_dir(dir.path()).args([
+        "--run",
+        "open_session crystal.axmol",
+        "--run",
+        "save restored.png",
+        "--screenshot",
+        "restored-window.png",
+    ]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert_eq!(
+        Image::read(&dir.path().join("restored.png")).rgba,
+        crystal.rgba
+    );
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_binary_cif_matches_text_and_restores_without_the_original_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../axmol-io/tests/fixtures/rcsb");
+    for name in ["1crn.bcif.gz", "1crn.cif"] {
+        std::fs::copy(fixtures.join(name), dir.path().join(name)).unwrap();
+    }
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command.current_dir(dir.path()).args([
+        "--open",
+        "1crn.bcif.gz",
+        "--run",
+        "save binary.png",
+        "--run",
+        "save_session binary.axmol",
+        "--run",
+        "open 1crn.cif",
+        "--run",
+        "save text.png",
+        "--screenshot",
+        "window.png",
+    ]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    assert!(log.contains("loaded 1crn.bcif.gz"), "{log}");
+    assert!(log.contains("loaded 1crn.cif"), "{log}");
+    let binary = Image::read(&dir.path().join("binary.png"));
+    assert!(
+        binary
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[..3] != [0, 0, 0])
+    );
+    assert_eq!(binary.rgba, Image::read(&dir.path().join("text.png")).rgba);
+
+    std::fs::remove_file(dir.path().join("1crn.bcif.gz")).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command.current_dir(dir.path()).args([
+        "--run",
+        "open_session binary.axmol",
+        "--run",
+        "save restored.png",
+        "--screenshot",
+        "restored-window.png",
+    ]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    let restored = Image::read(&dir.path().join("restored.png"));
+    assert_eq!(restored.rgba, binary.rgba);
+    assert_viewport_crop(
+        &restored,
+        &Image::read(&dir.path().join("restored-window.png")),
+    );
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
 fn desktop_append_draws_both_objects_and_focus_keeps_the_scene() {
     let dir = tempfile::tempdir().unwrap();
     let left = dir.path().join("left.pdb");
@@ -143,6 +675,147 @@ fn desktop_append_draws_both_objects_and_focus_keeps_the_scene() {
         *red > green.saturating_add(50) && *red > blue.saturating_add(50)
     }));
     assert_viewport_crop(&focused, &Image::read(&dir.path().join("window.png")));
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_round_trips_two_surfaces_and_a_scene_measurement() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, x) in [("left.pdb", "-3.000"), ("right.pdb", " 3.000")] {
+        std::fs::write(
+            dir.path().join(name),
+            format!(
+                "HETATM    7  C1  LIG A   1      {x}   0.000   0.000  1.00  0.00           C\nEND\n"
+            ),
+        )
+        .unwrap();
+    }
+    let desktop = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+        command.current_dir(dir.path());
+        command
+    };
+    let mut save = desktop();
+    save.args([
+        "--open",
+        "left.pdb",
+        "--run",
+        "hide everything",
+        "--run",
+        "show surface",
+        "--run",
+        "color red",
+        "--run",
+        "append right.pdb",
+        "--run",
+        "hide everything",
+        "--run",
+        "show surface",
+        "--run",
+        "color cyan",
+        "--run",
+        "set surface_opacity 0.5",
+        "--run",
+        "view front",
+        "--run",
+        "measure gap distance #1:0 #2:0",
+        "--run",
+        "save_session scene.axmol",
+        "--run",
+        "save both.png",
+        "--run",
+        "scene focus 1",
+        "--run",
+        "save focus.png",
+        "--screenshot",
+        "first-window.png",
+    ]);
+    let output = run_desktop(save, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && log.contains("molecular viewport: wgpu"),
+        "{log}"
+    );
+    assert!(
+        log.contains("gap = 6.00 Å [scene]") && log.contains("saved session"),
+        "{log}"
+    );
+    let before = Image::read(&dir.path().join("both.png"));
+    let focus = Image::read(&dir.path().join("focus.png"));
+    assert!(
+        before.rgba == focus.rgba,
+        "focusing changed surface appearance"
+    );
+    assert_colored_surfaces_and_measurement(&before);
+    for name in ["left.pdb", "right.pdb"] {
+        std::fs::remove_file(dir.path().join(name)).unwrap();
+    }
+    let mut reopen = desktop();
+    reopen.args([
+        "--open",
+        "scene.axmol",
+        "--run",
+        "measure list",
+        "--run",
+        "save restored.png",
+        "--screenshot",
+        "restored-window.png",
+    ]);
+    let output = run_desktop(reopen, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && log.contains("gap = 6.00 Å [scene]"),
+        "{log}"
+    );
+    let restored = Image::read(&dir.path().join("restored.png"));
+    assert_rebuilt_surface_pixels(&before, &restored);
+    assert_viewport_crop(
+        &restored,
+        &Image::read(&dir.path().join("restored-window.png")),
+    );
+}
+
+fn assert_rebuilt_surface_pixels(before: &Image, restored: &Image) {
+    assert_eq!(
+        (before.width, before.height),
+        (restored.width, restored.height)
+    );
+    // Independently generated GPU meshes can accumulate transparent fragments
+    // in different orders. Allow sparse one-level rounding after compositing.
+    let mut rounded_pixels = 0;
+    for (a, b) in before
+        .rgba
+        .chunks_exact(4)
+        .zip(restored.rgba.chunks_exact(4))
+    {
+        assert!(a.iter().zip(b).all(|(&a, &b)| a.abs_diff(b) <= 1));
+        rounded_pixels += usize::from(a != b);
+    }
+    assert!(rounded_pixels <= before.rgba.len() / 4 / 10_000);
+}
+
+fn assert_colored_surfaces_and_measurement(image: &Image) {
+    let span = image.width / 2;
+    let red = (0..image.height).any(|y| {
+        (0..span).any(|x| {
+            let pixel = image.pixel(x, y);
+            pixel[0] > pixel[1].saturating_add(25) && pixel[0] > pixel[2].saturating_add(25)
+        })
+    });
+    let cyan = (0..image.height).any(|y| {
+        (span..image.width).any(|x| {
+            let pixel = image.pixel(x, y);
+            pixel[1] > pixel[0].saturating_add(25) && pixel[2] > pixel[0].saturating_add(25)
+        })
+    });
+    assert!(red && cyan, "both surface colors must be visible");
+    assert!(
+        image
+            .rgba
+            .chunks_exact(4)
+            .any(|pixel| { pixel[0] >= 228 && pixel[1] >= 210 && (100..=145).contains(&pixel[2]) }),
+        "scene measurement overlay is absent"
+    );
 }
 
 #[test]
@@ -756,6 +1429,50 @@ fn desktop_opens_gro_and_restores_the_session() {
 
 #[test]
 #[ignore = "opens a native desktop window"]
+fn desktop_opens_a_gromacs_pair_and_restores_the_session() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("water topology.top"),
+        include_str!("../../axmol-io/tests/fixtures/water-topology.top"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("water coordinates.gro"),
+        include_str!("../../axmol-io/tests/fixtures/water-topology.gro"),
+    )
+    .unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command.current_dir(dir.path()).args([
+        "--run",
+        "open_gromacs \"water topology.top\" \"water coordinates.gro\"",
+        "--run",
+        "show sticks",
+        "--run",
+        "save_session water.axmol",
+        "--run",
+        "save before.png",
+        "--run",
+        "open_session water.axmol",
+        "--run",
+        "save after.png",
+        "--screenshot",
+        "window.png",
+    ]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    assert!(log.contains("12 atoms, 8 bonds"), "{log}");
+    assert!(log.contains("opened session water.axmol"), "{log}");
+    let before = Image::read(&dir.path().join("before.png"));
+    let after = Image::read(&dir.path().join("after.png"));
+    let window = Image::read(&dir.path().join("window.png"));
+    assert!(before.rgba == after.rgba, "session changed viewport pixels");
+    assert_viewport_crop(&after, &window);
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
 fn desktop_attaches_xtc_and_restores_the_active_frame() {
     let dir = tempfile::tempdir().unwrap();
     let topology = dir.path().join("water.gro");
@@ -1102,24 +1819,27 @@ fn check_viewport(viewport_args: &[&str], gpu: bool) {
 }
 
 fn assert_viewport_crop(viewport: &Image, window: &Image) {
-    // Locate the black viewport edges independently of its egui rectangle and DPI.
+    assert_viewport_crop_with_background(viewport, window, &[0, 0, 0, 255]);
+}
+
+fn assert_viewport_crop_with_background(viewport: &Image, window: &Image, background: &[u8]) {
+    // Locate the viewport edges independently of its egui rectangle and DPI.
     // A molecule can intersect a vertical edge, so find the bottom from below.
-    let black = [0, 0, 0, 255];
     let middle = window.width / 2;
     let top = (0..window.height)
-        .find(|&y| window.pixel(middle, y) == black)
+        .find(|&y| window.pixel(middle, y) == background)
         .unwrap();
     let left = (0..middle)
         .rev()
-        .find(|&x| window.pixel(x, top) != black)
+        .find(|&x| window.pixel(x, top) != background)
         .unwrap()
         + 1;
     let right = (middle..window.width)
-        .find(|&x| window.pixel(x, top) != black)
+        .find(|&x| window.pixel(x, top) != background)
         .unwrap();
     let bottom = (top..window.height)
         .rev()
-        .find(|&y| window.pixel(right - 1, y) == black)
+        .find(|&y| window.pixel(right - 1, y) == background)
         .unwrap()
         + 1;
     assert_eq!(
@@ -1509,7 +2229,14 @@ fn desktop_exports_scoped_surface_styles_and_transparency() {
     assert!(coverage(&dots_dense) > coverage(&dots_sparse));
     assert_ne!(wireframe.rgba, dots_dense.rgba);
     assert!(coverage(&transparent) > 0);
-    assert_ne!(solid.rgba, transparent.rgba);
+    assert!(
+        solid
+            .rgba
+            .iter()
+            .zip(&transparent.rgba)
+            .any(|(before, after)| before != after),
+        "changing surface opacity must change the viewport pixels"
+    );
     assert_viewport_crop(&transparent, &read("window.png"));
 }
 

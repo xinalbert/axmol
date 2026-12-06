@@ -305,6 +305,9 @@ mod tests {
         for (before, after) in [
             ("zoom al", "zoom all "),
             ("orient #", "orient #1 "),
+            ("center #", "center #1 "),
+            ("centre fr", "centre front "),
+            ("scene atoms 1 hide hy", "scene atoms 1 hide hydrogens "),
             ("orient \"蛋白 c", "orient \"蛋白 complex\" "),
         ] {
             console.input = before.into();
@@ -317,14 +320,22 @@ mod tests {
     }
 
     #[test]
-    fn completion_offers_label_actions_and_fields() {
+    fn completion_offers_unused_png_size_arguments() {
         let choices = |input: &str| Completion::at(input, input.len(), &[]).unwrap().choices;
-        assert_eq!(choices("help scene l"), ["label"]);
+        assert_eq!(choices("help sav"), ["save", "save_session"]);
+        assert_eq!(choices("help lo"), ["load", "log"]);
+        assert_eq!(choices("help scene g"), ["group"]);
         assert_eq!(
             choices("scene label 1 by resi"),
             ["residue-code", "residue-id", "residue-name", "residues"]
         );
         assert_eq!(choices("sele label by occ"), ["occupancy"]);
-        assert_eq!(choices("scene label 1 style font m"), ["mono"]);
+        assert_eq!(choices("save \"my figure.png\" --w"), ["--width"]);
+        assert_eq!(
+            choices("save \"my figure.png\" --width 1200 "),
+            ["--height"]
+        );
+        let input = "save view.png --width ";
+        assert!(Completion::at(input, input.len(), &[]).is_none());
     }
 }

@@ -114,13 +114,17 @@ impl AtomSet {
         &'a self,
         topology: &'a Topology,
     ) -> Result<impl Iterator<Item = AtomKey> + 'a, AtomSetError> {
+        Ok(self
+            .atom_slots(topology)?
+            .map(|slot| topology.atoms()[slot].key()))
+    }
+
+    pub(crate) fn atom_slots<'a>(
+        &'a self,
+        topology: &Topology,
+    ) -> Result<impl Iterator<Item = usize> + 'a, AtomSetError> {
         self.ensure_topology(topology)?;
-        Ok(topology
-            .atoms()
-            .iter()
-            .enumerate()
-            .filter(move |(slot, _)| self.contains_slot(*slot))
-            .map(|(_, atom)| atom.key()))
+        Ok((0..topology.atoms().len()).filter(|&slot| self.contains_slot(slot)))
     }
 
     /// Returns the union of two sets with the same topology binding.
@@ -326,6 +330,8 @@ pub enum SelectionExpr {
     AuthorResidue(ResidueRange),
     /// A label residue-number range, inclusive on both ends.
     LabelResidue(ResidueRange),
+    /// A residue name, compared without case sensitivity.
+    ResidueName(String),
     /// An exact source atom name.
     AtomName(String),
     /// A normalized chemical element.
@@ -334,7 +340,7 @@ pub enum SelectionExpr {
     Object(String),
     /// An application-owned instance key.
     Instance(u32),
-    /// A named selection resolved by the application document.
+    /// A named selection or built-in shortcut resolved by the application.
     Named(String),
     /// Atoms from the left expression within `distance_angstrom` of the right.
     Within {
@@ -405,10 +411,11 @@ impl ResidueRange {
 
 /// Parses a molecular selection expression.
 ///
-/// Boolean precedence is `not > and > or`. Spatial postfix operators bind more
-/// tightly than boolean operators: `A within 5 of B`, `A around 5`, and
-/// `byres (A)`. Predicate values are unquoted exact tokens; residue ranges use
-/// `start-end`, including `-5--1`.
+/// Boolean precedence is `not`/`!` > `and`/`&` > `or`/`|`. Spatial postfix
+/// operators bind more tightly than boolean operators: `A within 5 of B`,
+/// `A around 5`, and `byres (A)`. Selector values support `+` lists. Residue
+/// ranges use `start-end`, including `-5--1`. Double quotes delimit literal
+/// selector values such as `object "chain A copy"`.
 ///
 /// # Errors
 ///
@@ -423,7 +430,8 @@ pub fn parse_selection(input: &str) -> Result<SelectionExpr, SelectionParseError
 /// # Errors
 ///
 /// Returns [`StaticSelectionError::RequiresSceneContext`] for object, instance,
-/// named, spatial, or residue-expansion expressions.
+/// spatial, or residue-expansion expressions and named expressions other than
+/// the built-in `ca` shortcut.
 pub fn evaluate_selection(
     topology: &Topology,
     expression: &SelectionExpr,
@@ -442,7 +450,7 @@ pub fn evaluate_selection(
                 topology
                     .chain(residue.chain())
                     .and_then(|chain| chain.auth_asym_id())
-                    == Some(identifier.as_str())
+                    .is_some_and(|chain_id| chain_id == identifier)
             })
         }
         SelectionExpr::AuthorResidue(range) => select_residue_range(topology, *range, false),
@@ -453,6 +461,16 @@ pub fn evaluate_selection(
                 .get(slot)
                 .is_some_and(|atom| atom.name() == name)
         }),
+        SelectionExpr::ResidueName(name) => {
+            AtomSet::evaluate_predicate(topology, |topology, slot| {
+                let Some(atom) = topology.atoms().get(slot) else {
+                    return false;
+                };
+                topology
+                    .residue(atom.residue())
+                    .is_some_and(|residue| residue.name().eq_ignore_ascii_case(name))
+            })
+        }
         SelectionExpr::Element(element) => {
             AtomSet::evaluate_predicate(topology, |topology, slot| {
                 topology
@@ -472,6 +490,9 @@ pub fn evaluate_selection(
             evaluate_selection(topology, right)?,
             |left, right| left | right,
         ),
+        SelectionExpr::Named(name) if name.eq_ignore_ascii_case("ca") => {
+            return evaluate_selection(topology, &SelectionExpr::AtomName("CA".to_owned()));
+        }
         SelectionExpr::Object(_)
         | SelectionExpr::Instance(_)
         | SelectionExpr::Named(_)
@@ -516,6 +537,7 @@ fn combine_evaluated(
 struct Token {
     value: String,
     offset: usize,
+    quoted: bool,
 }
 
 struct Parser {
@@ -527,18 +549,45 @@ impl Parser {
     fn new(input: &str) -> Result<Self, SelectionParseError> {
         let mut tokens = Vec::new();
         let mut start = None;
-        for (offset, character) in input.char_indices() {
+        let mut characters = input.char_indices().peekable();
+        while let Some((offset, character)) = characters.next() {
             match character {
-                '(' | ')' => {
+                '"' if start.is_none() => {
+                    let mut value = String::new();
+                    loop {
+                        let (_, character) = characters
+                            .next()
+                            .ok_or(SelectionParseError::UnterminatedQuote { offset })?;
+                        match character {
+                            '"' => break,
+                            '\\' => match characters.peek() {
+                                Some(&(_, escaped @ ('"' | '\\'))) => {
+                                    characters.next();
+                                    value.push(escaped);
+                                }
+                                _ => value.push(character),
+                            },
+                            _ => value.push(character),
+                        }
+                    }
+                    tokens.push(Token {
+                        value,
+                        offset,
+                        quoted: true,
+                    });
+                }
+                '(' | ')' | '&' | '|' | '!' => {
                     if let Some(word_start) = start.take() {
                         tokens.push(Token {
                             value: input[word_start..offset].to_owned(),
                             offset: word_start,
+                            quoted: false,
                         });
                     }
                     tokens.push(Token {
                         value: character.to_string(),
                         offset,
+                        quoted: false,
                     });
                 }
                 character if character.is_whitespace() => {
@@ -546,6 +595,7 @@ impl Parser {
                         tokens.push(Token {
                             value: input[word_start..offset].to_owned(),
                             offset: word_start,
+                            quoted: false,
                         });
                     }
                 }
@@ -557,6 +607,7 @@ impl Parser {
             tokens.push(Token {
                 value: input[word_start..].to_owned(),
                 offset: word_start,
+                quoted: false,
             });
         }
         if tokens.is_empty() {
@@ -580,7 +631,7 @@ impl Parser {
 
     fn parse_or(&mut self) -> Result<SelectionExpr, SelectionParseError> {
         let mut expression = self.parse_and()?;
-        while self.consume_keyword("or") {
+        while self.consume_operator("or", "|") {
             expression = SelectionExpr::Or(Box::new(expression), Box::new(self.parse_and()?));
         }
         Ok(expression)
@@ -588,14 +639,14 @@ impl Parser {
 
     fn parse_and(&mut self) -> Result<SelectionExpr, SelectionParseError> {
         let mut expression = self.parse_unary()?;
-        while self.consume_keyword("and") {
+        while self.consume_operator("and", "&") {
             expression = SelectionExpr::And(Box::new(expression), Box::new(self.parse_unary()?));
         }
         Ok(expression)
     }
 
     fn parse_unary(&mut self) -> Result<SelectionExpr, SelectionParseError> {
-        if self.consume_keyword("not") {
+        if self.consume_operator("not", "!") {
             return Ok(SelectionExpr::Not(Box::new(self.parse_unary()?)));
         }
         if self.consume_keyword("byres") {
@@ -607,6 +658,9 @@ impl Parser {
     fn parse_spatial(&mut self) -> Result<SelectionExpr, SelectionParseError> {
         let mut expression = self.parse_primary()?;
         while let Some(operator) = self.peek().cloned() {
+            if operator.quoted {
+                break;
+            }
             if operator.value.eq_ignore_ascii_case("within") {
                 self.next();
                 let distance_angstrom = self.parse_distance()?;
@@ -632,26 +686,24 @@ impl Parser {
     fn parse_primary(&mut self) -> Result<SelectionExpr, SelectionParseError> {
         if self.consume_value("(") {
             let expression = self.parse_or()?;
-            if self.consume_value(")") {
-                return Ok(expression);
-            }
-            return Err(SelectionParseError::UnexpectedEnd { expected: "')'" });
+            self.require_keyword(")")?;
+            return Ok(expression);
         }
-        let predicate = self.next().ok_or(SelectionParseError::UnexpectedEnd {
-            expected: "a selection predicate",
-        })?;
+        let predicate = self.required_value("a selection predicate")?;
+        if predicate.quoted {
+            return Ok(SelectionExpr::Named(predicate.value));
+        }
         match predicate.value.to_ascii_lowercase().as_str() {
             "all" => Ok(SelectionExpr::All),
             "none" => Ok(SelectionExpr::None),
-            "chain" => Ok(SelectionExpr::AuthorChain(
-                self.required_value("a chain identifier")?.value,
-            )),
-            "resi" => self.parse_residue(false),
+            "chain" | "c." => self.parse_names("a chain identifier", SelectionExpr::AuthorChain),
+            "resi" | "resid" | "i." => self.parse_residue(false),
             "label_resi" => self.parse_residue(true),
-            "name" => Ok(SelectionExpr::AtomName(
-                self.required_value("an atom name")?.value,
-            )),
-            "element" => self.parse_element(),
+            "name" | "n." => self.parse_names("an atom name", SelectionExpr::AtomName),
+            "resn" | "resname" | "r." => {
+                self.parse_names("a residue name", SelectionExpr::ResidueName)
+            }
+            "elem" | "element" | "e." => self.parse_element(),
             "object" => Ok(SelectionExpr::Object(
                 self.required_value("an object name")?.value,
             )),
@@ -660,28 +712,46 @@ impl Parser {
         }
     }
 
+    fn parse_names(
+        &mut self,
+        expected: &'static str,
+        selector: impl Fn(String) -> SelectionExpr,
+    ) -> Result<SelectionExpr, SelectionParseError> {
+        let token = self.required_value(expected)?;
+        parse_selector_values(&token, |value, _| Ok(selector(value.to_owned())))
+    }
+
     fn parse_residue(&mut self, label: bool) -> Result<SelectionExpr, SelectionParseError> {
         let token = self.required_value("an integer residue range")?;
-        let range =
-            parse_residue_range(&token.value).ok_or(SelectionParseError::InvalidResidueRange {
-                offset: token.offset,
-                value: token.value,
-            })?;
-        Ok(if label {
-            SelectionExpr::LabelResidue(range)
+        let selector = if label {
+            SelectionExpr::LabelResidue
         } else {
-            SelectionExpr::AuthorResidue(range)
+            SelectionExpr::AuthorResidue
+        };
+        let spec = token.value.strip_prefix('=').unwrap_or(&token.value);
+        if let Some(range) = parse_residue_range(spec) {
+            return Ok(selector(range));
+        }
+        parse_selector_values(&token, |value, offset| {
+            parse_residue_range(value).map(selector).ok_or_else(|| {
+                SelectionParseError::InvalidResidueRange {
+                    offset,
+                    value: value.to_owned(),
+                }
+            })
         })
     }
 
     fn parse_element(&mut self) -> Result<SelectionExpr, SelectionParseError> {
         let token = self.required_value("an element symbol")?;
-        let element =
-            Element::from_symbol(&token.value).ok_or(SelectionParseError::InvalidElement {
-                offset: token.offset,
-                value: token.value,
-            })?;
-        Ok(SelectionExpr::Element(element))
+        parse_selector_values(&token, |value, offset| {
+            Element::from_symbol(value)
+                .map(SelectionExpr::Element)
+                .ok_or_else(|| SelectionParseError::InvalidElement {
+                    offset,
+                    value: value.to_owned(),
+                })
+        })
     }
 
     fn parse_instance(&mut self) -> Result<SelectionExpr, SelectionParseError> {
@@ -715,7 +785,7 @@ impl Parser {
         let token = self
             .next()
             .ok_or(SelectionParseError::UnexpectedEnd { expected })?;
-        if token.value.eq_ignore_ascii_case(expected) {
+        if !token.quoted && token.value.eq_ignore_ascii_case(expected) {
             Ok(())
         } else {
             Err(SelectionParseError::UnexpectedToken {
@@ -729,10 +799,12 @@ impl Parser {
         let token = self
             .next()
             .ok_or(SelectionParseError::UnexpectedEnd { expected })?;
-        if matches!(
-            token.value.to_ascii_lowercase().as_str(),
-            "(" | ")" | "and" | "or" | "not"
-        ) {
+        if !token.quoted
+            && matches!(
+                token.value.to_ascii_lowercase().as_str(),
+                "(" | ")" | "&" | "|" | "!" | "and" | "or" | "not"
+            )
+        {
             return Err(SelectionParseError::UnexpectedToken {
                 offset: token.offset,
                 token: token.value,
@@ -743,12 +815,21 @@ impl Parser {
 
     fn consume_keyword(&mut self, keyword: &str) -> bool {
         self.peek()
-            .is_some_and(|token| token.value.eq_ignore_ascii_case(keyword))
+            .is_some_and(|token| !token.quoted && token.value.eq_ignore_ascii_case(keyword))
             && self.next().is_some()
     }
 
+    fn consume_operator(&mut self, keyword: &str, symbol: &str) -> bool {
+        let matches = self.peek().is_some_and(|token| {
+            !token.quoted && (token.value.eq_ignore_ascii_case(keyword) || token.value == symbol)
+        });
+        matches && self.next().is_some()
+    }
+
     fn consume_value(&mut self, value: &str) -> bool {
-        self.peek().is_some_and(|token| token.value == value) && self.next().is_some()
+        self.peek()
+            .is_some_and(|token| !token.quoted && token.value == value)
+            && self.next().is_some()
     }
 
     fn peek(&self) -> Option<&Token> {
@@ -760,6 +841,43 @@ impl Parser {
         self.cursor += 1;
         Some(token)
     }
+}
+
+fn parse_selector_values(
+    token: &Token,
+    parse: impl Fn(&str, usize) -> Result<SelectionExpr, SelectionParseError>,
+) -> Result<SelectionExpr, SelectionParseError> {
+    if token.quoted {
+        return parse(&token.value, token.offset);
+    }
+    let mut offset = token.offset;
+    let mut expressions = Vec::new();
+    for value in token.value.split('+') {
+        if value.is_empty() {
+            return Err(SelectionParseError::UnexpectedToken {
+                offset: offset.min(token.offset + token.value.len().saturating_sub(1)),
+                token: "+".to_owned(),
+            });
+        }
+        expressions.push(parse(value, offset)?);
+        offset += value.len() + 1;
+    }
+    Ok(union_selector_values(expressions))
+}
+
+fn union_selector_values(expressions: Vec<SelectionExpr>) -> SelectionExpr {
+    fn union(expressions: &mut impl Iterator<Item = SelectionExpr>, count: usize) -> SelectionExpr {
+        if count == 1 {
+            return expressions.next().expect("one remaining selector value");
+        }
+        let mid = count / 2;
+        SelectionExpr::Or(
+            Box::new(union(expressions, mid)),
+            Box::new(union(expressions, count - mid)),
+        )
+    }
+    let count = expressions.len();
+    union(&mut expressions.into_iter(), count)
 }
 
 fn parse_residue_range(value: &str) -> Option<ResidueRange> {
@@ -787,6 +905,8 @@ pub enum SelectionParseError {
     UnexpectedEnd { expected: &'static str },
     /// A token is invalid at this parser position.
     UnexpectedToken { offset: usize, token: String },
+    /// A double-quoted value is missing its closing quote.
+    UnterminatedQuote { offset: usize },
     /// A predicate is outside the supported static syntax.
     UnknownPredicate { offset: usize, predicate: String },
     /// A residue range is malformed or cannot fit in `i32`.
@@ -807,6 +927,9 @@ impl fmt::Display for SelectionParseError {
             }
             Self::UnexpectedToken { offset, token } => {
                 write!(formatter, "unexpected token {token:?} at byte {offset}")
+            }
+            Self::UnterminatedQuote { offset } => {
+                write!(formatter, "unterminated quote at byte {offset}")
             }
             Self::UnknownPredicate { offset, predicate } => write!(
                 formatter,
@@ -931,6 +1054,47 @@ mod tests {
         assert!(
             matches!(parenthesized, SelectionExpr::And(left, _) if matches!(*left, SelectionExpr::Not(_)))
         );
+        let symbolic = parse_selection("!c. A | c. B & n. CA").unwrap();
+        assert!(
+            matches!(symbolic, SelectionExpr::Or(left, right) if matches!(*left, SelectionExpr::Not(_)) && matches!(*right, SelectionExpr::And(_, _)))
+        );
+    }
+
+    #[test]
+    fn pymol_selector_aliases_lists_and_ca_select_consistent_atoms() {
+        let topology = topology();
+        let select =
+            |query: &str| evaluate_selection(&topology, &parse_selection(query).unwrap()).unwrap();
+
+        let canonical = select("chain A and resi 10 and name CA");
+        let shorthand = select("c. A & i. 10 & n. CA");
+        assert_eq!(shorthand, canonical);
+        assert_eq!(select("r. gly"), select("resn GLY"));
+        assert_eq!(select("r. GLY+ALA"), select("resn GLY or resn ALA"));
+        assert_eq!(select("n. CA+N"), select("name CA or name N"));
+        assert_eq!(select("e. C+N"), select("elem C or element N"));
+        assert_eq!(select("ca"), select("name CA"));
+        assert_eq!(select("c. A+B"), AtomSet::all(&topology));
+        assert_eq!(
+            select("i. -3--1+10+20"),
+            select("resi -3--1 or resi 10 or resi 20")
+        );
+    }
+
+    #[test]
+    fn malformed_selector_lists_report_the_bad_separator() {
+        for expression in ["name +CA", "resn GLY+", "elem C++N"] {
+            assert!(matches!(
+                parse_selection(expression),
+                Err(SelectionParseError::UnexpectedToken { token, .. }) if token == "+"
+            ));
+        }
+        for expression in ["chain A & |", "name CA or )", "name ("] {
+            assert!(matches!(
+                parse_selection(expression),
+                Err(SelectionParseError::UnexpectedToken { .. })
+            ));
+        }
     }
 
     #[test]

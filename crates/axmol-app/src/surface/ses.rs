@@ -1,6 +1,6 @@
 //! Exterior probe-center connectivity and subvoxel boundary samples.
 
-use super::{BIN_CELLS, PreparedSurface, SurfaceError, flatten};
+use super::{BIN_CELLS, Cancellation, PreparedSurface, SurfaceError, flatten};
 
 const MAX_SEEDS: usize = 2_000_000;
 const OCCUPIED: u8 = 0;
@@ -8,6 +8,7 @@ const VACANT: u8 = 1;
 const EXTERIOR: u8 = 2;
 
 #[derive(Debug)]
+#[cfg_attr(not(feature = "offscreen"), allow(dead_code))]
 pub(crate) struct SesSeeds {
     pub(crate) probe: f32,
     /// Packed exterior bits, followed by the seed start offsets for each bin.
@@ -17,19 +18,26 @@ pub(crate) struct SesSeeds {
 }
 
 impl SesSeeds {
-    pub(super) fn build(surface: &PreparedSurface, probe: f32) -> Result<Self, SurfaceError> {
+    pub(super) fn build(
+        surface: &PreparedSurface,
+        probe: f32,
+        cancel: &Cancellation,
+    ) -> Result<Self, SurfaceError> {
         let dims = surface.grid.cells.map(|cells| cells + 1);
-        let field = expanded_field(surface, dims);
+        let field = expanded_field(surface, dims, cancel)?;
         let mut state: Vec<u8> = field
             .iter()
             .map(|&signed| if signed >= 0.0 { VACANT } else { OCCUPIED })
             .collect();
         // Two padding cells ensure the entire box boundary is solvent.
-        mark_exterior(&mut state, dims);
-        let (bins, seed_count) = boundary_seeds(&field, &state, dims, surface.grid.bins)?;
+        mark_exterior(&mut state, dims, cancel)?;
+        let (bins, seed_count) = boundary_seeds(&field, &state, dims, surface.grid.bins, cancel)?;
         let words = state.len().div_ceil(32);
         let mut grid = vec![0_u32; words];
         for (index, &state) in state.iter().enumerate() {
+            if index.is_multiple_of(4096) {
+                cancel.check()?;
+            }
             if state == EXTERIOR {
                 grid[index / 32] |= 1 << (index % 32);
             }
@@ -52,10 +60,15 @@ impl SesSeeds {
     clippy::cast_precision_loss,
     reason = "the bounded grid has at most four million samples"
 )]
-fn expanded_field(surface: &PreparedSurface, dims: [u32; 3]) -> Vec<f32> {
+fn expanded_field(
+    surface: &PreparedSurface,
+    dims: [u32; 3],
+    cancel: &Cancellation,
+) -> Result<Vec<f32>, SurfaceError> {
     let grid = surface.grid;
     let mut field = Vec::with_capacity(surface.point_count());
     for z in 0..dims[2] {
+        cancel.check()?;
         for y in 0..dims[1] {
             for x in 0..dims[0] {
                 let coord = [x, y, z];
@@ -76,18 +89,27 @@ fn expanded_field(surface: &PreparedSurface, dims: [u32; 3]) -> Vec<f32> {
             }
         }
     }
-    field
+    Ok(field)
 }
 
-fn mark_exterior(state: &mut [u8], dims: [u32; 3]) {
+fn mark_exterior(
+    state: &mut [u8],
+    dims: [u32; 3],
+    cancel: &Cancellation,
+) -> Result<(), SurfaceError> {
     if state[0] != VACANT {
-        return;
+        return Ok(());
     }
     let strides = [1, dims[0] as usize, dims[0] as usize * dims[1] as usize];
     let mut pending = Vec::new();
     state[0] = EXTERIOR;
     pending.push(0_usize);
+    let mut visited = 0_usize;
     while let Some(index) = pending.pop() {
+        if visited.is_multiple_of(4096) {
+            cancel.check()?;
+        }
+        visited += 1;
         for axis in 0..3 {
             let stride = strides[axis];
             let coordinate = index / stride % dims[axis] as usize;
@@ -101,6 +123,7 @@ fn mark_exterior(state: &mut [u8], dims: [u32; 3]) {
             }
         }
     }
+    Ok(())
 }
 
 type SeedBins = Vec<Vec<[f32; 4]>>;
@@ -114,12 +137,14 @@ fn boundary_seeds(
     state: &[u8],
     dims: [u32; 3],
     bin_dims: [u32; 3],
+    cancel: &Cancellation,
 ) -> Result<(SeedBins, usize), SurfaceError> {
     let mut bins: SeedBins =
         vec![Vec::new(); bin_dims.map(|dim| dim as usize).into_iter().product()];
     let strides = [1, dims[0] as usize, dims[0] as usize * dims[1] as usize];
     let mut seed_count = 0;
     for z in 0..dims[2] {
+        cancel.check()?;
         for y in 0..dims[1] {
             for x in 0..dims[0] {
                 let coord = [x, y, z];
@@ -177,7 +202,7 @@ mod tests {
         let cavity = flatten([2, 2, 2], dims);
         state[cavity] = VACANT;
         state[flatten([1, 1, 1], dims)] = VACANT;
-        mark_exterior(&mut state, dims);
+        mark_exterior(&mut state, dims, &Cancellation::default()).unwrap();
         assert_eq!(state[cavity], VACANT);
         state[0] = VACANT;
         state[flatten([1, 2, 2], dims)] = VACANT;
@@ -187,7 +212,7 @@ mod tests {
                 *state = VACANT;
             }
         }
-        mark_exterior(&mut state, dims);
+        mark_exterior(&mut state, dims, &Cancellation::default()).unwrap();
         assert_eq!(state[cavity], EXTERIOR);
     }
 

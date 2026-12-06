@@ -1,12 +1,12 @@
 //! World-space draw data shared by the desktop renderers.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 
-use axmol_core::BondOrder;
+use axmol_core::{BondKind, BondOrder};
 
 use crate::{
     representation::{self, Backbone, Ring},
-    scene::{Molecule, Representation, Style},
+    scene::{AromaticStyle, BondValence, BondView, Molecule, Representation, Style},
 };
 
 pub type Point = [f32; 3];
@@ -207,25 +207,29 @@ pub fn primitives(mol: &Molecule, style: &Style, residue_slots: usize) -> Vec<Pr
     let stick_radius = style.stick_radius.max(0.02);
     let mut joints = vec![None; mol.atoms.len()];
     let mut bonded_residues = HashSet::new();
-    let visible_bonds = |kind| {
-        mol.bonds.iter().filter(move |bond| {
-            mol.visible[bond.a]
-                && mol.visible[bond.b]
-                && mol.atoms[bond.a].present
-                && mol.atoms[bond.b].present
-                && mol.representation_at(style, kind, bond.a)
-                && mol.representation_at(style, kind, bond.b)
-        })
-    };
     if mol.has_representation(style, Representation::Lines) {
         append_bond_lines(&mut out, mol, style, mol.atoms.len() + residue_slots);
     }
     if mol.has_representation(style, Representation::Sticks) {
+        let adjacency = if style.bond_display.valence == BondValence::Off {
+            Vec::new()
+        } else {
+            bond_adjacency(mol)
+        };
         for bond in &mol.bonds {
             bonded_residues.insert(mol.atoms[bond.a].residue_key);
             bonded_residues.insert(mol.atoms[bond.b].residue_key);
         }
-        for bond in visible_bonds(Representation::Sticks) {
+        for (bond_index, bond) in mol.bonds.iter().enumerate() {
+            if !mol.visible[bond.a]
+                || !mol.visible[bond.b]
+                || !mol.atoms[bond.a].present
+                || !mol.atoms[bond.b].present
+                || !mol.representation_at(style, Representation::Sticks, bond.a)
+                || !mol.representation_at(style, Representation::Sticks, bond.b)
+            {
+                continue;
+            }
             let slots = [bond.a, bond.b];
             let materials = slots.map(|slot| Material {
                 color: mol.color[slot],
@@ -234,11 +238,16 @@ pub fn primitives(mol: &Molecule, style: &Style, residue_slots: usize) -> Vec<Pr
             for material in materials {
                 joints[material.slot] = Some(material);
             }
-            out.push(Primitive::Cylinder {
+            let stick = BondStick {
                 ends: slots.map(|slot| mol.atoms[slot].pos),
                 radius: stick_radius,
                 materials,
-            });
+            };
+            if bond.kind == BondKind::Coordination {
+                stick.draw_coordination(&mut out);
+            } else {
+                append_covalent_stick(&mut out, stick, mol, &adjacency, bond_index, style);
+            }
         }
     }
     for (slot, atom) in mol.atoms.iter().enumerate() {
@@ -248,7 +257,7 @@ pub fn primitives(mol: &Molecule, style: &Style, residue_slots: usize) -> Vec<Pr
         let ball_radius = if mol.representation_at(style, Representation::Spheres, slot) {
             atom.vdw * style.sphere_scale.max(0.02)
         } else if ((!bonded_residues.contains(&atom.residue_key)
-            || (mol.draw_unbonded_xyz_atoms && joints[slot].is_none()))
+            || (mol.draw_unbonded_atoms && joints[slot].is_none()))
             && mol.representation_at(style, Representation::Sticks, slot))
             || (mol.explicit_bond_table
                 && mol.bonds.is_empty()
@@ -285,9 +294,286 @@ pub fn primitives(mol: &Molecule, style: &Style, residue_slots: usize) -> Vec<Pr
     out
 }
 
+// The three dashes in each half stay on their respective atom's side.
+const COORDINATION_DASHES: [[f32; 2]; 3] = [[0.08, 0.16], [0.24, 0.32], [0.40, 0.48]];
+
+fn half_range(range: [f32; 2], half: usize) -> [f32; 2] {
+    let [start, end] = range;
+    if half == 0 {
+        range
+    } else {
+        [1.0 - end, 1.0 - start]
+    }
+}
+
+#[derive(Clone, Copy)]
+struct BondStick {
+    ends: [Point; 2],
+    radius: f32,
+    materials: [Material; 2],
+}
+
+impl BondStick {
+    fn draw(self, out: &mut Vec<Primitive>, range: [f32; 2], offset: Point) {
+        let [start, end] = self.ends;
+        let ends = range.map(|t| {
+            std::array::from_fn(|axis| start[axis] + (end[axis] - start[axis]) * t + offset[axis])
+        });
+        let materials = if range[1] <= 0.5 {
+            [self.materials[0]; 2]
+        } else if range[0] >= 0.5 {
+            [self.materials[1]; 2]
+        } else {
+            self.materials
+        };
+        out.push(Primitive::Cylinder {
+            ends,
+            radius: self.radius,
+            materials,
+        });
+    }
+
+    fn draw_coordination(mut self, out: &mut Vec<Primitive>) {
+        self.radius *= 0.30;
+        for half in 0..2 {
+            for range in COORDINATION_DASHES {
+                self.draw(out, half_range(range, half), [0.0; 3]);
+            }
+        }
+    }
+}
+
+fn append_covalent_stick(
+    out: &mut Vec<Primitive>,
+    stick: BondStick,
+    mol: &Molecule,
+    adjacency: &[Vec<(usize, usize)>],
+    bond_index: usize,
+    style: &Style,
+) {
+    let bond = &mol.bonds[bond_index];
+    let display = style.bond_display;
+    if display.valence == BondValence::Off
+        || matches!(bond.order, BondOrder::Single | BondOrder::Unknown)
+    {
+        stick.draw(out, [0.0, 1.0], [0.0; 3]);
+        return;
+    }
+
+    let spacing = stick.radius * 1.45 * display.spacing;
+    let ring_offset = (display.valence == BondValence::Offset && bond.order != BondOrder::Triple)
+        .then(|| shortest_ring_center(mol, adjacency, bond_index))
+        .flatten()
+        .and_then(|center| ring_inner_offset(stick.ends, center, spacing));
+    let Some(offset) = ring_offset.or_else(|| {
+        bond_order_direction(mol, adjacency, bond).map(|direction| scale(direction, spacing))
+    }) else {
+        stick.draw(out, [0.0, 1.0], [0.0; 3]);
+        return;
+    };
+
+    let symmetric = display.valence == BondValence::Symmetric;
+    let main_offset = if symmetric && bond.order != BondOrder::Triple {
+        scale(offset, -0.5)
+    } else {
+        [0.0; 3]
+    };
+    let lane = BondStick {
+        radius: if symmetric {
+            stick.radius * 0.55
+        } else {
+            stick.radius
+        },
+        ..stick
+    };
+    lane.draw(out, [0.0, 1.0], main_offset);
+    let inner = BondStick {
+        radius: if symmetric {
+            lane.radius
+        } else {
+            (stick.radius * 0.16).max(0.015)
+        },
+        ..stick
+    };
+    let other_offset = if symmetric && bond.order != BondOrder::Triple {
+        scale(offset, 0.5)
+    } else {
+        offset
+    };
+    match bond.order {
+        BondOrder::Aromatic if display.aromatic == AromaticStyle::Dashed => {
+            for range in [[0.25, 0.44], [0.56, 0.75]] {
+                inner.draw(out, range, other_offset);
+            }
+        }
+        BondOrder::Aromatic | BondOrder::Double if ring_offset.is_some() => {
+            inner.draw(out, [0.18, 0.82], other_offset);
+        }
+        BondOrder::Triple => {
+            inner.draw(out, [0.0, 1.0], scale(other_offset, -1.0));
+            inner.draw(out, [0.0, 1.0], other_offset);
+        }
+        _ => inner.draw(out, [0.0, 1.0], other_offset),
+    }
+}
+
+fn scale(point: Point, factor: f32) -> Point {
+    point.map(|value| value * factor)
+}
+
+fn bond_adjacency(mol: &Molecule) -> Vec<Vec<(usize, usize)>> {
+    let mut adjacency = vec![Vec::new(); mol.atoms.len()];
+    for (bond_index, bond) in mol.bonds.iter().enumerate() {
+        if bond.kind != BondKind::Covalent
+            || bond.order == BondOrder::Unknown
+            || mol.atoms[bond.a].residue_key != mol.atoms[bond.b].residue_key
+        {
+            continue;
+        }
+        adjacency[bond.a].push((bond.b, bond_index));
+        adjacency[bond.b].push((bond.a, bond_index));
+    }
+    adjacency
+}
+
+fn shortest_ring_center(
+    mol: &Molecule,
+    adjacency: &[Vec<(usize, usize)>],
+    excluded_bond: usize,
+) -> Option<Point> {
+    let bond = mol.bonds.get(excluded_bond)?;
+    let start = bond.a;
+    let target = bond.b;
+    if mol.atoms[start].residue_key != mol.atoms[target].residue_key {
+        return None;
+    }
+
+    let mut parent = HashMap::from([(start, start)]);
+    let mut queue = VecDeque::from([(start, 0)]);
+    while let Some((atom, depth)) = queue.pop_front() {
+        if atom == target {
+            break;
+        }
+        if depth == 5 {
+            continue;
+        }
+        for &(neighbor, bond_index) in &adjacency[atom] {
+            if bond_index != excluded_bond
+                && mol.atoms[neighbor].present
+                && let std::collections::hash_map::Entry::Vacant(entry) = parent.entry(neighbor)
+            {
+                entry.insert(atom);
+                queue.push_back((neighbor, depth + 1));
+            }
+        }
+    }
+
+    let mut ring = vec![target];
+    let mut atom = target;
+    while atom != start {
+        atom = *parent.get(&atom)?;
+        ring.push(atom);
+    }
+    if !(5..=6).contains(&ring.len()) {
+        return None;
+    }
+
+    let mut center = [0.0; 3];
+    for &slot in &ring {
+        for (axis, coordinate) in center.iter_mut().enumerate() {
+            *coordinate += mol.atoms[slot].pos[axis];
+        }
+    }
+    let inverse_count = match ring.len() {
+        5 => 0.2,
+        6 => 1.0 / 6.0,
+        _ => return None,
+    };
+    for coordinate in &mut center {
+        *coordinate *= inverse_count;
+    }
+    Some(center)
+}
+
+fn ring_inner_offset([start, end]: [Point; 2], ring_center: Point, spacing: f32) -> Option<Point> {
+    let edge = std::array::from_fn::<_, 3, _>(|axis| end[axis] - start[axis]);
+    let midpoint = std::array::from_fn::<_, 3, _>(|axis| (start[axis] + end[axis]) * 0.5);
+    let to_center = std::array::from_fn::<_, 3, _>(|axis| ring_center[axis] - midpoint[axis]);
+    let edge_length_squared = edge.iter().map(|value| value * value).sum::<f32>();
+    if edge_length_squared <= f32::EPSILON {
+        return None;
+    }
+    let along_edge = edge
+        .iter()
+        .zip(to_center)
+        .map(|(edge, toward)| edge * toward)
+        .sum::<f32>()
+        / edge_length_squared;
+    let inward = std::array::from_fn::<_, 3, _>(|axis| to_center[axis] - along_edge * edge[axis]);
+    let inward_length = inward.iter().map(|value| value * value).sum::<f32>().sqrt();
+    if inward_length <= f32::EPSILON {
+        return None;
+    }
+    Some(scale(
+        inward,
+        spacing.min(inward_length * 0.42) / inward_length,
+    ))
+}
+
+fn bond_order_direction(
+    mol: &Molecule,
+    adjacency: &[Vec<(usize, usize)>],
+    bond: &BondView,
+) -> Option<Point> {
+    let [start, end] = [mol.atoms[bond.a].pos, mol.atoms[bond.b].pos];
+    let edge = std::array::from_fn::<_, 3, _>(|axis| end[axis] - start[axis]);
+    let length = edge.iter().map(|value| value * value).sum::<f32>().sqrt();
+    if length <= f32::EPSILON {
+        return None;
+    }
+    let axis = edge.map(|value| value / length);
+    for (slot, other) in [(bond.a, bond.b), (bond.b, bond.a)] {
+        for &(neighbor, _) in &adjacency[slot] {
+            if neighbor == other || !mol.atoms[neighbor].present {
+                continue;
+            }
+            let position = mol.atoms[slot].pos;
+            let toward_neighbor = std::array::from_fn::<_, 3, _>(|dimension| {
+                mol.atoms[neighbor].pos[dimension] - position[dimension]
+            });
+            let along_bond = toward_neighbor
+                .iter()
+                .zip(axis)
+                .map(|(component, direction)| component * direction)
+                .sum::<f32>();
+            let perpendicular = std::array::from_fn::<_, 3, _>(|dimension| {
+                toward_neighbor[dimension] - along_bond * axis[dimension]
+            });
+            let magnitude = perpendicular
+                .iter()
+                .map(|value| value * value)
+                .sum::<f32>()
+                .sqrt();
+            if magnitude > f32::EPSILON {
+                return Some(perpendicular.map(|value| -value / magnitude));
+            }
+        }
+    }
+    // Without a noncollinear neighbor, project the least-aligned world axis.
+    let dimension = (0..3).min_by(|&a, &b| axis[a].abs().total_cmp(&axis[b].abs()))?;
+    let perpendicular =
+        std::array::from_fn(|i| f32::from(i == dimension) - axis[dimension] * axis[i]);
+    let magnitude = perpendicular
+        .iter()
+        .map(|value| value * value)
+        .sum::<f32>()
+        .sqrt();
+    Some(scale(perpendicular, magnitude.recip()))
+}
+
 fn append_bond_lines(out: &mut Vec<Primitive>, mol: &Molecule, style: &Style, first_slot: usize) {
     // Offsets are in physical pixels so the strokes remain distinct at every zoom.
-    let spacing = style.line_width.max(1.0).floor() + 2.0;
+    let spacing = (style.line_width.max(1.0).floor() + 2.0) * style.bond_display.spacing;
     for (index, bond) in mol.bonds.iter().enumerate() {
         let slots = [bond.a, bond.b];
         if slots.iter().any(|&slot| !mol.atoms[slot].present) {
@@ -295,10 +581,12 @@ fn append_bond_lines(out: &mut Vec<Primitive>, mol: &Molecule, style: &Style, fi
         }
         let [a, b] = slots.map(|slot| mol.atoms[slot].pos);
         let point = |t: f32| std::array::from_fn(|axis| a[axis] + (b[axis] - a[axis]) * t);
-        let offsets: &[f32] = match bond.order {
-            BondOrder::Unknown | BondOrder::Single => &[0.0],
-            BondOrder::Double | BondOrder::Aromatic => &[-0.5, 0.5],
-            BondOrder::Triple => &[-1.0, 0.0, 1.0],
+        let coordination = bond.kind == BondKind::Coordination;
+        let valence = !coordination && style.bond_display.valence != BondValence::Off;
+        let offsets: &[f32] = match (valence, bond.order) {
+            (true, BondOrder::Double | BondOrder::Aromatic) => &[-0.5, 0.5],
+            (true, BondOrder::Triple) => &[-1.0, 0.0, 1.0],
+            _ => &[0.0],
         };
         for (half, slot) in slots.into_iter().enumerate() {
             if !mol.visible[slot] || !mol.representation_at(style, Representation::Lines, slot) {
@@ -316,7 +604,15 @@ fn append_bond_lines(out: &mut Vec<Primitive>, mol: &Molecule, style: &Style, fi
                         pick_slot: Some(first_slot + index),
                     }));
                 };
-                if bond.order == BondOrder::Aromatic && offset > 0.0 {
+                if coordination {
+                    for range in COORDINATION_DASHES {
+                        draw(half_range(range, half));
+                    }
+                } else if valence
+                    && bond.order == BondOrder::Aromatic
+                    && style.bond_display.aromatic == AromaticStyle::Dashed
+                    && offset > 0.0
+                {
                     let length = end - start;
                     draw([start + 0.10 * length, start + 0.34 * length]);
                     draw([start + 0.60 * length, start + 0.84 * length]);
@@ -325,5 +621,90 @@ fn append_bond_lines(out: &mut Vec<Primitive>, mol: &Molecule, style: &Style, fi
                 }
             }
         }
+    }
+}
+
+pub const VOLUME_PICK_SLOT: usize = u32::MAX as usize - 1;
+
+#[derive(Clone, Copy)]
+pub struct RenderObject<'a> {
+    pub node: u32,
+    pub molecule: &'a Molecule,
+    pub style: &'a Style,
+    pub backbone: Option<&'a Backbone>,
+}
+
+impl RenderObject<'_> {
+    pub fn residue_slots(self) -> usize {
+        self.backbone.map_or(0, |backbone| backbone.anchors.len())
+    }
+
+    pub fn first_bond_slot(self) -> usize {
+        self.molecule.atoms.len() + self.residue_slots()
+    }
+
+    pub fn pick_slots(self) -> usize {
+        self.first_bond_slot() + self.molecule.bonds.len()
+    }
+}
+
+/// An ordered set of draw objects with scene-wide pick slot offsets.
+pub struct Geometry<I>(pub I);
+
+impl<'a, I> Geometry<I>
+where
+    I: Clone + Iterator<Item = RenderObject<'a>>,
+{
+    pub fn selection_slots(&self) -> Vec<u32> {
+        if !self
+            .0
+            .clone()
+            .any(|view| view.molecule.highlight_selection && view.molecule.selected.contains(&true))
+        {
+            return Vec::new();
+        }
+        let mut slots = Vec::new();
+        for view in self.0.clone() {
+            append_selection_slots(&mut slots, view.molecule, view.residue_slots());
+        }
+        slots
+    }
+
+    pub fn primitives(&self) -> Vec<Primitive> {
+        let mut primitives = Vec::new();
+        let mut offset = 0;
+        for view in self.0.clone() {
+            let start = primitives.len();
+            primitives.extend(self::primitives(
+                view.molecule,
+                view.style,
+                view.residue_slots(),
+            ));
+            for primitive in &mut primitives[start..] {
+                primitive.offset_pick_slots(offset);
+            }
+            offset += view.pick_slots();
+        }
+        primitives
+    }
+
+    pub fn geometry(&self) -> Result<(Vec<Primitive>, Vec<Sweep>), String> {
+        let mut sweeps = Vec::new();
+        let mut offset = 0;
+        for view in self.0.clone() {
+            let base = u32::try_from(offset).map_err(|_| "scene exceeds GPU pick capacity")?;
+            offset += view.pick_slots();
+            if offset > VOLUME_PICK_SLOT {
+                return Err("scene exceeds GPU pick capacity".into());
+            }
+            if let Some(backbone) = view.backbone {
+                let start = sweeps.len();
+                sweeps.extend(self::sweeps(backbone, view.molecule, view.style)?);
+                for sweep in &mut sweeps[start..] {
+                    sweep.id += base;
+                }
+            }
+        }
+        Ok((self.primitives(), sweeps))
     }
 }

@@ -270,6 +270,14 @@ impl ObjectTree {
             .collect())
     }
 
+    pub fn remove_source(&mut self, id: NodeId) -> Result<(), String> {
+        if self.node(id)?.group {
+            return Err("scene delete requires an object ID".into());
+        }
+        self.0.retain(|node| node.id != id);
+        Ok(())
+    }
+
     pub fn rename(&mut self, id: NodeId, name: &str) -> Result<(), String> {
         validate_name(name)?.clone_into(&mut self.node_mut(id)?.name);
         Ok(())

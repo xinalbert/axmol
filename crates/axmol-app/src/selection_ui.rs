@@ -1,13 +1,13 @@
 //! Desktop controls for the current selection and viewport picking.
 
-use axmol_app::SceneAtomRef;
+use axmol_app::select::SelectionExpr;
+use axmol_app::{SceneAtomRef, commands::SelectionQuery};
 
 use crate::{
     AxmolApp, LoadedFile, Molecule,
     labels::LabelContent,
     normalize_selection,
     object_panel::SelectionStyle,
-    parse_selection,
     scene::Representation,
     selection::{self, SelStore},
     view_edit::ViewEdit,
@@ -43,11 +43,7 @@ pub(super) fn is_sele(text: &str) -> bool {
     text.eq_ignore_ascii_case("sele") || text.eq_ignore_ascii_case("(sele)")
 }
 
-fn selection_mask(
-    molecule: &Molecule,
-    store: &mut SelStore,
-    expr: &axmol_select::SelectionExpr,
-) -> Vec<bool> {
+fn selection_mask(molecule: &Molecule, store: &mut SelStore, expr: &SelectionExpr) -> Vec<bool> {
     store.define("sel", molecule.selected.clone());
     if molecule.selected.contains(&true) {
         store.define("previous", molecule.selected.clone());
@@ -80,8 +76,9 @@ impl AxmolApp {
         if expression.is_empty() {
             return Err("usage: select sele, <expression>".into());
         }
-        let expr =
-            parse_selection(&normalize_selection(expression)).map_err(|error| error.to_string())?;
+        let expr = SelectionQuery(&normalize_selection(expression))
+            .parse()
+            .map_err(|error| error.to_string())?;
         let mask = selection_mask(active, &mut self.sel_store, &expr);
         active.set_selection(mask);
         for entry in &mut self.other_objects {
@@ -186,7 +183,17 @@ impl AxmolApp {
             "sele count | sele mode atom|residue (default: residue)",
             "sele toggle NODE ATOM_INDEX   toggle the picked atom or residue (index starts at 0)",
             "select sele, EXPR   replace (sele) across the scene",
-            "show|hide sticks, sele | color red, sele",
+            "select EXPR   replace the active object's selection",
+            "select NAME, EXPR   save or replace a named selection on the active object",
+            "select NAME   make a saved selection current; create NAME, EXPR also saves it",
+            "Use chain, resi, name, resn and elem or their aliases c., i., n., r. and e.",
+            "Join values with +. Use not (!), and (&), or (|) and parentheses.",
+            "select ca   select atoms named CA unless a saved selection named ca exists",
+            "select sele, c. A & i. 10-20 & n. CA+CB",
+            "select small, resn GLY+ALA & !solvent",
+            "show sticks, small   display a named selection",
+            "color red, small   color a named selection",
+            "hide everything   hide all representations",
             "sele highlight show|hide   toggle the selection outline",
             "sele label show|hide|clear   show atom names or clear selection labels",
             "sele label by FIELD   label the current selection (help scene label)",

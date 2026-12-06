@@ -98,6 +98,7 @@ impl Frame {
 
     /// Reads the frame back as an egui image.
     #[must_use]
+    #[cfg(feature = "desktop")]
     pub fn to_color_image(&self) -> egui::ColorImage {
         let pixels = self
             .rgba
@@ -190,7 +191,7 @@ fn projection_size(size: [u32; 2]) -> [f32; 2] {
     size.map(|edge| edge as f32)
 }
 
-pub(crate) fn to_u8(color: [f32; 3]) -> [u8; 3] {
+pub fn to_u8(color: [f32; 3]) -> [u8; 3] {
     color.map(|channel| channel_byte(channel.clamp(0.0, 1.0) * 255.0))
 }
 

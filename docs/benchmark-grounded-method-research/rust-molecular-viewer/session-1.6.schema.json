@@ -61,7 +61,15 @@
           {"$ref":"session-1.0.schema.json"}, {"$ref":"session-1.1.schema.json"},
           {"$ref":"session-1.2.schema.json"}, {"$ref":"session-1.3.schema.json"},
           {"$ref":"session-1.4.schema.json"}, {"$ref":"session-1.5.schema.json"},
-          {"$ref":"session-1.7.schema.json"}
+          {"$ref":"session-1.7.schema.json"},
+          {"$ref":"session-1.8.schema.json"},
+          {"$ref":"session-1.10.schema.json"},{"$ref":"session-1.11.schema.json"},
+          {"$ref":"session-1.12.schema.json"},
+          {"$ref":"session-1.13.schema.json"},
+          {"$ref":"session-1.14.schema.json"},
+          {"$ref":"session-1.15.schema.json"},
+          {"$ref":"session-1.18.schema.json"},
+          {"$ref":"session-1.19.schema.json"}
         ]}
       },
       "required":["id","state"],

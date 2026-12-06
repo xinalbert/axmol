@@ -1791,7 +1791,7 @@
   "observed_on": "this build; the target was never run",
   "stages": [
    "axmol-io parses PDB/mmCIF text into a topology (atoms, residues, chains) and coordinate frames",
-   "axmol-core hands out stable atom keys; axmol-select parses the selection grammar",
+   "axmol-core hands out stable atom keys; axmol_app::select parses the selection grammar",
    "crates/axmol-app/src/scene.rs flattens that into atoms and bonds for drawing and keeps per-atom visible / selected / colour state",
    "crates/axmol-app/src/raster.rs draws spheres, sticks and lines on the CPU into RGBA8 with a float depth buffer and a per-pixel atom-id buffer",
    "the RGBA8 buffer becomes one egui texture; a click reads the atom-id buffer, so picking is pixel-exact",
@@ -1822,12 +1822,12 @@
    "help"
   ],
   "selection_grammar": "chain A | /A  |  elem C | element C  |  name CA  |  resi 10-20 | .10  |  protein, polymer, organic, inorganic, solvent, het, ions, all, none  |  and / or / not  |  all within 4.0 of X  |  X around 5.0 (postfix)  |  byres X  |  a name made with 'create'",
-  "notes": "The crate axmol-select parses the grammar but evaluates only topology-only predicates, and returns RequiresSceneContext for object/named/within/around. crates/axmol-app/src/selection.rs evaluates the parsed tree against the live scene, which is what makes within/around/byres work.",
+  "notes": "axmol_app::select parses the grammar but evaluates only topology-only predicates, and returns RequiresSceneContext for object/named/within/around. crates/axmol-app/src/selection.rs evaluates the parsed tree against the live scene, which is what makes within/around/byres work.",
   "grammar_gaps_bridged": {
    "source": "observed",
    "where": "crates/axmol-app/src/main.rs normalize_selection()",
    "details": [
-    "the crate keyword is 'element' (axmol-select/src/lib.rs:627), not PyMOL's 'elem' - 'elem' is rewritten",
+    "the keyword is 'element' (crates/axmol-app/src/select.rs:627), not PyMOL's 'elem' - 'elem' is rewritten",
     "the /C and .12 shorthand is not in the crate grammar - rewritten to 'chain C' and 'resi 12'",
     "the crate needs a subject on a distance predicate (lib.rs:610 parses 'subject within d of target'), so a bare leading 'within' gets 'all ' prepended",
     "'around' is parsed postfix (lib.rs:619, 'chain A around 5') so it is left alone",

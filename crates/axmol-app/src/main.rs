@@ -1,6 +1,6 @@
 //! `AXMol` desktop app with an egui shell and a wgpu molecular viewport.
 //! Molecule data comes from axmol-core and axmol-io, and selection grammar
-//! comes from axmol-select. The CPU rasterizer is available as a fallback.
+//! comes from the axmol-app library. The CPU rasterizer is available as a fallback.
 //! Viewport PNGs include the measurement labels from the composed desktop frame.
 //!
 //! Modes:
@@ -18,12 +18,13 @@
 mod appearance;
 mod capture;
 mod command;
+mod command_console;
 mod console;
 mod desktop_scene;
 mod dssp_job;
-mod elements;
 mod export_structure;
-mod gpu;
+mod graph_view;
+mod import_jobs;
 mod labels;
 mod measurement;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -31,18 +32,12 @@ mod native_menu;
 mod object_panel;
 mod object_tree;
 mod playback;
-mod raster;
-mod render_data;
-mod representation;
-mod scalar_color;
-mod scene;
 mod selection;
 mod selection_ui;
 mod selftest;
 mod sequence_panel;
 mod session;
 mod sheet;
-mod surface;
 mod view_edit;
 mod viewport;
 mod volume;
@@ -59,12 +54,20 @@ use std::{
 
 use egui::{Color32, ViewportCommand};
 
-use axmol_app::{Document, InstanceKey, ObjectKey};
-use axmol_io::{ImportFormat, ImportResult, ImportedStructure, MdcrdBox, TrajectoryFormat};
-use axmol_select::parse_selection;
+use axmol_app::{gpu, jobs, raster, render_data, representation, scalar_color, scene, surface};
+
+use axmol_app::{
+    Document, InstanceKey, ObjectKey,
+    commands::{SelectionQuery, named_color},
+    elements,
+    select::parse_selection,
+};
+use axmol_io::{
+    ImportFormat, ImportResult, ImportedStructure, MdcrdBox, PartialChargeSource, TrajectoryFormat,
+};
 
 use crate::{
-    command::{Color, Command, Selection},
+    command::{BondDisplaySetting, Color, Command, Selection},
     measurement::Measurement,
     representation::Backbone,
     scalar_color::ScalarField,
@@ -75,10 +78,18 @@ use crate::{
 };
 
 const DEMO_PDB: &str = include_str!("../assets/1tii.pdb");
+const CAMERA_PRESETS: &[(&str, f32, f32)] = &[
+    ("front", 0.0, 0.0),
+    ("rear", std::f32::consts::PI, 0.0),
+    ("right", std::f32::consts::FRAC_PI_2, 0.0),
+    ("left", -std::f32::consts::FRAC_PI_2, 0.0),
+    ("top", 0.0, std::f32::consts::FRAC_PI_2),
+    ("bottom", 0.0, -std::f32::consts::FRAC_PI_2),
+];
 const CAMERA_HELP: [&str; 3] = [
     "zoom [TARGET] | scene fit  fit the visible atoms and keep the camera orientation",
     "orient [TARGET]  fit the visible atoms and align their principal axes",
-    "zoom N  replay a zoom scale; TARGET defaults to all and accepts active, sele, a scene name, or #ID",
+    "zoom N  replay a zoom scale; TARGET defaults to all",
 ];
 
 #[derive(Default)]
@@ -149,19 +160,24 @@ struct AxmolApp {
     style: Style,
     backbone: Option<Result<Backbone, String>>,
     cam: Camera,
+    offscreen: Option<gpu::offscreen::Offscreen>,
     log: Vec<String>,
     console: console::Console,
     input_path: String,
     input_text: String,
     input_name: String,
+    input_format: Option<ImportFormat>,
     measure: Measure,
     named_measurements: BTreeMap<String, Measurement>,
+    scene_measurements: BTreeMap<String, measurement::SceneMeasurement>,
     measure_pick: Option<measurement::PickDraft>,
     measure_name: String,
     measure_kind: measurement::Kind,
     history: History,
     playback: playback::Playback,
     dssp_job: Option<dssp_job::Job>,
+    imports: import_jobs::ImportJobs,
+    startup_failure: Option<mpsc::Sender<String>>,
     viewport: viewport::Viewport,
     viewport_drag: Option<ViewportDrag>,
     viewport_scrolling: bool,
@@ -186,18 +202,31 @@ struct AxmolApp {
     sel_store: selection::SelStore,
     sele: selection_ui::SelectionView,
     sequence_panel: sequence_panel::SequencePanel,
+    graph_view: graph_view::GraphView,
     dirty: bool,
     geometry_dirty: bool,
 }
 
 impl AxmolApp {
+    #[cfg(test)]
     fn new(
         shot: Option<PathBuf>,
         commands: Vec<String>,
         batch_result: Option<mpsc::Sender<Result<(), String>>>,
         occluded_frames: Arc<AtomicUsize>,
     ) -> Self {
-        let mut app = AxmolApp {
+        let mut app = Self::new_empty(shot, commands, batch_result, occluded_frames);
+        app.load_demo();
+        app
+    }
+
+    fn new_empty(
+        shot: Option<PathBuf>,
+        commands: Vec<String>,
+        batch_result: Option<mpsc::Sender<Result<(), String>>>,
+        occluded_frames: Arc<AtomicUsize>,
+    ) -> Self {
+        AxmolApp {
             mol: None,
             loaded: None,
             document: Document::default(),
@@ -213,24 +242,30 @@ impl AxmolApp {
             },
             backbone: None,
             cam: Camera::default(),
+            offscreen: None,
             log: vec!["AXMol ready — type a command, press Enter (help for the list)".to_string()],
             console: console::Console::default(),
             input_path: String::new(),
             input_text: String::new(),
             input_name: String::new(),
+            input_format: None,
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             native_menu: None,
             sidebar_panel: None,
             appearance_window: appearance::AppearanceWindow::default(),
             sequence_panel: sequence_panel::SequencePanel::default(),
+            graph_view: graph_view::GraphView::default(),
             measure: Measure::default(),
             named_measurements: BTreeMap::new(),
+            scene_measurements: BTreeMap::new(),
             measure_pick: None,
             measure_name: String::new(),
             measure_kind: measurement::Kind::default(),
             history: History::default(),
             playback: playback::Playback::default(),
             dssp_job: None,
+            imports: import_jobs::ImportJobs::default(),
+            startup_failure: None,
             viewport: viewport::Viewport::default(),
             viewport_drag: None,
             viewport_scrolling: false,
@@ -251,9 +286,7 @@ impl AxmolApp {
             sele: selection_ui::SelectionView::default(),
             dirty: true,
             geometry_dirty: true,
-        };
-        app.submit_quiet(Command::demo());
-        app
+        }
     }
 
     fn say(&mut self, text: impl Into<String>) {
@@ -266,67 +299,11 @@ impl AxmolApp {
         }
     }
 
-    #[cfg(test)]
-    fn load_text(&mut self, text: &str, format: ImportFormat, name: &str) {
-        self.submit_quiet(Command::LoadText { text, format, name });
-    }
-
-    fn load_path(&mut self, path: &Path) -> Result<(), String> {
-        if session::is_session_path(path) {
-            return self.session_command(session::SessionCommand::Open(path));
-        }
-        if trajectory_format(path).is_some() {
-            return Err("open the matching GRO or PDB, then use Attach trajectory".into());
-        }
-        if path
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("dx"))
-        {
-            let volume =
-                Volume::load(path).map_err(|error| format!("{}: {error}", path.display()))?;
-            self.say(volume.description());
-            self.volume = Some(volume);
-            self.fit_volume();
-            self.invalidate_geometry();
-            if !self.viewport.gpu_enabled() {
-                self.say("volume display needs the wgpu viewport");
-            }
-            return Ok(());
-        }
-        let result =
-            axmol_io::import_file(path).map_err(|error| format!("{}: {error}", path.display()))?;
-        let name = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("molecule")
-            .to_string();
-        self.load_result(result, name)
-    }
-
-    fn open_dropped_files(&mut self, ctx: &egui::Context) {
-        let files = ctx.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
-        let mut opened = false;
-        for file in files {
-            let path = file.path();
-            let command = if opened {
-                Command::Append(path)
-            } else {
-                Command::Load(path)
-            };
-            self.record_command(&command.console_text(self));
-            match self.execute(command) {
-                Ok(()) => opened = true,
-                Err(error) => self.say(error),
-            }
-        }
-    }
-
     fn load_result(&mut self, result: ImportResult, name: String) -> Result<(), String> {
         if result
             .structures()
             .first()
-            .is_none_or(|structure| structure.frames().is_empty())
+            .is_none_or(|structure| structure.frame_count() == 0)
         {
             return Err(format!("{name}: no structure with coordinates"));
         }
@@ -346,7 +323,10 @@ impl AxmolApp {
         self.document = document;
         self.other_objects.clear();
         self.loaded = Some(file);
-        self.activate_record(0, 0)
+        self.activate_record(0, 0)?;
+        self.sequence_panel.show_structure();
+        self.graph_view.visible = false;
+        Ok(())
     }
 
     fn active_structure(&self) -> Option<&ImportedStructure> {
@@ -387,37 +367,10 @@ impl AxmolApp {
         format: TrajectoryFormat,
         box_mode: MdcrdBox,
     ) -> Result<(), String> {
-        let file = self
-            .loaded
-            .as_mut()
-            .ok_or("open the matching GRO or PDB first")?;
-        let (record, _) = file.active.ok_or("no active topology")?;
-        if file.session.is_some() {
-            return Err(format!(
-                "open the original GRO or PDB to bind {format} by source atom order"
-            ));
-        }
-        let first = if format == TrajectoryFormat::AmberAscii {
-            file.result.attach_indexed_mdcrd(record, path, box_mode)
-        } else {
-            file.result.attach_indexed_trajectory(record, path, format)
-        }
-        .map_err(|error| error.to_string())?;
-        let structure = &file.result.structures()[record];
-        let count = structure.frame_count();
-        let notes = structure
-            .trajectory_source()
-            .map_or_else(Vec::new, |source| source.notes().to_vec());
-        self.playback.pause();
-        self.apply_record_frame(record, 0, first, true)?;
-        self.say(format!(
-            "attached {format} {} by source atom order ({count} frames)",
-            path.display()
-        ));
-        for note in notes {
-            self.say(note);
-        }
-        Ok(())
+        self.queue_import(
+            import_jobs::Request::Trajectory(path.to_path_buf(), format, box_mode),
+            import_jobs::Mode::Open,
+        )
     }
 
     fn trajectory_console(&mut self, command: &str, argument: &str) {
@@ -648,180 +601,34 @@ impl AxmolApp {
         if self.mol.is_none() {
             return Err("load a molecule first".into());
         }
-        // Normalise the PyMOL shorthand the crate's grammar does not spell out:
-        // `elem` → `element`, `/C` → `chain C`, `.12` → `resi 12`.
         let text = normalize_selection(expr);
-        let prior = ["sel", "previous"].map(|name| self.sel_store.get(name).cloned());
+        let parsed = SelectionQuery(&text)
+            .parse()
+            .map_err(|error| error.to_string())?;
         self.refresh_sel();
-        let result = if let Ok(parsed) = parse_selection(&text) {
-            let mol = self.mol.as_mut().ok_or("load a molecule first")?;
-            let mask = selection::eval(mol, &self.sel_store, &parsed);
-            let n = mask.iter().filter(|b| **b).count();
-            mol.set_selection(mask);
-            self.say(format!("selected {n} atoms  ({})", text.trim()));
-            self.invalidate_geometry();
-            Ok(())
-        } else {
-            // Last resort: treat the line as a list of keyword atoms.
-            let words: Vec<&str> = expr.split_whitespace().collect();
-            if words.is_empty() {
-                Err("usage: select <expr>   (help)".into())
-            } else {
-                self.select_words(&words)
-            }
-        };
-        if result.is_err() {
-            for (name, mask) in ["sel", "previous"].into_iter().zip(prior) {
-                if let Some(mask) = mask {
-                    self.sel_store.define(name, mask);
-                } else {
-                    self.sel_store.named.remove(name);
-                }
-            }
-        }
-        result
-    }
-
-    fn select_words(&mut self, words: &[&str]) -> Result<(), String> {
-        // PyMOL-style atoms: [selection and|or|not] [sele] [atom...]
-        // Keywords: /chain | .resi | elem X | element X | name X | resi a-b |
-        // protein | polymer | organic | het | solvent | water | all | none
-        let mut mask: Option<Vec<bool>> = None;
-        let mut negate = false;
-        let mut i = 0usize;
-        while i < words.len() {
-            let w = words[i];
-            let lw = w.to_ascii_lowercase();
-            let (op, neg): (Option<&str>, bool) = match lw.as_str() {
-                "and" => (Some("and"), false),
-                "or" => (Some("or"), false),
-                "not" => (None, true),
-                _ => (None, false),
-            };
-            if let Some(o) = op {
-                i += 1;
-                if i < words.len() {
-                    let m = self.select_atom_mask(&mut i, words)?;
-                    mask = Some(match (mask, o) {
-                        (Some(a), "and") => a.into_iter().zip(m).map(|(x, y)| x && y).collect(),
-                        (Some(a), "or") => a.into_iter().zip(m).map(|(x, y)| x || y).collect(),
-                        _ => m,
-                    });
-                }
-                continue;
-            }
-            if neg {
-                negate = !negate;
-                i += 1;
-                continue;
-            }
-            let m = self.select_atom_mask(&mut i, words)?;
-            mask = Some(match mask {
-                None => m,
-                Some(a) => a.into_iter().zip(m).map(|(x, y)| x && y).collect(),
-            });
-        }
-        let mut mask = mask.ok_or("nothing selected")?;
-        if negate {
-            for v in &mut mask {
-                *v = !*v;
-            }
-        }
+        let mol = self.mol.as_mut().ok_or("load a molecule first")?;
+        let mask = selection::eval(mol, &self.sel_store, &parsed);
         let n = mask.iter().filter(|b| **b).count();
-        if let Some(mol) = self.mol.as_mut() {
-            mol.set_selection(mask);
-        }
-        self.say(format!("selected {n} atoms"));
+        mol.set_selection(mask);
+        self.say(format!("selected {n} atoms  ({})", text.trim()));
         self.invalidate_geometry();
         Ok(())
     }
 
-    /// Parses one simple atom mask starting at `*cursor`, advancing it.
-    fn select_atom_mask(&self, cursor: &mut usize, words: &[&str]) -> Result<Vec<bool>, String> {
+    fn define_selection(&mut self, name: &str, expression: &str) -> Result<(), String> {
+        use axmol_app::commands::validate_selection_name;
+
+        validate_selection_name(name).map_err(|error| error.to_string())?;
+        let parsed = SelectionQuery(&normalize_selection(expression))
+            .parse()
+            .map_err(|error| error.to_string())?;
+        self.refresh_sel();
         let mol = self.mol.as_ref().ok_or("load a molecule first")?;
-        let n = mol.atoms.len();
-        let w = words.get(*cursor).copied().unwrap_or("all");
-        let lw = w.to_ascii_lowercase();
-        *cursor += 1;
-        let out = if let Some(rest) = w.strip_prefix('/') {
-            let mut out = vec![false; n];
-            let want = rest.to_ascii_uppercase();
-            for (i, a) in mol.atoms.iter().enumerate() {
-                if a.chain.to_ascii_uppercase().to_string() == want {
-                    out[i] = true;
-                }
-            }
-            out
-        } else if lw == "elem" || lw == "element" {
-            let sym = words.get(*cursor).copied().unwrap_or("");
-            *cursor += 1;
-            let mut out = vec![false; n];
-            for (i, a) in mol.atoms.iter().enumerate() {
-                if a.symbol.eq_ignore_ascii_case(sym) {
-                    out[i] = true;
-                }
-            }
-            out
-        } else if lw == "name" {
-            let nm = words.get(*cursor).copied().unwrap_or("");
-            *cursor += 1;
-            let mut out = vec![false; n];
-            for (i, a) in mol.atoms.iter().enumerate() {
-                if a.name.eq_ignore_ascii_case(nm) {
-                    out[i] = true;
-                }
-            }
-            out
-        } else if lw == "resi" {
-            let spec = words.get(*cursor).copied().unwrap_or("");
-            *cursor += 1;
-            let mut out = vec![false; n];
-            let mut lo = i32::MIN;
-            let mut hi = i32::MAX;
-            let spec = spec.strip_prefix('=').unwrap_or(spec);
-            if let Some((a, b)) = spec.split_once('-') {
-                lo = a.parse().unwrap_or(lo);
-                hi = b.parse().unwrap_or(hi);
-            } else if let Ok(v) = spec.parse::<i32>() {
-                lo = v;
-                hi = v;
-            }
-            for (i, atom) in mol.atoms.iter().enumerate() {
-                if atom.residue >= lo && atom.residue <= hi {
-                    out[i] = true;
-                }
-            }
-            out
-        } else if lw == "all" {
-            vec![true; n]
-        } else if lw == "none" {
-            vec![false; n]
-        } else if selection::is_keyword(&lw) {
-            // One definition lives in selection.rs (both here and in the crate's
-            // `Named` path), so the word means the same thing either way.
-            selection::keyword_mask(mol, lw.as_str())
-        } else {
-            // Try the crate's grammar; fall back to a named selection.
-            let mut rest = vec![w];
-            for x in words.iter().skip(*cursor) {
-                rest.push(x);
-            }
-            let expr = rest.join(" ");
-            *cursor = words.len();
-            match parse_selection(&expr) {
-                Ok(parsed) => selection::eval(mol, &self.sel_store, &parsed),
-                Err(_) => {
-                    if let Some(m) = self.sel_store.get(&expr)
-                        && m.len() == n
-                    {
-                        m.clone()
-                    } else {
-                        return Err(format!("cannot select {expr}"));
-                    }
-                }
-            }
-        };
-        Ok(out)
+        let mask = selection::eval(mol, &self.sel_store, &parsed);
+        let count = mask.iter().filter(|&&selected| selected).count();
+        self.sel_store.define(name, mask);
+        self.say(format!("created {name}: {count} atoms"));
+        Ok(())
     }
 
     fn display_command(&mut self, show: bool, args: &str) -> Result<(), String> {
@@ -913,7 +720,13 @@ impl AxmolApp {
     }
 
     fn prepare_backbone(&mut self) {
-        if self.backbone.is_some() || !self.viewport.gpu_enabled() {
+        if self.viewport.gpu_enabled() {
+            self.prepare_gpu_backbones();
+        }
+    }
+
+    fn prepare_gpu_backbones(&mut self) {
+        if self.backbone.is_some() {
             return;
         }
         let (Some(mol), Some(structure), Some((_, frame)), Some(data)) = (
@@ -952,6 +765,29 @@ impl AxmolApp {
         let Some(cmd) = it.next() else { return };
         let args: Vec<&str> = it.collect();
         let normalized_command = cmd.to_ascii_lowercase();
+        if normalized_command == "help" && !args.is_empty() {
+            self.show_named_desktop_help(&args);
+            return;
+        }
+        if matches!(args.as_slice(), ["--help" | "-h"])
+            && self.run_desktop_help(&normalized_command)
+        {
+            return;
+        }
+        if normalized_command == "scene"
+            && args
+                .last()
+                .is_some_and(|arg| matches!(*arg, "--help" | "-h"))
+        {
+            self.show_scene_help(args.first().copied());
+            return;
+        }
+        if normalized_command == "ax" {
+            if let Err(error) = self.ax_command(line[cmd.len()..].trim()) {
+                self.say(error);
+            }
+            return;
+        }
         if let Some(command) = Command::parse(&normalized_command, line[cmd.len()..].trim()) {
             match command {
                 Ok(command) => self.submit_quiet(command),
@@ -1012,6 +848,11 @@ impl AxmolApp {
                     self.say(error);
                 }
             }
+            "dist" | "distance" if args.iter().any(|reference| reference.contains(':')) => {
+                if let Err(error) = self.measurement_command("distance", &args) {
+                    self.say(error);
+                }
+            }
             "dist" | "distance" => {
                 let (Some(a), Some(b)) = (
                     args.first().and_then(|v| v.parse::<usize>().ok()),
@@ -1040,35 +881,6 @@ impl AxmolApp {
                         self.dirty = true;
                     }
                     Err(error) => self.say(error),
-                }
-            }
-            "create" => {
-                // create NAME, <expr>  — remember a selection by name
-                let joined = args.join(" ");
-                let Some(spec) = joined.split_once(',') else {
-                    self.say("usage: create <name>, <selection>");
-                    return;
-                };
-                let name = spec.0.trim().to_string();
-                let expr = spec.1.trim().to_string();
-                if name.is_empty() || expr.is_empty() {
-                    self.say("usage: create <name>, <selection>");
-                    return;
-                }
-                if selection_ui::is_sele(&name) {
-                    self.say("sele is the current selection; use select sele, <expression>");
-                    return;
-                }
-                if let Some(mol) = self.mol.clone() {
-                    let text = normalize_selection(&expr);
-                    self.refresh_sel();
-                    let mask = match parse_selection(&text) {
-                        Ok(p) => selection::eval(&mol, &self.sel_store, &p),
-                        Err(_) => vec![false; mol.atoms.len()],
-                    };
-                    let n = mask.iter().filter(|b| **b).count();
-                    self.sel_store.define(&name, mask);
-                    self.say(format!("created {name}: {n} atoms"));
                 }
             }
             "set" => self.set_setting(&args),
@@ -1116,6 +928,20 @@ impl AxmolApp {
                         if let Some(partial) = annotation.partial_charge {
                             let _ = write!(buf, " partial_charge={partial:+}");
                         }
+                        if let Some(source) = annotation.partial_charge_source {
+                            let format = match source {
+                                PartialChargeSource::Pdbqt => ImportFormat::Pdbqt,
+                                PartialChargeSource::Pqr => ImportFormat::Pqr,
+                                PartialChargeSource::Tpr => ImportFormat::Tpr,
+                                PartialChargeSource::Maestro => ImportFormat::Maestro,
+                                PartialChargeSource::AmberTopology => ImportFormat::AmberTopology,
+                                PartialChargeSource::CharmmTopology => ImportFormat::CharmmTopology,
+                            };
+                            let _ = write!(buf, " charge_source={format}");
+                        }
+                        if let Some(radius) = annotation.radius_angstrom {
+                            let _ = write!(buf, " radius={radius} Å");
+                        }
                         if let Some(source_type) = &annotation.source_type {
                             let _ = write!(buf, " type={source_type}");
                         }
@@ -1136,17 +962,9 @@ impl AxmolApp {
                 // `centre` recentres; `view` with a direction also resets the
                 // orbit angles, like the camera buttons in the Display panel.
                 let dir = args.first().copied().unwrap_or("").to_ascii_lowercase();
-                let presets: &[(&str, f32, f32)] = &[
-                    ("front", 0.0, 0.0),
-                    ("rear", std::f32::consts::PI, 0.0),
-                    ("right", std::f32::consts::FRAC_PI_2, 0.0),
-                    ("left", -std::f32::consts::FRAC_PI_2, 0.0),
-                    ("top", 0.0, std::f32::consts::FRAC_PI_2),
-                    ("bottom", 0.0, -std::f32::consts::FRAC_PI_2),
-                ];
                 if dir.is_empty() {
                     self.cam.pan = [0.0, 0.0];
-                } else if let Some(&(_, y, p)) = presets.iter().find(|(k, _, _)| *k == dir) {
+                } else if let Some(&(_, y, p)) = CAMERA_PRESETS.iter().find(|(k, _, _)| *k == dir) {
                     self.cam.set_angles(y, p);
                     self.cam.pan = [0.0, 0.0];
                     self.fit_scene();
@@ -1266,15 +1084,9 @@ impl AxmolApp {
                 }
             }
             "save" | "png" => {
-                let path = line[cmd.len()..].trim();
-                let p = if path.is_empty() {
-                    "axmol_view.png"
-                } else {
-                    path.strip_prefix('"')
-                        .and_then(|p| p.strip_suffix('"'))
-                        .unwrap_or(path)
-                };
-                self.save_viewport_png(p);
+                if let Err(error) = self.save_console(line[cmd.len()..].trim()) {
+                    self.say(error);
+                }
             }
             "export_structure" => {
                 let message = self
@@ -1285,6 +1097,7 @@ impl AxmolApp {
             "clear" => self.log.clear(),
             "delete" | "remove" => {
                 if args.is_empty() {
+                    self.cancel_imports();
                     self.playback.pause();
                     self.mol = None;
                     self.loaded = None;
@@ -1296,6 +1109,8 @@ impl AxmolApp {
                     self.measure = Measure::default();
                     self.clear_measurement_workspace();
                     self.invalidate_geometry();
+                } else {
+                    self.say("usage: delete to clear the scene, or scene delete ID to remove one object");
                 }
             }
             "values" => {
@@ -1326,36 +1141,16 @@ impl AxmolApp {
                     self.say(format!("  FAIL [{}] {}: {}", c.group, c.name, c.detail));
                 }
             }
-            "help" if args == ["scene", "label"] => self.scene_label_help(),
-            "help" if args == ["scene"] => self.scene_help(),
-            "help" if args == ["select"] || args == ["sele"] => self.sele_help(),
-            "help"
-                if matches!(
-                    args.as_slice(),
-                    ["appearance" | "lighting" | "background" | "bg_color"]
-                ) =>
-            {
-                for line in appearance::HELP {
-                    self.say(line);
-                }
-            }
-            "help" if args.as_slice() == ["sequence"] => self.say(sequence_panel::HELP),
-            "help" if matches!(args.as_slice(), ["zoom" | "orient"]) => {
-                for line in CAMERA_HELP {
-                    self.say(line);
-                }
-            }
-            "help" => {
+            "help" if args.is_empty() => {
                 for h in [
-                    "select <expr>    e.g. select elem C, chain A, resi 10-20",
+                    "help COMMAND  show parameters and examples for common desktop commands",
+                    "select <expr>    e.g. select c. A & i. 10-20 & n. CA",
+                    "                 resn GLY+ALA | e. C+N | ca",
                     "                 within 4 of sel / chain A around 5 / byres name CA",
-                    "create N,EXPR    save a selection under a name; select N",
+                    "select NAME, EXPR   save a selection on the active object (help select)",
                     "unselect|invert  selection / help select for mouse selection and sele",
-                    "dist A B | angle A B C | dihedral A B C D   atom indices start at 0",
-                    "measure NAME distance|angle|dihedral A B [C D]",
-                    "measure kind distance|angle|dihedral | measure pick NAME KIND | measure point N",
-                    "measure clear    clear the temporary distance overlay",
-                    "measure list | measure cancel | measure delete NAME | undo",
+                    "dist A B | angle A B C | dihedral A B C D",
+                    "measure          help measure for named, mouse, and cross-object measurements",
                     "show|hide X      sticks / spheres / lines / cartoon / ribbon / putty / surface / water_dots",
                     "show X, expr     display on a selection (e.g. chain A or ligand)",
                     "hide everything  disable the display representations",
@@ -1367,7 +1162,7 @@ impl AxmolApp {
                     CAMERA_HELP[2],
                     "console width N | sequence height N | scene panel width N",
                     "panel scene|representation|measurements|load|hide",
-                    "import_text FORMAT [\"name\",\"contents\"]",
+                    "import_text FORMAT [\"name\",\"contents\"]  e.g. mae, cml or pqr",
                     "dssp [auto|on|file|list]  choose the secondary structure source or list DSSP results",
                     "color MODE       element / chain / red / blue ...",
                     "color by element|chain",
@@ -1384,6 +1179,9 @@ impl AxmolApp {
                     "play [FPS] | pause [FRAME]   play the trajectory or stop on a frame",
                     appearance::WINDOW_HELP,
                     sequence_panel::HELP,
+                    graph_view::SMILES_HELP,
+                    graph_view::INCHI_HELP,
+                    graph_view::HELP,
                     "lighting [soft|classic|flat]  change viewport lighting",
                     "background [COLOR|#RRGGBB|R G B]  change viewport background",
                     "Tab in the command box completes common commands and arguments",
@@ -1394,8 +1192,11 @@ impl AxmolApp {
                     "surface_mode     vdw / sas / ses / gaussian (SAS and SES probe radius 1.4 Å)",
                     "set gaussian_radius_scale (0.25–1.0), gaussian_isovalue (0.05–0.95)",
                     "surface_display  solid / wireframe / dots",
-                    "open FILE        load a structure, .axmol session or OpenDX map (.dx)",
-                    "append FILE      add a structure to the current viewport",
+                    "open FILE        load a structure, FASTA, SMILES, InChI, .axmol session or OpenDX map (.dx)",
+                    command::GROMACS_HELP,
+                    command::MD_TOPOLOGY_HELP,
+                    "append FILE      add a structure, FASTA sequence or 2D molecular graph",
+                    "jobs [cancel]    inspect or cancel pending imports and surface preparation",
                     "scene list       list groups and objects; help scene shows all scene commands",
                     "objects          list displayed objects and their instance IDs",
                     "object N         make the displayed object with ID N active",
@@ -1403,19 +1204,311 @@ impl AxmolApp {
                     "save_session [--external-xtc] FILE.axmol / open_session FILE.axmol",
                     "record N        choose a molecular record; frame N chooses a model",
                     "properties      show SDF data fields; atoms lists source atom fields",
-                    "save FILE.png    write the viewport to a PNG",
+                    "save [FILE.png] [--width N --height N]   write a PNG (help save)",
                     export_structure::EXPORT_STRUCTURE_USAGE,
                     export_structure::EXPORT_RECORDS_USAGE,
                     "view DIR|centre  front/rear/left/right/top/bottom; centre recentres",
                     "reset zoom N     camera;   log   print the log;   clear   help",
+                    "ax help [COMMAND]   shared script commands;   ax run FILE.axm",
                     "values           mechanics.json rows vs this build's numbers",
                     "selftest         measure every mechanics.json row now",
                 ] {
                     self.say(h);
                 }
             }
+            "help" => self.say(format!(
+                "no detailed help for {:?}; use help for the desktop command list or ax help for script commands",
+                args.join(" ")
+            )),
             other => self.say(format!("unknown command: {other} (help)")),
         }
+    }
+
+    fn show_named_desktop_help(&mut self, args: &[&str]) {
+        let command = args[0].to_ascii_lowercase();
+        let handled = if command == "scene" {
+            self.show_scene_help(args.get(1).copied());
+            true
+        } else {
+            self.run_desktop_help(&command)
+        };
+        if !handled {
+            self.say(format!(
+                "no detailed help for {:?}; use help for the command list or ax help for script commands",
+                args.join(" ")
+            ));
+        }
+    }
+
+    fn show_scene_help(&mut self, subcommand: Option<&str>) {
+        match subcommand.map(str::to_ascii_lowercase).as_deref() {
+            Some("group") => self.scene_group_help(),
+            Some("label") => self.scene_label_help(),
+            Some("atoms") => self.scene_atom_visibility_help(),
+            Some("delete" | "remove") => self.say("scene delete ID   delete one object and all its source records; use scene list for IDs"),
+            _ => self.scene_help(),
+        }
+    }
+
+    fn run_desktop_help(&mut self, name: &str) -> bool {
+        let name = name.to_ascii_lowercase();
+        match name.as_str() {
+            "save" | "png" => {
+                self.save_help();
+                return true;
+            }
+            "select" | "sele" | "create" => {
+                self.sele_help();
+                return true;
+            }
+            "scene" => {
+                self.scene_help();
+                return true;
+            }
+            _ => {}
+        }
+        if self.run_other_desktop_help(&name) {
+            return true;
+        }
+        let lines = Self::file_command_help(&name)
+            .or_else(|| Self::view_command_help(&name))
+            .or_else(|| Self::representation_command_help(&name))
+            .or_else(|| Self::trajectory_command_help(&name))
+            .or_else(|| Self::scene_command_help(&name));
+        let Some(lines) = lines else {
+            return false;
+        };
+        for &line in lines {
+            self.say(line);
+        }
+        true
+    }
+
+    fn run_other_desktop_help(&mut self, name: &str) -> bool {
+        match name {
+            "help" => {
+                self.say("help [COMMAND]   show desktop command parameters and examples");
+                self.say(
+                    "Use help scene group for group creation, naming, and hierarchy commands.",
+                );
+            }
+            "ax" => {
+                self.say("ax help [COMMAND]   show shared script command parameters");
+                self.say("ax run PATH.axm   run a script against the current desktop scene");
+            }
+            "scene_group" => self.scene_group_help(),
+            "measure" | "angle" | "dihedral" | "dist" | "distance" => {
+                for line in measurement::HELP {
+                    self.say(*line);
+                }
+            }
+            "appearance" | "lighting" | "background" | "bg_color" => {
+                for line in appearance::HELP {
+                    self.say(line);
+                }
+            }
+            "open_smiles" => self.say(graph_view::SMILES_HELP),
+            "open_inchi" => self.say(graph_view::INCHI_HELP),
+            "graph" => self.say(graph_view::HELP),
+            "sequence" => self.say(sequence_panel::HELP),
+            "jobs" => {
+                self.say("jobs   show pending imports and surface preparation");
+                self.say("jobs cancel   cancel active and queued imports and unfinished molecular surfaces");
+            }
+            "dssp" => {
+                self.say("dssp [auto|on|file|list]");
+                self.say(
+                    "auto calculates DSSP when the structure has no secondary-structure annotation",
+                );
+                self.say("on requests calculation for the active frame; file uses imported annotations; list prints residue assignments");
+            }
+            "open_gromacs" => {
+                self.say(command::GROMACS_HELP);
+                self.say("For TOP files with #include or macros, use gmx grompp -pp and open its processed .top output.");
+            }
+            "zoom" | "orient" => {
+                for line in CAMERA_HELP {
+                    self.say(line);
+                }
+            }
+            "undo" => {
+                self.say("undo   undo the most recent local view edit, including a measurement");
+                self.say(
+                    "scene undo   undo the most recent object-tree or named scene-measurement edit",
+                );
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn scene_group_help(&mut self) {
+        self.say("scene group \"NAME WITH SPACES\"   create a named group");
+        self.say("scene list   look up object and group IDs");
+        self.say("scene move OBJECT_ID GROUP_ID|root   move an object into or out of a group");
+        self.say("scene rename ID \"NEW NAME\"   rename a group or object");
+        self.say("scene before ID SIBLING_ID   reorder within one group");
+        self.say("Example: run scene group \"Ligand and waters\", then run scene move 1 3");
+    }
+
+    fn file_command_help(name: &str) -> Option<&'static [&'static str]> {
+        let lines: &[&str] = match name {
+            "open" | "load" | "append" => &[
+                "open|load PATH   replace the scene. append PATH adds another object",
+                "Common files: PDB/PDBQT/PQR, mmCIF/BinaryCIF, MOL/SDF/MOL2, CML/Maestro, GRO, XYZ, FASTA, SMILES/InChI, .axmol and OpenDX .dx.",
+                "Use open_gromacs or open_topology for paired topology and coordinate files. Quote paths containing spaces.",
+                "Example: open \"protein model.cif\". To add a ligand, run append ligand.sdf.",
+            ],
+            "open_session" | "save_session" => &[
+                "open_session PATH.axmol | save_session [--external-xtc] PATH.axmol",
+                "The option keeps XTC coordinates in their source file and records a relative path.",
+                "Example: save_session work.axmol. Reopen it with open_session work.axmol.",
+            ],
+            "import_text" => &[
+                "import_text FORMAT [\"name\",\"contents\"]",
+                "Formats: pdb, pdbqt, pqr, mmcif, mol, sdf, mol2, cml, mae, gro, xyz.",
+                "Example: import_text pdb [\"example.pdb\",\"ATOM ...\\nEND\\n\"]",
+            ],
+            "open_gromacs" => &[command::GROMACS_HELP],
+            "open_topology" => &[command::MD_TOPOLOGY_HELP],
+            "export_structure" => &[
+                export_structure::EXPORT_STRUCTURE_USAGE,
+                export_structure::EXPORT_RECORDS_USAGE,
+                "Example: export_structure model.pdb",
+            ],
+            _ => return None,
+        };
+        Some(lines)
+    }
+
+    fn view_command_help(name: &str) -> Option<&'static [&'static str]> {
+        let lines: &[&str] = match name {
+            "projection" => &[
+                "projection [perspective|orthographic]",
+                "With no argument, report the current projection.",
+                "Example: projection orthographic",
+            ],
+            "view" | "center" | "centre" => &[
+                "view [front|rear|left|right|top|bottom]   orient to a standard view",
+                "center TARGET   move to visible atoms while keeping zoom and orientation. TARGET accepts all, active, sele, a scene name or #ID",
+                "center with no target resets pan while keeping the camera orientation",
+                "Standard views also work with center, for example center front.",
+                "Examples: center #2, center sele",
+            ],
+            "pan" => &[
+                "pan X Y   set the viewport offset in pixels; positive X is right and positive Y is down",
+                "Example: pan 120 -40",
+            ],
+            "orientation" => &[
+                "orientation RX RY RZ UX UY UZ BX BY BZ   set right, up, and back camera axes",
+                "Each axis is a three-number vector. The axes are normalized and checked for a valid frame.",
+            ],
+            _ => return None,
+        };
+        Some(lines)
+    }
+
+    fn representation_command_help(name: &str) -> Option<&'static [&'static str]> {
+        let lines: &[&str] = match name {
+            "show" | "hide" => &[
+                "show|hide REPRESENTATION [, EXPR]",
+                "Representations: sticks, spheres, lines, cartoon, ribbon, putty, surface, water_dots.",
+                "Examples, run separately: show sticks, ligand / hide surface / hide everything",
+            ],
+            "surface_mode" => &[
+                "surface_mode vdw|sas|ses|gaussian",
+                "SAS and SES use a 1.4 Å probe. Gaussian settings are surface_spacing, gaussian_radius_scale, and gaussian_isovalue.",
+                "Example: surface_mode ses",
+            ],
+            "surface_display" => &[
+                "surface_display solid|wireframe|dots",
+                "Dots are available for VDW and Gaussian surfaces.",
+                "Example: surface_display wireframe",
+            ],
+            "color" => &[
+                "color by element|chain | color NAME | color R G B (each in 0..1)",
+                "color FIELD [MIN MAX]   fields: b_factor, occupancy, partial_charge",
+                "Examples, run separately: color cyan, sele / color by chain / color b_factor 0 50",
+            ],
+            "set" => &[
+                "set NAME VALUE   set a viewport parameter. Use Tab after set to see names",
+                "set bond_valence offset|symmetric|off   multiple-bond display",
+                "set aromatic_style dashed|solid   secondary aromatic stroke",
+                "set bond_spacing FACTOR   0.5..=3.0, default 1.0",
+                "Examples, run separately: set stick_radius 0.2 / set surface_spacing 0.5 / set surface_opacity 0.8",
+            ],
+            _ => return None,
+        };
+        Some(lines)
+    }
+
+    fn trajectory_command_help(name: &str) -> Option<&'static [&'static str]> {
+        let lines: &[&str] = match name {
+            "attach_xtc" | "attach_trr" | "attach_dcd" | "attach_netcdf" => &[
+                "attach_xtc PATH.xtc | attach_trr PATH.trr | attach_dcd PATH.dcd | attach_netcdf PATH.nc",
+                "Attach a trajectory whose atom order matches the active GRO, PDB, or paired topology.",
+                "Example: attach_xtc \"production run.xtc\"",
+            ],
+            "attach_mdcrd" => &[
+                "attach_mdcrd [--box none|lengths|lengths-angles] PATH.mdcrd",
+                "Use --box when the AMBER ASCII trajectory's box record needs an explicit interpretation.",
+                "Example: attach_mdcrd --box lengths-angles production.mdcrd",
+            ],
+            "record" | "frame" => &[
+                "record N   activate record N. frame N selects a frame in the active record",
+                "N starts at 1. Use the record and frame controls when a structure has multiple entries.",
+                "Example: record 2, then frame 12",
+            ],
+            "play" | "pause" => &[
+                "play [FPS]   play the active trajectory at FPS (default: current playback rate)",
+                "pause [FRAME]   stop playback, optionally selecting a 1-based frame",
+                "Examples: play 12, or pause 40",
+            ],
+            _ => return None,
+        };
+        Some(lines)
+    }
+
+    fn scene_command_help(name: &str) -> Option<&'static [&'static str]> {
+        let lines: &[&str] = match name {
+            "volume" => &[
+                "volume [level VALUE|name TEXT|unit TEXT|fit|close]",
+                "Open a .dx map with open PATH.dx, then set its isovalue or camera framing.",
+                "Example: volume level 0.25",
+            ],
+            "console" | "panel" => &[
+                "console width POINTS   set the command and log panel width",
+                "panel scene|representation|measurements|load|hide   show or hide a sidebar panel",
+                "Examples: console width 420, or panel measurements",
+            ],
+            "object" | "objects" => &[
+                "objects   list displayed objects and their IDs",
+                "object ID   make the displayed object active",
+                "Use scene list for group and object IDs, then scene focus ID or scene move ID GROUP.",
+            ],
+            "delete" | "remove" => &[
+                "delete   clear the scene",
+                "Use scene delete ID for one object or ax help delete object for deletion by name.",
+            ],
+            "demo" => &["demo   load the built-in 1tii example structure"],
+            "invert" => &["invert   invert the current selection across the scene"],
+            "reset" => &["reset   restore the default camera and fit the displayed scene"],
+            "clear" => &["clear   clear the visible command log"],
+            "log" => &["log   print the current log to the terminal"],
+            "values" => &["values   compare mechanics.json entries with this build"],
+            "selftest" => &["selftest   check mechanics.json entries against this build"],
+            "unselect" => &[
+                "unselect   clear the current selection across the scene",
+                "This command takes no argument.",
+            ],
+            "atoms" | "properties" => &[
+                "atoms   list atom fields for the current selection, or the first atoms when none are selected",
+                "properties   show data fields on the active record",
+                "These commands take no argument.",
+            ],
+            _ => return None,
+        };
+        Some(lines)
     }
 
     fn import_console_text(&mut self, args: &str) -> Result<(), String> {
@@ -1424,10 +1517,14 @@ impl AxmolApp {
             .ok_or("usage: import_text FORMAT [\"name\",\"contents\"]")?;
         let format = match format.to_ascii_lowercase().as_str() {
             "pdb" => ImportFormat::Pdb,
+            "pdbqt" => ImportFormat::Pdbqt,
+            "pqr" => ImportFormat::Pqr,
             "mmcif" => ImportFormat::Mmcif,
             "mol" => ImportFormat::Mol,
             "sdf" => ImportFormat::Sdf,
             "mol2" => ImportFormat::Mol2,
+            "cml" => ImportFormat::Cml,
+            "mae" | "maestro" => ImportFormat::Maestro,
             "gro" => ImportFormat::Gro,
             "xyz" => ImportFormat::Xyz,
             _ => return Err(format!("unknown text import format: {format}")),
@@ -1584,10 +1681,17 @@ impl AxmolApp {
     }
 
     fn set_setting(&mut self, args: &[&str]) {
-        let (Some(name), Some(value)) = (args.first(), args.get(1)) else {
+        let [name, value] = *args else {
             self.say("usage: set <name> <value>");
             return;
         };
+        if let Some(setting) = BondDisplaySetting::parse(name, value) {
+            match setting {
+                Ok(setting) => self.submit_quiet(Command::BondDisplay(setting)),
+                Err(error) => self.say(error),
+            }
+            return;
+        }
         let Some(v) = value.parse::<f32>().ok().filter(|v| v.is_finite()) else {
             self.say(format!("set {name}: expected a finite number"));
             return;
@@ -1808,24 +1912,23 @@ impl AxmolApp {
         }
     }
 
-    fn selection_projection_controls(&mut self, ui: &mut egui::Ui) {
-        ui.menu_button("Selection", |ui| {
-            if ui.button("Select all").clicked() {
-                self.submit(Command::Select(Selection::Expression("all")));
-                ui.close();
-            }
-            if ui.button("Clear").clicked() {
-                self.submit(Command::Select(Selection::Clear));
-                ui.close();
-            }
-            if ui.button("Invert").clicked() {
-                self.submit(Command::Select(Selection::Invert));
-                ui.close();
-            }
-        });
-        egui::ComboBox::from_label("Projection")
-            .selected_text(self.cam.projection.name())
-            .show_ui(ui, |ui| {
+    fn view_controls(&mut self, ui: &mut egui::Ui) {
+        ui.menu_button("View", |ui| {
+            ui.menu_button("Selection", |ui| {
+                if ui.button("Select all").clicked() {
+                    self.submit(Command::Select(Selection::Expression("all")));
+                    ui.close();
+                }
+                if ui.button("Clear").clicked() {
+                    self.submit(Command::Select(Selection::Clear));
+                    ui.close();
+                }
+                if ui.button("Invert").clicked() {
+                    self.submit(Command::Select(Selection::Invert));
+                    ui.close();
+                }
+            });
+            ui.menu_button("Projection", |ui| {
                 for mode in [ProjectionMode::Perspective, ProjectionMode::Orthographic] {
                     if ui
                         .selectable_label(self.cam.projection == mode, mode.name())
@@ -1835,6 +1938,7 @@ impl AxmolApp {
                     }
                 }
             });
+        });
     }
 
     fn representation_visible(&self, kind: Representation) -> bool {
@@ -1942,6 +2046,7 @@ impl AxmolApp {
                     .map(desktop_scene::ObjectWorkspace::render_object)
                     .collect();
                 let frame = viewport::Frame {
+                    active_node: self.loaded.as_ref().map_or(0, |file| file.node),
                     molecule,
                     active_visible,
                     camera: &self.cam,
@@ -1972,11 +2077,9 @@ impl AxmolApp {
             self.sele.needs_redraw = false;
         }
 
-        let (redraw, surface_issue) = self
-            .viewport
-            .poll_surface(ui.ctx(), self.style.surface_spacing);
+        let (redraw, surface_issues) = self.viewport.poll_surface(ui.ctx());
         self.dirty |= redraw;
-        if let Some(issue) = surface_issue {
+        for issue in surface_issues {
             self.say(issue);
         }
 
@@ -1988,9 +2091,13 @@ impl AxmolApp {
             [w, h],
             scale,
         );
-        if active_visible {
-            self.paint_named_measurements(&ui.painter().with_clip_rect(rect), rect, w, h, scale);
-        }
+        self.paint_named_measurements(
+            &ui.painter().with_clip_rect(visible_rect),
+            rect,
+            [w, h],
+            scale,
+            active_visible,
+        );
         if let (Some(ov), Some(mol)) = (&overlay, &self.mol) {
             let mid = std::array::from_fn(|axis| ov.a[axis].midpoint(ov.b[axis]));
             if let Some(s) = self.cam.project(mid, mol.center, w, h) {
@@ -2015,12 +2122,19 @@ impl AxmolApp {
             self.on_pick(pick, w, h);
         }
         let visible = capture::pixel_bounds(visible_rect, scale);
+        let ready = !redraw && !self.sele.needs_redraw && !self.viewport.surface_status_pending();
+        self.capture_viewport(ui.ctx(), visible, ready);
+        if self.dirty || self.sele.needs_redraw {
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn capture_viewport(&mut self, ctx: &egui::Context, bounds: egui::Rect, ready: bool) {
         if let Some(request) = &mut self.capture {
-            request.update(ui.ctx(), visible);
-        } else if !redraw
-            && !self.sele.needs_redraw
-            && !self.viewport.surface_status_pending()
+            request.update(ctx, bounds);
+        } else if ready
             && !self.dssp_pending()
+            && !self.imports_pending()
             && (!self.viewport_exports.is_empty()
                 || (self.shot.is_some() && self.commands.is_empty() && !self.playback.is_playing()))
         {
@@ -2030,8 +2144,8 @@ impl AxmolApp {
                 None
             };
             self.capture = Some(capture::Capture::request(
-                ui.ctx(),
-                visible,
+                ctx,
+                bounds,
                 std::mem::take(&mut self.viewport_exports),
                 window,
             ));
@@ -2039,11 +2153,8 @@ impl AxmolApp {
                 self.occluded_frames.load(Ordering::Relaxed),
             ));
         }
-        if self.dirty || self.sele.needs_redraw {
-            ui.ctx().request_repaint();
-        } else if self.capture.is_some() {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(30));
+        if self.capture.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(30));
         }
     }
 
@@ -2220,18 +2331,12 @@ impl AxmolApp {
                 gpu::SurfacePrimitive::Dot(index) => format!("dot {index}"),
             };
             self.say(format!(
-                "surface pick: {primitive} at ({x:.3}, {y:.3}, {z:.3}) Å, atom {label}"
+                "surface pick: {primitive} at ({x:.3}, {y:.3}, {z:.3}) Å, atom {label} [source #{}]",
+                hit.node
             ));
         }
         if self.measure_pick.is_some() {
-            if self.loaded.as_ref().and_then(LoadedFile::identity) == Some((object, instance)) {
-                self.record_command(&format!("measure point {}", hit.slot));
-                self.pick_measurement_atom(hit.slot, &label);
-            } else {
-                self.say(format!(
-                    "measurement uses the active object; picked {label}"
-                ));
-            }
+            self.run_command(&format!("measure point #{}:{}", hit.node, hit.slot));
             return;
         }
         self.submit(Command::Select(Selection::Toggle(hit.identity)));
@@ -2240,8 +2345,44 @@ impl AxmolApp {
 
     fn save_viewport_png(&mut self, path: impl AsRef<Path>) {
         self.viewport_exports.push(path.as_ref().to_path_buf());
-        if !self.dssp_pending() {
+        if !self.dssp_pending() && !self.imports_pending() {
             self.start_capture_deadline();
+        }
+    }
+
+    fn run_script_commands(&mut self, ctx: &egui::Context) {
+        while self.capture.is_none()
+            && self.viewport_exports.is_empty()
+            && !self.playback.is_playing()
+            && !self.dssp_pending()
+            && !self.imports_pending()
+        {
+            if !self.graph_view.visible
+                && self.viewport.aspect_ratio().is_none()
+                && self.commands.front().is_some_and(|raw| {
+                    let raw = raw.trim();
+                    let line = raw.strip_prefix("> ").unwrap_or(raw).trim();
+                    let (name, args) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+                    matches!(
+                        Command::parse(&name.to_ascii_lowercase(), args.trim()),
+                        Some(Ok(
+                            Command::Frame(..) | Command::Scene(object_panel::SceneCommand::Fit)
+                        ))
+                    )
+                })
+            {
+                // Let the viewport lay out the loaded scene before computing its fit.
+                ctx.request_repaint();
+                break;
+            }
+            let Some(command) = self.commands.pop_front() else {
+                break;
+            };
+            self.run_command(&command);
+            self.update_dssp();
+            if self.playback.is_playing() {
+                ctx.request_repaint();
+            }
         }
     }
 
@@ -2273,24 +2414,7 @@ impl AxmolApp {
     }
 }
 
-/// Named colours accepted by `color <name>`, from the target's own palette
-/// built by `ColorReset` @0x11be04 (176 name sites, 149 of them with a full
-/// RGB triple recovered instruction by instruction - see MECHANICS.md section 6
-/// and `tools/named_colors.tsv`). Evidence
-/// `ev_8aa7caf423e70a78c742f77759382a01fd536f74bac0f878a43d99f5f5c7fc7b`;
-/// label: observed. The earlier hand-written guesses are gone; only the two
-/// convenience aliases below are ours.
-fn named_color(name: &str) -> Option<[f32; 3]> {
-    let c = name.to_ascii_lowercase();
-    match c.as_str() {
-        "sel" | "selection" => return Some([0.9, 0.9, 0.25]),
-        _ => {}
-    }
-    elements::named_color(&c)
-}
-
-/// Normalises `PyMOL` selection shorthand into the grammar the crate parses:
-/// `elem` → `element`, `/C` → `chain C`, `.12` / `.10-20` → `resi …`.
+/// Normalises desktop-only slash and dot shortcuts before shared parsing.
 fn normalize_selection(expr: &str) -> String {
     let mut out = String::with_capacity(expr.len() + 8);
     // PyMOL lets you omit the subject of a distance predicate: `within 4 of
@@ -2307,10 +2431,7 @@ fn normalize_selection(expr: &str) -> String {
         if !out.is_empty() {
             out.push(' ');
         }
-        let lower = tok.to_ascii_lowercase();
-        if lower == "elem" {
-            out.push_str("element");
-        } else if let Some(rest) = tok.strip_prefix('/') {
+        if let Some(rest) = tok.strip_prefix('/') {
             out.push_str("chain ");
             out.push_str(rest);
         } else if let Some(rest) = tok.strip_prefix('.') {
@@ -2358,47 +2479,30 @@ impl eframe::App for AxmolApp {
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         let _ = frame;
 
+        if let Err(error) = self.update_imports() {
+            self.say(&error);
+            if let Some(sender) = self.startup_failure.take() {
+                let _ = sender.send(error);
+            }
+            self.commands.clear();
+            self.shot = None;
+            self.viewport_exports.clear();
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            return;
+        }
+
         // Run scripts in order and present each saved state before the next command.
         if self.capture.is_none() && self.viewport_exports.is_empty() {
             self.tick_playback(ctx);
         }
         self.update_dssp();
-        while self.capture.is_none()
-            && self.viewport_exports.is_empty()
-            && !self.playback.is_playing()
-            && !self.dssp_pending()
-        {
-            if self.viewport.aspect_ratio().is_none()
-                && self.commands.front().is_some_and(|raw| {
-                    let raw = raw.trim();
-                    let line = raw.strip_prefix("> ").unwrap_or(raw).trim();
-                    let (name, args) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-                    matches!(
-                        Command::parse(&name.to_ascii_lowercase(), args.trim()),
-                        Some(Ok(
-                            Command::Frame(..) | Command::Scene(object_panel::SceneCommand::Fit)
-                        ))
-                    )
-                })
-            {
-                // Let the viewport lay out the loaded scene before computing its fit.
-                ctx.request_repaint();
-                break;
-            }
-            let Some(command) = self.commands.pop_front() else {
-                break;
-            };
-            self.run_command(&command);
-            self.update_dssp();
-            if self.playback.is_playing() {
-                ctx.request_repaint();
-            }
-        }
-        if self.dssp_job.is_some() {
+        self.run_script_commands(ctx);
+        if self.dssp_job.is_some() || self.imports_busy() {
             ctx.request_repaint_after(std::time::Duration::from_millis(20));
         }
         if self.deadline.is_some()
             || (!self.dssp_pending()
+                && !self.imports_pending()
                 && (!self.viewport_exports.is_empty()
                     || (self.shot.is_some() && !self.playback.is_playing())))
         {
@@ -2417,7 +2521,7 @@ impl eframe::App for AxmolApp {
 
         self.draw_appearance_window(ui.ctx());
         self.draw_sequence_panel(ui);
-        egui::CentralPanel::default().show(ui, |ui| self.draw_viewport(ui));
+        egui::CentralPanel::default().show(ui, |ui| self.draw_central_view(ui));
         self.draw_settings(ui.ctx(), native);
         if !ui.input(|input| input.pointer.any_down()) {
             self.flush_control_command();
@@ -2478,7 +2582,7 @@ impl AxmolApp {
                         }
                     }
                 });
-                self.selection_projection_controls(ui);
+                self.view_controls(ui);
             });
         });
     }
@@ -2493,6 +2597,19 @@ impl AxmolApp {
         }
         panel.show(ui, |ui| {
             egui::Panel::bottom("console_input").show(ui, |ui| {
+                if self.imports_pending() || self.viewport.molecular_surface_pending() {
+                    ui.horizontal(|ui| {
+                        ui.label(if self.imports_pending() {
+                            "Importing…"
+                        } else {
+                            "Preparing surface…"
+                        });
+                        if ui.button("Cancel").clicked() {
+                            self.submit(Command::Jobs(true));
+                            ui.ctx().request_repaint();
+                        }
+                    });
+                }
                 if let Some(command) = self.console.show(ui, self.object_tree.nodes()) {
                     self.run_command(&command);
                     ui.ctx().request_repaint();
@@ -2592,7 +2709,7 @@ impl AxmolApp {
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.input_path)
-                    .hint_text("Structure, session, map or trajectory path")
+                    .hint_text("Structure, FASTA, SMILES, InChI, session, map or trajectory path")
                     .desired_width(160.0),
             );
             if ui.button("Open").clicked() {
@@ -2624,13 +2741,40 @@ impl AxmolApp {
 
     fn load_pasted_text(&mut self, ui: &mut egui::Ui) {
         ui.text_edit_singleline(&mut self.input_name);
+        let format_label = self
+            .input_format
+            .map_or_else(|| "Auto".into(), |format| format.to_string());
+        egui::ComboBox::from_label("Format")
+            .selected_text(format_label)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.input_format, None, "Auto");
+                for format in [
+                    ImportFormat::Pdb,
+                    ImportFormat::Pdbqt,
+                    ImportFormat::Pqr,
+                    ImportFormat::Mmcif,
+                    ImportFormat::Sdf,
+                    ImportFormat::Mol,
+                    ImportFormat::Mol2,
+                    ImportFormat::Cml,
+                    ImportFormat::Maestro,
+                    ImportFormat::Gro,
+                    ImportFormat::Xyz,
+                ] {
+                    ui.selectable_value(&mut self.input_format, Some(format), format.to_string());
+                }
+            });
         ui.add_sized(
             [ui.available_width(), 90.0],
-            egui::TextEdit::multiline(&mut self.input_text)
-                .hint_text("Paste PDB, mmCIF, SDF, MOL, MOL2, GRO or XYZ"),
+            egui::TextEdit::multiline(&mut self.input_text).hint_text(
+                "Paste PDB, PDBQT, PQR, mmCIF, SDF, MOL, MOL2, CML, Maestro, GRO or XYZ",
+            ),
         );
         if ui.button("Import text").clicked() && !self.input_text.is_empty() {
-            let fmt = axmol_io::detect_text_format(&self.input_text).unwrap_or(ImportFormat::Pdb);
+            let fmt = self
+                .input_format
+                .or_else(|| axmol_io::detect_text_format(&self.input_text))
+                .unwrap_or(ImportFormat::Pdb);
             let name = if self.input_name.is_empty() {
                 "pasted".to_string()
             } else {
@@ -2757,12 +2901,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let (sender, receiver) = mpsc::channel();
     let capture_window = shot.is_some();
+    let (startup_failure, startup_errors) = mpsc::channel();
     eframe::run_native(
         "AXMol",
         opts,
         Box::new(move |cc| {
             let mut app =
-                AxmolApp::new(shot, run, capture_window.then_some(sender), occluded_frames);
+                AxmolApp::new_empty(shot, run, capture_window.then_some(sender), occluded_frames);
+            if !open.as_deref().is_some_and(|path| {
+                let path = Path::new(path);
+                axmol_io::is_fasta_path(path) || axmol_io::GraphFormat::from_path(path).is_some()
+            }) {
+                app.load_demo();
+            }
             if !cpu_viewport {
                 let viewport = cc
                     .wgpu_render_state
@@ -2781,7 +2932,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             if let Some(p) = open {
-                app.execute(Command::Load(Path::new(&p)))?;
+                app.startup_failure = Some(startup_failure);
+                app.queue_startup(PathBuf::from(p))?;
             }
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             if !background_capture {
@@ -2793,6 +2945,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(Box::new(app))
         }),
     )?;
+    if let Ok(error) = startup_errors.try_recv() {
+        return Err(error.into());
+    }
     if capture_window {
         receiver
             .try_recv()
@@ -2906,10 +3061,12 @@ mod viewport_input_tests {
         };
 
         drop_files(&mut app, vec![missing.clone()]);
+        app.wait_for_imports();
         assert_eq!(app.loaded.as_ref().unwrap().name, "1tii.pdb");
         assert!(app.log.last().unwrap().contains("missing.pdb"));
 
         drop_files(&mut app, vec![missing, first, second]);
+        app.wait_for_imports();
         assert_eq!(app.loaded.as_ref().unwrap().name, "second.pdb");
         assert_eq!(app.other_objects.len(), 1);
         assert!(
@@ -2918,6 +3075,124 @@ mod viewport_input_tests {
                 .any(|line| line.starts_with("loaded 带空格 structure.pdb"))
         );
         assert!(app.log.last().unwrap().starts_with("added second.pdb"));
+
+        let fasta = dir.path().join("reference sequence.fasta");
+        std::fs::write(&fasta, ">reference\naC-N\n").unwrap();
+        drop_files(&mut app, vec![fasta]);
+        app.wait_for_imports();
+        assert_eq!(app.loaded.as_ref().unwrap().name, "second.pdb");
+        assert_eq!(app.other_objects.len(), 1);
+        assert!(
+            app.log
+                .last()
+                .unwrap()
+                .starts_with("loaded FASTA reference sequence.fasta")
+        );
+    }
+
+    #[test]
+    fn smiles_imports_keep_the_scene_and_reject_invalid_replacements() {
+        let mut app = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("two records.smi");
+        let second = dir.path().join("additional.smiles");
+        std::fs::write(&first, "CCO Ethanol\nCC(=O)O Acetic acid\n").unwrap();
+        std::fs::write(&second, "C1CCCCC1 Cyclohexane\n").unwrap();
+
+        let input = egui::RawInput {
+            dropped_files: vec![std::sync::Arc::new(DroppedPath(first))],
+            ..Default::default()
+        };
+        egui::Context::default()
+            .run_ui(input, |ui| app.open_dropped_files(ui.ctx()))
+            .drop_without_applying_deltas();
+        app.wait_for_imports();
+        assert!(app.graph_view.visible);
+        assert_eq!(app.loaded.as_ref().unwrap().name, "1tii.pdb");
+
+        app.run_command(&format!("append \"{}\"", second.display()));
+        app.wait_for_imports();
+        app.run_command("graph hide");
+        assert!(!app.graph_view.visible);
+        app.run_command("graph record 3");
+        assert!(app.graph_view.visible);
+        assert!(!app.log.last().unwrap().contains("must be between"));
+
+        app.run_command("open_smiles C1 invalid ring");
+        app.wait_for_imports();
+        assert!(app.log.last().unwrap().contains("SMILES line 1"));
+        app.run_command("graph record 3");
+        assert!(!app.log.last().unwrap().contains("must be between"));
+
+        app.run_command(r"open_smiles C/C=C\C 2-butene");
+        app.wait_for_imports();
+        assert!(
+            app.log
+                .last()
+                .unwrap()
+                .contains("1 molecular graph(s), 4 atoms")
+        );
+        app.run_command("graph record 3");
+        assert!(app.log.last().unwrap().contains("must be between 1 and 1"));
+        app.run_command("graph clear");
+        assert!(!app.graph_view.visible);
+        assert_eq!(app.loaded.as_ref().unwrap().name, "1tii.pdb");
+    }
+
+    #[test]
+    fn inchi_drop_keeps_the_scene_and_mixes_with_smiles() {
+        let mut app = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ethanol.inchi");
+        let ethanol = "InChI=1S/C2H6O/c1-2-3/h3H,2H2,1H3";
+        std::fs::write(&path, format!("{ethanol} Ethanol")).unwrap();
+        let input = egui::RawInput {
+            dropped_files: vec![std::sync::Arc::new(DroppedPath(path.clone()))],
+            ..Default::default()
+        };
+        egui::Context::default()
+            .run_ui(input, |ui| app.open_dropped_files(ui.ctx()))
+            .drop_without_applying_deltas();
+        app.wait_for_imports();
+        assert!(app.graph_view.visible);
+        assert!(
+            app.log
+                .last()
+                .unwrap()
+                .contains("loaded InChI ethanol.inchi")
+        );
+
+        app.run_command("open_smiles CC Ethane");
+        app.wait_for_imports();
+        app.run_command(&format!("append \"{}\"", path.display()));
+        app.wait_for_imports();
+        assert!(
+            app.log
+                .last()
+                .unwrap()
+                .contains("loaded InChI ethanol.inchi")
+        );
+
+        app.run_command("open_inchi LFQSCWFLJHTTHZ-UHFFFAOYSA-N");
+        app.wait_for_imports();
+        assert!(app.log.last().unwrap().contains("InChI line 1"));
+        app.run_command("graph record 2");
+        assert_eq!(app.log.last().unwrap(), "> graph record 2");
+        assert!(app.graph_view.visible);
+
+        app.run_command(&format!("open_inchi {ethanol} Ethanol"));
+        app.wait_for_imports();
+        assert!(
+            app.log
+                .last()
+                .unwrap()
+                .contains("loaded InChI console input")
+        );
+        app.run_command("graph record 2");
+        assert!(app.log.last().unwrap().contains("between 1 and 1"));
+        app.run_command("graph hide");
+        assert!(!app.graph_view.visible);
+        assert_eq!(app.loaded.as_ref().unwrap().name, "1tii.pdb");
     }
 
     #[test]
@@ -3218,3 +3493,6 @@ mod viewport_input_tests {
         assert_eq!(app.cam.zoom.to_bits(), replay.cam.zoom.to_bits());
     }
 }
+
+#[cfg(test)]
+mod scalar_color_tests;

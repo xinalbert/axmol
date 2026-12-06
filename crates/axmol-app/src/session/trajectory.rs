@@ -5,7 +5,9 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use axmol_io::{ImportResult, ImportedStructure, session::StructureIds};
+use axmol_io::{
+    ImportResult, ImportedStructure, MdcrdBox, TrajectoryFormat, session::StructureIds,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
@@ -58,6 +60,7 @@ impl ExternalXtc {
         session: &Path,
         result: &mut ImportResult,
         ids: &[StructureIds],
+        cancel: &crate::jobs::Cancellation,
     ) -> Result<(), String> {
         if self.sha256.len() != 64
             || !self
@@ -82,8 +85,12 @@ impl ExternalXtc {
             ));
         }
         let path = session_directory(session).join(self.path.split('/').collect::<PathBuf>());
+        let prepared = result
+            .trajectory_binding(record, &path, TrajectoryFormat::Xtc, MdcrdBox::Auto)
+            .and_then(|binding| binding.prepare(&|| cancel.is_cancelled()))
+            .map_err(|error| error.to_string())?;
         result
-            .attach_indexed_xtc(record, &path)
+            .install_trajectory(record, prepared)
             .map_err(|error| error.to_string())?;
         let structure = &result.structures()[record];
         let source = structure
@@ -96,7 +103,7 @@ impl ExternalXtc {
             ));
         }
         let sha256 = source
-            .indexed_sha256(&path)
+            .indexed_sha256_cancellable(&path, &|| cancel.is_cancelled())
             .map_err(|error| format!("XTC {}: {error}", path.display()))?;
         if sha256 != self.sha256 {
             return Err(format!(

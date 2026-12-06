@@ -70,6 +70,7 @@ fn keeps_the_displayed_xtc_frame_when_the_file_changes() {
     )
     .unwrap();
     app.attach_trajectory(&source).unwrap();
+    app.wait_for_imports();
     app.activate_record(0, 1).unwrap();
     let distance = Measurement::Distance([0, 1]);
     let session = dir.path().join("saved.axmol");
@@ -94,6 +95,7 @@ fn keeps_the_displayed_xtc_frame_when_the_file_changes() {
     reopened
         .session_command(crate::session::SessionCommand::Open(&session))
         .unwrap();
+    reopened.wait_for_imports();
     assert_eq!(reopened.loaded.as_ref().unwrap().active, Some((0, 1)));
     assert!((reopened.measurement_value(distance).unwrap() - before).abs() < 1e-12);
 }
@@ -105,7 +107,7 @@ fn pick_completion_and_undo_preserve_edit_order() {
     app.measure_pick = Some(PickDraft {
         kind: Kind::Angle,
         name: "bend".into(),
-        slots: Vec::new(),
+        endpoints: Vec::new(),
     });
     for slot in [2, 1, 0] {
         app.on_pick(

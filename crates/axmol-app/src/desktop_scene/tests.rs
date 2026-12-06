@@ -118,8 +118,42 @@ fn camera_commands_fit_visible_scene_targets_and_preserve_focus() {
     assert_eq!(app.loaded.as_ref().unwrap().node, active);
 }
 
+#[test]
+fn center_command_moves_the_camera_target_without_changing_zoom_or_orientation() {
+    let mut app = two_objects();
+    app.cam.set_angles(0.35, -0.2);
+    app.cam.zoom = 1.75;
+    app.cam.pan = [32.0, -18.0];
+    app.cam.target = Some([3.0, 0.0, 0.0]);
+    let left = app.other_objects[0].file.node;
+    let axes = app.cam.axes;
+    let distance = app.cam.distance;
+    let zoom = app.cam.zoom;
+
+    app.run_command(&format!("center #{left}"));
+
+    assert_eq!(app.cam.target, Some([-3.0, 0.0, 0.0]));
+    assert_eq!(app.cam.pan.map(f32::to_bits), [0; 2]);
+    assert_eq!(app.cam.axes, axes);
+    assert_eq!(app.cam.distance.to_bits(), distance.to_bits());
+    assert_eq!(app.cam.zoom.to_bits(), zoom.to_bits());
+    assert!(
+        app.log
+            .last()
+            .unwrap()
+            .contains(&format!("> center #{left}"))
+    );
+
+    app.run_command("centre all");
+    assert!(app.cam.target.unwrap()[0].abs() < 1.0);
+    assert_eq!(app.cam.axes, axes);
+    assert_eq!(app.cam.distance.to_bits(), distance.to_bits());
+    assert_eq!(app.cam.zoom.to_bits(), zoom.to_bits());
+}
+
 fn frame<'a>(app: &'a AxmolApp, additional: &'a [RenderObject<'a>]) -> viewport::Frame<'a> {
     viewport::Frame {
+        active_node: app.loaded.as_ref().unwrap().node,
         active_visible: true,
         molecule: app.mol.as_ref().unwrap(),
         camera: &app.cam,
@@ -322,6 +356,7 @@ fn sele_picks_and_commands_share_a_scene_selection() {
     app.run_command("unselect");
     assert_eq!(app.selection_count(), 0);
     app.run_command(&format!("open_session \"{}\"", path.display()));
+    app.wait_for_imports();
     assert_eq!(app.selection_count(), 2);
     assert_eq!(app.mol.as_ref().unwrap().selected, [true, false, false]);
     assert_eq!(app.other_objects[0].molecule.selected, [true]);
@@ -381,7 +416,8 @@ fn metal_pick_readback_resolves_both_objects_with_serial_seven() {
     let additional = [app.other_objects[0].render_object()];
     let frame = frame(&app, &additional);
     let (primitives, sweeps) = frame.geometry().unwrap();
-    let (adapter, device, queue) = gpu::tests::device();
+    let (adapter, device, queue) =
+        gpu::offscreen::request_device(eframe::wgpu::Features::empty()).unwrap();
     let mut renderer = gpu::Renderer::new(&adapter, &device).unwrap();
     let mut targets = gpu::Targets::new(&device, SIZE).unwrap();
     renderer.upload(&device, &queue, &primitives).unwrap();
@@ -400,9 +436,9 @@ fn metal_pick_readback_resolves_both_objects_with_serial_seven() {
     renderer.encode(&device, &mut encoder, &mut targets, frame.style, None);
     queue.submit([encoder.finish()]);
     let picks = [[80, 96], [176, 96]].map(|pixel| targets.request_pick(&device, &queue, pixel));
-    gpu::tests::wait(&device);
+    gpu::offscreen::wait(&device, None).unwrap();
     let [left, right] = picks.map(|pick| {
-        let id = pick.try_get().unwrap().unwrap().unwrap();
+        let id = pick.try_get_hit().unwrap().unwrap().unwrap().slot;
         app.resolve_pick(id).unwrap()
     });
     assert!(left.label.contains("C1"));
@@ -411,6 +447,172 @@ fn metal_pick_readback_resolves_both_objects_with_serial_seven() {
     assert_ne!(left.identity.atom(), right.identity.atom());
     assert_ne!(left.identity.object(), right.identity.object());
     assert_ne!(left.identity.instance(), right.identity.instance());
+}
+
+#[test]
+#[ignore = "requires a native wgpu adapter with float blending"]
+fn surface_picks_follow_the_source_after_focus_and_visibility_changes() {
+    use eframe::egui_wgpu::{RenderState, Renderer, RendererOptions, SurfaceConfig};
+    use egui::{Pos2, Rect, pos2};
+
+    let mut app = two_objects();
+    app.style.spheres = false;
+    app.style.sticks = false;
+    app.style.surface = true;
+    app.style.surface_opacity = 0.5;
+    let left = &mut app.other_objects[0].style;
+    left.spheres = false;
+    left.sticks = false;
+    left.surface = true;
+    let (adapter, device, queue) =
+        gpu::offscreen::request_device(eframe::wgpu::Features::empty()).unwrap();
+    let target_format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut view = viewport::Viewport::with_gpu(RenderState {
+        available_adapters: vec![adapter.clone()],
+        adapter,
+        instance: wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle()),
+        device: device.clone(),
+        queue,
+        target_format,
+        renderer: Arc::new(egui::mutex::RwLock::new(Renderer::new(
+            &device,
+            target_format,
+            RendererOptions::default(),
+        ))),
+        surface_config: SurfaceConfig::LOW_LATENCY,
+    })
+    .unwrap();
+    assert_eq!(view.supports_surface_transparency(), Some(true));
+    let layout = viewport::Layout::new(Rect::from_min_max(Pos2::ZERO, pos2(256.0, 192.0)), 1.0);
+    view.set_layout(layout);
+    let ctx = egui::Context::default();
+    for (focus, right_visible) in [("2", true), ("1", true), ("2", false)] {
+        app.focus_object(Some(focus)).unwrap();
+        if !right_visible {
+            app.run_command("scene hide 2");
+        }
+        let additional = [app.other_objects[0].render_object()];
+        let mut frame = frame(&app, &additional);
+        frame.active_visible = right_visible;
+        draw_finished_surfaces(&mut view, &ctx, &device, &frame);
+        for pixel in [pos2(80.0, 96.0), pos2(176.0, 96.0)] {
+            assert!(view.click(layout, pixel).is_none());
+        }
+        gpu::offscreen::wait(&device, None).unwrap();
+        let [left, right] = [(); 2].map(|()| view.poll_pick(&ctx).unwrap());
+        assert_eq!(
+            app.resolve_pick(left.result.unwrap().unwrap())
+                .unwrap()
+                .node,
+            1
+        );
+        assert!(matches!(
+            left.surface.unwrap().primitive,
+            gpu::SurfacePrimitive::Triangle(_)
+        ));
+        if right_visible {
+            assert_eq!(
+                app.resolve_pick(right.result.unwrap().unwrap())
+                    .unwrap()
+                    .node,
+                2
+            );
+            assert!(matches!(
+                right.surface.unwrap().primitive,
+                gpu::SurfacePrimitive::Triangle(_)
+            ));
+        } else {
+            assert!(right.result.unwrap().is_none());
+        }
+    }
+    app.run_command("scene show 2");
+    for (direction, source) in [("right", 2), ("left", 1)] {
+        app.run_command(&format!("view {direction}"));
+        let additional = [app.other_objects[0].render_object()];
+        draw_finished_surfaces(&mut view, &ctx, &device, &frame(&app, &additional));
+        assert!(view.click(layout, pos2(128.0, 96.0)).is_none());
+        gpu::offscreen::wait(&device, None).unwrap();
+        let hit = view.poll_pick(&ctx).unwrap();
+        assert_eq!(
+            app.resolve_pick(hit.result.unwrap().unwrap()).unwrap().node,
+            source
+        );
+    }
+}
+
+fn draw_finished_surfaces(
+    view: &mut viewport::Viewport,
+    ctx: &egui::Context,
+    device: &wgpu::Device,
+    frame: &viewport::Frame<'_>,
+) {
+    assert_eq!(view.render(ctx, frame, true, false, true), None);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        gpu::offscreen::wait(device, None).unwrap();
+        let (redraw, issues) = view.poll_surface(ctx);
+        assert!(issues.is_empty(), "{issues:?}");
+        if redraw {
+            assert_eq!(view.render(ctx, frame, false, false, true), None);
+        } else if !view.surface_status_pending() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "surface did not finish"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn measurement_picks_span_sources_and_replay_the_logged_references() {
+    let mut app = two_objects();
+    app.run_command("measure pick gap distance");
+    for slot in [1, 0] {
+        app.on_pick(
+            viewport::Pick {
+                pixel: [128, 96],
+                result: Ok(Some(slot)),
+                surface: None,
+            },
+            256.0,
+            192.0,
+        );
+    }
+    assert_eq!(app.loaded.as_ref().unwrap().node, 2);
+    assert_eq!(app.selection_count(), 0);
+    let gap = app.scene_measurements["gap"];
+    assert_eq!(
+        gap.slots()
+            .iter()
+            .map(|point| point.source)
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
+    assert_eq!(
+        app.scene_measurement_value(gap).unwrap().to_bits(),
+        6.0_f64.to_bits()
+    );
+    for command in ["measure point #1:0", "measure point #2:0"] {
+        assert!(app.log.iter().any(|line| line == &format!("> {command}")));
+    }
+    app.run_command("scene undo");
+    assert!(app.scene_measurements.is_empty());
+    app.run_command("scene focus 1");
+    app.run_command("measure pick gap distance");
+    app.run_command("measure point #1:0");
+    app.run_command("measure point #2:0");
+    assert_eq!(app.scene_measurements["gap"], gap);
+    app.run_command("measure delete scene gap");
+    app.run_command("scene undo");
+    assert_eq!(app.scene_measurements["gap"], gap);
+    app.run_command("scene hide 1");
+    assert!(app.scene_measurement_value(gap).is_ok());
+    assert!(
+        app.scene_measurement_display_position(gap.slots()[0])
+            .is_none()
+    );
 }
 
 #[test]

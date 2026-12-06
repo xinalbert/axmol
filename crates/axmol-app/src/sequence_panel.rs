@@ -1,4 +1,6 @@
-//! Compact sequence strip for the active structure record.
+//! Compact sequence view for structures and imported FASTA references.
+
+mod fasta;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -11,7 +13,7 @@ use crate::{
     AxmolApp, LoadedFile, command::Command, object_panel::SceneCommand, selection::is_water_residue,
 };
 
-pub(super) const HELP: &str = "sequence show|hide | sequence height N | sequence select|add|toggle POS[-POS] ...   use sequence positions, starting at 1";
+pub(super) const HELP: &str = "sequence show|hide | sequence height N | sequence fasta|structure | sequence record N | sequence clear (clear FASTA) | sequence select|add|toggle POS[-POS] ... (structure positions start at 1)";
 
 const RESIDUE_WIDTH: f32 = 12.0;
 const ROW_HEIGHT: f32 = 25.0;
@@ -21,6 +23,10 @@ const NUMBER_INTERVAL: usize = 10;
 pub(super) enum SequenceCommand<'a> {
     Panel(bool),
     Height(f32),
+    Fasta,
+    Structure,
+    FastaRecord(usize),
+    ClearFasta,
     Select(Mode, &'a str),
     Range(Mode, usize, usize),
 }
@@ -37,6 +43,10 @@ impl<'a> SequenceCommand<'a> {
         let action = match self {
             Self::Panel(show) => crate::command::show_hide(show).into(),
             Self::Height(height) => format!("height {height}"),
+            Self::Fasta => "fasta".into(),
+            Self::Structure => "structure".into(),
+            Self::FastaRecord(record) => format!("record {record}"),
+            Self::ClearFasta => "clear".into(),
             Self::Select(mode, positions) => format!("{} {positions}", mode.name()),
             Self::Range(mode, start, end) => {
                 format!("{} {}-{}", mode.name(), start.min(end), start.max(end))
@@ -57,6 +67,13 @@ impl<'a> SequenceCommand<'a> {
                 .filter(|height| height.is_finite() && *height > 0.0)
                 .map(Self::Height)
                 .ok_or_else(|| "usage: sequence height <positive number>".into()),
+            ("fasta", "") => Ok(Self::Fasta),
+            ("structure", "") => Ok(Self::Structure),
+            ("record", value) => value
+                .parse::<usize>()
+                .map(Self::FastaRecord)
+                .map_err(|_| "usage: sequence record <1-based FASTA record number>".into()),
+            ("clear", "") => Ok(Self::ClearFasta),
             ("select", _) => Ok(Self::Select(Mode::Replace, positions)),
             ("add", _) => Ok(Self::Select(Mode::Add, positions)),
             ("toggle", _) => Ok(Self::Select(Mode::Toggle, positions)),
@@ -80,6 +97,8 @@ type RecordKey = (ObjectKey, InstanceKey, TopologyId, TopologyRevision);
 pub(super) struct SequencePanel {
     pub(super) open: bool,
     height: Option<f32>,
+    fasta: fasta::FastaPanel,
+    show_fasta: bool,
     record: Option<RecordKey>,
     entries: Vec<Entry>,
     rows: Vec<ChainRow>,
@@ -92,6 +111,8 @@ impl Default for SequencePanel {
         Self {
             open: true,
             height: None,
+            fasta: fasta::FastaPanel::default(),
+            show_fasta: false,
             record: None,
             entries: Vec::new(),
             rows: Vec::new(),
@@ -223,6 +244,14 @@ fn build_entries(topology: &Topology) -> (Vec<Entry>, Vec<ChainRow>) {
 }
 
 impl SequencePanel {
+    pub(super) fn show_structure(&mut self) {
+        self.show_fasta = false;
+    }
+
+    fn showing_fasta(&self, has_structure: bool) -> bool {
+        !self.fasta.is_empty() && (self.show_fasta || !has_structure)
+    }
+
     fn refresh(&mut self, active: Option<(ObjectKey, InstanceKey, &Topology)>) {
         let key = active.map(|(object, instance, topology)| {
             (object, instance, topology.identity(), topology.revision())
@@ -249,6 +278,21 @@ impl SequencePanel {
 }
 
 impl AxmolApp {
+    pub(super) fn load_fasta(
+        &mut self,
+        records: Vec<axmol_io::FastaRecord>,
+        name: &str,
+        mode: crate::import_jobs::Mode,
+    ) -> Result<(), String> {
+        let count = records.len();
+        self.sequence_panel.fasta.load(records, name, mode)?;
+        self.sequence_panel.open = true;
+        self.sequence_panel.show_fasta = true;
+        self.sequence_panel.drag = None;
+        self.say(format!("loaded FASTA {name}: {count} sequence record(s)"));
+        Ok(())
+    }
+
     fn refresh_sequence(&mut self) {
         let active = self
             .loaded
@@ -271,14 +315,41 @@ impl AxmolApp {
                 self.sequence_panel.height = Some(height);
                 return Ok(());
             }
+            SequenceCommand::Fasta | SequenceCommand::FastaRecord(_) => {
+                if self.sequence_panel.fasta.is_empty() {
+                    return Err("open a FASTA file first".into());
+                }
+                if let SequenceCommand::FastaRecord(record) = command {
+                    self.sequence_panel.fasta.select(record)?;
+                }
+                self.sequence_panel.open = true;
+                self.sequence_panel.show_fasta = true;
+                self.sequence_panel.drag = None;
+                return Ok(());
+            }
+            SequenceCommand::Structure => {
+                if self.mol.is_none() {
+                    return Err("load a molecule first".into());
+                }
+                self.sequence_panel.open = true;
+                self.sequence_panel.show_structure();
+                return Ok(());
+            }
+            SequenceCommand::ClearFasta => {
+                self.sequence_panel.fasta = fasta::FastaPanel::default();
+                self.sequence_panel.show_structure();
+                return Ok(());
+            }
             SequenceCommand::Select(mode, positions) => (mode, positions),
             SequenceCommand::Range(mode, first, last) => {
+                self.require_structure_sequence()?;
                 self.refresh_sequence();
                 let entries = self.sequence_panel.keys(first, last)?;
                 let keys = entries.iter().map(|entry| entry.residue).collect();
                 return self.select_sequence_residues(mode, &keys);
             }
         };
+        self.require_structure_sequence()?;
         self.refresh_sequence();
         if positions.is_empty() {
             return Err(HELP.into());
@@ -294,6 +365,15 @@ impl AxmolApp {
             keys.extend(entries.iter().map(|entry| entry.residue));
         }
         self.select_sequence_residues(mode, &keys)
+    }
+
+    fn require_structure_sequence(&self) -> Result<(), String> {
+        if self.sequence_panel.showing_fasta(self.mol.is_some()) {
+            return Err(
+                "sequence selection uses structure chains. Switch with sequence structure".into(),
+            );
+        }
+        Ok(())
     }
 
     fn select_sequence_residues(
@@ -338,22 +418,28 @@ impl AxmolApp {
     }
 
     pub(super) fn draw_sequence_panel(&mut self, ui: &mut Ui) {
-        if !self.sequence_panel.open || self.mol.is_none() {
+        let has_structure = self.mol.is_some();
+        let fasta = self.sequence_panel.showing_fasta(has_structure);
+        if !self.sequence_panel.open || (!has_structure && !fasta) {
             return;
         }
-        self.refresh_sequence();
-        let Some(mol) = &self.mol else { return };
+        if !fasta {
+            self.refresh_sequence();
+        }
         let mut focus = None;
         let active = self.loaded.as_ref().map(|file| file.node);
         let max_height = (ui.available_height() * 0.65).max(1.0);
-        let min_height = (ROW_HEIGHT + 12.0).min(max_height);
-        let default_height = self
-            .sequence_panel
-            .rows
-            .last()
-            .map_or(ROW_HEIGHT, |row| row.top + ROW_HEIGHT)
-            .min(3.0 * ROW_HEIGHT)
-            + 12.0;
+        let min_height = if fasta { 52.0 } else { ROW_HEIGHT + 12.0 }.min(max_height);
+        let default_height = if fasta {
+            112.0
+        } else {
+            self.sequence_panel
+                .rows
+                .last()
+                .map_or(ROW_HEIGHT, |row| row.top + ROW_HEIGHT)
+                .min(3.0 * ROW_HEIGHT)
+                + 12.0
+        };
         let mut panel = egui::Panel::top("sequence_panel")
             .resizable(true)
             .min_size(min_height)
@@ -365,6 +451,10 @@ impl AxmolApp {
         }
         let edit = panel
             .show(ui, |ui| {
+                if fasta {
+                    return self.sequence_panel.fasta.draw(ui, has_structure);
+                }
+                let mol = self.mol.as_ref()?;
                 let edit = ui
                     .horizontal_top(|ui| {
                         let name = active
@@ -393,6 +483,9 @@ impl AxmolApp {
                                     }
                                 }
                             });
+                        if !self.sequence_panel.fasta.is_empty() && ui.button("FASTA").clicked() {
+                            return Some(SequenceCommand::Fasta);
+                        }
                         self.sequence_panel.draw_strip(ui, mol)
                     })
                     .inner;
@@ -782,6 +875,7 @@ mod tests {
         let path = dir.path().join("other.xyz");
         std::fs::write(&path, "1\nOther molecule\nHe 0.0 0.0 0.0\n").unwrap();
         app.execute(Command::Append(&path)).unwrap();
+        app.wait_for_imports();
         app.run_command("sequence add 1");
         assert_eq!(mask(&app), &[true]);
         assert_eq!(app.selection_count(), 4);
