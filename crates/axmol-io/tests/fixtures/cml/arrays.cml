@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Two independent structures. Atom IDs are scoped to their molecule. -->
+<c:cml xmlns:c="http://www.xml-cml.org/schema">
+  <c:moleculeList>
+    <c:molecule id="m1" title="Benzene &amp; ring coordinates">
+      <c:atomArray atomID="C.1 C.2 C.3 C.4 C.5 C.6" elementType="C C C C C C"
+          x3="1.4 0.7 -0.7 -1.4 -0.7 0.7" y3="0 1.212 1.212 0 -1.212 -1.212"
+          z3="2 2 2 2 2 2" x2="10 11 12 13 14 15" y2="10 11 12 13 14 15"/>
+      <c:bondArray atomRef1="C.1 C.2 C.3 C.4 C.5 C.6"
+          atomRef2="C.2 C.3 C.4 C.5 C.6 C.1" order="A A A A A A"/>
+    </c:molecule>
+    <c:molecule id="m2" title="Unbonded neon">
+      <c:atomArray atomID="C.1 Ne_b" elementType="Ne Ne"
+          x3="0 1" y3="0 0" z3="0.5 0.5"/>
+    </c:molecule>
+  </c:moleculeList>
+</c:cml>

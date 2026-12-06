@@ -282,6 +282,7 @@ fn mdl_atom(
     Ok(Atom {
         line,
         id,
+        source_id: None,
         name: symbol.to_owned(),
         element: element(element_symbol, line, diagnostics),
         position: position(format, line, coordinates)?,

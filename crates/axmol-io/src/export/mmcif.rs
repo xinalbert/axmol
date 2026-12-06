@@ -1,4 +1,9 @@
-use std::{collections::HashSet, fmt::Display, io::Write, ops::Range};
+use std::{
+    collections::{BTreeSet, HashSet},
+    fmt::Display,
+    io::Write,
+    ops::Range,
+};
 
 use axmol_core::{BondKind, BondOrder, BondSource, UnitCell};
 
@@ -97,6 +102,9 @@ pub(super) fn write(
         }
     }
     write_connections(writer, structure, &labels, serials)?;
+    if structure.suppressed_bonds().is_empty() {
+        write_component_bonds(writer, structure, &labels, serials)?;
+    }
     writeln!(writer, "#")?;
     Ok(())
 }
@@ -182,10 +190,13 @@ fn write_connections(
 ) -> Result<()> {
     let topology = structure.topology();
     let bonds = topology.bonds().iter().filter_map(|bond| {
-        (bond.source() == BondSource::ExplicitFile)
-            .then(|| bond_serials(topology, bond, serials))
-            .flatten()
-            .map(|endpoints| (bond, endpoints))
+        // A shared component template could recreate an instance-specific deletion.
+        (bond.source() == BondSource::ExplicitFile
+            || (bond.source() == BondSource::ComponentDictionary
+                && !structure.suppressed_bonds().is_empty()))
+        .then(|| bond_serials(topology, bond, serials))
+        .flatten()
+        .map(|endpoints| (bond, endpoints))
     });
     let mut bonds = bonds.peekable();
     if bonds.peek().is_none() {
@@ -223,6 +234,79 @@ fn write_connections(
         write_values(writer, first)?;
         write_values(writer, second)?;
         writeln!(writer, "{order}")?;
+    }
+    Ok(())
+}
+
+fn write_component_bonds(
+    writer: &mut dyn Write,
+    structure: &ImportedStructure,
+    labels: &[AtomLabel<'_>],
+    serials: &[Option<usize>],
+) -> Result<()> {
+    let topology = structure.topology();
+    let mut component_bonds = BTreeSet::new();
+    for bond in topology
+        .bonds()
+        .iter()
+        .filter(|bond| bond.source() == BondSource::ComponentDictionary)
+    {
+        let Some([first, second]) = bond_serials(topology, bond, serials) else {
+            continue;
+        };
+        let first_atom = topology
+            .atom(bond.atom_a())
+            .ok_or_else(|| invalid(format!("{} has no topology atom", bond.atom_a())))?;
+        let second_atom = topology
+            .atom(bond.atom_b())
+            .ok_or_else(|| invalid(format!("{} has no topology atom", bond.atom_b())))?;
+        if first_atom.residue() != second_atom.residue() {
+            continue;
+        }
+        let first_label = &labels[first - 1];
+        let second_label = &labels[second - 1];
+        if first_label.residue != second_label.residue {
+            continue;
+        }
+        let (first_name, second_name) = if first_label.atom <= second_label.atom {
+            (first_label.atom, second_label.atom)
+        } else {
+            (second_label.atom, first_label.atom)
+        };
+        let (order, aromatic) = match bond.order() {
+            BondOrder::Unknown => ("?", "N"),
+            BondOrder::Single => ("sing", "N"),
+            BondOrder::Double => ("doub", "N"),
+            BondOrder::Triple => ("trip", "N"),
+            BondOrder::Aromatic => ("arom", "Y"),
+        };
+        component_bonds.insert((
+            first_label.residue.to_owned(),
+            first_name.to_owned(),
+            second_name.to_owned(),
+            order,
+            aromatic,
+        ));
+    }
+    if component_bonds.is_empty() {
+        return Ok(());
+    }
+    writeln!(
+        writer,
+        "#\nloop_\n_chem_comp_bond.comp_id\n_chem_comp_bond.atom_id_1\n_chem_comp_bond.atom_id_2\n_chem_comp_bond.value_order\n_chem_comp_bond.pdbx_aromatic_flag"
+    )?;
+    for (component, first, second, order, aromatic) in component_bonds {
+        write_values(
+            writer,
+            [
+                Some(component.as_str()),
+                Some(first.as_str()),
+                Some(second.as_str()),
+                Some(order),
+                Some(aromatic),
+            ],
+        )?;
+        writeln!(writer)?;
     }
     Ok(())
 }

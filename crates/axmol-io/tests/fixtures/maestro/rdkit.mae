@@ -1,0 +1,88 @@
+ {
+  s_m_m2io_version
+  :::
+  2.0.0
+}
+
+f_m_ct {
+  i_m_ct_stereo_status
+  s_m_title
+  :::
+  1
+  "Sodium \"acetate\""
+  m_atom[5] {
+    # First column is Index #
+    r_m_x_coord
+    r_m_y_coord
+    r_m_z_coord
+    i_m_atomic_number
+    i_m_formal_charge
+    :::
+    1 0.000000 0.000000 0.250000 6 0
+    2 1.500000 0.000000 0.250000 6 0
+    3 2.200000 1.050000 0.250000 8 0
+    4 2.200000 -1.050000 0.250000 8 -1
+    5 -2.000000 -0.500000 0.750000 11 1
+    :::
+  }
+  m_bond[3] {
+    # First column is Index #
+    i_m_from
+    i_m_order
+    i_m_to
+    :::
+    1 1 1 2
+    2 2 2 3
+    3 2 1 4
+    :::
+  }
+}
+
+f_m_ct {
+  i_m_ct_stereo_status
+  s_m_title
+  :::
+  1
+  Ethyne
+  m_atom[2] {
+    # First column is Index #
+    r_m_x_coord
+    r_m_y_coord
+    r_m_z_coord
+    i_m_atomic_number
+    i_m_formal_charge
+    :::
+    1 0.000000 0.000000 -0.500000 6 0
+    2 1.200000 0.000000 -0.500000 6 0
+    :::
+  }
+  m_bond[1] {
+    # First column is Index #
+    i_m_from
+    i_m_order
+    i_m_to
+    :::
+    1 1 3 2
+    :::
+  }
+}
+
+f_m_ct {
+  i_m_ct_stereo_status
+  s_m_title
+  :::
+  1
+  Neon
+  m_atom[1] {
+    # First column is Index #
+    r_m_x_coord
+    r_m_y_coord
+    r_m_z_coord
+    i_m_atomic_number
+    i_m_formal_charge
+    :::
+    1 0.000000 0.000000 0.000000 10 0
+    :::
+  }
+}
+

@@ -1,0 +1,41 @@
+# Independent fixture with multi-line values and both directions of one bond. #
+{
+  s_ax_writer
+  s_m_m2io_version
+  :::
+  "AXMol fixture"
+  2.0.0
+}
+f_m_ct {
+  s_m_title
+  s_ax_note
+  :::
+  "Residue and chain fields"
+  "Embedded punctuation { } and :::"
+  m_bond[3] {
+    i_m_order i_m_to i_m_from
+    :::
+    1 1 2 1
+    2 1 1 2
+    3 2 3 2
+    :::
+  }
+  m_atom[4] {
+    i_m_atomic_number
+    r_m_z_coord r_m_x_coord r_m_y_coord
+    s_m_pdb_atom_name s_m_pdb_residue_name s_m_chain_name
+    i_m_residue_number s_m_insertion_code
+    i_m_formal_charg r_m_charge1 i_m_mmod_type b_m_pdb_hetatm
+    :::
+    1 7 0 0 0 " N  " ALA B -2 A 0 -0.2 22 0
+    2 6 0 1.45 0 " CA " ALA B -2 A 0 <> 3 0
+    3 6 0 2.01 1.1 " C  " ALA B -2 A 0
+      0.19 3 0
+    4 8 0 1.5 2.12 " O  " HOH W 7 " " -1 <> <> 1
+    :::
+  }
+  ax_example {
+    s_ax_text ::: "}"
+    ax_nested[1] { s_ax_text ::: 1 ":::" ::: }
+  }
+}

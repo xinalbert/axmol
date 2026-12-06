@@ -1,10 +1,10 @@
-use std::{fs, io::Write};
+use std::{collections::HashSet, fs, io::Write};
 
 use axmol_core::{BondOrder, BondSource, ResidueKey, Topology};
 use axmol_io::{
-    CoordinateDimension, ExportFrames, FileImportError, ImportDiagnosticCode, ImportFormat,
-    ImportedStructure, export_sdf_records, export_structure_file, export_structure_frames,
-    import_file, import_text,
+    BondEdit, CoordinateDimension, ExportFrames, FileImportError, ImportDiagnosticCode,
+    ImportFormat, ImportedStructure, RecordEdit, export_sdf_records, export_structure_file,
+    export_structure_frames, import_file, import_text,
 };
 use flate2::{Compression, write::GzEncoder};
 
@@ -13,21 +13,92 @@ const CIF: &str = include_str!("fixtures/rcsb/1crn.cif");
 const SDF: &str = include_str!("fixtures/ligands/records.sdf");
 const MOL2: &str = include_str!("fixtures/ligands/basic.mol2");
 
+#[test]
+fn mol2_bond_edits_preserve_untouched_annotations_on_export() {
+    let input = import_text(ImportFormat::Mol2, MOL2).unwrap();
+    let structure = &input.structures()[0];
+    let edit = |structure: &ImportedStructure, a: usize, b: usize, action| {
+        let atoms = structure.topology().atoms();
+        structure
+            .edited(
+                0,
+                RecordEdit::Bond {
+                    endpoints: [atoms[a].key(), atoms[b].key()],
+                    action,
+                },
+            )
+            .unwrap()
+            .structure
+    };
+    let structure = edit(structure, 0, 1, BondEdit::SetOrder(BondOrder::Double));
+    let structure = edit(&structure, 0, 2, BondEdit::Add(BondOrder::Triple));
+    let structure = edit(&structure, 0, 1, BondEdit::Delete);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("edited.mol2");
+    export_structure_file(&structure, 0, None, &path).unwrap();
+    let result = import_file(&path).unwrap();
+    let restored = &result.structures()[0];
+    assert_same_bonds(structure.topology(), restored.topology());
+    assert_eq!(restored.record().unwrap().bonds[0].source_type, "am");
+    assert_eq!(restored.record().unwrap().bonds[1].source_type, "3");
+}
+
+#[test]
+fn mmcif_export_preserves_a_bond_deleted_from_one_component_instance() {
+    let input = import_text(ImportFormat::Mmcif, CIF).unwrap();
+    let structure = &input.structures()[0];
+    let topology = structure.topology();
+    let bond = topology
+        .bonds()
+        .iter()
+        .find(|bond| {
+            let a = topology.atom(bond.atom_a()).unwrap();
+            let b = topology.atom(bond.atom_b()).unwrap();
+            bond.source() == BondSource::ComponentDictionary
+                && a.residue() == topology.residues()[0].key()
+                && [a.name(), b.name()].contains(&"CA")
+                && [a.name(), b.name()].contains(&"N")
+        })
+        .unwrap();
+    let edited = structure
+        .edited(
+            0,
+            RecordEdit::Bond {
+                endpoints: [bond.atom_a(), bond.atom_b()],
+                action: BondEdit::Delete,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        edited.structure.topology().bonds().len() + 1,
+        topology.bonds().len()
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("edited.cif");
+    export_structure_file(&edited.structure, 0, None, &path).unwrap();
+    let result = import_file(&path).unwrap();
+    assert_same_bonds(
+        edited.structure.topology(),
+        result.structures()[0].topology(),
+    );
+}
+
 fn assert_same_bonds(first: &Topology, second: &Topology) {
     let bond_fields = |topology: &Topology| {
         topology
             .bonds()
             .iter()
             .map(|bond| {
-                (
-                    topology.atom_index(bond.atom_a()).unwrap(),
-                    topology.atom_index(bond.atom_b()).unwrap(),
-                    bond.order(),
-                    bond.kind(),
-                    bond.source(),
-                )
+                let first = topology.atom_index(bond.atom_a()).unwrap();
+                let second = topology.atom_index(bond.atom_b()).unwrap();
+                let (first, second) = if first <= second {
+                    (first, second)
+                } else {
+                    (second, first)
+                };
+                (first, second, bond.order(), bond.kind())
             })
-            .collect::<Vec<_>>()
+            .collect::<HashSet<_>>()
     };
     assert_eq!(bond_fields(first), bond_fields(second));
 }

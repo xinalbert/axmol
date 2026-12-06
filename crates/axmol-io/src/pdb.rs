@@ -1,5 +1,7 @@
 //! PDB fixed-column reader and normalization adapter.
 
+pub(crate) mod variants;
+
 use std::{
     collections::{HashMap, HashSet},
     error::Error,
@@ -87,7 +89,7 @@ pub fn import_pdb_text(text: &str) -> Result<ImportResult, PdbImportError> {
 
     let structures = groups
         .into_iter()
-        .map(|group| group.into_structure(&parsed.annotations, &mut diagnostics))
+        .map(|group| group.into_structure(ImportFormat::Pdb, &parsed.annotations, &mut diagnostics))
         .collect();
     Ok(ImportResult::new(structures, diagnostics))
 }
@@ -255,6 +257,8 @@ struct PdbAtomIdentity {
     residue: PdbResidueIdentity,
     name: String,
     alternate_location: Option<String>,
+    // Coordinate-only variants build one independent record per model.
+    record_row: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -269,7 +273,7 @@ struct PdbAtom {
     b_factor: Option<f32>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct PdbConnection {
     line: usize,
     source_serial: i32,
@@ -330,6 +334,7 @@ impl ModelGroup {
 
     fn into_structure(
         self,
+        format: ImportFormat,
         annotations: &[Annotation],
         diagnostics: &mut Vec<ImportDiagnostic>,
     ) -> ImportedStructure {
@@ -338,7 +343,7 @@ impl ModelGroup {
         let mut structure = ImportedStructure::new(
             self.topology,
             self.frames,
-            ImportProvenance::new(ImportFormat::Pdb, self.model_numbers),
+            ImportProvenance::new(format, self.model_numbers),
         );
         structure.secondary_structure = secondary_structure;
         structure.chain_terminations = self.chain_terminations;
@@ -512,6 +517,18 @@ fn parse_atom_record(
     line: &str,
     diagnostics: &mut Vec<ImportDiagnostic>,
 ) -> Result<PdbAtom, PdbImportError> {
+    let mut atom = parse_fixed_atom(record, line_number, line, diagnostics)?;
+    atom.element = parse_element(line, line_number, diagnostics);
+    atom.formal_charge = parse_formal_charge(line, line_number, diagnostics);
+    Ok(atom)
+}
+
+fn parse_fixed_atom(
+    record: PdbAtomRecord,
+    line_number: usize,
+    line: &str,
+    diagnostics: &mut Vec<ImportDiagnostic>,
+) -> Result<PdbAtom, PdbImportError> {
     let name = required_text(line, 12, 16, line_number, "atom name")?;
     let residue_name = required_text(line, 17, 20, line_number, "residue name")?;
     let chain = fixed_field(line, 21, 22).trim().to_owned();
@@ -534,9 +551,6 @@ fn parse_atom_record(
     ];
     let occupancy = parse_optional_f32(line, 54, 60, line_number, "occupancy", diagnostics);
     let b_factor = parse_optional_f32(line, 60, 66, line_number, "B-factor", diagnostics);
-    let element = parse_element(line, line_number, diagnostics);
-    let formal_charge = parse_formal_charge(line, line_number, diagnostics);
-
     Ok(PdbAtom {
         line: line_number,
         identity: PdbAtomIdentity {
@@ -549,10 +563,11 @@ fn parse_atom_record(
             },
             name,
             alternate_location,
+            record_row: None,
         },
         serial,
-        element,
-        formal_charge,
+        element: Element::UNKNOWN,
+        formal_charge: None,
         position,
         occupancy,
         b_factor,

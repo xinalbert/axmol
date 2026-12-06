@@ -8,16 +8,18 @@ use std::{
 };
 
 use axmol_core::{
-    Atom, AtomSpec, BondKind, BondOrder, BondSource, BondSpec, Chain, ChainSpec, CoordinateFrame,
-    Element, FrameProperties, PositionAngstrom, Residue, ResidueNumber, ResidueSpec,
-    SourceAtomIdentifiers, TopologyBuilder, UnitCell,
+    Atom, AtomKey, AtomSpec, BondKind, BondOrder, BondSource, BondSpec, Chain, ChainSpec,
+    CoordinateFrame, Element, FrameProperties, PositionAngstrom, Residue, ResidueNumber,
+    ResidueSpec, SourceAtomIdentifiers, TopologyBuilder, UnitCell,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{
     CifLabels, CoordinateRecord, ImportFormat, ImportLocation, ImportProvenance, ImportResult,
-    ImportedStructure, RecordMetadata, SecondaryStructureKind, SecondaryStructureSegment,
+    ImportedStructure, PartialChargeSource, PdbqtTorsionTree, RecordMetadata,
+    SecondaryStructureKind, SecondaryStructureSegment,
     ligand::mdl::{MdlMetadata, MdlVersion},
+    structure_edit::ordered_endpoints,
 };
 
 macro_rules! wire_enum {
@@ -40,7 +42,26 @@ macro_rules! wire_enum {
     };
 }
 
-wire_enum!(Format, ImportFormat, Pdb, Mmcif, Mol, Sdf, Mol2, Gro, Xyz);
+wire_enum!(
+    Format,
+    ImportFormat,
+    Pdb,
+    Pdbqt,
+    Pqr,
+    Mmcif,
+    CrystalCif,
+    Mol,
+    Sdf,
+    Mol2,
+    Gro,
+    Xyz,
+    GroTopology,
+    AmberTopology,
+    CharmmTopology,
+    Tpr,
+    Cml,
+    Maestro
+);
 wire_enum!(Order, BondOrder, Unknown, Single, Double, Triple, Aromatic);
 wire_enum!(Kind, BondKind, Covalent, Coordination);
 wire_enum!(
@@ -54,6 +75,16 @@ wire_enum!(SecondaryKind, SecondaryStructureKind, Helix, Strand);
 wire_enum!(RecordKind, CoordinateRecord, Atom, Hetatm, Other);
 wire_enum!(Dimension, CoordinateDimension, Two, Three);
 wire_enum!(MdlFormat, MdlVersion, V2000, V3000);
+wire_enum!(
+    ChargeSource,
+    PartialChargeSource,
+    Pdbqt,
+    Pqr,
+    AmberTopology,
+    CharmmTopology,
+    Tpr,
+    Maestro
+);
 
 use crate::{AtomAnnotation, BondAnnotation, CoordinateDimension};
 
@@ -129,6 +160,12 @@ pub struct StructureSnapshot {
     ligand: Option<LigandRow>,
     mdl: Option<MdlRow>,
     mol2_molecule_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pdbqt_torsion_trees: Vec<PdbqtTorsionTree>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bond_inference_override: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    suppressed_bonds: Vec<[String; 2]>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -193,6 +230,10 @@ struct CifRow {
 #[derive(Serialize, Deserialize)]
 struct LigandAtomRow {
     partial_charge: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    partial_charge_source: Option<ChargeSource>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    radius_angstrom: Option<f64>,
     source_type: Option<String>,
     stereo_code: Option<u8>,
     isotope: Option<u16>,
@@ -253,6 +294,16 @@ struct MdlRow {
 }
 
 impl StructureSnapshot {
+    /// File-local ID of this record.
+    pub fn record_id(&self) -> &str {
+        &self.id
+    }
+
+    /// File-local atom ID at a zero-based topology index.
+    pub fn atom_id(&self, index: usize) -> Option<&str> {
+        self.atoms.get(index).map(|atom| atom.id.as_str())
+    }
+
     /// Capture one immutable structure using its assigned persistent IDs.
     ///
     /// # Errors
@@ -329,6 +380,8 @@ impl StructureSnapshot {
                     ligand: record.and_then(|record| record.atoms.get(i)).map(|atom| {
                         LigandAtomRow {
                             partial_charge: atom.partial_charge,
+                            partial_charge_source: atom.partial_charge_source.map(Into::into),
+                            radius_angstrom: atom.radius_angstrom,
                             source_type: atom.source_type.clone(),
                             stereo_code: atom.stereo_code,
                             isotope: atom.isotope,
@@ -412,6 +465,13 @@ impl StructureSnapshot {
                 first_unsupported_line: mdl.first_unsupported_line,
             }),
             mol2_molecule_type: structure.mol2_molecule_type.clone(),
+            pdbqt_torsion_trees: structure.pdbqt_torsion_trees.clone(),
+            bond_inference_override: structure.bond_inference_override,
+            suppressed_bonds: structure
+                .suppressed_bonds()
+                .iter()
+                .map(|&[a, b]| [atom_ids[&a].to_owned(), atom_ids[&b].to_owned()])
+                .collect(),
         })
     }
 
@@ -430,6 +490,7 @@ impl StructureSnapshot {
         reason = "reconstruct the dependent topology and frame tables in order"
     )]
     fn restore(self) -> Result<ImportedStructure, String> {
+        let format = self.format.into();
         let mut builder = TopologyBuilder::new();
         let mut chains = HashMap::new();
         let mut residues = HashMap::new();
@@ -480,6 +541,8 @@ impl StructureSnapshot {
             }));
             atom_annotations.extend(row.ligand.map(|row| AtomAnnotation {
                 partial_charge: row.partial_charge,
+                partial_charge_source: row.partial_charge_source.map(Into::into),
+                radius_angstrom: row.radius_angstrom,
                 source_type: row.source_type,
                 stereo_code: row.stereo_code,
                 isotope: row.isotope,
@@ -512,6 +575,7 @@ impl StructureSnapshot {
             }));
         }
         let topology = checked(builder.build())?;
+        let suppressed_bonds = restore_suppressed_bonds(self.suppressed_bonds, &atoms, &topology)?;
         validate_ids(self.frames.iter().map(|row| row.id.as_str()), "frame")?;
         let mut frames = Vec::new();
         let mut model_numbers = Vec::new();
@@ -546,7 +610,6 @@ impl StructureSnapshot {
             model_numbers.push(row.model_number);
             chain_terminations.push(resolve_residues(row.chain_terminations)?);
         }
-        let format = self.format.into();
         let mut structure = ImportedStructure::new(
             topology,
             frames,
@@ -555,6 +618,13 @@ impl StructureSnapshot {
         structure.chain_terminations = chain_terminations;
         structure.coordinate_records = coordinate_records;
         structure.cif_labels = cif_labels;
+        structure.bond_inference_override = self.bond_inference_override;
+        structure.suppressed_bonds = suppressed_bonds;
+        if (structure.has_explicit_bond_table() || format == ImportFormat::CrystalCif)
+            && structure.has_bond_inference_edits()
+        {
+            return Err("bond inference edits require a format with distance bonding".into());
+        }
         structure.secondary_structure = self
             .secondary_structure
             .into_iter()
@@ -570,13 +640,32 @@ impl StructureSnapshot {
             })
             .collect::<Result<_, String>>()?;
         let expected = if self.ligand.is_some() {
-            (atoms.len(), bond_count)
+            let annotated_bonds = if matches!(
+                format,
+                ImportFormat::GroTopology
+                    | ImportFormat::Tpr
+                    | ImportFormat::Pdbqt
+                    | ImportFormat::Pqr
+                    | ImportFormat::AmberTopology
+                    | ImportFormat::CharmmTopology
+            ) {
+                0
+            } else {
+                bond_count
+            };
+            (atoms.len(), annotated_bonds)
         } else {
             (0, 0)
         };
         if (atom_annotations.len(), bond_annotations.len()) != expected {
             return Err("ligand annotations must match the topology tables".into());
         }
+        validate_source_fields(
+            format,
+            structure.topology(),
+            &atom_annotations,
+            &self.pdbqt_torsion_trees,
+        )?;
         structure.record = self.ligand.map(|ligand| RecordMetadata {
             name: ligand.name,
             dimension: ligand.dimension.map(Into::into),
@@ -590,8 +679,149 @@ impl StructureSnapshot {
             first_unsupported_line: mdl.first_unsupported_line,
         });
         structure.mol2_molecule_type = self.mol2_molecule_type;
+        structure.pdbqt_torsion_trees = self.pdbqt_torsion_trees;
         Ok(structure)
     }
+}
+
+fn restore_suppressed_bonds(
+    rows: Vec<[String; 2]>,
+    atoms: &HashMap<String, AtomKey>,
+    topology: &axmol_core::Topology,
+) -> Result<Vec<[AtomKey; 2]>, String> {
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut occupied: HashSet<_> = topology
+        .bonds()
+        .iter()
+        .map(|bond| ordered_endpoints([bond.atom_a(), bond.atom_b()]))
+        .collect();
+    rows.into_iter()
+        .map(|[a, b]| {
+            let pair = ordered_endpoints([lookup(atoms, &a, "atom")?, lookup(atoms, &b, "atom")?]);
+            if pair[0] == pair[1] || !occupied.insert(pair) {
+                return Err("suppressed bond repeats an atom or another bond pair".into());
+            }
+            Ok(pair)
+        })
+        .collect()
+}
+
+fn validate_source_fields(
+    format: ImportFormat,
+    topology: &axmol_core::Topology,
+    atoms: &[AtomAnnotation],
+    trees: &[PdbqtTorsionTree],
+) -> Result<(), String> {
+    let expected_source = match format {
+        ImportFormat::Pdbqt => Some(PartialChargeSource::Pdbqt),
+        ImportFormat::Pqr => Some(PartialChargeSource::Pqr),
+        ImportFormat::Tpr => Some(PartialChargeSource::Tpr),
+        ImportFormat::AmberTopology => Some(PartialChargeSource::AmberTopology),
+        ImportFormat::CharmmTopology => Some(PartialChargeSource::CharmmTopology),
+        _ => None,
+    };
+    if format == ImportFormat::Maestro
+        && (atoms.len() != topology.atoms().len()
+            || atoms.iter().any(|atom| {
+                atom.partial_charge_source
+                    != atom.partial_charge.map(|_| PartialChargeSource::Maestro)
+                    || atom
+                        .partial_charge
+                        .is_some_and(|charge| !charge.is_finite())
+            }))
+    {
+        return Err("invalid Maestro charge fields".into());
+    }
+    if (expected_source.is_some() && atoms.len() != topology.atoms().len())
+        || atoms.iter().any(|atom| {
+            (format != ImportFormat::Maestro && atom.partial_charge_source != expected_source)
+                || (expected_source.is_some() && !atom.partial_charge.is_some_and(f64::is_finite))
+                || match format {
+                    ImportFormat::Pqr => !atom
+                        .radius_angstrom
+                        .is_some_and(|radius| radius.is_finite() && radius >= 0.0),
+                    ImportFormat::Pdbqt
+                    | ImportFormat::Tpr
+                    | ImportFormat::AmberTopology
+                    | ImportFormat::CharmmTopology => {
+                        atom.radius_angstrom.is_some()
+                            || atom.source_type.as_deref().is_none_or(str::is_empty)
+                    }
+                    _ => atom.radius_angstrom.is_some(),
+                }
+        })
+    {
+        return Err("invalid source atom charge, type, or radius fields".into());
+    }
+    match format {
+        ImportFormat::Pdbqt => validate_pdbqt_trees(topology, trees),
+        _ if trees.is_empty() => Ok(()),
+        _ => Err("torsion trees require a PDBQT record".into()),
+    }
+}
+
+fn validate_pdbqt_trees(
+    topology: &axmol_core::Topology,
+    trees: &[PdbqtTorsionTree],
+) -> Result<(), String> {
+    let mut serials = HashMap::new();
+    for atom in topology.atoms() {
+        let serial = atom
+            .source_ids()
+            .serial
+            .ok_or("PDBQT atom is missing its serial")?;
+        if serials.insert(serial, atom.key()).is_some() {
+            return Err("PDBQT atom serials must be unique within a pose".into());
+        }
+    }
+    let ordered_pair = |a, b| if a < b { (a, b) } else { (b, a) };
+    let explicit_bonds = topology
+        .bonds()
+        .iter()
+        .filter(|bond| {
+            bond.source() == BondSource::ExplicitFile
+                && bond.kind() == BondKind::Covalent
+                && bond.order() == BondOrder::Unknown
+        })
+        .map(|bond| ordered_pair(bond.atom_a(), bond.atom_b()))
+        .collect::<HashSet<_>>();
+    let mut used = HashSet::new();
+    for tree in trees {
+        if tree.root_atoms.is_empty()
+            && (tree.flexible_residue.is_some()
+                || !tree.branches.is_empty()
+                || tree.torsional_degrees.is_none())
+        {
+            return Err("PDBQT torsion tree is missing its root atoms".into());
+        }
+        let mut tree_atoms = HashSet::new();
+        let mut register_atoms =
+            |group: &[i32], tree_atoms: &mut HashSet<i32>| -> Result<(), String> {
+                for &serial in group {
+                    if !serials.contains_key(&serial) || !used.insert(serial) {
+                        return Err(format!(
+                            "invalid or repeated PDBQT torsion atom serial {serial}"
+                        ));
+                    }
+                    tree_atoms.insert(serial);
+                }
+                Ok(())
+            };
+        register_atoms(&tree.root_atoms, &mut tree_atoms)?;
+        for branch in &tree.branches {
+            let [parent, child] = branch.axis;
+            if !tree_atoms.contains(&parent) || !branch.atoms.contains(&child) {
+                return Err("invalid PDBQT branch axis".into());
+            }
+            register_atoms(&branch.atoms, &mut tree_atoms)?;
+            if !explicit_bonds.contains(&ordered_pair(serials[&parent], serials[&child])) {
+                return Err("PDBQT branch axis is missing its explicit bond".into());
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Reconstruct an import batch and its ordered persistent identities.

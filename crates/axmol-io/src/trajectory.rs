@@ -11,6 +11,7 @@ use crate::{ImportFormat, ImportResult, ImportedStructure};
 
 mod dcd;
 mod indexed;
+pub use indexed::{PreparedTrajectory, TrajectoryBinding};
 mod mdcrd;
 mod netcdf;
 
@@ -113,10 +114,24 @@ impl TrajectorySource {
     /// file changed since indexing or while it was being read.
     #[cfg(feature = "session")]
     pub fn indexed_sha256(&self, path: &Path) -> io::Result<String> {
+        self.indexed_sha256_cancellable(path, &|| false)
+    }
+
+    /// Return the SHA-256 of the indexed file with cancellation checks between reads.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::indexed_sha256`], or an interrupted error
+    /// when the caller requests cancellation.
+    #[cfg(feature = "session")]
+    pub fn indexed_sha256_cancellable(
+        &self,
+        path: &Path,
+        cancelled: &impl Fn() -> bool,
+    ) -> io::Result<String> {
         self.index
             .as_ref()
             .ok_or_else(|| invalid(format!("{} source is not indexed", self.format)))?
-            .sha256(path)
+            .sha256(path, cancelled)
     }
 
     /// Reads a zero-based frame from the shared indexed cache, when attached.
@@ -175,11 +190,16 @@ pub(super) fn trajectory_topology(
             .is_some_and(|frame| frame.present().count_present() == topology.atom_count());
     if !matches!(
         structure.provenance.format,
-        ImportFormat::Gro | ImportFormat::Pdb
+        ImportFormat::Gro
+            | ImportFormat::GroTopology
+            | ImportFormat::Tpr
+            | ImportFormat::Pdb
+            | ImportFormat::AmberTopology
+            | ImportFormat::CharmmTopology
     ) || !complete
     {
         return Err(invalid(format!(
-            "{format} requires a complete GRO or PDB topology"
+            "{format} requires a complete GROMACS, PDB, AMBER, or CHARMM structure"
         )));
     }
     Ok(topology)

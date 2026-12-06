@@ -1,0 +1,36 @@
+data_index
+_audit_creation_method 'synthetic AXMol test'
+
+data_skew
+_cell.length_a 10.0(2)
+_cell.length_b 20
+_cell.length_c 30
+_cell.angle_alpha 90
+_cell.angle_beta 90
+_cell.angle_gamma 60
+loop_
+_space_group_symop.id
+_space_group_symop.operation_xyz
+2 '-x, -y, -z'
+7 'x, y, z'
+
+loop_
+_atom_site.label
+_atom_site.type_symbol
+_atom_site.fract_x
+_atom_site.fract_y
+_atom_site.fract_z
+_atom_site.occupancy
+_atom_site.U_iso_or_equiv
+C1 C 0.10(1) 0.2 0.3 0.75(3) 0.02
+O1 O 0.2 0.2 0.3 1.0 0.01
+Zn1 Zn2+ 0 0 0 0.5 ?
+Zn2 Zn2+ 0 0 0 0.5 ?
+
+loop_
+_geom_bond.atom_site_label_1
+_geom_bond.atom_site_label_2
+_geom_bond.site_symmetry_1
+_geom_bond.site_symmetry_2
+C1 O1 7_555 7_555
+C1 O1 7_555 7_655

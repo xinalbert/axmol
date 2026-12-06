@@ -1,0 +1,6 @@
+integrator = steep
+nsteps = 0
+cutoff-scheme = Verlet
+rlist = 0.8
+rcoulomb = 0.8
+rvdw = 0.8

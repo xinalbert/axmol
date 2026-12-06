@@ -4,7 +4,7 @@ use std::{error::Error, fmt, str::FromStr};
 
 use axmol_core::{
     AtomMask, AtomSpec, ChainSpec, CoordinateFrame, Element, FrameProperties, ResidueNumber,
-    ResidueSpec, SourceAtomIdentifiers, TopologyBuilder, UnitCell,
+    ResidueSpec, SourceAtomIdentifiers, Topology, TopologyBuilder, UnitCell,
 };
 
 use crate::gromacs::{ANGSTROM_PER_NM, unit_cell_nm};
@@ -37,14 +37,20 @@ fn fail(line: usize, message: impl fmt::Display) -> GroImportError {
     }
 }
 
-struct AtomRow<'a> {
-    residue_number: &'a str,
-    residue_name: &'a str,
-    atom_name: &'a str,
-    serial: i32,
+pub(super) struct AtomRow<'a> {
+    pub(super) residue_number: &'a str,
+    pub(super) residue_name: &'a str,
+    pub(super) atom_name: &'a str,
+    pub(super) serial: i32,
     position: [f64; 3],
     width: usize,
     has_velocity: bool,
+}
+
+pub(super) struct Snapshot<'a> {
+    pub(super) title: &'a str,
+    pub(super) rows: Vec<AtomRow<'a>>,
+    cell: Option<UnitCell>,
 }
 
 /// Imports one GRO snapshot, keeping atom rows in file order.
@@ -57,6 +63,10 @@ struct AtomRow<'a> {
 /// Returns a line-specific error for invalid/truncated snapshots, unsupported
 /// boxes, and additional frames.
 pub fn import_gro_text(text: &str) -> Result<ImportResult, GroImportError> {
+    normalize(&parse_snapshot(text)?)
+}
+
+pub(super) fn parse_snapshot(text: &str) -> Result<Snapshot<'_>, GroImportError> {
     let mut lines = text.strip_prefix('\u{feff}').unwrap_or(text).lines();
     let title = lines.next().ok_or_else(|| fail(1, "missing title line"))?;
     let count = atom_count(lines.next().unwrap_or_default())
@@ -86,7 +96,7 @@ pub fn import_gro_text(text: &str) -> Result<ImportResult, GroImportError> {
             "expected end of file after the first snapshot",
         ));
     }
-    normalize(title, &rows, cell)
+    Ok(Snapshot { title, rows, cell })
 }
 
 pub(crate) fn has_signature(text: &str) -> bool {
@@ -191,11 +201,7 @@ fn parse_box(line: &str) -> Result<Option<UnitCell>, String> {
     unit_cell_nm([[ax, ay, az], [bx, by, bz], [cx, cy, cz]])
 }
 
-fn normalize(
-    title: &str,
-    rows: &[AtomRow<'_>],
-    cell: Option<UnitCell>,
-) -> Result<ImportResult, GroImportError> {
+fn normalize(snapshot: &Snapshot<'_>) -> Result<ImportResult, GroImportError> {
     let mut builder = TopologyBuilder::new();
     let chain = builder
         .add_chain(ChainSpec {
@@ -204,11 +210,9 @@ fn normalize(
         })
         .map_err(|error| fail(1, error))?;
     let mut previous = None;
-    let mut positions = Vec::with_capacity(rows.len());
-    let mut first_velocity = None;
     let mut first_unknown = None;
     let mut unknown_count = 0;
-    for (index, row) in rows.iter().enumerate() {
+    for (index, row) in snapshot.rows.iter().enumerate() {
         let line = index + 3;
         let identity = (row.residue_number, row.residue_name);
         let residue = if let Some((prior_identity, key)) = previous
@@ -246,35 +250,9 @@ fn normalize(
                 },
             })
             .map_err(|error| fail(line, error))?;
-        positions.push(row.position);
-        if row.has_velocity {
-            first_velocity.get_or_insert(line);
-        }
     }
     let topology = builder.build().map_err(|error| fail(2, error))?;
-    let mut frame = CoordinateFrame::new(
-        &topology,
-        positions,
-        AtomMask::all(rows.len()),
-        FrameProperties::empty(),
-    )
-    .map_err(|error| fail(3, error))?;
-    if let Some(cell) = cell {
-        frame = frame.with_unit_cell(cell);
-    }
-    let mut diagnostics = Vec::new();
-    if let Some(time_ps) = title_time(title, &mut diagnostics) {
-        frame = frame
-            .with_time_ps(time_ps)
-            .map_err(|error| fail(1, error))?;
-    }
-    if let Some(line) = first_velocity {
-        diagnostics.push(ImportDiagnostic::warning(
-            ImportDiagnosticCode::UnsupportedFeature,
-            line,
-            "GRO velocities are not retained",
-        ));
-    }
+    let (frame, mut diagnostics) = snapshot.frame(&topology)?;
     if let Some(line) = first_unknown {
         diagnostics.push(ImportDiagnostic::warning(
             ImportDiagnosticCode::MissingElement,
@@ -288,13 +266,45 @@ fn normalize(
         ImportProvenance::new(ImportFormat::Gro, vec![None]),
     );
     structure.record = Some(RecordMetadata {
-        name: title.to_owned(),
+        name: snapshot.title.to_owned(),
         dimension: Some(CoordinateDimension::Three),
         properties: Vec::new(),
-        atoms: vec![AtomAnnotation::default(); rows.len()],
+        atoms: vec![AtomAnnotation::default(); snapshot.rows.len()],
         bonds: Vec::new(),
     });
     Ok(ImportResult::new(vec![structure], diagnostics))
+}
+
+impl Snapshot<'_> {
+    pub(super) fn frame(
+        &self,
+        topology: &Topology,
+    ) -> Result<(CoordinateFrame, Vec<ImportDiagnostic>), GroImportError> {
+        let mut frame = CoordinateFrame::new(
+            topology,
+            self.rows.iter().map(|row| row.position).collect(),
+            AtomMask::all(self.rows.len()),
+            FrameProperties::empty(),
+        )
+        .map_err(|error| fail(3, error))?;
+        if let Some(cell) = self.cell {
+            frame = frame.with_unit_cell(cell);
+        }
+        let mut diagnostics = Vec::new();
+        if let Some(time_ps) = title_time(self.title, &mut diagnostics) {
+            frame = frame
+                .with_time_ps(time_ps)
+                .map_err(|error| fail(1, error))?;
+        }
+        if let Some(index) = self.rows.iter().position(|row| row.has_velocity) {
+            diagnostics.push(ImportDiagnostic::warning(
+                ImportDiagnosticCode::UnsupportedFeature,
+                index + 3,
+                "GRO velocities are not retained",
+            ));
+        }
+        Ok((frame, diagnostics))
+    }
 }
 
 fn title_time(title: &str, diagnostics: &mut Vec<ImportDiagnostic>) -> Option<f64> {
@@ -315,7 +325,7 @@ fn title_time(title: &str, diagnostics: &mut Vec<ImportDiagnostic>) -> Option<f6
     time_ps
 }
 
-fn infer_element(residue: &str, atom: &str) -> Element {
+pub(super) fn infer_element(residue: &str, atom: &str) -> Element {
     let residue = residue.to_ascii_uppercase();
     let atom = atom.trim_start_matches(|ch: char| ch.is_ascii_digit());
     let initial = atom.get(..1).unwrap_or_default().to_ascii_uppercase();

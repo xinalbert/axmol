@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<cml xmlns="http://www.xml-cml.org/schema" xmlns:convention="http://www.xml-cml.org/convention/" convention="convention:molecular">
+  <molecule id="m-1" formalCharge="0" spinMultiplicity="1">
+    <name>Labeled sodium acetate</name>
+    <atomArray>
+      <atom id="a0" elementType="C" formalCharge="0" hydrogenCount="3" isotopeNumber="13" x2="-1.299038" y2="-0.750000"/>
+      <atom id="a1" elementType="C" formalCharge="0" hydrogenCount="0" x2="0.000000" y2="0.000000"/>
+      <atom id="a2" elementType="O" formalCharge="0" hydrogenCount="0" x2="0.000000" y2="1.500000"/>
+      <atom id="a3" elementType="O" formalCharge="-1" hydrogenCount="0" x2="1.299038" y2="-0.750000"/>
+      <atom id="a4" elementType="Na" formalCharge="1" hydrogenCount="0" x2="0.000000" y2="2.500000"/>
+    </atomArray>
+    <bondArray>
+      <bond atomRefs2="a0 a1" id="b0" order="S"/>
+      <bond atomRefs2="a1 a2" id="b1" order="D"/>
+      <bond atomRefs2="a1 a3" id="b2" order="S"/>
+    </bondArray>
+  </molecule>
+</cml>

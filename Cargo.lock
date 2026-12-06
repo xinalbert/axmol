@@ -448,7 +448,13 @@ name = "axmol-io"
 version = "0.1.0"
 dependencies = [
  "axmol-core",
+ "chematic-core",
+ "chematic-depict",
+ "chematic-inchi",
+ "chematic-smiles",
  "flate2",
+ "rmp-serde",
+ "roxmltree",
  "same-file",
  "serde",
  "sha2",
@@ -655,6 +661,146 @@ dependencies = [
 ]
 
 [[package]]
+name = "chematic-chem"
+version = "1.2.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1d13b924fb694c2af133f34793411eebd601f343c8f3fb5513f8f33b15e83cdc"
+dependencies = [
+ "chematic-cip",
+ "chematic-core",
+ "chematic-fp",
+ "chematic-iupac",
+ "chematic-perception",
+ "chematic-smarts",
+ "chematic-smiles",
+ "rustc-hash 2.1.3",
+ "smallvec",
+]
+
+[[package]]
+name = "chematic-cip"
+version = "1.2.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c4bd3ac448d481d3212f5d3b0cf719511e7d70ba66f1874904db22aea345e5a0"
+dependencies = [
+ "chematic-core",
+ "chematic-perception",
+ "rustc-hash 2.1.3",
+ "smallvec",
+]
+
+[[package]]
+name = "chematic-core"
+version = "1.2.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0a37a80e0c471f15e81e5bc14dbeb9eb633777823b6f427e5952f4bf74fb6671"
+
+[[package]]
+name = "chematic-depict"
+version = "1.2.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "be4d77150c39112bd65a0fd3affb27e748c22b75eecf457595118b2fe33c4196"
+dependencies = [
+ "chematic-core",
+ "chematic-perception",
+ "chematic-rxn",
+ "chematic-smiles",
+ "rustc-hash 2.1.3",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "chematic-fp"
+version = "1.2.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd9b4c1a46ebf2f27da10eb2f688c7e319262afc4187a96af4327b3f47e3a6c4"
+dependencies = [
+ "chematic-cip",
+ "chematic-core",
+ "chematic-perception",
+ "chematic-rxn",
+ "chematic-smarts",
+ "chematic-smiles",
+ "rayon",
+ "rustc-hash 2.1.3",
+ "serde",
+ "smallvec",
+]
+
+[[package]]
+name = "chematic-inchi"
+version = "1.2.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b7d0d23e2a1ee902ce38d01ffb7767d25ed20c1a82796ced994509304727031a"
+dependencies = [
+ "cc",
+ "chematic-chem",
+ "chematic-core",
+ "chematic-rxn",
+ "chematic-smiles",
+]
+
+[[package]]
+name = "chematic-iupac"
+version = "1.2.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1beaa7e9deef578c3bba95bde2edd110a8394e4d0f9685091e42644824fbfb3e"
+dependencies = [
+ "chematic-core",
+ "chematic-perception",
+]
+
+[[package]]
+name = "chematic-perception"
+version = "1.2.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c99d55b1e5385785bd9c32bfff2202fab375810fe23aa0a76979c540c716f92"
+dependencies = [
+ "chematic-core",
+ "rustc-hash 2.1.3",
+ "smallvec",
+]
+
+[[package]]
+name = "chematic-rxn"
+version = "1.2.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca0d16e0bff199183fdf3a409da2a773eda08117375c3fe1aaa8edef5795d683"
+dependencies = [
+ "chematic-core",
+ "chematic-perception",
+ "chematic-smarts",
+ "chematic-smiles",
+ "rustc-hash 2.1.3",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "chematic-smarts"
+version = "1.2.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e0b379f6d6db76ee0b6e676b88d31096ad67a8a06741899e18dbe38afa5a3ac8"
+dependencies = [
+ "chematic-core",
+ "chematic-perception",
+ "rustc-hash 2.1.3",
+ "web-time",
+]
+
+[[package]]
+name = "chematic-smiles"
+version = "1.2.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "51c3a27b94521e47426e828339bf491780b7210f3add8d5e0aefee1d7fcfc600"
+dependencies = [
+ "chematic-core",
+ "chematic-perception",
+ "smallvec",
+]
+
+[[package]]
 name = "clipboard-win"
 version = "5.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -771,6 +917,25 @@ name = "crossbeam-channel"
 version = "0.5.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "98b0cc327b5bc766e7fda9c9260cc0fa81b43a8e240440422dff70788e3f9ef1"
+dependencies = [
+ "crossbeam-utils",
+]
+
+[[package]]
+name = "crossbeam-deque"
+version = "0.8.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "622f3fc73690be383c7214310406f28a90e6edeadc3cea882f9d71e495b9711a"
+dependencies = [
+ "crossbeam-epoch",
+ "crossbeam-utils",
+]
+
+[[package]]
+name = "crossbeam-epoch"
+version = "0.9.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc74980687109a3b14c72fd458107bf0baa1da1a1a805e178d15501ba9b86d9d"
 dependencies = [
  "crossbeam-utils",
 ]
@@ -2695,6 +2860,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "rayon"
+version = "1.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fb39b166781f92d482534ef4b4b1b2568f42613b53e5b6c160e24cfbfa30926d"
+dependencies = [
+ "either",
+ "rayon-core",
+]
+
+[[package]]
+name = "rayon-core"
+version = "1.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
+dependencies = [
+ "crossbeam-deque",
+ "crossbeam-utils",
+]
+
+[[package]]
 name = "read-fonts"
 version = "0.41.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2760,6 +2945,34 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rmp"
+version = "0.8.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4ba8be72d372b2c9b35542551678538b562e7cf86c3315773cae48dfbfe7790c"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
+name = "rmp-serde"
+version = "1.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72f81bee8c8ef9b577d1681a70ebbc962c232461e397b22c208c43c04b67a155"
+dependencies = [
+ "rmp",
+ "serde",
+]
+
+[[package]]
+name = "roxmltree"
+version = "0.21.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9da7f59328b09405b181fee1018925fad50f157afb43c0c0f5c522c256dd5907"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]

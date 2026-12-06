@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<cml xmlns="http://www.xml-cml.org/schema">
+ <molecule id="V2000 fields" formalCharge="1">
+  <atomArray atomID=" a1 a2 a3" elementType=" C N O" isotope=" 0 0 18" formalCharge=" 0 1 0" hydrogenCount=" 1 3 0" x2=" 0 1.4 -0.4" y2=" 0 0 1.2"/>
+  <bondArray atomRef1=" a2 a1" atomRef2=" a1 a3" order=" 1 2"/>
+  <bondStereo>W</bondStereo>
+ </molecule>
+ <molecule id="Explicit zero bonds">
+  <atomArray atomID=" a1 a2" elementType=" C C" hydrogenCount=" 4 4" x3=" 0 1.35" y3=" 0 0" z3=" 0 0"/>
+ </molecule>
+</cml>

@@ -96,8 +96,7 @@ impl Decoder {
         atoms: usize,
         file_len: u64,
         format: TrajectoryFormat,
-        mdcrd_box: MdcrdBox,
-        reference_angles: Option<[f64; 3]>,
+        settings: &IndexSettings<'_>,
     ) -> Result<PreparedIndex, DecodeError> {
         let decoder = match format {
             TrajectoryFormat::Xtc => Self::Xtc,
@@ -106,8 +105,14 @@ impl Decoder {
                 dcd::Header::read(reader, atoms, file_len).map_err(|error| (None, error))?,
             ),
             TrajectoryFormat::AmberAscii => {
-                let index =
-                    mdcrd::Layout::index(reader, atoms, mdcrd_box, reference_angles, FRAME_LIMIT)?;
+                let index = mdcrd::Layout::index(
+                    reader,
+                    atoms,
+                    settings.mdcrd_box,
+                    settings.reference_angles,
+                    FRAME_LIMIT,
+                    settings.cancelled,
+                )?;
                 return Ok((
                     Self::AmberAscii(index.layout),
                     FrameOffsets::Scanned(index.offsets),
@@ -127,7 +132,14 @@ impl Decoder {
                 header.notes.clone(),
             )
         } else {
-            let scanned = scan_frames(reader, &decoder, file_len, format, atoms)?;
+            let scanned = scan_frames(
+                reader,
+                &decoder,
+                file_len,
+                format,
+                atoms,
+                settings.cancelled,
+            )?;
             (
                 FrameOffsets::Scanned(scanned.offsets),
                 scanned.steps,
@@ -161,6 +173,7 @@ fn scan_frames(
     file_len: u64,
     format: TrajectoryFormat,
     atoms: usize,
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<ScannedFrames, DecodeError> {
     let mut offsets = Vec::new();
     let mut steps = Vec::new();
@@ -169,6 +182,7 @@ fn scan_frames(
     let mut skipped = 0;
     let mut omitted = [false; 4];
     while offset < file_len {
+        check_cancelled(cancelled).map_err(|error| (None, error))?;
         number += 1;
         let at_frame = |error| (Some(number), error);
         if number > FRAME_LIMIT {
@@ -241,7 +255,25 @@ fn scan_frames(
     })
 }
 
+struct IndexSettings<'a> {
+    mdcrd_box: MdcrdBox,
+    reference_angles: Option<[f64; 3]>,
+    cancelled: &'a dyn Fn() -> bool,
+}
+
+pub(super) fn check_cancelled(cancelled: &dyn Fn() -> bool) -> io::Result<()> {
+    if cancelled() {
+        Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "trajectory indexing cancelled",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
 impl IndexedTrajectory {
+    #[cfg(test)]
     pub(super) fn build(
         file: File,
         topology: &Topology,
@@ -250,6 +282,27 @@ impl IndexedTrajectory {
         mdcrd_box: MdcrdBox,
         reference_angles: Option<[f64; 3]>,
     ) -> Result<(Self, Vec<i32>, Vec<String>), DecodeError> {
+        Self::build_cancellable(
+            file,
+            topology,
+            cache_bytes,
+            format,
+            &IndexSettings {
+                mdcrd_box,
+                reference_angles,
+                cancelled: &|| false,
+            },
+        )
+    }
+
+    fn build_cancellable(
+        file: File,
+        topology: &Topology,
+        cache_bytes: usize,
+        format: TrajectoryFormat,
+        settings: &IndexSettings<'_>,
+    ) -> Result<(Self, Vec<i32>, Vec<String>), DecodeError> {
+        check_cancelled(settings.cancelled).map_err(|error| (None, error))?;
         let atoms = topology.atom_count();
         let bytes = decoded_frame_bytes(atoms)
             .ok_or_else(|| (None, invalid("decoded frame size overflow")))?;
@@ -266,14 +319,9 @@ impl IndexedTrajectory {
             FileStamp::from_metadata(&file.metadata().map_err(|error| (None, error))?, format)
                 .map_err(|error| (None, error))?;
         let mut reader = BufReader::new(file);
-        let (decoder, offsets, steps, mut notes) = Decoder::index(
-            &mut reader,
-            atoms,
-            stamp.length,
-            format,
-            mdcrd_box,
-            reference_angles,
-        )?;
+        let (decoder, offsets, steps, mut notes) =
+            Decoder::index(&mut reader, atoms, stamp.length, format, settings)?;
+        check_cancelled(settings.cancelled).map_err(|error| (None, error))?;
         stamp
             .check(reader.get_ref(), format)
             .map_err(|error| (None, error))?;
@@ -384,7 +432,7 @@ impl IndexedTrajectory {
     }
 
     #[cfg(feature = "session")]
-    pub(super) fn sha256(&self, path: &Path) -> io::Result<String> {
+    pub(super) fn sha256(&self, path: &Path, cancelled: &impl Fn() -> bool) -> io::Result<String> {
         use sha2::{Digest, Sha256};
         use std::fmt::Write;
         use std::io::BufRead;
@@ -408,6 +456,12 @@ impl IndexedTrajectory {
         file.reader.seek(SeekFrom::Start(0))?;
         let mut hash = Sha256::new();
         loop {
+            if cancelled() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "trajectory verification cancelled",
+                ));
+            }
             let bytes = file.reader.fill_buf()?;
             if bytes.is_empty() {
                 break;
@@ -427,6 +481,26 @@ impl IndexedTrajectory {
 }
 
 impl ImportResult {
+    // First attachment for a paired topology without a coordinate snapshot.
+    pub(crate) fn bind_topology_trajectory(
+        &mut self,
+        path: &Path,
+        format: TrajectoryFormat,
+        mdcrd_box: MdcrdBox,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<(), TrajectoryImportError> {
+        let binding = TrajectoryBinding {
+            topology: self.structures[0].shared_topology(),
+            reference_cell: None,
+            path: path.to_path_buf(),
+            format,
+            mdcrd_box,
+        };
+        let prepared = binding.prepare(cancelled)?;
+        self.install_trajectory(0, prepared)?;
+        Ok(())
+    }
+
     /// Binds a seekable XTC by source atom order and returns its first decoded frame.
     ///
     /// Scans all frame headers and payload lengths. Coordinates of subsequent frames
@@ -524,46 +598,139 @@ impl ImportResult {
         format: TrajectoryFormat,
         mdcrd_box: MdcrdBox,
     ) -> Result<Arc<CoordinateFrame>, TrajectoryImportError> {
-        let failure = |frame, source| TrajectoryImportError {
+        let binding = self.trajectory_binding(record, path, format, mdcrd_box)?;
+        let prepared = binding.prepare(&|| false)?;
+        self.install_trajectory(record, prepared)
+    }
+
+    /// Captures the topology and file arguments needed to index a trajectory on a worker.
+    ///
+    /// # Errors
+    /// The record must have a complete compatible topology in source atom order.
+    pub fn trajectory_binding(
+        &self,
+        record: usize,
+        path: &Path,
+        format: TrajectoryFormat,
+        mdcrd_box: MdcrdBox,
+    ) -> Result<TrajectoryBinding, TrajectoryImportError> {
+        let failure = |source| TrajectoryImportError {
             path: path.to_path_buf(),
-            frame,
+            frame: None,
+            source,
+        };
+        let structure = self
+            .structures
+            .get(record)
+            .ok_or_else(|| failure(invalid("no topology at the requested record")))?;
+        trajectory_topology(structure, format).map_err(failure)?;
+        Ok(TrajectoryBinding {
+            topology: structure.shared_topology(),
+            reference_cell: trajectory_reference_cell(structure),
+            path: path.to_path_buf(),
+            format,
+            mdcrd_box,
+        })
+    }
+
+    /// Installs a validated index and returns the first frame.
+    ///
+    /// # Errors
+    /// A missing record or changed topology leaves the import untouched.
+    pub fn install_trajectory(
+        &mut self,
+        record: usize,
+        prepared: PreparedTrajectory,
+    ) -> Result<Arc<CoordinateFrame>, TrajectoryImportError> {
+        let failure = |source| TrajectoryImportError {
+            path: prepared.source.path.clone(),
+            frame: None,
             source,
         };
         let structure = self
             .structures
             .get_mut(record)
-            .ok_or_else(|| failure(None, invalid("no topology at the requested record")))?;
-        let topology =
-            trajectory_topology(structure, format).map_err(|source| failure(None, source))?;
-        let source_path = std::path::absolute(path).map_err(|source| failure(None, source))?;
+            .ok_or_else(|| failure(invalid("no topology at the requested record")))?;
+        let topology = structure.topology();
+        if prepared.topology != (topology.identity(), topology.revision()) {
+            return Err(failure(invalid(
+                "topology changed while indexing the trajectory",
+            )));
+        }
+        structure.provenance.model_numbers = prepared.model_numbers;
+        structure.chain_terminations.truncate(1);
+        structure.frames = Vec::new();
+        structure.trajectory_source = Some(prepared.source);
+        Ok(prepared.first)
+    }
+}
+
+/// A source-order topology snapshot and the requested trajectory attachment.
+pub struct TrajectoryBinding {
+    topology: Arc<Topology>,
+    reference_cell: Option<axmol_core::UnitCell>,
+    path: std::path::PathBuf,
+    format: TrajectoryFormat,
+    mdcrd_box: MdcrdBox,
+}
+
+/// Validated output ready to install into its source import.
+pub struct PreparedTrajectory {
+    topology: (axmol_core::TopologyId, axmol_core::TopologyRevision),
+    model_numbers: Vec<Option<i32>>,
+    source: TrajectorySource,
+    first: Arc<CoordinateFrame>,
+}
+
+impl TrajectoryBinding {
+    /// Reads the index and first frame, checking cancellation during scans.
+    ///
+    /// # Errors
+    /// Returns an error for cancellation or an incompatible or unreadable trajectory.
+    pub fn prepare(
+        self,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<PreparedTrajectory, TrajectoryImportError> {
+        let failure = |frame, source| TrajectoryImportError {
+            path: self.path.clone(),
+            frame,
+            source,
+        };
+        check_cancelled(cancelled).map_err(|source| failure(None, source))?;
+        let source_path =
+            std::path::absolute(&self.path).map_err(|source| failure(None, source))?;
         let metadata = std::fs::metadata(&source_path).map_err(|source| failure(None, source))?;
-        FileStamp::from_metadata(&metadata, format).map_err(|source| failure(None, source))?;
+        FileStamp::from_metadata(&metadata, self.format).map_err(|source| failure(None, source))?;
         let file = File::open(&source_path).map_err(|source| failure(None, source))?;
-        let reference_cell = trajectory_reference_cell(structure);
-        let reference_angles = reference_cell.map(|cell| cell.angles_degrees());
-        let (index, steps, notes) = IndexedTrajectory::build(
+        let settings = IndexSettings {
+            mdcrd_box: self.mdcrd_box,
+            reference_angles: self.reference_cell.map(|cell| cell.angles_degrees()),
+            cancelled,
+        };
+        let (index, steps, notes) = IndexedTrajectory::build_cancellable(
             file,
-            topology,
+            &self.topology,
             DECODED_BYTE_LIMIT,
-            format,
-            mdcrd_box,
-            reference_angles,
+            self.format,
+            &settings,
         )
         .map_err(|(frame, source)| failure(frame, source))?;
         let first = index
-            .load(0, topology)
+            .load(0, &self.topology)
             .map_err(|source| failure(index.source_frame(0), source))?;
-        structure.provenance.model_numbers = vec![None; index.frame_count()];
-        structure.chain_terminations.truncate(1);
-        structure.frames = Vec::new();
-        structure.trajectory_source = Some(TrajectorySource {
-            format,
-            reference_cell,
-            notes: notes.into(),
-            path: source_path,
-            steps: steps.into(),
-            index: Some(Arc::new(index)),
-        });
-        Ok(first)
+        check_cancelled(cancelled).map_err(|source| failure(None, source))?;
+        Ok(PreparedTrajectory {
+            topology: index.topology,
+            model_numbers: vec![None; index.frame_count()],
+            source: TrajectorySource {
+                format: self.format,
+                reference_cell: self.reference_cell,
+                notes: notes.into(),
+                path: source_path,
+                steps: steps.into(),
+                index: Some(Arc::new(index)),
+            },
+            first,
+        })
     }
 }

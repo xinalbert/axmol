@@ -56,6 +56,7 @@ pub fn import_xyz_text(text: &str) -> Result<ImportResult> {
             record.atoms.push(Atom {
                 line: atom_line,
                 id,
+                source_id: None,
                 name: symbol.to_owned(),
                 element,
                 position: position(FORMAT, atom_line, fields)?,

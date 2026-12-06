@@ -105,6 +105,17 @@ impl UnitCell {
         self.angles_degrees
     }
 
+    /// Converts fractional coordinates to angstroms with **a** along x and **b**
+    /// in the xy plane. Coordinates may lie outside the primary cell.
+    #[must_use]
+    pub fn fractional_to_cartesian(&self, [u, v, w]: [f64; 3]) -> PositionAngstrom {
+        [
+            u * self.lengths_angstrom[0] + v * self.b[0] + w * self.c[0],
+            v * self.b[1] + w * self.c[1],
+            w * self.c[2],
+        ]
+    }
+
     /// Returns the shortest distance in angstroms over all periodic images of
     /// a Cartesian displacement, with **a** along x and **b** in the xy plane.
     ///

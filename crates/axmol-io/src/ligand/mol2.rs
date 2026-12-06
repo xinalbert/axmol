@@ -191,6 +191,7 @@ fn parse_atom(
     Ok(Atom {
         line,
         id,
+        source_id: None,
         name: (*name).to_owned(),
         element: element(symbol, line, diagnostics),
         position: position(FORMAT, line, [x, y, z])?,

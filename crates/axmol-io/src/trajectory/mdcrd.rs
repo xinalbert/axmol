@@ -52,6 +52,7 @@ impl Layout {
         requested: MdcrdBox,
         source_angles: Option<[f64; 3]>,
         frame_limit: usize,
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<Index, DecodeError> {
         let shape = Shape::new(atoms).map_err(|error| (None, error))?;
         let mut line = Vec::new();
@@ -67,6 +68,7 @@ impl Layout {
         .collect();
         let mut line_number = 1;
         loop {
+            super::indexed::check_cancelled(cancelled).map_err(|error| (None, error))?;
             line_number += 1;
             let count = read_line(reader, &mut line).map_err(|error| {
                 (

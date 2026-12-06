@@ -66,7 +66,20 @@ fn imports_pinned_rcsb_mmcif_fixture() {
     assert_eq!(topology.chains().len(), 1);
     assert_eq!(topology.residues().len(), 46);
     assert_eq!(topology.atoms().len(), 327);
-    assert_eq!(topology.bonds().len(), 3);
+    assert_eq!(
+        topology
+            .bonds()
+            .iter()
+            .filter(|bond| bond.source() == BondSource::ExplicitFile)
+            .count(),
+        3
+    );
+    assert!(
+        topology
+            .bonds()
+            .iter()
+            .any(|bond| bond.source() == BondSource::ComponentDictionary)
+    );
     assert_eq!(structure.frames().len(), 1);
     assert_eq!(structure.frames()[0].present_positions().count(), 327);
     assert_eq!(structure.provenance().model_numbers(), &[Some(1)]);
@@ -97,10 +110,123 @@ fn imports_pinned_rcsb_mmcif_fixture() {
     assert_disulfide_bonds(topology);
 }
 
+#[test]
+fn binary_cif_matches_the_same_rcsb_text_entry() {
+    use std::io::Read;
+
+    let fixture =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rcsb/1crn.bcif.gz");
+    let text = import_text(ImportFormat::Mmcif, MMCIF_1CRN).unwrap();
+    let compressed = axmol_io::import_file(&fixture).unwrap();
+    let mut bytes = Vec::new();
+    flate2::read::GzDecoder::new(std::fs::File::open(&fixture).unwrap())
+        .read_to_end(&mut bytes)
+        .unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("crambin.BCIF");
+    std::fs::write(&path, &bytes).unwrap();
+    let uncompressed = axmol_io::import_file(&path).unwrap();
+    for binary in [compressed, uncompressed] {
+        assert_eq!(binary.diagnostics(), []);
+        assert_eq!(binary.structures().len(), 1);
+        let actual = &binary.structures()[0];
+        let expected = &text.structures()[0];
+        assert_eq!(actual.provenance().format(), ImportFormat::Mmcif);
+        assert_eq!(
+            actual.provenance().model_numbers(),
+            expected.provenance().model_numbers()
+        );
+        let actual_topology = actual.topology();
+        let expected_topology = expected.topology();
+        assert_eq!(actual_topology.atoms().len(), 327);
+        assert_eq!(actual_topology.residues().len(), 46);
+        assert_eq!(actual_topology.chains().len(), 1);
+        for (a, b) in actual_topology
+            .chains()
+            .iter()
+            .zip(expected_topology.chains())
+        {
+            assert_eq!(a.auth_asym_id(), b.auth_asym_id());
+            assert_eq!(a.label_asym_id(), b.label_asym_id());
+        }
+        for (a, b) in actual_topology
+            .residues()
+            .iter()
+            .zip(expected_topology.residues())
+        {
+            assert_eq!(a.name(), b.name());
+            assert_eq!(a.auth_sequence(), b.auth_sequence());
+            assert_eq!(a.label_sequence(), b.label_sequence());
+            assert_eq!(a.insertion_code(), b.insertion_code());
+        }
+        let actual_frame = &actual.frames()[0];
+        let expected_frame = &expected.frames()[0];
+        assert_eq!(actual.frame_count(), expected.frame_count());
+        assert_eq!(actual_frame.unit_cell(), expected_frame.unit_cell());
+        for (a, b) in actual_topology
+            .atoms()
+            .iter()
+            .zip(expected_topology.atoms())
+        {
+            assert_eq!(a.name(), b.name());
+            assert_eq!(a.element(), b.element());
+            assert_eq!(a.source_ids(), b.source_ids());
+            assert_eq!(a.alternate_location(), b.alternate_location());
+            assert_eq!(a.formal_charge(), b.formal_charge());
+            let a = actual_topology.atom_index(a.key()).unwrap();
+            let b = expected_topology.atom_index(b.key()).unwrap();
+            assert_eq!(actual_frame.position(a), expected_frame.position(b));
+            assert_eq!(actual_frame.occupancy(a), expected_frame.occupancy(b));
+            assert_eq!(actual_frame.b_factor(a), expected_frame.b_factor(b));
+        }
+        assert_disulfide_bonds(actual_topology);
+        assert_eq!(actual.secondary_structure().len(), 4);
+        for (a, b) in actual
+            .secondary_structure()
+            .iter()
+            .zip(expected.secondary_structure())
+        {
+            assert_eq!(a.kind, b.kind);
+            assert_eq!(
+                author_residue_numbers(a, actual_topology),
+                author_residue_numbers(b, expected_topology)
+            );
+        }
+    }
+
+    std::fs::write(&path, &bytes[..bytes.len() - 1]).unwrap();
+    assert!(matches!(
+        axmol_io::import_file(path),
+        Err(axmol_io::FileImportError::Parse(
+            axmol_io::ImportError::BinaryCif(_)
+        ))
+    ));
+}
+
+fn author_residue_numbers(
+    segment: &axmol_io::SecondaryStructureSegment,
+    topology: &axmol_core::Topology,
+) -> Vec<i32> {
+    segment
+        .residues
+        .iter()
+        .map(|&key| {
+            topology
+                .residue(key)
+                .unwrap()
+                .auth_sequence()
+                .unwrap()
+                .numeric()
+                .unwrap()
+        })
+        .collect()
+}
+
 fn assert_disulfide_bonds(topology: &axmol_core::Topology) {
     let serial_pairs: HashSet<_> = topology
         .bonds()
         .iter()
+        .filter(|bond| bond.source() == BondSource::ExplicitFile)
         .map(|bond| {
             let first = topology
                 .atom(bond.atom_a())
@@ -125,9 +251,13 @@ fn assert_disulfide_bonds(topology: &axmol_core::Topology) {
         serial_pairs,
         HashSet::from([(20, 282), (26, 229), (116, 188)])
     );
-    assert!(topology.bonds().iter().all(
-        |bond| bond.order() == BondOrder::Unknown && bond.source() == BondSource::ExplicitFile
-    ));
+    assert!(
+        topology
+            .bonds()
+            .iter()
+            .filter(|bond| bond.source() == BondSource::ExplicitFile)
+            .all(|bond| bond.order() == BondOrder::Unknown)
+    );
 }
 
 fn assert_first_atom_position(structure: &axmol_io::ImportedStructure) {

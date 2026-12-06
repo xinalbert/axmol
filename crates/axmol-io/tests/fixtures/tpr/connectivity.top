@@ -1,0 +1,25 @@
+[ defaults ]
+1 2 yes 0.5 0.5
+[ atomtypes ]
+CT 6 12.01 0 A 0.34 0.25
+[ moleculetype ]
+TRI 1
+[ atoms ]
+1 CT 7 TRI C1 1 -0.1
+2 CT 7 TRI C2 2  0.2
+3 CT 7 TRI C3 3 -0.1
+[ bonds ]
+1 2 1 0.15 200000
+[ constraints ]
+2 3 1 0.15
+1 3 2 0.25
+[ moleculetype ]
+MON 0
+[ atoms ]
+1 CT 11 MON C4 1 0
+[ system ]
+TPR bond and block fixture
+[ molecules ]
+TRI 1
+MON 1
+TRI 1

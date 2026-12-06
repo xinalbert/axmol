@@ -1,10 +1,15 @@
 //! mmCIF tokenizer and normalization adapter.
 
+pub(super) mod binary;
+mod ccd;
+mod crystal;
+
 use std::{
     collections::{HashMap, HashSet},
     error::Error,
     fmt,
     io::Read,
+    path::Path,
 };
 
 use axmol_core::{
@@ -37,10 +42,11 @@ pub fn import_mmcif_reader(mut reader: impl Read) -> Result<ImportResult, MmcifI
 
 /// Imports mmCIF text into normalized `AXMol` structures.
 ///
-/// Supports scalar `_cell` values, looped `_atom_site` and `_struct_conn`
-/// categories, and protein ranges in `_struct_conf` and `_struct_sheet_range`.
-/// Fractional coordinates, chemical-component templates and assembly operations
-/// are outside this adapter's supported categories.
+/// Supports scalar `_cell` values, looped `_atom_site`, `_struct_conn` and
+/// `_chem_comp_bond` categories, and protein ranges in `_struct_conf` and
+/// `_struct_sheet_range`.
+/// Text blocks with coreCIF atom-site labels and fractional coordinates use
+/// the small-molecule crystal adapter. Each structure block has separate records.
 ///
 /// # Errors
 ///
@@ -48,11 +54,91 @@ pub fn import_mmcif_reader(mut reader: impl Read) -> Result<ImportResult, MmcifI
 /// `atom_site` columns, malformed required coordinates, ambiguous identities,
 /// or core normalization failures.
 pub fn import_mmcif_text(text: &str) -> Result<ImportResult, MmcifImportError> {
-    let document = CifDocument::parse(text)?;
+    import_mmcif_text_with_ccd(text, None, &|| false)
+}
+
+pub(crate) fn import_mmcif_text_with_ccd(
+    text: &str,
+    directory: Option<&Path>,
+    cancelled: &impl Fn() -> bool,
+) -> Result<ImportResult, MmcifImportError> {
+    let ccd = ccd::LocalCcd {
+        directory,
+        cancelled,
+    };
+    let tokens = tokenize(text.trim_start_matches('\u{feff}'))?;
     let mut diagnostics = Vec::new();
-    let unit_cell = parse_unit_cell(&document, &mut diagnostics);
-    let models = parse_models(&document, &mut diagnostics)?;
-    let connections = parse_connections(&document, &mut diagnostics);
+    let mut structures = Vec::new();
+    let boundaries = tokens
+        .iter()
+        .enumerate()
+        .filter(|(_, token)| token.is_data());
+    let mut first = 0;
+    let mut name = "";
+    let mut line = 1;
+
+    for (end, header) in boundaries {
+        import_text_block(
+            &tokens[first..end],
+            name,
+            line,
+            &ccd,
+            &mut structures,
+            &mut diagnostics,
+        )?;
+        first = end + 1;
+        name = &header.value[5..];
+        line = header.line;
+    }
+    import_text_block(
+        &tokens[first..],
+        name,
+        line,
+        &ccd,
+        &mut structures,
+        &mut diagnostics,
+    )?;
+    if structures.is_empty() {
+        return Err(MmcifImportError::MissingAtomSite);
+    }
+    Ok(ImportResult::new(structures, diagnostics))
+}
+
+fn import_text_block(
+    tokens: &[CifToken],
+    name: &str,
+    line: usize,
+    ccd: &ccd::LocalCcd<'_>,
+    structures: &mut Vec<ImportedStructure>,
+    diagnostics: &mut Vec<ImportDiagnostic>,
+) -> Result<(), MmcifImportError> {
+    let document = CifDocument::parse(tokens)?;
+    if let Some(sites) = crystal::site_loop(&document) {
+        structures.push(crystal::normalize(
+            &document,
+            sites,
+            name,
+            line,
+            diagnostics,
+        )?);
+    } else if document.atom_site_loop().is_some() {
+        let normalized = normalize_cif(&document, ccd)?;
+        structures.extend(normalized.structures);
+        diagnostics.extend(normalized.diagnostics);
+    }
+    Ok(())
+}
+
+fn normalize_cif(
+    document: &CifDocument,
+    ccd: &ccd::LocalCcd<'_>,
+) -> Result<ImportResult, MmcifImportError> {
+    let mut diagnostics = Vec::new();
+    let unit_cell = parse_unit_cell(document, &mut diagnostics);
+    let models = parse_models(document, &mut diagnostics)?;
+    let connections = parse_connections(document, &mut diagnostics);
+    let mut component_bonds = parse_component_bonds(document, &mut diagnostics);
+    ccd.supplement(&models, &mut component_bonds, &mut diagnostics);
     let mut groups: Vec<ModelGroup> = Vec::new();
 
     for model in models {
@@ -71,6 +157,7 @@ pub fn import_mmcif_text(text: &str) -> Result<ImportResult, MmcifImportError> {
         groups.push(ModelGroup::new(
             &model,
             &connections,
+            &component_bonds,
             unit_cell,
             &mut diagnostics,
         )?);
@@ -80,7 +167,7 @@ pub fn import_mmcif_text(text: &str) -> Result<ImportResult, MmcifImportError> {
         return Err(MmcifImportError::EmptyStructure);
     }
 
-    let annotations = parse_secondary_structure(&document);
+    let annotations = parse_secondary_structure(document);
     let structures = groups
         .into_iter()
         .map(|group| {
@@ -96,6 +183,13 @@ pub fn import_mmcif_text(text: &str) -> Result<ImportResult, MmcifImportError> {
 /// Failure while reading or normalizing mmCIF text.
 #[derive(Debug)]
 pub enum MmcifImportError {
+    /// A coreCIF field cannot define a supported crystal structure.
+    Crystal {
+        /// One-based source line.
+        line: usize,
+        /// Invalid item or reason.
+        message: String,
+    },
     /// The source reader did not provide all input text.
     Read {
         /// Underlying reader failure.
@@ -131,6 +225,11 @@ pub enum MmcifImportError {
         columns: usize,
         /// Number of values found after the final complete row.
         values: usize,
+    },
+    /// A CIF loop repeats a data name.
+    DuplicateLoopTag {
+        /// One-based line of the loop header.
+        line: usize,
     },
     /// The document has no usable `_atom_site` loop.
     MissingAtomSite,
@@ -251,7 +350,13 @@ impl fmt::Display for MmcifImportError {
                 }
                 Ok(())
             }
-            Self::EmptyStructure => formatter.write_str("mmCIF input contains no atom-site rows"),
+            Self::EmptyStructure => formatter.write_str("CIF input contains no atom-site rows"),
+            Self::Crystal { line, message } => {
+                write!(formatter, "crystal CIF line {line}: {message}")
+            }
+            Self::DuplicateLoopTag { line } => {
+                write!(formatter, "CIF line {line}: duplicate loop data name")
+            }
             Self::Topology { source } => {
                 write!(formatter, "could not normalize mmCIF topology: {source}")
             }
@@ -286,7 +391,9 @@ impl Error for MmcifImportError {
             | Self::InvalidAtomSiteNumber { .. }
             | Self::DuplicateAtomIdentity { .. }
             | Self::ModelIdentityMismatch { .. }
-            | Self::EmptyStructure => None,
+            | Self::EmptyStructure
+            | Self::DuplicateLoopTag { .. }
+            | Self::Crystal { .. } => None,
         }
     }
 }
@@ -299,6 +406,14 @@ struct CifToken {
 }
 
 impl CifToken {
+    fn is_data(&self) -> bool {
+        !self.quoted
+            && self
+                .value
+                .get(..5)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("data_"))
+    }
+
     fn is_missing(&self) -> bool {
         !self.quoted && matches!(self.value.as_str(), "." | "?")
     }
@@ -307,7 +422,7 @@ impl CifToken {
         !self.quoted
             && (self.value.eq_ignore_ascii_case("loop_")
                 || self.value.starts_with('_')
-                || self.value.starts_with("data_")
+                || self.is_data()
                 || self.value.starts_with("save_"))
     }
 
@@ -345,8 +460,7 @@ struct CifDocument {
 }
 
 impl CifDocument {
-    fn parse(text: &str) -> Result<Self, MmcifImportError> {
-        let tokens = tokenize(text)?;
+    fn parse(tokens: &[CifToken]) -> Result<Self, MmcifImportError> {
         let mut items = HashMap::new();
         let mut loops = Vec::new();
         let mut index = 0;
@@ -379,11 +493,15 @@ impl CifDocument {
                         values: remainder,
                     });
                 }
+                let column_count = tags.len();
                 let columns = tags
                     .into_iter()
                     .enumerate()
                     .map(|(column, tag)| (tag, column))
                     .collect();
+                if column_count != columns_len(&columns) {
+                    return Err(MmcifImportError::DuplicateLoopTag { line: loop_line });
+                }
                 let rows = values
                     .chunks_exact(columns_len(&columns))
                     .map(ToOwned::to_owned)
@@ -426,6 +544,13 @@ impl CifDocument {
         self.loops
             .iter()
             .find(|loop_data| loop_data.has_column("_struct_conn.conn_type_id"))
+    }
+
+    fn chem_comp_bond_loops(&self) -> impl Iterator<Item = &CifLoop> {
+        self.loops.iter().filter(|loop_data| {
+            loop_data.has_column("_chem_comp_bond.comp_id")
+                || loop_data.has_column("_chem_comp_bond.atom_id_1")
+        })
     }
 }
 
@@ -648,6 +773,14 @@ struct CifConnection {
 }
 
 #[derive(Debug)]
+struct CifComponentBond {
+    component_id: String,
+    first_atom: String,
+    second_atom: String,
+    order: BondOrder,
+}
+
+#[derive(Debug)]
 struct ModelGroup {
     topology: Topology,
     identity_slots: HashMap<CifAtomIdentity, usize>,
@@ -659,10 +792,12 @@ impl ModelGroup {
     fn new(
         model: &CifModel,
         connections: &[CifConnection],
+        component_bonds: &[CifComponentBond],
         unit_cell: Option<UnitCell>,
         diagnostics: &mut Vec<ImportDiagnostic>,
     ) -> Result<Self, MmcifImportError> {
-        let (topology, identity_slots) = build_topology(model, connections, diagnostics)?;
+        let (topology, identity_slots) =
+            build_topology(model, connections, component_bonds, diagnostics)?;
         let frame = build_frame(&topology, &identity_slots, model, unit_cell)?;
         Ok(Self {
             topology,
@@ -1123,6 +1258,65 @@ fn parse_connections(
     connections
 }
 
+fn parse_component_bonds(
+    document: &CifDocument,
+    diagnostics: &mut Vec<ImportDiagnostic>,
+) -> Vec<CifComponentBond> {
+    let mut bonds = Vec::new();
+    for table in document.chem_comp_bond_loops() {
+        let required_tags = [
+            "_chem_comp_bond.comp_id",
+            "_chem_comp_bond.atom_id_1",
+            "_chem_comp_bond.atom_id_2",
+        ];
+        if required_tags.iter().any(|tag| !table.has_column(tag)) {
+            diagnostics.push(ImportDiagnostic::warning(
+                ImportDiagnosticCode::UnresolvedConnection,
+                0,
+                "_chem_comp_bond is missing component or endpoint columns and was ignored",
+            ));
+            continue;
+        }
+
+        for row in &table.rows {
+            let line = row.first().map_or(0, |token| token.line);
+            let value = |tag: &str| {
+                table
+                    .token(row, tag)
+                    .filter(|token| !token.is_missing())
+                    .map(|token| token.value.clone())
+            };
+            let (Some(component_id), Some(first_atom), Some(second_atom)) = (
+                value("_chem_comp_bond.comp_id"),
+                value("_chem_comp_bond.atom_id_1"),
+                value("_chem_comp_bond.atom_id_2"),
+            ) else {
+                diagnostics.push(ImportDiagnostic::warning(
+                    ImportDiagnosticCode::UnresolvedConnection,
+                    line,
+                    "_chem_comp_bond row has a missing component or endpoint and was ignored",
+                ));
+                continue;
+            };
+            let aromatic = value("_chem_comp_bond.pdbx_aromatic_flag")
+                .is_some_and(|flag| flag.eq_ignore_ascii_case("Y"));
+            let order = if aromatic {
+                BondOrder::Aromatic
+            } else {
+                value("_chem_comp_bond.value_order")
+                    .map_or(BondOrder::Unknown, |order| bond_order(&order))
+            };
+            bonds.push(CifComponentBond {
+                component_id,
+                first_atom,
+                second_atom,
+                order,
+            });
+        }
+    }
+    bonds
+}
+
 fn connection_locator(
     struct_conn: &CifLoop,
     row: &[CifToken],
@@ -1168,6 +1362,7 @@ fn bond_order(value: &str) -> BondOrder {
 fn build_topology(
     model: &CifModel,
     connections: &[CifConnection],
+    component_bonds: &[CifComponentBond],
     diagnostics: &mut Vec<ImportDiagnostic>,
 ) -> Result<(Topology, HashMap<CifAtomIdentity, usize>), MmcifImportError> {
     let mut builder = TopologyBuilder::new();
@@ -1176,6 +1371,7 @@ fn build_topology(
     let mut identity_slots = HashMap::new();
     let mut locator_to_atom = HashMap::<CifAtomLocator, AtomKey>::new();
     let mut duplicate_locators = HashSet::new();
+    let mut model_atoms = Vec::with_capacity(model.rows.len());
 
     for row in &model.rows {
         let chain = add_chain(&mut builder, &mut chain_keys, row)?;
@@ -1194,6 +1390,7 @@ fn build_topology(
             })
             .map_err(|source| MmcifImportError::Topology { source })?;
         identity_slots.insert(row.identity.clone(), identity_slots.len());
+        model_atoms.push((row, atom));
         register_locator(
             &mut locator_to_atom,
             &mut duplicate_locators,
@@ -1205,6 +1402,13 @@ fn build_topology(
     }
 
     add_explicit_connections(&mut builder, connections, &locator_to_atom, diagnostics)?;
+    add_component_bonds(
+        &mut builder,
+        &model_atoms,
+        connections,
+        component_bonds,
+        &locator_to_atom,
+    )?;
     let topology = builder
         .build()
         .map_err(|source| MmcifImportError::Topology { source })?;
@@ -1325,6 +1529,106 @@ fn add_explicit_connections(
         }
     }
     Ok(())
+}
+
+fn add_component_bonds(
+    builder: &mut TopologyBuilder,
+    model_atoms: &[(&CifAtom, AtomKey)],
+    connections: &[CifConnection],
+    component_bonds: &[CifComponentBond],
+    locator_to_atom: &HashMap<CifAtomLocator, AtomKey>,
+) -> Result<(), MmcifImportError> {
+    type AtomsByName<'a> = HashMap<&'a str, Vec<(&'a CifAtom, AtomKey)>>;
+
+    if component_bonds.is_empty() {
+        return Ok(());
+    }
+    let mut explicit_pairs = HashSet::new();
+    for connection in connections {
+        if let (Some(&first), Some(&second)) = (
+            locator_to_atom.get(&connection.first),
+            locator_to_atom.get(&connection.second),
+        ) {
+            explicit_pairs.insert(normalized_atom_pair(first, second));
+        }
+    }
+
+    let mut atoms_by_residue = HashMap::<&CifResidueIdentity, AtomsByName<'_>>::new();
+    let mut residue_order = Vec::new();
+    let mut seen_residues = HashSet::new();
+    for &(row, atom) in model_atoms {
+        let residue = &row.identity.residue;
+        if seen_residues.insert(residue) {
+            residue_order.push(residue);
+        }
+        atoms_by_residue
+            .entry(residue)
+            .or_default()
+            .entry(&row.locator.label_atom_id)
+            .or_default()
+            .push((row, atom));
+    }
+    let mut bonds_by_component = HashMap::<&str, Vec<&CifComponentBond>>::new();
+    for bond in component_bonds {
+        bonds_by_component
+            .entry(&bond.component_id)
+            .or_default()
+            .push(bond);
+    }
+
+    let mut added_pairs = HashSet::new();
+    for residue in residue_order {
+        let Some(bonds) = bonds_by_component.get(residue.label_name.as_str()) else {
+            continue;
+        };
+        let atoms_by_name = &atoms_by_residue[residue];
+        for component_bond in bonds {
+            let (Some(first_atoms), Some(second_atoms)) = (
+                atoms_by_name.get(component_bond.first_atom.as_str()),
+                atoms_by_name.get(component_bond.second_atom.as_str()),
+            ) else {
+                continue;
+            };
+            for &(first_row, first) in first_atoms {
+                for &(second_row, second) in second_atoms {
+                    let compatible_altloc = first_row
+                        .identity
+                        .alternate_location
+                        .as_deref()
+                        .zip(second_row.identity.alternate_location.as_deref())
+                        .is_none_or(|(first, second)| first == second);
+                    if !compatible_altloc {
+                        continue;
+                    }
+                    let pair = normalized_atom_pair(first, second);
+                    if explicit_pairs.contains(&pair) {
+                        continue;
+                    }
+                    if !added_pairs.insert(pair) {
+                        continue;
+                    }
+                    builder
+                        .add_bond(BondSpec {
+                            atom_a: first,
+                            atom_b: second,
+                            order: component_bond.order,
+                            kind: BondKind::Covalent,
+                            source: BondSource::ComponentDictionary,
+                        })
+                        .map_err(|source| MmcifImportError::Topology { source })?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn normalized_atom_pair(first: AtomKey, second: AtomKey) -> (AtomKey, AtomKey) {
+    if first <= second {
+        (first, second)
+    } else {
+        (second, first)
+    }
 }
 
 fn build_frame(
@@ -1525,6 +1829,58 @@ covale sing AA GLY 42 N B AA GLY 42 CA .
             .collect();
         assert_eq!(positions.get("N"), Some(&[10.0, 0.0, 0.0]));
         assert_eq!(positions.get("CA"), Some(&[20.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn local_ccd_supplies_component_bonds_and_preserves_file_precedence() {
+        use axmol_core::{BondKind, BondSource};
+
+        let dir = tempfile::tempdir().unwrap();
+        let bonds = "\nloop_\n_chem_comp_bond.comp_id\n_chem_comp_bond.atom_id_1\n\
+                     _chem_comp_bond.atom_id_2\n_chem_comp_bond.value_order\n\
+                     _chem_comp_bond.pdbx_aromatic_flag\n";
+        std::fs::write(
+            dir.path().join("GLY.cif"),
+            format!("data_GLY\n_chem_comp.id GLY\n{bonds}GLY N CA doub Y\n"),
+        )
+        .unwrap();
+        let standard = standard_input();
+        let (input, _) = standard.split_once("loop_\n_struct_conn").unwrap();
+        let parse = |text: &str| {
+            let result = import_mmcif_text_with_ccd(text, Some(dir.path()), &|| false).unwrap();
+            assert_eq!(result.diagnostics(), []);
+            let structure = &result.structures()[0];
+            assert_eq!(structure.frames().len(), 2);
+            let [bond] = structure.topology().bonds() else {
+                panic!("expected one bond");
+            };
+            (bond.order(), bond.kind(), bond.source())
+        };
+        assert_eq!(
+            parse(input),
+            (
+                BondOrder::Aromatic,
+                BondKind::Covalent,
+                BondSource::ComponentDictionary
+            )
+        );
+        let embedded = format!("{input}{bonds}GLY N CA sing N\n");
+        assert_eq!(
+            parse(&embedded),
+            (
+                BondOrder::Single,
+                BondKind::Covalent,
+                BondSource::ComponentDictionary
+            )
+        );
+        assert_eq!(
+            parse(&standard.replace("covale sing", "metalc doub")),
+            (
+                BondOrder::Double,
+                BondKind::Coordination,
+                BondSource::ExplicitFile
+            )
+        );
     }
 
     #[test]

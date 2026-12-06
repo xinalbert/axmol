@@ -10,15 +10,21 @@
 mod diagnostic;
 mod dx;
 mod export;
+mod fasta;
 mod file;
 mod gro;
 mod gromacs;
+mod gromacs_topology;
 mod ligand;
+mod md_topology;
 pub mod mmcif;
+mod molecular_graph;
 pub mod pdb;
 mod secondary_structure;
 #[cfg(feature = "session")]
 pub mod session;
+mod structure_edit;
+mod tpr;
 mod trajectory;
 mod trr;
 mod xtc;
@@ -35,16 +41,48 @@ pub use export::{
     ExportFrames, StructureExportError, export_sdf_records, export_structure_file,
     export_structure_frames,
 };
-pub use file::{FileImportError, TEXT_BYTE_LIMIT, detect_text_format, import_file};
+pub use fasta::{
+    FASTA_RECORD_LIMIT, FastaRecord, import_fasta_file, import_fasta_file_cancellable,
+    import_fasta_text, is_fasta_path,
+};
+pub use file::{
+    FileImportError, TEXT_BYTE_LIMIT, detect_text_format, import_file, import_file_cancellable,
+};
 pub use gro::{GroImportError, import_gro_text};
+pub use gromacs_topology::{
+    GromacsTopologyError, import_gromacs_topology, import_gromacs_topology_cancellable,
+};
+pub use ligand::cml::import_cml_text;
+pub use ligand::maestro::import_maestro_text;
 pub use ligand::xyz::import_xyz_text;
 pub use ligand::{
-    AtomAnnotation, BondAnnotation, CoordinateDimension, LigandImportError, RecordMetadata,
+    AtomAnnotation, BondAnnotation, CoordinateDimension, LigandImportError, PartialChargeSource,
+    RecordMetadata,
 };
+pub use md_topology::{MdTopologyError, import_md_topology, import_md_topology_cancellable};
+pub use mmcif::binary::{BinaryCifImportError, import_binary_cif};
 pub use mmcif::{MmcifImportError, import_mmcif_reader, import_mmcif_text};
+pub use molecular_graph::{
+    GRAPH_RECORD_LIMIT, GRAPH_TOTAL_ATOM_LIMIT, GraphAtom, GraphBond, GraphBondOrder, GraphFormat,
+    MolecularGraphRecord, import_graph_file_cancellable, import_graph_text_cancellable,
+    import_smiles_file_cancellable, import_smiles_text, import_smiles_text_cancellable,
+    is_smiles_path,
+};
+pub use molecular_graph::{
+    GRAPH_RECORD_LIMIT as SMILES_RECORD_LIMIT, GRAPH_TOTAL_ATOM_LIMIT as SMILES_TOTAL_ATOM_LIMIT,
+    GraphAtom as SmilesAtom, GraphBond as SmilesBond, GraphBondOrder as SmilesBondOrder,
+    MolecularGraphRecord as SmilesRecord,
+};
+pub use pdb::variants::{
+    PdbVariantImportError, PdbqtBranch, PdbqtTorsionTree, import_pdbqt_text, import_pqr_text,
+};
 pub use pdb::{PdbImportError, import_pdb_reader, import_pdb_text};
 pub use secondary_structure::{SecondaryStructureKind, SecondaryStructureSegment};
-pub use trajectory::{MdcrdBox, TrajectoryFormat, TrajectoryImportError, TrajectorySource};
+pub use structure_edit::{BondEdit, EditedRecord, NewAtom, RecordEdit};
+pub use trajectory::{
+    MdcrdBox, PreparedTrajectory, TrajectoryBinding, TrajectoryFormat, TrajectoryImportError,
+    TrajectorySource,
+};
 pub use trajectory::{TrajectoryImportError as XtcImportError, TrajectorySource as XtcSource};
 pub use xtc::XTC_DECODED_BYTE_LIMIT;
 
@@ -53,16 +91,34 @@ pub use xtc::XTC_DECODED_BYTE_LIMIT;
 pub enum ImportFormat {
     /// Protein Data Bank fixed-column text format.
     Pdb,
-    /// Macromolecular Crystallographic Information File text format.
+    /// `AutoDock` coordinates, partial charges and atom types.
+    Pdbqt,
+    /// APBS coordinates with partial charges and radii.
+    Pqr,
+    /// PDBx/mmCIF structure data, including `BinaryCIF` input.
     Mmcif,
+    /// Small-molecule crystal structure using coreCIF fractional atom sites.
+    CrystalCif,
     /// MDL MOL single-molecule file.
     Mol,
     /// MDL SD file with one or more molecular records.
     Sdf,
     /// Tripos MOL2 molecular records.
     Mol2,
+    /// Chemical Markup Language molecular records with source coordinates.
+    Cml,
+    /// Maestro full connection-table molecular records.
+    Maestro,
     /// GROMACS coordinate snapshot.
     Gro,
+    /// GROMACS TOP/ITP topology bound to a GRO coordinate snapshot.
+    GroTopology,
+    /// GROMACS portable run input containing topology and a snapshot.
+    Tpr,
+    /// AMBER topology bound to coordinates.
+    AmberTopology,
+    /// CHARMM PSF topology bound to coordinates.
+    CharmmTopology,
     /// Plain XYZ Cartesian coordinates in angstroms.
     Xyz,
 }
@@ -71,11 +127,20 @@ impl fmt::Display for ImportFormat {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Pdb => formatter.write_str("PDB"),
+            Self::Pdbqt => formatter.write_str("PDBQT"),
+            Self::Pqr => formatter.write_str("PQR"),
             Self::Mmcif => formatter.write_str("mmCIF"),
+            Self::CrystalCif => formatter.write_str("Crystal CIF"),
             Self::Mol => formatter.write_str("MOL"),
             Self::Sdf => formatter.write_str("SDF"),
             Self::Mol2 => formatter.write_str("MOL2"),
+            Self::Cml => formatter.write_str("CML"),
+            Self::Maestro => formatter.write_str("Maestro"),
             Self::Gro => formatter.write_str("GRO"),
+            Self::Tpr => formatter.write_str("GROMACS TPR"),
+            Self::GroTopology => formatter.write_str("GROMACS topology + GRO"),
+            Self::AmberTopology => formatter.write_str("AMBER topology"),
+            Self::CharmmTopology => formatter.write_str("CHARMM PSF"),
             Self::Xyz => formatter.write_str("XYZ"),
         }
     }
@@ -122,7 +187,10 @@ pub struct ImportedStructure {
     cif_labels: Vec<CifLabels>,
     mdl: Option<ligand::mdl::MdlMetadata>,
     mol2_molecule_type: Option<String>,
+    pdbqt_torsion_trees: Vec<PdbqtTorsionTree>,
     trajectory_source: Option<TrajectorySource>,
+    bond_inference_override: Option<bool>,
+    suppressed_bonds: Vec<[axmol_core::AtomKey; 2]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,7 +223,10 @@ impl ImportedStructure {
             cif_labels: Vec::new(),
             mdl: None,
             mol2_molecule_type: None,
+            pdbqt_torsion_trees: Vec::new(),
             trajectory_source: None,
+            bond_inference_override: None,
+            suppressed_bonds: Vec::new(),
         }
     }
 
@@ -165,12 +236,57 @@ impl ImportedStructure {
         self.record.as_ref()
     }
 
+    /// Ordered, file-declared PDBQT torsion trees in this pose.
+    #[must_use]
+    pub fn pdbqt_torsion_trees(&self) -> &[PdbqtTorsionTree] {
+        &self.pdbqt_torsion_trees
+    }
+
+    /// Whether this record's incomplete connectivity is supplemented by distance.
+    #[must_use]
+    pub fn infers_missing_bonds(&self) -> bool {
+        self.bond_inference_override.unwrap_or_else(|| {
+            let format = self.provenance.format();
+            let bonds = self.topology.bonds();
+            !self.has_explicit_bond_table()
+                && format != ImportFormat::CrystalCif
+                && (bonds.is_empty()
+                    || bonds
+                        .iter()
+                        .filter(|bond| bond.source() != axmol_core::BondSource::ComponentDictionary)
+                        .count()
+                        * 4
+                        < self.topology.atoms().len()
+                    || format == ImportFormat::Pdbqt)
+        })
+    }
+
+    /// Atom pairs the user has removed from distance-derived connectivity.
+    #[must_use]
+    pub fn suppressed_bonds(&self) -> &[[axmol_core::AtomKey; 2]] {
+        &self.suppressed_bonds
+    }
+
+    /// Whether this record needs session support for edited distance bonding.
+    #[must_use]
+    pub fn has_bond_inference_edits(&self) -> bool {
+        self.bond_inference_override.is_some() || !self.suppressed_bonds.is_empty()
+    }
+
     /// Whether the format explicitly enumerates all bonds, even when it lists zero.
     #[must_use]
     pub const fn has_explicit_bond_table(&self) -> bool {
         matches!(
             self.provenance.format(),
-            ImportFormat::Mol | ImportFormat::Sdf | ImportFormat::Mol2
+            ImportFormat::Mol
+                | ImportFormat::Sdf
+                | ImportFormat::Mol2
+                | ImportFormat::Cml
+                | ImportFormat::Maestro
+                | ImportFormat::Tpr
+                | ImportFormat::GroTopology
+                | ImportFormat::AmberTopology
+                | ImportFormat::CharmmTopology
         )
     }
 
@@ -296,6 +412,26 @@ impl ImportResult {
     pub fn diagnostics(&self) -> &[ImportDiagnostic] {
         &self.diagnostics
     }
+
+    /// Keeps a single zero-based record and the original import diagnostics.
+    #[must_use]
+    pub fn into_record(self, index: usize) -> Option<Self> {
+        let (structures, diagnostics) = self.into_parts();
+        let structure = structures.into_iter().nth(index)?;
+        Some(Self::new(vec![structure], diagnostics))
+    }
+
+    /// Replaces one record while retaining the other records and diagnostics.
+    pub fn replace_record(&mut self, index: usize, structure: ImportedStructure) -> Option<()> {
+        *self.structures.get_mut(index)? = structure;
+        Some(())
+    }
+
+    /// Transfers the normalized structures and diagnostics to an application.
+    #[must_use]
+    pub fn into_parts(self) -> (Vec<ImportedStructure>, Vec<ImportDiagnostic>) {
+        (self.structures, self.diagnostics)
+    }
 }
 
 /// Failure from the format-dispatch entry point.
@@ -305,12 +441,18 @@ pub enum ImportError {
     UnsupportedFormat(ImportFormat),
     /// mmCIF parsing or normalization failed.
     Mmcif(MmcifImportError),
+    /// `BinaryCIF` decoding or normalization failed.
+    BinaryCif(BinaryCifImportError),
     /// PDB parsing or normalization failed.
     Pdb(PdbImportError),
-    /// MOL/SDF, MOL2 or XYZ parsing or normalization failed.
+    /// PDBQT or PQR parsing or normalization failed.
+    PdbVariant(PdbVariantImportError),
+    /// A molecular-record parser or normalization failed.
     Ligand(LigandImportError),
     /// GRO parsing or normalization failed.
     Gro(GroImportError),
+    /// TPR decoding or normalization failed.
+    Tpr(String),
 }
 
 impl fmt::Display for ImportError {
@@ -320,9 +462,12 @@ impl fmt::Display for ImportError {
                 write!(formatter, "{format} import is not implemented")
             }
             Self::Mmcif(error) => error.fmt(formatter),
+            Self::BinaryCif(error) => error.fmt(formatter),
             Self::Pdb(error) => error.fmt(formatter),
+            Self::PdbVariant(error) => error.fmt(formatter),
             Self::Ligand(error) => error.fmt(formatter),
             Self::Gro(error) => error.fmt(formatter),
+            Self::Tpr(reason) => write!(formatter, "GROMACS TPR: {reason}"),
         }
     }
 }
@@ -331,10 +476,12 @@ impl Error for ImportError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Mmcif(error) => Some(error),
+            Self::BinaryCif(error) => Some(error),
             Self::Pdb(error) => Some(error),
+            Self::PdbVariant(error) => Some(error),
             Self::Ligand(error) => Some(error),
             Self::Gro(error) => Some(error),
-            Self::UnsupportedFormat(_) => None,
+            Self::UnsupportedFormat(_) | Self::Tpr(_) => None,
         }
     }
 }
@@ -358,15 +505,39 @@ impl From<MmcifImportError> for ImportError {
 /// Returns [`ImportError::UnsupportedFormat`] for formats without an adapter,
 /// or a format-specific error when source text cannot be normalized safely.
 pub fn import_text(format: ImportFormat, text: &str) -> Result<ImportResult, ImportError> {
+    import_text_cancellable(format, text, &|| false)
+}
+
+/// Imports structure text and checks for cancellation during Maestro parsing.
+///
+/// # Errors
+/// Returns a format error for damaged input or a cancellation diagnostic.
+pub fn import_text_cancellable(
+    format: ImportFormat,
+    text: &str,
+    cancelled: &impl Fn() -> bool,
+) -> Result<ImportResult, ImportError> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     match format {
         ImportFormat::Pdb => import_pdb_text(text).map_err(Into::into),
-        ImportFormat::Mmcif => import_mmcif_text(text).map_err(Into::into),
+        ImportFormat::Pdbqt => import_pdbqt_text(text).map_err(ImportError::PdbVariant),
+        ImportFormat::Pqr => import_pqr_text(text).map_err(ImportError::PdbVariant),
+        ImportFormat::Mmcif | ImportFormat::CrystalCif => {
+            import_mmcif_text(text).map_err(Into::into)
+        }
         ImportFormat::Mol | ImportFormat::Sdf => {
             ligand::mdl::import(format, text).map_err(ImportError::Ligand)
         }
         ImportFormat::Mol2 => ligand::mol2::import(text).map_err(ImportError::Ligand),
+        ImportFormat::Cml => import_cml_text(text).map_err(ImportError::Ligand),
+        ImportFormat::Maestro => {
+            ligand::maestro::import_cancellable(text, cancelled).map_err(ImportError::Ligand)
+        }
         ImportFormat::Gro => import_gro_text(text).map_err(ImportError::Gro),
+        ImportFormat::Tpr
+        | ImportFormat::GroTopology
+        | ImportFormat::AmberTopology
+        | ImportFormat::CharmmTopology => Err(ImportError::UnsupportedFormat(format)),
         ImportFormat::Xyz => import_xyz_text(text).map_err(ImportError::Ligand),
     }
 }

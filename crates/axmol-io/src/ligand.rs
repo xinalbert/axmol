@@ -9,6 +9,8 @@ use crate::{
     ImportDiagnostic, ImportDiagnosticCode, ImportFormat, ImportProvenance, ImportedStructure,
 };
 
+pub(super) mod cml;
+pub(super) mod maestro;
 pub(super) mod mdl;
 pub(super) mod mol2;
 pub(super) mod xyz;
@@ -20,11 +22,32 @@ pub enum CoordinateDimension {
     Three,
 }
 
+/// Source of a file-supplied partial charge. The force field may be unspecified.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PartialChargeSource {
+    /// Charge stored by the PDBQT source.
+    Pdbqt,
+    /// Charge stored by the PQR source.
+    Pqr,
+    /// Charge decoded from an AMBER topology.
+    AmberTopology,
+    /// Charge stored by a CHARMM PSF.
+    CharmmTopology,
+    /// GROMACS TPR A-state atomic partial charge in elementary charge units.
+    Tpr,
+    /// Maestro primary per-atom partial charge in elementary charge units.
+    Maestro,
+}
+
 /// Optional fields from a molecular record, indexed by topology atom order.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AtomAnnotation {
     /// Partial charge in elementary-charge units. Formal charge belongs to the topology.
     pub partial_charge: Option<f64>,
+    /// File format supplying the charge when tracked by the importer.
+    pub partial_charge_source: Option<PartialChargeSource>,
+    /// Source-supplied atom radius in angstroms.
+    pub radius_angstrom: Option<f64>,
     /// Source atom type, such as Tripos `C.ar`.
     pub source_type: Option<String>,
     /// MDL atom parity (V2000) or atom CFG (V3000), in the source convention.
@@ -47,7 +70,7 @@ pub struct BondAnnotation {
 pub struct RecordMetadata {
     pub name: String,
     pub dimension: Option<CoordinateDimension>,
-    /// SDF data fields in file order, including duplicate names and multiline values.
+    /// Source record properties in file order, including duplicate names and multiline values.
     pub properties: Vec<(String, String)>,
     pub atoms: Vec<AtomAnnotation>,
     pub bonds: Vec<BondAnnotation>,
@@ -75,6 +98,7 @@ type Line<'a> = (usize, &'a str);
 struct Atom {
     line: usize,
     id: u32,
+    source_id: Option<String>,
     name: String,
     element: Element,
     position: [f64; 3],
@@ -178,7 +202,8 @@ impl Record {
             };
             let mut spec = AtomSpec::new(atom.name, atom.element, residue);
             spec.formal_charge = atom.formal_charge;
-            spec.source_ids.file_atom_id = Some(atom.id.to_string());
+            spec.source_ids.file_atom_id =
+                Some(atom.source_id.unwrap_or_else(|| atom.id.to_string()));
             let key = builder
                 .add_atom(spec)
                 .map_err(|error| fail(format, atom.line, error))?;
