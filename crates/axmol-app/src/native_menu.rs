@@ -218,6 +218,7 @@ impl NativeMenu {
             ("Ribbon", Representation::Ribbon),
             ("Surface", Representation::Surface),
             ("Putty", Representation::Putty),
+            ("Water Dots", Representation::WaterDots),
         ] {
             let item = CheckMenuItem::new(label, true, false, None);
             representation.append(&item)?;

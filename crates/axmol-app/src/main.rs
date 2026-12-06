@@ -489,6 +489,9 @@ impl AxmolApp {
             self.set_initial_representation();
             for (kind, show) in representations {
                 self.style.set_representation(kind, show);
+                if let Some(molecule) = &mut self.mol {
+                    molecule.representation_masks[kind as usize] = None;
+                }
             }
             self.prepare_backbone();
         }
@@ -834,6 +837,8 @@ impl AxmolApp {
     }
 
     fn set_initial_representation(&mut self) {
+        let Some(mol) = &mut self.mol else { return };
+        mol.representation_masks = Default::default();
         for kind in Representation::ALL {
             self.style.set_representation(kind, false);
         }
@@ -846,8 +851,14 @@ impl AxmolApp {
                     .any(|residue| selection::is_polymer_residue(residue.name()))
             });
         self.prepare_backbone();
-        self.style.cartoon = Self::has_cartoon(self.backbone.as_ref());
-        self.style.spheres = !self.style.cartoon;
+        let cartoon = Self::has_cartoon(self.backbone.as_ref());
+        if let Some(mol) = &mut self.mol {
+            for kind in Representation::ALL {
+                let (show, mask) = mol.default_representation(kind, cartoon);
+                self.style.set_representation(kind, show);
+                mol.representation_masks[kind as usize] = mask;
+            }
+        }
     }
 
     fn has_cartoon(backbone: Option<&Result<Backbone, String>>) -> bool {
@@ -1268,7 +1279,7 @@ impl AxmolApp {
                     "measure NAME distance|angle|dihedral A B [C D]",
                     "measure pick NAME distance|angle|dihedral | measure cancel",
                     "measure list | measure delete NAME | undo",
-                    "show|hide X      sticks / spheres / lines / cartoon / ribbon / putty / surface",
+                    "show|hide X      sticks / spheres / lines / cartoon / ribbon / putty / surface / water_dots",
                     "show X, expr     display on a selection (e.g. chain A or ligand)",
                     "hide everything  disable the display representations",
                     "projection [perspective|orthographic]  camera projection",

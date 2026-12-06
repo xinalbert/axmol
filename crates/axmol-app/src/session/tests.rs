@@ -431,6 +431,19 @@ fn gro_session_uses_schema_1_2_and_restores_the_snapshot() {
     let gro = include_str!("../../../axmol-io/tests/fixtures/snapshot.gro");
     let mut viewer = app();
     viewer.load_text(gro, ImportFormat::Gro, "snapshot.gro");
+    assert!(viewer.style.water_dots);
+    viewer.save_session(&path, false).unwrap();
+    let data = payload(&path);
+    assert_eq!(data["schema_minor"], 7);
+    assert_eq!(
+        data["required_features"],
+        json!(["gro_records", "water_dots"])
+    );
+    let mut reopened = app();
+    reopened.open_session(&path).unwrap();
+    assert!(reopened.style.water_dots);
+
+    viewer.run_command("hide water_dots");
     viewer.save_session(&path, false).unwrap();
     assert_eq!(payload(&path)["schema_minor"], 2);
     assert_eq!(payload(&path)["required_features"], json!(["gro_records"]));
@@ -494,10 +507,15 @@ fn linked_xtc_keeps_frame_identity_and_view_when_moved() {
     ));
 
     let data = payload(&session);
-    assert_eq!(data["schema_minor"], 3);
+    assert_eq!(data["schema_minor"], 7);
     assert_eq!(
         data["required_features"],
-        json!(["named_measurements", "gro_records", "external_xtc"])
+        json!([
+            "named_measurements",
+            "gro_records",
+            "external_xtc",
+            "water_dots"
+        ])
     );
     assert_eq!(data["active_frame"], "frame-2");
     assert_eq!(data["records"][0]["frames"].as_array().unwrap().len(), 1);
@@ -546,7 +564,10 @@ fn linked_xtc_keeps_frame_identity_and_view_when_moved() {
         "water trajectory.xtc"
     );
     viewer.save_session(&copy, false).unwrap();
-    assert_eq!(payload(&copy)["schema_minor"], 2);
+    assert_eq!(
+        payload(&copy)["required_features"],
+        json!(["named_measurements", "gro_records", "water_dots"])
+    );
     fs::remove_file(moved.join("water trajectory.xtc")).unwrap();
     viewer.open_session(&copy).unwrap();
     assert_eq!(viewer.loaded.as_ref().unwrap().active, Some((0, 2)));

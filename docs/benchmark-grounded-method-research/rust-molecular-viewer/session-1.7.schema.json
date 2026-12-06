@@ -1,0 +1,224 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AXMol session payload 1.7",
+  "type": "object",
+  "properties": {
+    "schema_major": {"const":1},
+    "schema_minor": {"const":7},
+    "required_features": {
+      "type": "array",
+      "items": {"enum":["named_measurements","gro_records","external_xtc","orthographic_camera","xyz_records","surface_color_overrides","water_dots"]},
+      "contains": {"const":"water_dots"},
+      "uniqueItems": true
+    },
+    "source_name": {"type":"string"},
+    "display_bond_policy": {"const":"axmol_v1"},
+    "records": {
+      "type": "array",
+      "items": {"$ref":"session-1.5.schema.json#/$defs/record"},
+      "minItems": 1
+    },
+    "external_xtc": {
+      "type": "array",
+      "items": {"$ref":"session-1.5.schema.json#/$defs/external_xtc"},
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "active_record": {"type":"string","minLength":1},
+    "active_frame": {"type":"string","minLength":1},
+    "view": {"$ref":"#/$defs/view"}
+  },
+  "required": [
+    "schema_major",
+    "schema_minor",
+    "required_features",
+    "source_name",
+    "display_bond_policy",
+    "records",
+    "active_record",
+    "active_frame",
+    "view"
+  ],
+  "allOf": [
+    {
+      "if": {"properties":{"required_features":{"contains":{"const":"external_xtc"}}}},
+      "then": {"required":["external_xtc"]},
+      "else": {"properties":{"external_xtc":false}}
+    },
+    {
+      "if": {"properties":{"required_features":{"contains":{"const":"named_measurements"}}}},
+      "then": {"properties":{"view":{"required":["named_measurements"]}}},
+      "else": {"properties":{"view":{"properties":{"named_measurements":false}}}}
+    },
+    {
+      "if": {"properties":{"required_features":{"contains":{"const":"gro_records"}}}},
+      "then": {"properties":{"records":{"contains":{"properties":{"format":{"const":"gro"}}}}}},
+      "else": {"properties":{"records":{"items":{"properties":{"format":{"not":{"const":"gro"}}}}}}}
+    },
+    {
+      "if": {"properties":{"required_features":{"contains":{"const":"xyz_records"}}}},
+      "then": {"properties":{"records":{"contains":{"properties":{"format":{"const":"xyz"}}}}}},
+      "else": {"properties":{"records":{"items":{"properties":{"format":{"not":{"const":"xyz"}}}}}}}
+    },
+    {
+      "if": {"properties":{"required_features":{"contains":{"const":"orthographic_camera"}}}},
+      "then": {"properties":{"view":{"properties":{"camera":{"required":["projection"]}}}}},
+      "else": {"properties":{"view":{"properties":{"camera":{"properties":{"projection":false}}}}}}
+    },
+    {
+      "if": {"properties":{"required_features":{"contains":{"const":"surface_color_overrides"}}}},
+      "then": {"properties":{"view":{"properties":{"atoms":{"contains":{"required":["explicit_color"]}}}}}},
+      "else": {"properties":{"view":{"properties":{"atoms":{"items":{"properties":{"explicit_color":false}}}}}}}
+    }
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "view": {
+      "type": "object",
+      "properties": {
+        "camera": {"$ref":"session-1.5.schema.json#/$defs/camera"},
+        "style": {"$ref":"#/$defs/style"},
+        "atoms": {"type":"array","items":{"$ref":"session-1.5.schema.json#/$defs/atom_view"},"minItems":1},
+        "representations": {
+          "type": "object",
+          "properties": {
+            "sticks": {
+              "anyOf": [
+                {"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true},
+                {"type":"null"}
+              ]
+            },
+            "spheres": {
+              "anyOf": [
+                {"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true},
+                {"type":"null"}
+              ]
+            },
+            "lines": {
+              "anyOf": [
+                {"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true},
+                {"type":"null"}
+              ]
+            },
+            "cartoon": {
+              "anyOf": [
+                {"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true},
+                {"type":"null"}
+              ]
+            },
+            "ribbon": {
+              "anyOf": [
+                {"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true},
+                {"type":"null"}
+              ]
+            },
+            "putty": {
+              "anyOf": [
+                {"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true},
+                {"type":"null"}
+              ]
+            },
+            "water_dots": {"$ref":"session-1.5.schema.json#/$defs/view/properties/representations/properties/surface"},
+            "surface": {
+              "anyOf": [
+                {"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true},
+                {"type":"null"}
+              ]
+            }
+          },
+          "required": ["sticks","spheres","lines","cartoon","ribbon","putty","surface","water_dots"],
+          "additionalProperties": false
+        },
+        "named_selections": {
+          "type": "object",
+          "propertyNames": {"type":"string","minLength":1},
+          "additionalProperties": {"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true}
+        },
+        "measure": {
+          "type": "array",
+          "items": {"anyOf":[{"type":"string","minLength":1},{"type":"null"}]},
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "named_measurements": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 1024,
+          "propertyNames": {"pattern":"^[A-Za-z0-9_-]{1,64}$"},
+          "additionalProperties": {"$ref":"session-1.5.schema.json#/$defs/measurement"}
+        }
+      },
+      "required": ["camera","style","atoms","representations","named_selections","measure"],
+      "additionalProperties": false
+    },
+    "style": {
+      "type": "object",
+      "properties": {
+        "sticks": {"type":"boolean"},
+        "spheres": {"type":"boolean"},
+        "lines": {"type":"boolean"},
+        "cartoon": {"type":"boolean"},
+        "ribbon": {"type":"boolean"},
+        "putty": {"type":"boolean"},
+        "surface": {"type":"boolean"},
+        "water_dots": {"const":true},
+        "surface_kind": {"enum":["vdw","sas","ses","gaussian"]},
+        "surface_draw_mode": {"enum":["solid","wireframe","dots"]},
+        "surface_spacing": {"type":"number","exclusiveMinimum":0},
+        "surface_dot_spacing": {"type":"number","exclusiveMinimum":0},
+        "gaussian_radius_scale": {"type":"number","exclusiveMinimum":0},
+        "gaussian_isovalue": {"type":"number","exclusiveMinimum":0},
+        "surface_opacity": {"type":"number","minimum":0,"maximum":1},
+        "stick_radius": {"type":"number"},
+        "sphere_scale": {"type":"number"},
+        "line_width": {"type":"number"},
+        "ambient": {"type":"number"},
+        "direct": {"type":"number"},
+        "reflect": {"type":"number"},
+        "power": {"type":"number"},
+        "shininess": {"type":"number"},
+        "specular": {"type":"number"},
+        "background": {
+          "type": "array",
+          "items": {"type":"number","minimum":0,"maximum":1},
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "selection_color": {
+          "type": "array",
+          "items": {"type":"number","minimum":0,"maximum":1},
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": [
+        "sticks",
+        "spheres",
+        "lines",
+        "cartoon",
+        "ribbon",
+        "putty",
+        "surface",
+        "surface_kind",
+        "surface_draw_mode",
+        "surface_spacing",
+        "surface_dot_spacing",
+        "gaussian_radius_scale",
+        "gaussian_isovalue",
+        "surface_opacity",
+        "stick_radius",
+        "sphere_scale",
+        "line_width",
+        "ambient",
+        "direct",
+        "reflect",
+        "power",
+        "shininess",
+        "specular",
+        "background",
+        "selection_color"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

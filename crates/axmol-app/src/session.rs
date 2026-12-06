@@ -28,7 +28,8 @@ use crate::{
 };
 
 const SCHEMA_MAJOR: u16 = 1;
-const SCHEMA_MINOR: u16 = 6;
+const SCHEMA_MINOR: u16 = 7;
+const OBJECT_TREE_MINOR: u16 = 6;
 const OBJECT_TREE: &str = "object_tree";
 const NAMED_MEASUREMENTS: &str = "named_measurements";
 const GRO_RECORDS: &str = "gro_records";
@@ -36,6 +37,7 @@ const EXTERNAL_XTC: &str = "external_xtc";
 const ORTHOGRAPHIC_CAMERA: &str = "orthographic_camera";
 const XYZ_RECORDS: &str = "xyz_records";
 const SURFACE_COLOR_OVERRIDES: &str = "surface_color_overrides";
+const WATER_DOTS: &str = "water_dots";
 const SELECTION_SLOT_LIMIT: usize = 128 * 1024 * 1024;
 
 pub(super) struct SessionState {
@@ -78,6 +80,7 @@ impl Version {
                 5,
                 SURFACE_COLOR_OVERRIDES,
             ),
+            (view.has_water_dots(), 7, WATER_DOTS),
         ];
         let mut version = Self {
             schema_major: SCHEMA_MAJOR,
@@ -110,6 +113,7 @@ impl Version {
         let mut orthographic = false;
         let mut has_xyz = false;
         let mut has_surface_colors = false;
+        let mut has_water_dots = false;
         for feature in &self.required_features {
             match feature.as_str() {
                 NAMED_MEASUREMENTS if self.schema_minor >= 1 && !has_measurements => {
@@ -124,6 +128,7 @@ impl Version {
                 SURFACE_COLOR_OVERRIDES if self.schema_minor >= 5 && !has_surface_colors => {
                     has_surface_colors = true;
                 }
+                WATER_DOTS if self.schema_minor >= 7 && !has_water_dots => has_water_dots = true,
                 _ => {
                     return Err(format!(
                         "unsupported required session features {:?}",
@@ -154,6 +159,9 @@ impl Version {
             return Err(
                 "session named measurements do not match the schema and required features".into(),
             );
+        }
+        if has_water_dots != view.has_water_dots() || (self.schema_minor == 7 && !has_water_dots) {
+            return Err("session water dots do not match the schema and required features".into());
         }
         Ok((has_gro, has_external, has_xyz))
     }
@@ -272,6 +280,8 @@ struct StyleRow {
     ribbon: bool,
     putty: bool,
     surface: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    water_dots: bool,
     #[serde(with = "SurfaceKindRow")]
     surface_kind: SurfaceKind,
     #[serde(with = "SurfaceDrawModeRow")]
@@ -428,6 +438,10 @@ fn check_selection_budget(atoms: usize, masks: usize) -> Result<(), String> {
 }
 
 impl View {
+    fn has_water_dots(&self) -> bool {
+        self.style.water_dots || self.representations.contains_key(WATER_DOTS)
+    }
+
     fn has_surface_color_overrides(&self) -> bool {
         self.atoms.iter().any(|atom| atom.explicit_color)
     }
@@ -460,6 +474,11 @@ impl View {
         };
         let representations = Representation::ALL
             .into_iter()
+            .filter(|&kind| {
+                kind != Representation::WaterDots
+                    || source.style.water_dots
+                    || source.molecule.representation_masks[kind as usize].is_some()
+            })
             .map(|kind| {
                 (
                     kind.name().to_owned(),
@@ -545,14 +564,20 @@ impl View {
             }
             Ok(mask)
         };
-        if self.representations.len() != Representation::ALL.len() {
+        if self.representations.keys().any(|name| {
+            !Representation::ALL
+                .into_iter()
+                .any(|kind| kind.name() == name)
+        }) {
             return Err("invalid session representation set".into());
         }
         for kind in Representation::ALL {
-            let mask = self
-                .representations
-                .get(kind.name())
-                .ok_or_else(|| format!("missing representation {}", kind.name()))?;
+            let Some(mask) = self.representations.get(kind.name()) else {
+                if kind == Representation::WaterDots {
+                    continue;
+                }
+                return Err(format!("missing representation {}", kind.name()));
+            };
             molecule.representation_masks[kind as usize] =
                 mask.as_deref().map(load_mask).transpose()?;
         }
@@ -675,7 +700,7 @@ impl AxmolApp {
             let data = SceneSession {
                 version: Version {
                     schema_major: SCHEMA_MAJOR,
-                    schema_minor: SCHEMA_MINOR,
+                    schema_minor: OBJECT_TREE_MINOR,
                     required_features: vec![OBJECT_TREE.into()],
                 },
                 active_source: file.node,
@@ -697,7 +722,9 @@ impl AxmolApp {
             .iter()
             .any(|name| name == OBJECT_TREE)
         {
-            if version.schema_minor != SCHEMA_MINOR || version.required_features != [OBJECT_TREE] {
+            if version.schema_minor != OBJECT_TREE_MINOR
+                || version.required_features != [OBJECT_TREE]
+            {
                 return Err("unsupported object tree session version or required features".into());
             }
             let scene: SceneSession =
@@ -711,7 +738,9 @@ impl AxmolApp {
             let mut active = None;
             let mut others = Vec::new();
             for source in scene.sources {
-                if source.state.version.schema_minor >= SCHEMA_MINOR {
+                if source.state.version.schema_minor == OBJECT_TREE_MINOR
+                    || source.state.version.schema_minor > SCHEMA_MINOR
+                {
                     return Err("unsupported nested source session version".into());
                 }
                 let restored = restore_source(path, &mut document, source.id, source.state)?;
@@ -727,7 +756,7 @@ impl AxmolApp {
                 others,
             )
         } else {
-            if version.schema_minor == SCHEMA_MINOR {
+            if version.schema_minor == OBJECT_TREE_MINOR {
                 return Err("session schema 1.6 requires the object_tree feature".into());
             }
             let state: Session =

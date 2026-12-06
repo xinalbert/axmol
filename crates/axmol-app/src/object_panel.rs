@@ -16,7 +16,7 @@ const HELP: &[&str] = &[
     "scene move ID GROUP|root / scene before ID SIBLING / scene focus ID",
     "scene show ID / scene hide ID / scene fit",
     "scene color ID COLOR   named color, RGB (0..1), element or chain",
-    "scene repr ID show|hide sticks|spheres|lines|cartoon|ribbon|putty",
+    "scene repr ID show|hide sticks|spheres|lines|cartoon|ribbon|putty|water_dots",
     "scene label ID show|hide   display object names in the viewport",
     "scene undo   undo the last scene edit",
 ];
@@ -102,7 +102,7 @@ impl<'a> SceneCommand<'a> {
                 let kind = tree_representations()
                     .find(|kind| kind.name() == name)
                     .ok_or(
-                        "scene repr supports sticks, spheres, lines, cartoon, ribbon or putty",
+                        "scene repr supports sticks, spheres, lines, cartoon, ribbon, putty or water_dots",
                     )?;
                 Self::Representation(id, kind, display_flag(flag)?)
             }
@@ -250,24 +250,22 @@ impl ObjectView<'_> {
         kind: Representation,
         document: &axmol_app::Document,
         gpu: bool,
-    ) -> bool {
-        if !matches!(kind, Representation::Spheres | Representation::Cartoon) {
-            return false;
-        }
-        if gpu
+    ) -> (bool, Option<Vec<bool>>) {
+        let cartoon = if gpu
+            && matches!(kind, Representation::Sticks | Representation::Cartoon)
             && self.file.active.is_some_and(|(record, _)| {
                 self.file.result.structures()[record]
                     .topology()
                     .residues()
                     .iter()
                     .any(|residue| crate::selection::is_polymer_residue(residue.name()))
-            })
-        {
+            }) {
             self.prepare_backbone(document);
-            let cartoon = AxmolApp::has_cartoon(self.backbone.as_ref());
-            return cartoon == (kind == Representation::Cartoon);
-        }
-        kind == Representation::Spheres
+            AxmolApp::has_cartoon(self.backbone.as_ref())
+        } else {
+            false
+        };
+        self.molecule.default_representation(kind, cartoon)
     }
 }
 
@@ -660,11 +658,9 @@ impl AxmolApp {
                     let (enabled, mask) = if record == edited {
                         (enabled, mask)
                     } else {
-                        (
-                            previous.unwrap_or_else(|| {
-                                view.default_representation(kind, document, gpu)
-                            }),
-                            None,
+                        previous.map_or_else(
+                            || view.default_representation(kind, document, gpu),
+                            |show| (show, None),
                         )
                     };
                     view.style.set_representation(kind, enabled);

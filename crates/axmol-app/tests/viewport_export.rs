@@ -1045,7 +1045,10 @@ fn desktop_composes_cartoon_ribbon_and_scoped_ligand_sticks() {
             concat!(
                 "HETATM  401  C1  LIG L   1      19.000   5.000  18.000  1.00 10.00           C\n",
                 "HETATM  402  C2  LIG L   1      20.400   5.000  18.000  1.00 10.00           C\n",
+                "HETATM  403  O   HOH W   1      20.000  12.000  18.000  1.00 10.00           O\n",
+                "HETATM  404  H1  HOH W   1      20.900  12.000  18.000  1.00 10.00           H\n",
                 "CONECT  401  402\n",
+                "CONECT  403  404\n",
                 "END\n",
             )
         ),
@@ -1055,8 +1058,12 @@ fn desktop_composes_cartoon_ribbon_and_scoped_ligand_sticks() {
     let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
     command.current_dir(dir.path()).arg("--open").arg(file);
     for action in [
+        "select not solvent",
         "color cyan",
+        "unselect",
         "save default.png",
+        "hide water_dots",
+        "save dry.png",
         "hide everything",
         "show cartoon, chain A",
         "save cartoon.png",
@@ -1085,7 +1092,9 @@ fn desktop_composes_cartoon_ribbon_and_scoped_ligand_sticks() {
     let ribbon = read("ribbon.png");
     let putty = read("putty.png");
     let mixed = read("mixed.png");
-    assert_eq!(read("default.png").rgba, cartoon.rgba);
+    let default = read("default.png");
+    assert_eq!(read("dry.png").rgba, mixed.rgba);
+    assert_red_water_dots(&default, &mixed);
     let black = [0, 0, 0, 255];
     let coverage = |image: &Image| {
         image
@@ -1118,6 +1127,18 @@ fn desktop_composes_cartoon_ribbon_and_scoped_ligand_sticks() {
     assert!(ligand_pixels > 0);
     assert!(cartoon_pixels > ligand_pixels);
     assert_viewport_crop(&mixed, &read("window.png"));
+}
+
+fn assert_red_water_dots(default: &Image, dry: &Image) {
+    assert!(
+        default
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(dry.rgba.as_chunks::<4>().0)
+            .any(|(wet, dry)| wet != dry && wet[0] > wet[1] && wet[0] > wet[2])
+    );
 }
 
 #[test]

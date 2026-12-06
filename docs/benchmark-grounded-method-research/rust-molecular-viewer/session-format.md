@@ -24,7 +24,7 @@
 | [PyMOL `.pse`](https://github.com/schrodinger/pymol-open-source/blob/46530027e68dcda561c2126c8e65be8e3102ccc5/modules/pymol/exporting.py) 与 Mol* `.molj` / `.molx` | 各自应用的原生状态格式。PyMOL 提供 `pse_export_version` 处理旧版写出。Mol* 文档区分状态快照与包含资源的 ZIP 会话。 | 参考显式版本转换和自包含资源设计。原生会话的编辑状态和版本迁移以 `.axmol` 规格为准。[Mol* 查看器文档](https://molstar.org/viewer-docs/common-actions/) · [Mol* 会话文件格式](https://molstar.org/me-docs/fileformat/) |
 | [ChimeraX `.cxs`](https://chimerax.readthedocs.io/en/latest/modules/core/session.html) | ChimeraX 原生会话，应用对象分别实现快照与恢复接口 | 参考各类状态对象的保存和恢复边界。 |
 
-`.axmol` 1.0 至 1.6 已接入桌面和控制台。MolViewSpec 场景交换待实施。 [来源记录](source-tracking.md#session-format-sources)
+`.axmol` 1.0 至 1.7 已接入桌面和控制台。MolViewSpec 场景交换待实施。 [来源记录](source-tracking.md#session-format-sources)
 
 ## 文件封装
 
@@ -63,7 +63,9 @@ JSON 根文档包含 `schema_major`、`schema_minor`、`required_features`、结
 
 会话包含显式原子配色时写为 1.5，声明 `surface_color_overrides`，并在相应原子状态中保存 `explicit_color: true`。旧版会话中，只有与默认元素色不同的颜色会被推断为显式配色。 [Schema 1.5](session-1.5.schema.json)
 
-多来源或对象树经过编辑的场景写为 1.6，顶层声明 `object_tree`。`sources` 中每项由 `id` 和该来源的 `state` 组成，`state` 沿用 1.0 至 1.5 会话结构。`active_source` 指定活动对象，其相机用于整个场景。`tree` 是有序节点数组，成员包括 `id`、`name`、`parent`、`group` 和 `visible`，根节点的 `parent` 为 `null`，兄弟节点按数组中的位置排序。对象可以另存 `palette` 及跨记录的 `representations` 开关。节点 ID 在场景内唯一，每个来源有且仅有一个对象节点，父节点必须是组。读取器校验来源关联、环、32 层深度及最多 4096 个节点。原始单来源场景沿用 1.0 至 1.5 的写入规则。 [Schema 1.6](session-1.6.schema.json) · [使用对象树和命令](../../user-guide/desktop-commands.md#右侧对象树与-scene-命令)
+多来源或对象树经过编辑的场景写为 1.6，顶层声明 `object_tree`。`sources` 中每项由 `id` 和该来源的 `state` 组成，`state` 使用 1.0 至 1.5 或 1.7 的单来源会话结构。`active_source` 指定活动对象，其相机用于整个场景。`tree` 是有序节点数组，成员包括 `id`、`name`、`parent`、`group` 和 `visible`，根节点的 `parent` 为 `null`，兄弟节点按数组中的位置排序。对象可以另存 `palette` 及跨记录的 `representations` 开关。节点 ID 在场景内唯一，每个来源有且仅有一个对象节点，父节点必须是组。读取器校验来源关联、环、32 层深度及最多 4096 个节点。 [Schema 1.6](session-1.6.schema.json) · [使用对象树和命令](../../user-guide/desktop-commands.md#右侧对象树与-scene-命令)
+
+单来源会话启用水点或保存水点的原子范围时使用 1.7，声明 `water_dots`。启用时写入 `view.style.water_dots: true`，`view.representations.water_dots` 保存原子 ID 列表或 `null`。旧会话缺少这两个字段时恢复为水点关闭。 [Schema 1.7](session-1.7.schema.json)
 
 对象节点可选字段 `label` 默认关闭。开启时视口在对象当前帧的中心显示对象名称，组和对象隐藏时不绘制对应标签。组的标签命令作用于现有后代对象，由各对象节点保存状态。
 

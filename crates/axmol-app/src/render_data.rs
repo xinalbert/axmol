@@ -1,5 +1,7 @@
 //! World-space draw data shared by the desktop renderers.
 
+use std::collections::HashSet;
+
 use axmol_core::BondOrder;
 
 use crate::{
@@ -204,6 +206,7 @@ pub fn primitives(mol: &Molecule, style: &Style, residue_slots: usize) -> Vec<Pr
     let mut out = Vec::new();
     let stick_radius = style.stick_radius.max(0.02);
     let mut joints = vec![None; mol.atoms.len()];
+    let mut bonded_residues = HashSet::new();
     let visible_bonds = |kind| {
         mol.bonds.iter().filter(move |bond| {
             mol.visible[bond.a]
@@ -218,6 +221,10 @@ pub fn primitives(mol: &Molecule, style: &Style, residue_slots: usize) -> Vec<Pr
         append_bond_lines(&mut out, mol, style, mol.atoms.len() + residue_slots);
     }
     if mol.has_representation(style, Representation::Sticks) {
+        for bond in &mol.bonds {
+            bonded_residues.insert(mol.atoms[bond.a].residue_key);
+            bonded_residues.insert(mol.atoms[bond.b].residue_key);
+        }
         for bond in visible_bonds(Representation::Sticks) {
             let slots = [bond.a, bond.b];
             let materials = slots.map(|slot| Material {
@@ -240,16 +247,18 @@ pub fn primitives(mol: &Molecule, style: &Style, residue_slots: usize) -> Vec<Pr
         }
         let ball_radius = if mol.representation_at(style, Representation::Spheres, slot) {
             atom.vdw * style.sphere_scale.max(0.02)
-        } else if (mol.draw_unbonded_xyz_atoms
-            && joints[slot].is_none()
+        } else if ((!bonded_residues.contains(&atom.residue_key)
+            || (mol.draw_unbonded_xyz_atoms && joints[slot].is_none()))
             && mol.representation_at(style, Representation::Sticks, slot))
             || (mol.explicit_bond_table
                 && mol.bonds.is_empty()
-                && [Representation::Sticks, Representation::Lines]
-                    .into_iter()
-                    .any(|kind| mol.representation_at(style, kind, slot)))
+                && mol.representation_at(style, Representation::Lines, slot))
         {
             stick_radius
+        } else if atom.is_water_oxygen()
+            && mol.representation_at(style, Representation::WaterDots, slot)
+        {
+            0.20
         } else {
             0.0
         };

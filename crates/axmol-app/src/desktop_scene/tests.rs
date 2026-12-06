@@ -447,8 +447,8 @@ fn scene_colors_are_undone_as_a_batch_and_survive_record_switching() {
         "scene move 1 3",
         "scene move 2 3",
         "scene color 3 cyan",
-        "scene repr 3 hide spheres",
-        "scene repr 3 show sticks",
+        "scene repr 3 show spheres",
+        "scene repr 3 hide sticks",
         "scene focus 1",
     ] {
         app.run_command(command);
@@ -461,11 +461,11 @@ fn scene_colors_are_undone_as_a_batch_and_survive_record_switching() {
     assert_eq!(app.object_tree.node(1).unwrap().parent, Some(3));
     let cyan = crate::named_color("cyan").unwrap();
     assert_eq!(app.mol.as_ref().unwrap().color, [cyan]);
-    assert!(app.style.sticks && !app.style.spheres);
+    assert!(!app.style.sticks && app.style.spheres);
     app.run_command("scene undo");
-    assert!(!app.style.sticks && !app.other_objects[0].style.sticks);
+    assert!(app.style.sticks && app.other_objects[0].style.sticks);
     app.run_command("scene undo");
-    assert!(app.style.spheres && app.other_objects[0].style.spheres);
+    assert!(!app.style.spheres && !app.other_objects[0].style.spheres);
     app.run_command("scene undo");
     assert_ne!(app.mol.as_ref().unwrap().color, [cyan]);
     assert_ne!(app.other_objects[0].molecule.color, [cyan]);

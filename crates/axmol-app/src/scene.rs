@@ -63,10 +63,11 @@ pub enum Representation {
     Ribbon,
     Surface,
     Putty,
+    WaterDots,
 }
 
 impl Representation {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Sticks,
         Self::Spheres,
         Self::Lines,
@@ -74,6 +75,7 @@ impl Representation {
         Self::Ribbon,
         Self::Surface,
         Self::Putty,
+        Self::WaterDots,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -85,6 +87,7 @@ impl Representation {
             Self::Ribbon => "ribbon",
             Self::Surface => "surface",
             Self::Putty => "putty",
+            Self::WaterDots => "water_dots",
         }
     }
 
@@ -112,6 +115,32 @@ pub struct Molecule {
 }
 
 impl Molecule {
+    pub fn default_representation(
+        &self,
+        kind: Representation,
+        cartoon: bool,
+    ) -> (bool, Option<Vec<bool>>) {
+        match kind {
+            Representation::Cartoon => (cartoon, None),
+            Representation::WaterDots => (self.atoms.iter().any(AtomView::is_water_oxygen), None),
+            Representation::Sticks => {
+                let mask: Vec<_> = self
+                    .atoms
+                    .iter()
+                    .map(|atom| {
+                        !crate::selection::is_water_residue(&atom.residue_name)
+                            && (!cartoon
+                                || !crate::selection::is_polymer_residue(&atom.residue_name))
+                    })
+                    .collect();
+                let visible = mask.iter().any(|&show| show);
+                let scoped = visible && !mask.iter().all(|&show| show);
+                (visible && !scoped, scoped.then_some(mask))
+            }
+            _ => (false, None),
+        }
+    }
+
     pub fn representation_at(&self, style: &Style, kind: Representation, slot: usize) -> bool {
         self.representation_masks[kind as usize]
             .as_ref()
@@ -329,6 +358,12 @@ impl Molecule {
     }
 }
 
+impl AtomView {
+    pub fn is_water_oxygen(&self) -> bool {
+        self.z == 8 && crate::selection::is_water_residue(&self.residue_name)
+    }
+}
+
 const CHAIN_PALETTE: [[f32; 3]; 8] = [
     [0.95, 0.35, 0.35],
     [0.35, 0.75, 0.95],
@@ -507,6 +542,7 @@ pub struct Style {
     pub ribbon: bool,
     pub putty: bool,
     pub surface: bool,
+    pub water_dots: bool,
     pub surface_kind: SurfaceKind,
     pub surface_draw_mode: SurfaceDrawMode,
     pub surface_spacing: f32,
@@ -544,6 +580,7 @@ impl Style {
             Representation::Ribbon => self.ribbon,
             Representation::Putty => self.putty,
             Representation::Surface => self.surface,
+            Representation::WaterDots => self.water_dots,
         }
     }
 
@@ -556,6 +593,7 @@ impl Style {
             Representation::Ribbon => self.ribbon = visible,
             Representation::Putty => self.putty = visible,
             Representation::Surface => self.surface = visible,
+            Representation::WaterDots => self.water_dots = visible,
         }
     }
 }
@@ -577,6 +615,7 @@ impl Default for Style {
             ribbon: false,
             putty: false,
             surface: false,
+            water_dots: false,
             surface_kind: SurfaceKind::Ses,
             surface_draw_mode: SurfaceDrawMode::Solid,
             surface_spacing: 0.5,

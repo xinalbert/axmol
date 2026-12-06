@@ -139,6 +139,8 @@ cargo run --locked -p axmol-app -- \
 
 `open "molecule.xyz"` 可加载普通 XYZ，多个数据块用 `record N` 切换。`show lines` 显示键级和端点颜色，点击线框中的键可在日志查看键级、来源和端点。
 
+载入结构时，有 cartoon 的聚合物默认显示 cartoon，小分子和配体默认显示 sticks，水在氧原子位置显示一个半径 0.20 Å 的红点。使用 `hide water_dots` 或 `show water_dots` 可切换水点，也可在 **Representation → Water Dots** 操作。
+
 使用 GPU 视口时，`show surface` 后点击可见表面，日志显示三角形或采样点编号、命中位置（Å）和关联原子。图元编号仅在当前网格或点集内有效。
 
 新视图中的 `show surface` 默认显示溶剂排除表面（SES，探针半径 1.4 Å）。每条链有统一的底色，多链用不同底色区分。混有水和其他原子的结构默认排除水。用 `show surface, all` 可把水计入表面，也可先执行 `hide surface`，再用 `show surface, water` 单独显示水。
