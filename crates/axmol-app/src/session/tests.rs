@@ -2344,3 +2344,41 @@ fn representation_styles_round_trip_and_keep_legacy_defaults() {
             .contains("invalid session representation styles")
     );
 }
+
+#[test]
+fn helix_cylinder_commands_round_trip_per_object() {
+    use crate::scene::{HelixCylinder, HelixMode};
+
+    let dir = tempfile::tempdir().unwrap();
+    let single = dir.path().join("single.axmol");
+    let scene = dir.path().join("scene.axmol");
+    let mut viewer = app();
+    viewer.load_text(MODELS, ImportFormat::Pdb, "models.pdb");
+    let cylinder = |style: &Style| style.representation_styles.cartoon.helix_cylinder;
+    viewer.run_command("set cartoon_cylindrical_helices, 1");
+    viewer.run_command("set cartoon_helix_radius, 1.75");
+    viewer.run_command("set cartoon_cylindrical_helices, 2");
+    let expected = HelixCylinder {
+        mode: HelixMode::Straight,
+        radius: 1.75,
+    };
+    assert_eq!(cylinder(&viewer.style), expected);
+    viewer.run_command("undo");
+    assert_eq!(cylinder(&viewer.style).mode, HelixMode::Curved);
+    viewer.run_command("redo");
+    viewer.save_session(&single, false).unwrap();
+    assert_eq!(payload(&single)["schema_minor"], HELIX_CYLINDER_MINOR);
+    viewer.run_command("unset cartoon_cylindrical_helices");
+    viewer.run_command("unset cartoon_helix_radius");
+    assert_eq!(cylinder(&viewer.style), HelixCylinder::default());
+    viewer.open_session(&single).unwrap();
+    assert_eq!(cylinder(&viewer.style), expected);
+
+    let imported = axmol_io::import_text(ImportFormat::Xyz, "1\nprobe\nC 0 0 0\n").unwrap();
+    viewer.append_result(imported, "probe".into()).unwrap();
+    assert_eq!(cylinder(&viewer.style), HelixCylinder::default());
+    viewer.save_session(&scene, false).unwrap();
+    assert_eq!(payload(&scene)["schema_minor"], HELIX_CYLINDER_MINOR);
+    viewer.open_session(&scene).unwrap();
+    assert_eq!(cylinder(&viewer.other_objects[0].style), expected);
+}

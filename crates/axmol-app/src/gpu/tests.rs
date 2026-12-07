@@ -673,7 +673,7 @@ fn swept_triangles_and_atom_solids_share_depth_and_pick_ids() {
 #[test]
 #[ignore = "requires a native wgpu adapter"]
 fn crambin_cartoon_ids_cover_helix_strand_and_loop() {
-    use crate::representation::Backbone;
+    use crate::{representation::Backbone, scene::HelixMode};
 
     let (adapter, device, queue) = device();
     let mut renderer = Renderer::new(&adapter, &device).unwrap();
@@ -681,47 +681,66 @@ fn crambin_cartoon_ids_cover_helix_strand_and_loop() {
     let import = axmol_io::import_text(axmol_io::ImportFormat::Pdb, CRAMBIN).unwrap();
     let structure = &import.structures()[0];
     let mol = Molecule::from_structure(structure, 0, "1CRN");
-    let backbone = Backbone::build(structure, 0, &mol).unwrap();
-    let style = Style {
+    let mut style = Style {
         sticks: false,
         cartoon: true,
         ..Style::default()
     };
-    renderer
-        .upload_sweeps(
-            &device,
-            &queue,
-            &render_data::sweeps(&backbone, &mol, &style).unwrap(),
-        )
-        .unwrap();
     let mut cam = Camera::default();
     cam.fit(mol.radius);
-    renderer
-        .prepare_frame(&queue, &targets, &cam, mol.center, &style, None)
+    let mut previous_ids = Vec::new();
+    for mode in [HelixMode::Ribbon, HelixMode::Curved, HelixMode::Straight] {
+        let cartoon = &mut style.representation_styles.cartoon;
+        cartoon.helix_cylinder.mode = mode;
+        cartoon.helix_cylinder.radius = 1.45;
+        let backbone = Backbone::build_styled_frame(
+            structure,
+            0,
+            &structure.frames()[0],
+            &mol,
+            None,
+            *cartoon,
+        )
         .unwrap();
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    renderer.encode(&device, &mut encoder, &mut targets, &style, None);
-    queue.submit([encoder.finish()]);
-    let ids = pixels(&device, &queue, &targets.id, targets.size);
-    for residue in [3, 10, 20, 25, 34] {
-        let id = u32::try_from(mol.atoms.len()).unwrap() + residue;
-        let offset = ids
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .position(|&bytes| bytes == id.to_le_bytes())
-            .unwrap_or_else(|| panic!("residue {residue} is absent from the GPU pick attachment"));
-        let pixel = [
-            u32::try_from(offset % 640).unwrap(),
-            u32::try_from(offset / 640).unwrap(),
-        ];
-        let pick = targets.request_pick(&device, &queue, pixel);
-        wait(&device);
-        assert_eq!(pick.try_get().unwrap().unwrap(), Some(id as usize - 1));
-        assert_eq!(
-            mol.atoms[backbone.anchors[residue as usize - 1].unwrap()].name,
-            "CA"
+        renderer
+            .upload_sweeps(
+                &device,
+                &queue,
+                &render_data::sweeps(&backbone, &mol, &style).unwrap(),
+            )
+            .unwrap();
+        renderer
+            .prepare_frame(&queue, &targets, &cam, mol.center, &style, None)
+            .unwrap();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer.encode(&device, &mut encoder, &mut targets, &style, None);
+        queue.submit([encoder.finish()]);
+        let ids = pixels(&device, &queue, &targets.id, targets.size);
+        assert!(
+            ids != previous_ids,
+            "{mode:?} must change the pick attachment"
         );
+        for residue in [3, 10, 20, 25, 34] {
+            let id = u32::try_from(mol.atoms.len()).unwrap() + residue;
+            let offset = ids
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .position(|&bytes| bytes == id.to_le_bytes())
+                .unwrap_or_else(|| panic!("residue {residue} is absent in {mode:?} mode"));
+            let pixel = [
+                u32::try_from(offset % 640).unwrap(),
+                u32::try_from(offset / 640).unwrap(),
+            ];
+            let pick = targets.request_pick(&device, &queue, pixel);
+            wait(&device);
+            assert_eq!(pick.try_get().unwrap().unwrap(), Some(id as usize - 1));
+            assert_eq!(
+                mol.atoms[backbone.anchors[residue as usize - 1].unwrap()].name,
+                "CA"
+            );
+        }
+        previous_ids = ids;
     }
 }
 

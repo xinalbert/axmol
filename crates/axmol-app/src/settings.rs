@@ -12,8 +12,8 @@ use crate::{
     object_tree::{LabelStyle, NodeId},
     scene::RepresentationStyles,
     scene::{
-        AromaticStyle, BondAppearance, BondDisplay, BondValence, Camera, LineValenceMode,
-        ProjectionMode, Style,
+        AromaticStyle, BondAppearance, BondDisplay, BondValence, Camera, HelixMode,
+        LineValenceMode, ProjectionMode, Style,
     },
     surface::{GAUSSIAN_ISO_RANGE, GAUSSIAN_SCALE_RANGE},
 };
@@ -42,6 +42,7 @@ enum Property {
     LabelSize,
     BondValence,
     LineValenceMode,
+    HelixMode,
     Aromatic,
 }
 
@@ -236,6 +237,19 @@ pub(super) static SETTINGS: &[Setting] = &[
         "Show sticks with adjustable balls at atom centers.",
         "set stick_ball, on"
     ),
+    Setting {
+        name: "cartoon_cylindrical_helices",
+        property: Property::HelixMode,
+        description: "Helix geometry. 0 uses an oval ribbon, 1 a curved cylinder, and 2 a straight cylinder.",
+        example: "set cartoon_cylindrical_helices, 1",
+    },
+    number!(
+        "cartoon_helix_radius",
+        representation_styles.cartoon.helix_cylinder.radius,
+        RepresentationStyles::CARTOON_SIZE,
+        "Radius of cylindrical cartoon helices in Å.",
+        "set cartoon_helix_radius, 2.25"
+    ),
     toggle!(
         "cartoon_round_helices",
         cartoon.round_helices,
@@ -397,6 +411,7 @@ pub(super) enum Value {
     Auto,
     Valence(BondValence),
     LineValenceMode(LineValenceMode),
+    HelixMode(HelixMode),
     Aromatic(AromaticStyle),
 }
 
@@ -416,6 +431,11 @@ impl fmt::Display for Value {
                 LineValenceMode::Screen => "auto",
                 LineValenceMode::Symmetric => "0",
                 LineValenceMode::Offset => "1",
+            }),
+            Self::HelixMode(mode) => f.write_str(match mode {
+                HelixMode::Ribbon => "0",
+                HelixMode::Curved => "1",
+                HelixMode::Straight => "2",
             }),
             Self::Aromatic(mode) => f.write_str(match mode {
                 AromaticStyle::Dashed => "dashed",
@@ -443,6 +463,7 @@ impl Setting {
             }
             Property::BondValence => &["offset", "symmetric", "off", "0", "1"],
             Property::LineValenceMode => &["auto", "0", "1"],
+            Property::HelixMode => &["0", "1", "2"],
             Property::Aromatic => &["dashed", "solid"],
             Property::SurfaceColor | Property::MaterialColor { .. } | Property::LabelSize => {
                 &["auto"]
@@ -560,6 +581,14 @@ impl Setting {
                     _ => return Err("expected auto, 0 (symmetric), or 1 (offset)".into()),
                 },
             )),
+            Property::HelixMode => Ok(Value::HelixMode(
+                match input.to_ascii_lowercase().as_str() {
+                    "0" | "off" | "ribbon" => HelixMode::Ribbon,
+                    "1" | "on" | "curved" => HelixMode::Curved,
+                    "2" | "straight" => HelixMode::Straight,
+                    _ => return Err("expected 0 (ribbon), 1 (curved), or 2 (straight)".into()),
+                },
+            )),
             Property::Aromatic => Ok(Value::Aromatic(match input.to_ascii_lowercase().as_str() {
                 "dashed" => AromaticStyle::Dashed,
                 "solid" => AromaticStyle::Solid,
@@ -591,6 +620,9 @@ impl Setting {
             Property::LineValenceMode => {
                 Value::LineValenceMode(style.bond_appearance.line_valence_mode)
             }
+            Property::HelixMode => {
+                Value::HelixMode(style.representation_styles.cartoon.helix_cylinder.mode)
+            }
             Property::Aromatic => Value::Aromatic(style.bond_display.aromatic),
         }
     }
@@ -621,6 +653,9 @@ impl Setting {
             (Property::BondValence, Value::Valence(mode)) => style.bond_display.valence = mode,
             (Property::LineValenceMode, Value::LineValenceMode(mode)) => {
                 style.bond_appearance.line_valence_mode = mode;
+            }
+            (Property::HelixMode, Value::HelixMode(mode)) => {
+                style.representation_styles.cartoon.helix_cylinder.mode = mode;
             }
             (Property::Aromatic, Value::Aromatic(mode)) => style.bond_display.aromatic = mode,
             _ => unreachable!("a parsed setting value has the type declared by its setting"),

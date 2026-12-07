@@ -24,7 +24,7 @@
 | [PyMOL `.pse`](https://github.com/schrodinger/pymol-open-source/blob/46530027e68dcda561c2126c8e65be8e3102ccc5/modules/pymol/exporting.py) 与 Mol* `.molj` / `.molx` | 各自应用的原生状态格式。PyMOL 提供 `pse_export_version` 处理旧版写出。Mol* 文档区分状态快照与包含资源的 ZIP 会话。 | 参考显式版本转换和自包含资源设计。原生会话的编辑状态和版本迁移以 `.axmol` 规格为准。[Mol* 查看器文档](https://molstar.org/viewer-docs/common-actions/) · [Mol* 会话文件格式](https://molstar.org/me-docs/fileformat/) |
 | [ChimeraX `.cxs`](https://chimerax.readthedocs.io/en/latest/modules/core/session.html) | ChimeraX 原生会话，应用对象分别实现快照与恢复接口 | 参考各类状态对象的保存和恢复边界。 |
 
-`.axmol` 1.0 至 1.28 已接入桌面和控制台。MolViewSpec 场景交换待实施。 [来源记录](source-tracking.md#session-format-sources)
+`.axmol` 1.0 至 1.29 已接入桌面和控制台。MolViewSpec 场景交换待实施。 [来源记录](source-tracking.md#session-format-sources)
 
 ## 文件封装
 
@@ -94,6 +94,8 @@ JSON 根文档包含 `schema_major`、`schema_minor`、`required_features`、结
 从 1.27 起，对象的 Cartoon、Sticks 或 Spheres 扩展参数偏离默认值时，来源会话声明 `representation_styles` 并在 `view.style` 内保存同名字段。对象树场景中任何来源启用该能力时，场景根也声明该能力。RGB 分量和透明度在 0–1，Cartoon 尺寸以 Å 保存，球棒半径比无量纲。旧版会话缺少该字段时采用 AXMol 默认样式。 [Schema 1.27](session-1.27.schema.json)
 
 任一来源的 Sticks 多重键比例或 Lines 的颜色、排布、偏移量偏离默认值时，该来源与上层对象树写出 1.28 并声明 `bond_appearance`。来源在 `view.style.bond_appearance` 保存 `stick_valence_scale`（0.25–3）、`line_color`（可空的 0–1 线性 RGB）、`line_valence_mode`（`screen`、`symmetric` 或 `offset`）和 `line_valence_size`（0.01–0.5 Å）。缺少整组设置时采用比例 1、底层配色、屏幕间距和 0.06 Å 的分子空间偏移基准。 [Schema 1.28](session-1.28.schema.json)
+
+对象的 Cartoon 螺旋模式或圆柱半径偏离默认值时，该来源与上层对象树写出 1.29 并声明 `helix_cylinder`。来源在 `view.style.representation_styles.cartoon.helix_cylinder` 保存 `mode`（`ribbon`、`curved` 或 `straight`）与 `radius`（0.01–5 Å）。缺少该字段时采用椭圆带和 2.25 Å 的圆柱半径。 [Schema 1.29](session-1.29.schema.json)
 
 至少一个对象节点具有自定义标签样式时，场景使用 1.16 或更高版本，声明 `object_tree`、`label_style`，有场景测量时再声明 `scene_measurements`。`label_style` 保存字体族 `font`，字号 `size`，文字色 `color`，引线开关 `leader`、颜色 `leader_color`、宽度 `leader_width`，以及视口偏移 `offset`。字号、线宽和偏移以逻辑点计，颜色是 0–1 的线性 RGB。`size: null` 使用对象名称 12 点和分子标签 11 点的默认字号。缺少 `label_style` 时使用原有的白色无衬线文字。 [Schema 1.16](session-1.16.schema.json)
 

@@ -432,7 +432,7 @@ help set surface_color
 
 | 表示 | 参数 |
 | --- | --- |
-| Cartoon · α 螺旋 | `cartoon_oval_length` 为截面半宽，`cartoon_oval_width` 为半厚度。两项都以 Å 为单位。`cartoon_round_helices` 让截面绕局部螺旋轴转动。 |
+| Cartoon · α 螺旋 | **Helix style** 可选 **Oval ribbon**、**Curved cylinder** 或 **Straight cylinder**，分别对应 `cartoon_cylindrical_helices` 的 `0`、`1`、`2`。默认使用椭圆带。选择圆柱后可调 **Cylinder radius (Å)**，即 `cartoon_helix_radius`，默认 2.25 Å，范围 0.01–5 Å。椭圆带的 `cartoon_oval_length` 和 `cartoon_oval_width` 分别控制截面半宽和半厚度，单位为 Å。`cartoon_round_helices` 让带状截面绕局部螺旋轴转动。 |
 | Cartoon · β 链与 loop | `cartoon_rect_length` 和 `cartoon_rect_width` 分别控制 β 链截面的半宽和半厚度。`cartoon_flat_sheets` 平滑 β 链中心线。AXMol 的 `cartoon_rectangular_sheets` 切换矩形截面，`cartoon_fancy_sheets` 切换末端箭头。`cartoon_loop_radius` 控制蛋白 loop 的半径。尺寸范围为 0.01–5 Å。 |
 | Sticks | `stick_radius` 控制棒半径，单位为 Å。`stick_ball` 启用可调原子球，`stick_ball_ratio` 为球半径与棒半径之比，范围为 0.05–10。`stick_valence_scale` 同时缩放多重键的棒半径和间距，范围为 0.25–3，默认 1。 |
 | Lines | `line_width` 控制屏幕线宽，`line_color` 可指定颜色或用 `auto` 恢复底层配色。`valence_mode` 选择多重键线的位置，`valence_size` 控制分子空间偏移。 |
@@ -450,6 +450,13 @@ set stick_ball, on, ligand
 set stick_ball_ratio, 1.6, ligand
 set sphere_color, cyan, ligand
 set sphere_transparency, 0.35, ligand
+```
+
+以下命令将活动对象的 α 螺旋显示为弯曲圆柱，半径为 1.8 Å。
+
+```text
+set cartoon_cylindrical_helices, 1
+set cartoon_helix_radius, 1.8
 ```
 
 Cartoon 的尺寸与样式参数作用于蛋白，颜色与透明度同时适用于蛋白和核酸 cartoon。开启部分透明需要支持浮点混合的 GPU。透明度进入分子 PNG 的 alpha 通道。低于 1 的透明表示仍可拾取。表示设置随 `.axmol` 会话保存。

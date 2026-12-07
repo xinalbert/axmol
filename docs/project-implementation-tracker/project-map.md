@@ -95,10 +95,10 @@
 | `crates/axmol-app/src/export_structure.rs` | 桌面结构导出命令 | `export_structure`、`--selected`、`--frame`、`--all-frames` | 活动记录、原子选择和用户帧号 |
 | `crates/axmol-app/src/measurement.rs`、`measurement/scene.rs` | 距离、夹角和二面角 | 各对象活动帧的双精度坐标、顺序拾取、视口标注 | 原子槽位及跨对象端点的来源、记录与原子身份 |
 | `crates/axmol-app/src/view_edit.rs` | 桌面视图编辑与撤销 | 全局表示、局部掩码、命名测量 | GUI 与控制台共用有界历史 |
-| `crates/axmol-app/src/session.rs` | 桌面会话与文件读写 | `save_session`、`open_session`、多来源对象树、表示、选区与场景测量 | 读取已定义的 1.0–1.28 格式，全量校验后切换工作现场 |
+| `crates/axmol-app/src/session.rs` | 桌面会话与文件读写 | `save_session`、`open_session`、多来源对象树、表示、选区与场景测量 | 读取已定义的 1.0–1.29 格式，全量校验后切换工作现场 |
 | `crates/axmol-app/src/session/trajectory.rs` | 会话外部 XTC 引用 | 相对路径、帧数和 SHA-256 验证 | 复用已索引文件和源原子顺序 |
 | `crates/axmol-io/src/session.rs` | 会话结构快照 | 持久 ID、拓扑、帧与导入注释 | `session` feature，归一化结构重建 |
-| `crates/axmol-app/src/representation.rs` | 主链表示数据 | `Backbone`、分段、采样、对象级 Cartoon 截面及 B-factor 半径 | 蛋白 cartoon、ribbon 和 Putty |
+| `crates/axmol-app/src/representation.rs` | 主链表示数据 | `Backbone`、分段、采样、对象级 Cartoon 截面、螺旋轴线及 B-factor 半径 | 蛋白 cartoon、ribbon 和 Putty |
 | `crates/axmol-app/src/representation/dssp.rs` | 内置 DSSP 与 cartoon 衔接 | `Assignment`、主链构象、连续段 | 残基身份映射、缺失主链和样式映射 |
 | `crates/axmol-app/src/representation/dssp/rules.rs` | 帧内 DSSP 赋值 | 氢键、β 梯状配对、螺旋、turn、bend、PPII | 当前帧的 Å 坐标、可取消计算 |
 | `crates/axmol-app/tests/fixtures/dssp/` | 独立 DSSP 边界样本 | 1UBQ、1TTA、1FHA 主链坐标与公开 4.6.1 参考表 | 螺旋起止、孤立和跨链 β 配对、断链首残基 |

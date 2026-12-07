@@ -115,6 +115,8 @@ Cartoon 支持螺旋截面朝向、β 链中心线平滑、β 链截面形状、
 
 Sticks 和 Lines 共用多重键与芳香虚实线开关。Sticks 增加多重键半径和间距比例。Lines 增加独立线色、屏幕间距或分子空间排布，以及以 Å 设定的偏移。Apple M1 Pro Metal 验证五元环双键和六元环芳香键的附加图元拾取、样式切换与会话恢复。 [键级与配位键](../../user-guide/desktop-commands.md#键级与配位键) · [键级参数核对](source-tracking.md#sticks-与-lines-键级参数核对)
 
+Cartoon 的 α 螺旋支持弯曲圆柱和直圆柱。连续的螺旋段以 Cα 拟合轴线，圆截面半径可按对象设置。桌面面板和控制台共用命令与撤销记录，圆柱样式进入会话 1.29。 [桌面命令](../../user-guide/desktop-commands.md#cartoonsticks-与-spheres-参数) · [轴线源码核对](source-tracking.md#cartoon-参数核对)
+
 <a id="dssp-assignment"></a>
 
 #### 第 5 项补充：用 DSSP 从坐标识别蛋白二级结构

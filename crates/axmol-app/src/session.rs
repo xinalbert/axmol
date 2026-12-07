@@ -45,9 +45,11 @@ const BOND_INFERENCE_EDITS_MINOR: u16 = 18;
 const BOND_DISPLAY_MINOR: u16 = 19;
 const REPRESENTATION_STYLES_MINOR: u16 = 27;
 const BOND_APPEARANCE_MINOR: u16 = 28;
-const SOURCE_SCHEMA_MINOR: u16 = BOND_APPEARANCE_MINOR;
+const HELIX_CYLINDER_MINOR: u16 = 29;
+const SOURCE_SCHEMA_MINOR: u16 = HELIX_CYLINDER_MINOR;
 const REPRESENTATION_STYLES: &str = "representation_styles";
 const BOND_APPEARANCE: &str = "bond_appearance";
+const HELIX_CYLINDER: &str = "helix_cylinder";
 const COORDINATE_STORE: &str = "external_coordinate_edits";
 const TRAJECTORY_PROJECTION: &str = "trajectory_atom_projection";
 const OBJECT_TREE_MINOR: u16 = 6;
@@ -137,6 +139,16 @@ impl Version {
         let has_bond_appearance = sources
             .iter()
             .any(|source| !source.state.view.style.bond_appearance.is_default());
+        let has_helix_cylinder = sources.iter().any(|source| {
+            !source
+                .state
+                .view
+                .style
+                .representation_styles
+                .cartoon
+                .helix_cylinder
+                .is_default()
+        });
         for (enabled, feature, minor) in [
             (tree.has_label_content(), LABEL_CONTENT, LABEL_CONTENT_MINOR),
             (tree.has_label_styles(), LABEL_STYLE, LABEL_STYLE_MINOR),
@@ -168,6 +180,7 @@ impl Version {
             (has_surface_colors, SURFACE_COLORS, SURFACE_COLORS_MINOR),
             (styled, REPRESENTATION_STYLES, REPRESENTATION_STYLES_MINOR),
             (has_bond_appearance, BOND_APPEARANCE, BOND_APPEARANCE_MINOR),
+            (has_helix_cylinder, HELIX_CYLINDER, HELIX_CYLINDER_MINOR),
         ] {
             if enabled {
                 required_features.push(feature.into());
@@ -203,6 +216,16 @@ impl Version {
                 !view.style.bond_appearance.is_default(),
                 BOND_APPEARANCE_MINOR,
                 BOND_APPEARANCE,
+            ),
+            (
+                !view
+                    .style
+                    .representation_styles
+                    .cartoon
+                    .helix_cylinder
+                    .is_default(),
+                HELIX_CYLINDER_MINOR,
+                HELIX_CYLINDER,
             ),
             (has_coordinate_store, 26, COORDINATE_STORE),
             (!view.named_measurements.is_empty(), 1, NAMED_MEASUREMENTS),
@@ -320,6 +343,7 @@ impl Version {
                 COORDINATE_STORE => 26,
                 REPRESENTATION_STYLES => REPRESENTATION_STYLES_MINOR,
                 BOND_APPEARANCE => BOND_APPEARANCE_MINOR,
+                HELIX_CYLINDER => HELIX_CYLINDER_MINOR,
                 ORTHOGRAPHIC_CAMERA | XYZ_RECORDS => 4,
                 SURFACE_COLOR_OVERRIDES => 5,
                 WATER_DOTS => 7,
@@ -355,6 +379,18 @@ impl Version {
             || (self.schema_minor == BOND_APPEARANCE_MINOR && !has_bond_appearance)
         {
             return Err("session bond appearance does not match required features".into());
+        }
+        let has_helix_cylinder = features.contains(HELIX_CYLINDER);
+        if has_helix_cylinder
+            == view
+                .style
+                .representation_styles
+                .cartoon
+                .helix_cylinder
+                .is_default()
+            || (self.schema_minor == HELIX_CYLINDER_MINOR && !has_helix_cylinder)
+        {
+            return Err("session helix cylinder does not match required features".into());
         }
         let orthographic = features.contains(ORTHOGRAPHIC_CAMERA);
         let has_surface_colors = features.contains(SURFACE_COLOR_OVERRIDES);
@@ -795,6 +831,7 @@ fn validate_style(style: &Style) -> Result<(), String> {
             rep.cartoon.rect_length,
             rep.cartoon.rect_width,
             rep.cartoon.loop_radius,
+            rep.cartoon.helix_cylinder.radius,
         ]
         .into_iter()
         .all(|v| RepresentationStyles::CARTOON_SIZE.contains(&v))

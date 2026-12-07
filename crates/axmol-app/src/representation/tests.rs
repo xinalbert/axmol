@@ -1,4 +1,5 @@
 use super::*;
+use crate::scene::HelixCylinder;
 use axmol_io::{ImportFormat, import_text};
 
 const CRAMBIN_PDB: &str = include_str!("../../../axmol-io/tests/fixtures/rcsb/1crn.pdb");
@@ -359,6 +360,7 @@ fn cartoon_style_changes_protein_profiles_without_moving_ribbon_and_putty() {
         flat_sheets: true,
         rectangular_sheets: true,
         fancy_sheets: false,
+        helix_cylinder: HelixCylinder::default(),
     };
     let custom =
         Backbone::build_styled_frame(structure, 0, &structure.frames()[0], &molecule, None, style)
@@ -408,5 +410,61 @@ fn cartoon_style_changes_protein_profiles_without_moving_ribbon_and_putty() {
             .iter()
             .zip(&baseline.rings)
             .any(|(r, old)| { r.radii[0] > 1.1 && dot(r.right, old.right) < 0.99 })
+    );
+}
+
+#[test]
+fn helix_cylinders_use_the_helix_axis_and_keep_residue_spans() {
+    let import = import_text(ImportFormat::Pdb, CRAMBIN_PDB).unwrap();
+    let structure = &import.structures()[0];
+    let molecule = Molecule::from_structure(structure, 0, "1CRN");
+    let baseline = Backbone::build(structure, 0, &molecule).unwrap();
+    let build = |mode| {
+        let mut style = CartoonStyle::default();
+        style.helix_cylinder.mode = mode;
+        style.helix_cylinder.radius = 1.6;
+        Backbone::build_styled_frame(structure, 0, &structure.frames()[0], &molecule, None, style)
+            .unwrap()
+    };
+    let curved = build(HelixMode::Curved);
+    let straight = build(HelixMode::Straight);
+    // In 1CRN, the annotated first helix spans residues 7–19.
+    let samples = usize::from(SAMPLES);
+    let helix = 6 * samples..=18 * samples;
+    let start = straight.cartoon_rings[*helix.start()].center;
+    let end = straight.cartoon_rings[*helix.end()].center;
+    let direction = unit(sub(end, start)).unwrap();
+    let distance_to_axis = |ring: &Ring| {
+        let perpendicular = cross(sub(ring.center, start), direction);
+        dot(perpendicular, perpendicular)
+    };
+    assert!(straight.cartoon_rings[helix.clone()].iter().all(|ring| {
+        distance_to_axis(ring) < 1e-9
+            && dot(direction, ring.right).abs() < 1e-5
+            && ring.radii.map(f32::to_bits) == [1.6_f32.to_bits(); 2]
+    }));
+    assert!(
+        curved.cartoon_rings[helix.clone()]
+            .iter()
+            .any(|ring| distance_to_axis(ring) > 0.02)
+    );
+    assert!(
+        baseline.rings[helix]
+            .iter()
+            .any(|ring| distance_to_axis(ring) > 1.0)
+    );
+    assert_eq!(straight.spans.len(), baseline.spans.len());
+    assert!(
+        straight
+            .spans
+            .iter()
+            .zip(&baseline.spans)
+            .all(|(custom, original)| {
+                custom.owner == original.owner && custom.first_ring == original.first_ring
+            })
+    );
+    assert_eq!(
+        straight.cartoon_rings[0].center.map(f32::to_bits),
+        baseline.rings[0].center.map(f32::to_bits)
     );
 }

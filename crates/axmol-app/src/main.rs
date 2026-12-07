@@ -77,8 +77,9 @@ use crate::{
     representation::Backbone,
     scalar_color::ScalarField,
     scene::{
-        AromaticStyle, BondAppearance, BondDisplay, BondValence, Camera, LineValenceMode, Molecule,
-        ProjectionMode, Representation, RepresentationMaterial, RepresentationStyles, Style,
+        AromaticStyle, BondAppearance, BondDisplay, BondValence, Camera, HelixMode,
+        LineValenceMode, Molecule, ProjectionMode, Representation, RepresentationMaterial,
+        RepresentationStyles, Style,
     },
     surface::{GAUSSIAN_ISO_RANGE, GAUSSIAN_SCALE_RANGE, SurfaceDrawMode, SurfaceKind},
     view_edit::{History, ViewEdit},
@@ -2207,7 +2208,29 @@ impl AxmolApp {
     }
 
     fn cartoon_controls(&mut self, ui: &mut egui::Ui, styles: RepresentationStyles) {
+        use settings::Value;
+
         let cartoon = styles.cartoon;
+        self.setting_choices(
+            ui,
+            "cartoon_cylindrical_helices",
+            "Helix style",
+            Value::HelixMode(cartoon.helix_cylinder.mode),
+            &[
+                ("Oval ribbon", Value::HelixMode(HelixMode::Ribbon)),
+                ("Curved cylinder", Value::HelixMode(HelixMode::Curved)),
+                ("Straight cylinder", Value::HelixMode(HelixMode::Straight)),
+            ],
+        );
+        let ribbon = cartoon.helix_cylinder.mode == HelixMode::Ribbon;
+        self.setting_slider(
+            ui,
+            "cartoon_helix_radius",
+            cartoon.helix_cylinder.radius,
+            RepresentationStyles::CARTOON_SIZE,
+            "Cylinder radius (Å)",
+            !ribbon,
+        );
         for (name, value, label) in [
             (
                 "cartoon_oval_length",
@@ -2241,7 +2264,7 @@ impl AxmolApp {
                 value,
                 RepresentationStyles::CARTOON_SIZE,
                 label,
-                true,
+                ribbon || !name.starts_with("cartoon_oval_"),
             );
         }
         for (name, label, value) in [
@@ -2262,7 +2285,9 @@ impl AxmolApp {
                 cartoon.fancy_sheets,
             ),
         ] {
-            self.setting_checkbox(ui, name, label, value);
+            ui.add_enabled_ui(ribbon || name != "cartoon_round_helices", |ui| {
+                self.setting_checkbox(ui, name, label, value);
+            });
         }
         self.representation_material_controls(
             ui,
@@ -3474,6 +3499,70 @@ mod viewport_input_tests {
         assert!(fallback.contains("Panels"));
         assert!(!fallback.contains("Mouse"));
         assert!(!fallback.contains("Secondary structure"));
+    }
+
+    #[test]
+    fn cartoon_panel_commits_the_selected_helix_mode() {
+        use egui::{Event, FullOutput, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
+
+        let mut app = AxmolApp::new_empty(None, Vec::new(), None, std::sync::Arc::default());
+        app.load_text(
+            include_str!("../../axmol-io/tests/fixtures/rcsb/1crn.pdb"),
+            ImportFormat::Pdb,
+            "1crn.pdb",
+        );
+        app.run_command("panel representation");
+        let context = egui::Context::default();
+        let draw = |app: &mut AxmolApp, events| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 780.0))),
+                events,
+                ..Default::default()
+            };
+            let mut output = context.run_ui(input, |ui| app.draw_settings(ui.ctx(), true));
+            output.textures_delta.clear();
+            output
+        };
+        let label = |output: &FullOutput, name: &str| {
+            output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == name => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+        };
+        let click = |app: &mut AxmolApp, pos| {
+            let button = |pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            draw(app, vec![Event::PointerMoved(pos)]);
+            draw(app, vec![button(true)]);
+            draw(app, vec![button(false)]);
+        };
+
+        draw(&mut app, Vec::new());
+        let output = draw(&mut app, Vec::new());
+        click(&mut app, label(&output, "Cartoon").unwrap());
+        let output = draw(&mut app, Vec::new());
+        assert!(label(&output, "Helix style").is_some());
+        click(&mut app, label(&output, "Oval ribbon").unwrap());
+        let output = draw(&mut app, Vec::new());
+        assert!(label(&output, "Curved cylinder").is_some());
+        click(&mut app, label(&output, "Straight cylinder").unwrap());
+        let output = draw(&mut app, Vec::new());
+        assert!(label(&output, "Cylinder radius (Å)").is_some());
+        assert_eq!(
+            app.style.representation_styles.cartoon.helix_cylinder.mode,
+            crate::scene::HelixMode::Straight
+        );
+        assert!(
+            app.log
+                .iter()
+                .any(|line| line == "> set cartoon_cylindrical_helices 2")
+        );
     }
 
     #[derive(Debug)]

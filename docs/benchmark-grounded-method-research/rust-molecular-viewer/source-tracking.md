@@ -164,6 +164,8 @@
 
 [类型表](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pymol/viewing.py#L1527) · [参数默认值](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer1/SettingInfo.h#L175) · [自动类型选择](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer2/RepCartoon.cpp#L3144) · [平滑与方向](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer2/RepCartoon.cpp#L4249) · [精度选择](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer2/RepCartoon.cpp#L2482) · [棒球半径](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer2/RepCylBond.cpp#L783)
 
+PyMOL 的直圆柱用螺旋两端的加权 Cα 中心和投影拟合轴线，2–4 个残基使用首尾 Cα。弯曲圆柱沿各采样点的法向向量将路径移向轴心，再平滑轴线。AXMol 用四残基滑动加权中心和已有样条生成弯曲轴线，将圆截面接入现有放样、loop 过渡和残基拾取。 [直圆柱](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer2/RepCartoon.cpp#L1841) · [弯曲圆柱](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer2/RepCartoon.cpp#L2348) · [轴线平滑](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer1/Extrude.cpp#L548)
+
 ### Sticks 与 Lines 键级参数核对
 
 2026-12-07 只读核查同一提交的 `SettingInfo.h`、`RepCylBond.cpp` 和 `RepWireBond.cpp`。PyMOL 3.2.0a 的 `valence` 默认 1。Lines 用 `valence_size` 控制分子空间偏移，默认 0.06 Å。`valence_mode=0` 对称排布多重键。默认模式 1 对非末端普通多重键采用偏移线型，芳香键独立按相邻键定向，为附加线生成分段。

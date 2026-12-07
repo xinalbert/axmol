@@ -13,7 +13,7 @@ use axmol_io::{ImportedStructure, SecondaryStructureKind};
 use crate::{
     render_data::Point,
     residue_class::is_protein_residue,
-    scene::{CartoonStyle, Molecule},
+    scene::{CartoonStyle, HelixMode, Molecule},
 };
 
 const SAMPLES: u16 = 8;
@@ -262,7 +262,17 @@ fn sample_run(
             .zip(shape(j))
             .is_some_and(|(a, b)| a.segment == b.segment)
     };
+    let cylinder = style.helix_cylinder;
+    let helix_anchors = if cylinder.mode == HelixMode::Ribbon {
+        Vec::new()
+    } else {
+        helix_axes(run.len(), anchor, shape, cylinder.mode)
+    };
+    let axis = |i: usize| helix_anchors.get(i).copied().flatten();
     let position = |i: usize| {
+        if let Some(anchor) = axis(i) {
+            return anchor.center;
+        }
         if style.flat_sheets
             && i > 0
             && i < edges
@@ -278,7 +288,9 @@ fn sample_run(
         anchor(i)
     };
     let helix_axis = |i| {
-        if style.round_helices && shape(i).is_some_and(|a| a.kind == SecondaryStructureKind::Helix)
+        if cylinder.mode == HelixMode::Ribbon
+            && style.round_helices
+            && shape(i).is_some_and(|a| a.kind == SecondaryStructureKind::Helix)
         {
             round_helix_axis(i, edges, anchor, same_segment)
         } else {
@@ -308,10 +320,7 @@ fn sample_run(
         let putty_end = putty[index(run[i + 1].0.key())];
         let previous = (i > 0).then(|| position(i - 1));
         let next = (i + 2 < run.len()).then(|| position(i + 2));
-        let tangents = [
-            spline_tangent(previous, start, end),
-            scale(spline_tangent(next, end, start), -1.0),
-        ];
+        let tangents = segment_tangents([start, end], [previous, next], [axis(i), axis(i + 1)]);
         let helix_directions = [helix_axis(i), helix_axis(i + 1)];
         let [rect_start, rect_end] = [rectangularity(i), rectangularity(i + 1)];
         let last_step = if i + 1 == edges { SAMPLES } else { SAMPLES - 1 };
@@ -338,6 +347,120 @@ fn sample_run(
                 radii,
                 putty_radius: (putty_end - putty_start).mul_add(t, putty_start),
                 rectangularity: (rect_end - rect_start).mul_add(t, rect_start),
+            });
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct HelixAnchor {
+    center: Point,
+    direction: Option<Point>,
+}
+
+fn segment_tangents(
+    [start, end]: [Point; 2],
+    [previous, next]: [Option<Point>; 2],
+    axes: [Option<HelixAnchor>; 2],
+) -> [Point; 2] {
+    let mut tangents = [
+        spline_tangent(previous, start, end),
+        scale(spline_tangent(next, end, start), -1.0),
+    ];
+    for (tangent, anchor) in tangents.iter_mut().zip(axes) {
+        if let Some(direction) = anchor.and_then(|anchor| anchor.direction) {
+            let edge = sub(end, start);
+            *tangent = scale(direction, dot(edge, edge).sqrt());
+        }
+    }
+    tangents
+}
+
+fn helix_axes(
+    count: usize,
+    anchor: impl Fn(usize) -> Point,
+    shape: impl Fn(usize) -> Option<Annotation>,
+    mode: HelixMode,
+) -> Vec<Option<HelixAnchor>> {
+    let mut axes = vec![None; count];
+    let mut first = 0;
+    while first < count {
+        let Some(annotation) = shape(first).filter(|a| a.kind == SecondaryStructureKind::Helix)
+        else {
+            first += 1;
+            continue;
+        };
+        let end = (first + 1..count)
+            .find(|&i| {
+                !shape(i)
+                    .is_some_and(|a| a.segment == annotation.segment && a.kind == annotation.kind)
+            })
+            .unwrap_or(count);
+        if end - first > 1 {
+            fit_helix_axis(&mut axes[first..end], |i| anchor(first + i), mode);
+        }
+        first = end;
+    }
+    axes
+}
+
+fn fit_helix_axis(
+    axes: &mut [Option<HelixAnchor>],
+    anchor: impl Fn(usize) -> Point,
+    mode: HelixMode,
+) {
+    let count = axes.len();
+    // Weighted four-residue centers suppress the radial oscillation of the Cα trace.
+    let center = |i| {
+        add(
+            scale(add(anchor(i), anchor(i + 3)), 0.213),
+            scale(add(anchor(i + 1), anchor(i + 2)), 0.287),
+        )
+    };
+    if count < 5 || mode == HelixMode::Straight {
+        let [start, end] = if count < 5 {
+            [anchor(0), anchor(count - 1)]
+        } else {
+            [center(0), center(count - 4)]
+        };
+        let Some(direction) = unit(sub(end, start)) else {
+            return;
+        };
+        let begin = dot(sub(anchor(0), start), direction);
+        let finish = dot(sub(anchor(count - 1), start), direction);
+        if finish - begin < 1e-4 {
+            return;
+        }
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "span budget bounds the exact residue index"
+        )]
+        let step = (finish - begin) / (count - 1) as f32;
+        let mut distance = begin;
+        for point in axes {
+            *point = Some(HelixAnchor {
+                center: add(start, scale(direction, distance)),
+                direction: Some(direction),
+            });
+            distance += step;
+        }
+    } else {
+        let centers: Vec<_> = (0..=count - 4).map(center).collect();
+        for (i, point) in axes.iter_mut().enumerate() {
+            // Centers lie at half-residue positions. Extrapolate at the two ends.
+            let left = i.saturating_sub(2).min(centers.len() - 2);
+            let t = if i < 2 {
+                [-1.5, -0.5][i]
+            } else {
+                const FRACTIONS: [f32; 3] = [0.5, 1.5, 2.5];
+                FRACTIONS[i - left - 2]
+            };
+            *point = Some(HelixAnchor {
+                center: add(
+                    centers[left],
+                    scale(sub(centers[left + 1], centers[left]), t),
+                ),
+                direction: None,
             });
         }
     }
@@ -581,7 +704,10 @@ fn profile(
 ) -> [f32; 2] {
     let size = |shape: Option<Annotation>| -> [f32; 2] {
         match shape.map(|value| value.kind) {
-            Some(SecondaryStructureKind::Helix) => [style.oval_length, style.oval_width],
+            Some(SecondaryStructureKind::Helix) => match style.helix_cylinder.mode {
+                HelixMode::Ribbon => [style.oval_length, style.oval_width],
+                HelixMode::Curved | HelixMode::Straight => [style.helix_cylinder.radius; 2],
+            },
             Some(SecondaryStructureKind::Strand) => [style.rect_length, style.rect_width],
             None => [style.loop_radius; 2],
         }

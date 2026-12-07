@@ -774,6 +774,40 @@ impl RepresentationMaterial {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "desktop", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "desktop", serde(rename_all = "snake_case"))]
+pub enum HelixMode {
+    #[default]
+    Ribbon,
+    Curved,
+    Straight,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "desktop", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "desktop", serde(deny_unknown_fields))]
+pub struct HelixCylinder {
+    pub mode: HelixMode,
+    pub radius: f32,
+}
+
+impl Default for HelixCylinder {
+    fn default() -> Self {
+        Self {
+            mode: HelixMode::Ribbon,
+            radius: 2.25,
+        }
+    }
+}
+
+impl HelixCylinder {
+    #[cfg(feature = "desktop")]
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "desktop", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "desktop", serde(default, deny_unknown_fields))]
@@ -784,6 +818,11 @@ impl RepresentationMaterial {
 pub struct CartoonStyle {
     pub oval_length: f32,
     pub oval_width: f32,
+    #[cfg_attr(
+        feature = "desktop",
+        serde(skip_serializing_if = "HelixCylinder::is_default")
+    )]
+    pub helix_cylinder: HelixCylinder,
     pub rect_length: f32,
     pub rect_width: f32,
     pub loop_radius: f32,
@@ -798,6 +837,7 @@ impl Default for CartoonStyle {
         Self {
             oval_length: 0.83,
             oval_width: 0.24,
+            helix_cylinder: HelixCylinder::default(),
             rect_length: 0.79,
             rect_width: 0.15,
             loop_radius: 0.24,
