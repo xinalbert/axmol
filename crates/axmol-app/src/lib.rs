@@ -19,6 +19,7 @@ pub mod commands;
 pub mod elements;
 pub mod residue_class;
 pub mod select;
+pub mod smooth;
 
 #[cfg(feature = "offscreen")]
 #[doc(hidden)]
