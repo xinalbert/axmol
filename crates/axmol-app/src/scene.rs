@@ -921,6 +921,46 @@ impl Default for PuttyStyle {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "desktop", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "desktop", serde(rename_all = "snake_case"))]
+pub enum BackboneRadialSegments {
+    #[default]
+    Eight,
+    Sixteen,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "desktop", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "desktop", serde(deny_unknown_fields))]
+pub struct BackboneSampling {
+    pub longitudinal: u16,
+    pub radial: BackboneRadialSegments,
+}
+
+impl BackboneSampling {
+    pub const DEFAULT_LONGITUDINAL: u16 = 8;
+    pub const LONGITUDINAL: std::ops::RangeInclusive<u16> = 4..=24;
+
+    pub fn valid_longitudinal(value: u16) -> bool {
+        Self::LONGITUDINAL.contains(&value) && value.is_multiple_of(2)
+    }
+
+    #[cfg(feature = "desktop")]
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl Default for BackboneSampling {
+    fn default() -> Self {
+        Self {
+            longitudinal: Self::DEFAULT_LONGITUDINAL,
+            radial: BackboneRadialSegments::Eight,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "desktop", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "desktop", serde(default, deny_unknown_fields))]
@@ -958,6 +998,11 @@ pub struct CartoonStyle {
         serde(skip_serializing_if = "PuttyStyle::is_default")
     )]
     pub putty: PuttyStyle,
+    #[cfg_attr(
+        feature = "desktop",
+        serde(skip_serializing_if = "BackboneSampling::is_default")
+    )]
+    pub sampling: BackboneSampling,
 }
 
 impl Default for CartoonStyle {
@@ -976,6 +1021,7 @@ impl Default for CartoonStyle {
             fancy_sheets: true,
             arrowheads: CartoonArrows::default(),
             putty: PuttyStyle::default(),
+            sampling: BackboneSampling::default(),
         }
     }
 }

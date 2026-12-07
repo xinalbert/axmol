@@ -438,6 +438,7 @@ help set surface_color
 | Cartoon · 末端箭头 | **Strand arrowheads** 默认开启，**Helix arrowheads** 默认关闭。用 `set cartoon_helix_arrows, on` 为带状 α 螺旋标出 C 端方向。`cartoon_arrow_width`（0.75–2.5）独立缩放箭头最宽处，`cartoon_arrow_length`（0.5–1.5）沿主链移动箭肩以改变渐缩长度。两项默认均为 1，为无量纲倍数，并同时应用于已开启的 β 链和带状 α 螺旋箭头。 |
 | Cartoon · 分段主链 | **Trace style** 可对活动对象当前记录或当前点选应用 **Dashed** 或 **Automatic**。`cartoon dash, SELECTION` 将命中的蛋白残基显示为沿 Cα 路径分隔的短管，`cartoon automatic, SELECTION` 恢复这些残基按二级结构决定的样式。半径沿用 `cartoon_loop_radius`。显示仍由 `show cartoon` 和 `hide cartoon` 控制。 |
 | Putty | **Radius by** 可选 Cα 的 B-factor、占有率或部分电荷。`cartoon_putty_attribute` 可设为 `b_factor`、`occupancy`、`partial_charge`。`cartoon_putty_radius_range` 接受 `最小值:最大值`，单位为 Å（各端点 0.01–5）。`cartoon_putty_power`（0.1–5）控制归一化后的幂指数，默认 1。 |
+| Backbone quality | `cartoon_sampling` 控制相邻 Cα 之间的纵向细分数，可用 4–24 的偶数，默认 8。`cartoon_radial_segments` 控制圆形和椭圆截面使用 8 或 16 边，默认 8。两项作用于蛋白 Cartoon、Ribbon 和 Putty。圆角与哑铃截面继续使用各自的 16 边模板。 |
 | Sticks | `stick_radius` 控制棒半径，单位为 Å。`stick_ball` 启用可调原子球，`stick_ball_ratio` 为球半径与棒半径之比，范围为 0.05–10。`stick_valence_scale` 同时缩放多重键的棒半径和间距，范围为 0.25–3，默认 1。 |
 | Lines | `line_width` 控制屏幕线宽，`line_color` 可指定颜色或用 `auto` 恢复底层配色。`valence_mode` 选择多重键线的位置，`valence_size` 控制分子空间偏移。 |
 | Spheres | `sphere_scale` 为相对于原子半径的倍率。 |
@@ -469,6 +470,13 @@ show putty
 set cartoon_putty_attribute, occupancy
 set cartoon_putty_radius_range, 0.25:0.9
 set cartoon_putty_power, 2
+```
+
+需要放大主链或导出大图时，在 **Representation → Show Representation Settings → Backbone quality** 中提高对应精度。纵向细分影响曲线，截面边数影响管壁。连续主链超出采样预算时应用会给出诊断，可降低纵向细分后重试。
+
+```text
+set cartoon_sampling, 16
+set cartoon_radial_segments, 16
 ```
 
 以下命令将活动对象的 α 螺旋显示为弯曲圆柱，半径为 1.8 Å。

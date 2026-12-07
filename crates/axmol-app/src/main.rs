@@ -77,9 +77,10 @@ use crate::{
     representation::Backbone,
     scalar_color::ScalarField,
     scene::{
-        AromaticStyle, BondAppearance, BondDisplay, BondValence, Camera, CartoonArrows,
-        CartoonStyle, HelixMode, HelixProfile, LineValenceMode, Molecule, ProjectionMode,
-        PuttyStyle, Representation, RepresentationMaterial, RepresentationStyles, Style,
+        AromaticStyle, BackboneRadialSegments, BackboneSampling, BondAppearance, BondDisplay,
+        BondValence, Camera, CartoonArrows, CartoonStyle, HelixMode, HelixProfile, LineValenceMode,
+        Molecule, ProjectionMode, PuttyStyle, Representation, RepresentationMaterial,
+        RepresentationStyles, Style,
     },
     surface::{GAUSSIAN_ISO_RANGE, GAUSSIAN_SCALE_RANGE, SurfaceDrawMode, SurfaceKind},
     view_edit::{History, ViewEdit},
@@ -2058,6 +2059,9 @@ impl AxmolApp {
         ui.add_enabled_ui(object, |ui| {
             ui.collapsing("Cartoon", |ui| self.cartoon_controls(ui, styles));
             ui.collapsing("Putty", |ui| self.putty_controls(ui, styles.cartoon.putty));
+            ui.collapsing("Backbone quality", |ui| {
+                self.backbone_quality_controls(ui, styles.cartoon.sampling);
+            });
             ui.collapsing("Bond order", |ui| self.bond_order_controls(ui));
             ui.collapsing("Sticks", |ui| {
                 self.setting_slider(
@@ -2229,6 +2233,32 @@ impl AxmolApp {
                 });
             }
         });
+    }
+
+    fn backbone_quality_controls(&mut self, ui: &mut egui::Ui, sampling: BackboneSampling) {
+        use settings::Value;
+        let mut samples = sampling.longitudinal;
+        let response = ui.add(
+            egui::Slider::new(&mut samples, BackboneSampling::LONGITUDINAL)
+                .step_by(2.0)
+                .update_while_editing(false)
+                .text("Samples per Cα interval"),
+        );
+        if response.changed() {
+            let setting =
+                settings::Setting::find("cartoon_sampling").expect("registered sampling setting");
+            self.preview_setting(&response, setting, Value::BackboneLongitudinal(samples));
+        }
+        self.setting_choices(
+            ui,
+            "cartoon_radial_segments",
+            "Radial segments",
+            Value::BackboneRadial(sampling.radial),
+            &[
+                ("8", Value::BackboneRadial(BackboneRadialSegments::Eight)),
+                ("16", Value::BackboneRadial(BackboneRadialSegments::Sixteen)),
+            ],
+        );
     }
 
     fn putty_controls(&mut self, ui: &mut egui::Ui, style: PuttyStyle) {

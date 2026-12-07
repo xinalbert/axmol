@@ -26,8 +26,8 @@ use crate::{
     object_tree::{NodeId, ObjectTree},
     saved_selection::SelectionState,
     scene::{
-        BondAppearance, BondDisplay, Camera, CartoonArrows, CartoonStyle, Molecule, ProjectionMode,
-        Representation, RepresentationStyles, Style,
+        BackboneSampling, BondAppearance, BondDisplay, Camera, CartoonArrows, CartoonStyle,
+        Molecule, ProjectionMode, Representation, RepresentationStyles, Style,
     },
     selection::SelStore,
     surface::{SurfaceDrawMode, SurfaceKind},
@@ -50,7 +50,8 @@ const HELIX_PROFILE_MINOR: u16 = 30;
 const CARTOON_ARROWS_MINOR: u16 = 31;
 const CARTOON_DASH_MINOR: u16 = 32;
 const PUTTY_MAPPING_MINOR: u16 = 33;
-const SOURCE_SCHEMA_MINOR: u16 = PUTTY_MAPPING_MINOR;
+const BACKBONE_SAMPLING_MINOR: u16 = 34;
+const SOURCE_SCHEMA_MINOR: u16 = BACKBONE_SAMPLING_MINOR;
 const REPRESENTATION_STYLES: &str = "representation_styles";
 const BOND_APPEARANCE: &str = "bond_appearance";
 const HELIX_CYLINDER: &str = "helix_cylinder";
@@ -58,6 +59,7 @@ const HELIX_PROFILE: &str = "helix_profile";
 const CARTOON_ARROWS: &str = "cartoon_arrows";
 const CARTOON_DASH: &str = "cartoon_dash";
 const PUTTY_MAPPING: &str = "putty_mapping";
+const BACKBONE_SAMPLING: &str = "backbone_sampling";
 const COORDINATE_STORE: &str = "external_coordinate_edits";
 const TRAJECTORY_PROJECTION: &str = "trajectory_atom_projection";
 const OBJECT_TREE_MINOR: u16 = 6;
@@ -210,6 +212,11 @@ impl Version {
                 PUTTY_MAPPING,
                 PUTTY_MAPPING_MINOR,
             ),
+            (
+                has_cartoon(|style| !style.sampling.is_default()),
+                BACKBONE_SAMPLING,
+                BACKBONE_SAMPLING_MINOR,
+            ),
         ] {
             if enabled {
                 required_features.push(feature.into());
@@ -282,6 +289,16 @@ impl Version {
                 PUTTY_MAPPING,
             ),
             (has_coordinate_store, 26, COORDINATE_STORE),
+            (
+                !view
+                    .style
+                    .representation_styles
+                    .cartoon
+                    .sampling
+                    .is_default(),
+                BACKBONE_SAMPLING_MINOR,
+                BACKBONE_SAMPLING,
+            ),
             (
                 !view.cartoon_dash.is_empty(),
                 CARTOON_DASH_MINOR,
@@ -424,6 +441,11 @@ impl Version {
                 PUTTY_MAPPING_MINOR,
                 cartoon.putty.is_default(),
             ),
+            (
+                BACKBONE_SAMPLING,
+                BACKBONE_SAMPLING_MINOR,
+                cartoon.sampling.is_default(),
+            ),
         ] {
             let declared = features.contains(feature);
             if declared == is_default || (self.schema_minor == minor && !declared) {
@@ -456,6 +478,7 @@ impl Version {
                 CARTOON_ARROWS => CARTOON_ARROWS_MINOR,
                 CARTOON_DASH => CARTOON_DASH_MINOR,
                 PUTTY_MAPPING => PUTTY_MAPPING_MINOR,
+                BACKBONE_SAMPLING => BACKBONE_SAMPLING_MINOR,
                 ORTHOGRAPHIC_CAMERA | XYZ_RECORDS => 4,
                 SURFACE_COLOR_OVERRIDES => 5,
                 WATER_DOTS => 7,
@@ -922,6 +945,7 @@ fn validate_style(style: &Style) -> Result<(), String> {
         return Err("invalid session bond appearance".into());
     }
     if !RepresentationStyles::STICK_BALL_RATIO.contains(&rep.stick_ball_ratio)
+        || !BackboneSampling::valid_longitudinal(rep.cartoon.sampling.longitudinal)
         || !rep.cartoon.putty.valid()
         || !CartoonArrows::WIDTH.contains(&rep.cartoon.arrowheads.width)
         || !CartoonArrows::LENGTH.contains(&rep.cartoon.arrowheads.length)

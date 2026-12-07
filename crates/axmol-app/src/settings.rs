@@ -13,8 +13,9 @@ use crate::{
     scalar_color::ScalarField,
     scene::RepresentationStyles,
     scene::{
-        AromaticStyle, BondAppearance, BondDisplay, BondValence, Camera, CartoonArrows, HelixMode,
-        HelixProfile, LineValenceMode, ProjectionMode, PuttyStyle, Style,
+        AromaticStyle, BackboneRadialSegments, BackboneSampling, BondAppearance, BondDisplay,
+        BondValence, Camera, CartoonArrows, HelixMode, HelixProfile, LineValenceMode,
+        ProjectionMode, PuttyStyle, Style,
     },
     surface::{GAUSSIAN_ISO_RANGE, GAUSSIAN_SCALE_RANGE},
 };
@@ -47,6 +48,8 @@ enum Property {
     HelixProfile,
     PuttyAttribute,
     PuttyRadiusRange,
+    BackboneLongitudinal,
+    BackboneRadial,
     Aromatic,
 }
 
@@ -323,6 +326,18 @@ pub(super) static SETTINGS: &[Setting] = &[
         "Exponent applied to the normalized Putty property. 1 is linear.",
         "set cartoon_putty_power, 2"
     ),
+    Setting {
+        name: "cartoon_sampling",
+        property: Property::BackboneLongitudinal,
+        description: "Protein backbone spans per Cα interval. Even values from 4 to 24.",
+        example: "set cartoon_sampling, 12",
+    },
+    Setting {
+        name: "cartoon_radial_segments",
+        property: Property::BackboneRadial,
+        description: "Number of edges for round and oval protein backbone cross-sections: 8 or 16.",
+        example: "set cartoon_radial_segments, 16",
+    },
     material_color!(
         "stick_color",
         stick_material,
@@ -464,6 +479,8 @@ pub(super) enum Value {
     HelixProfile(HelixProfile),
     PuttyAttribute(ScalarField),
     PuttyRadiusRange([f32; 2]),
+    BackboneLongitudinal(u16),
+    BackboneRadial(BackboneRadialSegments),
     Aromatic(AromaticStyle),
 }
 
@@ -497,6 +514,11 @@ impl fmt::Display for Value {
             }),
             Self::PuttyAttribute(attribute) => f.write_str(attribute.name()),
             Self::PuttyRadiusRange([min, max]) => write!(f, "{min}:{max}"),
+            Self::BackboneLongitudinal(samples) => write!(f, "{samples}"),
+            Self::BackboneRadial(segments) => f.write_str(match segments {
+                BackboneRadialSegments::Eight => "8",
+                BackboneRadialSegments::Sixteen => "16",
+            }),
             Self::Aromatic(mode) => f.write_str(match mode {
                 AromaticStyle::Dashed => "dashed",
                 AromaticStyle::Solid => "solid",
@@ -528,6 +550,23 @@ fn putty_radius_range(input: &str) -> Result<[f32; 2], String> {
     parse().ok_or_else(|| "expected MIN:MAX with 0.01 Å <= MIN <= MAX <= 5 Å".into())
 }
 
+fn backbone_longitudinal(input: &str) -> Result<Value, String> {
+    input
+        .parse::<u16>()
+        .ok()
+        .filter(|&value| BackboneSampling::valid_longitudinal(value))
+        .map(Value::BackboneLongitudinal)
+        .ok_or_else(|| "expected an even number of samples from 4 to 24".into())
+}
+
+fn backbone_radial(input: &str) -> Result<Value, String> {
+    Ok(Value::BackboneRadial(match input {
+        "8" => BackboneRadialSegments::Eight,
+        "16" => BackboneRadialSegments::Sixteen,
+        _ => return Err("expected 8 or 16 radial segments".into()),
+    }))
+}
+
 impl Setting {
     pub(super) fn find(name: &str) -> Option<&'static Self> {
         SETTINGS
@@ -549,6 +588,10 @@ impl Setting {
             Property::HelixMode => &["0", "1", "2"],
             Property::HelixProfile => &["oval", "rectangle", "rounded", "dumbbell"],
             Property::PuttyAttribute => &["b_factor", "occupancy", "partial_charge"],
+            Property::BackboneLongitudinal => &[
+                "4", "6", "8", "10", "12", "14", "16", "18", "20", "22", "24",
+            ],
+            Property::BackboneRadial => &["8", "16"],
             Property::Aromatic => &["dashed", "solid"],
             Property::SurfaceColor | Property::MaterialColor { .. } | Property::LabelSize => {
                 &["auto"]
@@ -583,12 +626,16 @@ impl Setting {
                 | Property::LabelSize
         ) || self.affects_cartoon_geometry()
             || self.name.starts_with("stick_ball")
+            || self.name == "cartoon_radial_segments"
             || self.is_representation_transparency()
     }
 
     fn affects_cartoon_geometry(&self) -> bool {
         self.name.starts_with("cartoon_")
-            && !matches!(self.name, "cartoon_color" | "cartoon_transparency")
+            && !matches!(
+                self.name,
+                "cartoon_color" | "cartoon_transparency" | "cartoon_radial_segments"
+            )
     }
 
     fn is_representation_transparency(&self) -> bool {
@@ -685,6 +732,8 @@ impl Setting {
             )),
             Property::PuttyAttribute => putty_attribute(input).map(Value::PuttyAttribute),
             Property::PuttyRadiusRange => putty_radius_range(input).map(Value::PuttyRadiusRange),
+            Property::BackboneLongitudinal => backbone_longitudinal(input),
+            Property::BackboneRadial => backbone_radial(input),
             Property::Aromatic => Ok(Value::Aromatic(match input.to_ascii_lowercase().as_str() {
                 "dashed" => AromaticStyle::Dashed,
                 "solid" => AromaticStyle::Solid,
@@ -728,6 +777,12 @@ impl Setting {
             Property::PuttyRadiusRange => {
                 Value::PuttyRadiusRange(style.representation_styles.cartoon.putty.radius_range)
             }
+            Property::BackboneLongitudinal => Value::BackboneLongitudinal(
+                style.representation_styles.cartoon.sampling.longitudinal,
+            ),
+            Property::BackboneRadial => {
+                Value::BackboneRadial(style.representation_styles.cartoon.sampling.radial)
+            }
             Property::Aromatic => Value::Aromatic(style.bond_display.aromatic),
         }
     }
@@ -770,6 +825,12 @@ impl Setting {
             }
             (Property::PuttyRadiusRange, Value::PuttyRadiusRange(range)) => {
                 style.representation_styles.cartoon.putty.radius_range = range;
+            }
+            (Property::BackboneLongitudinal, Value::BackboneLongitudinal(samples)) => {
+                style.representation_styles.cartoon.sampling.longitudinal = samples;
+            }
+            (Property::BackboneRadial, Value::BackboneRadial(segments)) => {
+                style.representation_styles.cartoon.sampling.radial = segments;
             }
             (Property::Aromatic, Value::Aromatic(mode)) => style.bond_display.aromatic = mode,
             _ => unreachable!("a parsed setting value has the type declared by its setting"),

@@ -14,10 +14,10 @@ use crate::{
     render_data::Point,
     residue_class::is_protein_residue,
     scalar_color::normalized_fraction,
-    scene::{CartoonStyle, HelixMode, HelixProfile, Molecule, PuttyStyle},
+    scene::{BackboneSampling, CartoonStyle, HelixMode, HelixProfile, Molecule, PuttyStyle},
 };
 
-const SAMPLES: u16 = 8;
+const SAMPLES: u16 = BackboneSampling::DEFAULT_LONGITUDINAL;
 const MAX_SPANS: usize = 250_000;
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -119,6 +119,9 @@ impl Backbone {
     ) -> Result<Self, String> {
         if !style.putty.valid() {
             return Err("invalid Putty radius range or power".into());
+        }
+        if !BackboneSampling::valid_longitudinal(style.sampling.longitudinal) {
+            return Err("protein backbone samples must be an even integer from 4 to 24".into());
         }
         let topology = structure.topology();
         let mut backbone = Self {
@@ -225,31 +228,29 @@ impl Backbone {
         if edges == 0 {
             return Ok(());
         }
-        if edges > (MAX_SPANS - self.spans.len()) / usize::from(SAMPLES) {
+        let samples = style.sampling.longitudinal;
+        if edges > (MAX_SPANS - self.spans.len()) / usize::from(samples) {
             return Err(format!(
-                "protein backbone exceeds {MAX_SPANS} sampled spans"
+                "protein backbone exceeds {MAX_SPANS} spans at {samples} samples per Cα interval"
             ));
         }
         for i in 0..edges {
-            for step in 0..SAMPLES {
-                let owner = run[i + usize::from(step >= SAMPLES / 2)];
+            for step in 0..samples {
+                let owner = run[i + usize::from(step >= samples / 2)];
                 self.spans.push(Span {
-                    first_ring: self.rings.len() + i * usize::from(SAMPLES) + usize::from(step),
+                    first_ring: self.rings.len() + i * usize::from(samples) + usize::from(step),
                     owner: owner.0.key(),
                     trace_only: owner.1.trace_only(),
                     nucleic: false,
                 });
             }
         }
-        sample_run(
-            &mut self.rings,
-            run,
-            mol,
-            shapes,
-            putty,
-            CartoonStyle::default(),
-        );
-        if style != CartoonStyle::default() {
+        let baseline = CartoonStyle {
+            sampling: style.sampling,
+            ..CartoonStyle::default()
+        };
+        sample_run(&mut self.rings, run, mol, shapes, putty, baseline);
+        if style != baseline {
             sample_run(&mut self.cartoon_rings, run, mol, shapes, putty, style);
         }
         Ok(())
@@ -265,6 +266,7 @@ fn sample_run(
     style: CartoonStyle,
 ) {
     let edges = run.len() - 1;
+    let samples = style.sampling.longitudinal;
     let anchor = |i: usize| mol.atoms[run[i].1.ca].pos;
     let shape = |i: usize| shapes[index(run[i].0.key())];
     let same_segment = |i, j| {
@@ -331,14 +333,14 @@ fn sample_run(
         let shoulder_sample = arrows
             .into_iter()
             .zip([0.0, 1.0])
-            .find_map(|(arrow, offset)| arrow?.shoulder_sample(offset));
-        let last_step = if i + 1 == edges { SAMPLES } else { SAMPLES - 1 };
+            .find_map(|(arrow, offset)| arrow?.shoulder_sample(offset, samples));
+        let last_step = if i + 1 == edges { samples } else { samples - 1 };
         for step in 0..=last_step {
             let t = shoulder_sample
                 .filter(|&(sample, _)| sample == step)
-                .map_or_else(|| sample_parameter(step), |(_, exact)| exact);
+                .map_or_else(|| sample_parameter(step, samples), |(_, exact)| exact);
             let (center, tangent) = sample([start, end], tangents, t);
-            let owner = i + usize::from(step >= SAMPLES / 2);
+            let owner = i + usize::from(step >= samples / 2);
             let hint = run[owner].1.orientation(mol);
             let transported = transported_right(tangent, previous_frame, hint);
             let right = round_helix_right(helix_directions, t, tangent, transported);
@@ -772,20 +774,20 @@ impl Arrowhead {
     }
 
     /// Place one interior sample at the widest point without moving the ownership boundary.
-    fn shoulder_sample(self, offset: f32) -> Option<(u16, f32)> {
+    fn shoulder_sample(self, offset: f32, samples: u16) -> Option<(u16, f32)> {
         let t = self.tip_at - self.taper + offset;
-        let middle = SAMPLES / 2;
+        let middle = samples / 2;
         let interior = if 0.0 < t && t < 0.5 {
             1..middle
         } else if 0.5 < t && t < 1.0 {
-            (middle + 1)..SAMPLES
+            (middle + 1)..samples
         } else {
             return None;
         };
         let closest = interior.min_by(|&a, &b| {
-            (sample_parameter(a) - t)
+            (sample_parameter(a, samples) - t)
                 .abs()
-                .total_cmp(&(sample_parameter(b) - t).abs())
+                .total_cmp(&(sample_parameter(b, samples) - t).abs())
         })?;
         Some((closest, t))
     }
@@ -810,8 +812,8 @@ impl Arrowhead {
     }
 }
 
-fn sample_parameter(step: u16) -> f32 {
-    f32::from(step) / f32::from(SAMPLES)
+fn sample_parameter(step: u16, samples: u16) -> f32 {
+    f32::from(step) / f32::from(samples)
 }
 
 fn profile(

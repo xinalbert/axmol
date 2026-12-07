@@ -2562,3 +2562,48 @@ fn putty_mapping_settings_restore_atomically_without_changing_other_objects() {
     assert_eq!(putty(&viewer.style), PuttyStyle::default());
     assert_eq!(putty(&viewer.other_objects[0].style), expected);
 }
+
+#[test]
+fn backbone_sampling_rejects_invalid_values_and_restores_each_axis() {
+    use crate::scene::BackboneRadialSegments;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("quality.axmol");
+    let mut viewer = app();
+    viewer.load_text(MODELS, ImportFormat::Pdb, "models.pdb");
+    viewer.run_command("set cartoon_sampling, 14");
+    viewer.run_command("set cartoon_sampling, 13");
+    viewer.run_command("set cartoon_radial_segments, 16");
+    viewer.run_command("set cartoon_radial_segments, 12");
+    let expected = BackboneSampling {
+        longitudinal: 14,
+        radial: BackboneRadialSegments::Sixteen,
+    };
+    assert_eq!(
+        viewer.style.representation_styles.cartoon.sampling,
+        expected
+    );
+    viewer.run_command("undo");
+    assert_eq!(
+        viewer.style.representation_styles.cartoon.sampling.radial,
+        BackboneRadialSegments::Eight
+    );
+    viewer.run_command("redo");
+    viewer.save_session(&path, false).unwrap();
+    let mut saved = payload(&path);
+    assert_eq!(saved["schema_minor"], BACKBONE_SAMPLING_MINOR);
+    viewer.run_command("unset cartoon_sampling");
+    viewer.open_session(&path).unwrap();
+    assert_eq!(
+        viewer.style.representation_styles.cartoon.sampling,
+        expected
+    );
+    saved["view"]["style"]["representation_styles"]["cartoon"]["sampling"]["longitudinal"] =
+        json!(13);
+    container::write(&path, &saved).unwrap();
+    assert!(viewer.open_session(&path).is_err());
+    assert_eq!(
+        viewer.style.representation_styles.cartoon.sampling,
+        expected
+    );
+}

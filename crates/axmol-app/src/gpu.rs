@@ -1,6 +1,7 @@
 //! Instanced molecular primitives on the desktop's shared wgpu device.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt as _;
@@ -427,7 +428,7 @@ pub struct Renderer {
     volume_material: Option<wgpu::BindGroup>,
     sweeps: Option<wgpu::Buffer>,
     sweep_count: u32,
-    detailed_sweeps: bool,
+    sweep_batches: Vec<SweepBatch>,
     opaque_sweep_count: u32,
     uniforms: wgpu::Buffer,
     view_group: wgpu::BindGroup,
@@ -574,7 +575,7 @@ impl Renderer {
             volume_material: None,
             sweeps: None,
             sweep_count: 0,
-            detailed_sweeps: false,
+            sweep_batches: Vec::new(),
             opaque_sweep_count: 0,
             uniforms,
             view_group,
@@ -649,21 +650,37 @@ impl Renderer {
             ));
         }
         let mut opaque = 0;
+        self.sweep_batches.clear();
         if count == 0 {
             self.sweeps = None;
         } else {
+            // Preserve draw order for equal-depth picking while allowing coarse
+            // and fine objects to use different vertex counts.
+            let custom_template = sweeps
+                .iter()
+                .any(|sweep| sweep.rings.iter().any(|ring| ring.helix_profile != 0.0));
+            let ordered = sweeps
+                .iter()
+                .filter(|sweep| sweep.opacity >= 1.0)
+                .chain(sweeps.iter().filter(|sweep| sweep.opacity < 1.0));
             let mut instances = Vec::with_capacity(sweeps.len());
-            for sweep in sweeps.iter().filter(|sweep| sweep.opacity >= 1.0) {
+            for sweep in ordered {
+                let detailed = custom_template || sweep.fine_profile;
+                let index = u32::try_from(instances.len()).map_err(|error| error.to_string())?;
+                if let Some(last) = self
+                    .sweep_batches
+                    .last_mut()
+                    .filter(|last| last.detailed == detailed)
+                {
+                    last.instances.end = index + 1;
+                } else {
+                    self.sweep_batches.push(SweepBatch {
+                        instances: index..index + 1,
+                        detailed,
+                    });
+                }
                 instances.push(SweepInstance::new(sweep));
-                opaque += 1;
-            }
-            if opaque < count {
-                instances.extend(
-                    sweeps
-                        .iter()
-                        .filter(|sweep| sweep.opacity < 1.0)
-                        .map(SweepInstance::new),
-                );
+                opaque += u32::from(sweep.opacity >= 1.0);
             }
             let buffer = self
                 .sweeps
@@ -674,9 +691,6 @@ impl Renderer {
             queue.write_buffer(buffer, 0, bytemuck::cast_slice(&instances));
         }
         self.sweep_count = count;
-        self.detailed_sweeps = sweeps
-            .iter()
-            .any(|sweep| sweep.rings.iter().any(|ring| ring.helix_profile != 0.0));
         self.opaque_sweep_count = opaque;
         Ok(())
     }
@@ -865,6 +879,7 @@ impl Renderer {
         self.sweeps = None;
         self.instance_count = 0;
         self.sweep_count = 0;
+        self.sweep_batches.clear();
         self.opaque_sweep_count = 0;
         self.opaque_instance_count = 0;
         self.overlay_visible = false;
@@ -1034,7 +1049,7 @@ impl Renderer {
             } else {
                 self.sweep_count
             };
-            pass.draw(SweepInstance::vertices(self.detailed_sweeps), 0..count);
+            self.draw_sweep_batches(&mut pass, 0..count);
         }
         if let Some(materials) = self.volume_material.as_ref()
             && let Some((vertices, control)) = self
@@ -1271,12 +1286,24 @@ impl Renderer {
         {
             pass.set_pipeline(&pipelines[1]);
             pass.set_vertex_buffer(0, buffer.slice(..));
-            pass.draw(
-                SweepInstance::vertices(self.detailed_sweeps),
-                self.opaque_sweep_count..self.sweep_count,
-            );
+            self.draw_sweep_batches(pass, self.opaque_sweep_count..self.sweep_count);
         }
     }
+
+    fn draw_sweep_batches(&self, pass: &mut wgpu::RenderPass<'_>, requested: Range<u32>) {
+        for batch in &self.sweep_batches {
+            let first = batch.instances.start.max(requested.start);
+            let end = batch.instances.end.min(requested.end);
+            if first < end {
+                pass.draw(SweepInstance::vertices(batch.detailed), first..end);
+            }
+        }
+    }
+}
+
+struct SweepBatch {
+    instances: Range<u32>,
+    detailed: bool,
 }
 
 const SURFACE_MIN_MATERIAL_BYTES: u64 =
@@ -1787,7 +1814,7 @@ impl SweepInstance {
             color: vec4(sweep.color, sweep.opacity),
             ids: [
                 sweep.id,
-                sweep.caps,
+                sweep.caps | (u32::from(sweep.fine_profile) << 2),
                 sweep.rings[0].helix_profile.to_bits(),
                 sweep.rings[1].helix_profile.to_bits(),
             ],

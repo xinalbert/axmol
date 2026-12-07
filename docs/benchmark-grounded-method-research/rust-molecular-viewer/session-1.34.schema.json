@@ -1,0 +1,307 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AXMol session payload 1.34 with protein backbone sampling",
+  "oneOf": [{"$ref": "#/$defs/source"}, {"$ref": "#/$defs/scene"}],
+  "$defs": {
+    "source": {
+      "type": "object",
+      "properties": {
+        "schema_major": {"const": 1},
+        "schema_minor": {"const": 34},
+        "required_features": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "named_measurements",
+              "gro_records",
+              "external_xtc",
+              "orthographic_camera",
+              "xyz_records",
+              "surface_color_overrides",
+              "water_dots",
+              "gro_topology_records",
+              "pdb_variant_records",
+              "crystal_cif_records",
+              "md_topology_records",
+              "tpr_records",
+              "cml_records",
+              "maestro_records",
+              "bond_inference_edits",
+              "bond_display",
+              "trajectory_atom_projection",
+              "external_coordinate_edits",
+              "representation_styles",
+              "bond_appearance",
+              "helix_cylinder",
+              "helix_profile",
+              "cartoon_arrows",
+              "cartoon_dash",
+              "putty_mapping",
+              "backbone_sampling"
+            ]
+          },
+          "contains": {"const": "backbone_sampling"},
+          "uniqueItems": true
+        },
+        "source_name": {"$ref": "session-1.26.schema.json#/properties/source_name"},
+        "display_bond_policy": {"$ref": "session-1.26.schema.json#/properties/display_bond_policy"},
+        "records": {"$ref": "session-1.26.schema.json#/properties/records"},
+        "external_xtc": {"$ref": "session-1.26.schema.json#/properties/external_xtc"},
+        "active_record": {"$ref": "session-1.26.schema.json#/properties/active_record"},
+        "active_frame": {"$ref": "session-1.26.schema.json#/properties/active_frame"},
+        "bond_display": {"$ref": "session-1.26.schema.json#/properties/bond_display"},
+        "view": {"$ref": "#/$defs/view"}
+      },
+      "required": [
+        "schema_major",
+        "schema_minor",
+        "required_features",
+        "source_name",
+        "display_bond_policy",
+        "records",
+        "active_record",
+        "active_frame",
+        "view"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {"$ref": "session-1.28.schema.json#/$defs/source/allOf/0"},
+        {"$ref": "session-1.28.schema.json#/$defs/source/allOf/1"},
+        {"$ref": "session-1.28.schema.json#/$defs/source/allOf/2"},
+        {"$ref": "session-1.28.schema.json#/$defs/source/allOf/3"},
+        {"$ref": "session-1.28.schema.json#/$defs/source/allOf/4"},
+        {"$ref": "session-1.28.schema.json#/$defs/source/allOf/5"},
+        {"$ref": "session-1.28.schema.json#/$defs/source/allOf/6"},
+        {"$ref": "session-1.28.schema.json#/$defs/source/allOf/7"},
+        {"$ref": "session-1.28.schema.json#/$defs/source/allOf/8"},
+        {"$ref": "session-1.28.schema.json#/$defs/source/allOf/9"},
+        {"$ref": "session-1.28.schema.json#/$defs/source/allOf/10"},
+        {"$ref": "session-1.28.schema.json#/$defs/source/allOf/11"},
+        {"$ref": "session-1.28.schema.json#/$defs/source/allOf/12"},
+        {"$ref": "session-1.28.schema.json#/$defs/source/allOf/13"},
+        {"$ref": "session-1.28.schema.json#/$defs/source/allOf/14"},
+        {"$ref": "session-1.28.schema.json#/$defs/source/allOf/15"},
+        {"$ref": "session-1.28.schema.json#/$defs/source/allOf/16"},
+        {"$ref": "session-1.28.schema.json#/$defs/source/allOf/17"},
+        {"$ref": "session-1.29.schema.json#/$defs/source/allOf/18"},
+        {"$ref": "session-1.30.schema.json#/$defs/source/allOf/19"},
+        {"$ref": "session-1.31.schema.json#/$defs/source/allOf/20"},
+        {"$ref": "session-1.28.schema.json#/$defs/source/allOf/18"},
+        {"$ref": "session-1.32.schema.json#/$defs/source/allOf/22"},
+        {"$ref": "session-1.33.schema.json#/$defs/source/allOf/23"},
+        {
+          "if": {"properties": {"required_features": {"contains": {"const": "putty_mapping"}}}},
+          "then": {"properties": {"view": {"properties": {"style": {"properties": {
+            "representation_styles": {"properties": {"cartoon": {"required": ["putty"]}}}
+          }}}}}},
+          "else": {"properties": {"view": {"properties": {"style": {"properties": {
+            "representation_styles": {"properties": {"cartoon": {"properties": {"putty": false}}}}
+          }}}}}}
+        }
+      ]
+    },
+    "scene": {
+      "type": "object",
+      "properties": {
+        "active_source": {"$ref": "session-1.24.schema.json#/properties/active_source"},
+        "tree": {"$ref": "session-1.24.schema.json#/properties/tree"},
+        "scene_measurements": {"$ref": "session-1.24.schema.json#/properties/scene_measurements"},
+        "saved_selections": {"$ref": "session-1.24.schema.json#/properties/saved_selections"},
+        "atom_labels": {"$ref": "session-1.24.schema.json#/properties/atom_labels"},
+        "surface_colors": {"$ref": "session-1.24.schema.json#/properties/surface_colors"},
+        "schema_major": {"const": 1},
+        "schema_minor": {"const": 34},
+        "required_features": {
+          "type": "array",
+          "minItems": 2,
+          "uniqueItems": true,
+          "prefixItems": [{"const": "object_tree"}],
+          "items": {
+            "enum": [
+              "label_content",
+              "label_style",
+              "scene_measurements",
+              "display_controls",
+              "label_background",
+              "selection_state",
+              "label_text",
+              "surface_colors",
+              "representation_styles",
+              "bond_appearance",
+              "helix_cylinder",
+              "helix_profile",
+              "cartoon_arrows",
+              "cartoon_dash",
+              "putty_mapping",
+              "backbone_sampling"
+            ]
+          },
+          "contains": {"const": "backbone_sampling"}
+        },
+        "sources": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4096,
+          "items": {
+            "oneOf": [
+              {"$ref": "session-1.6.schema.json#/$defs/source"},
+              {"$ref": "#/$defs/scene_source"},
+              {"$ref": "session-1.27.schema.json#/$defs/scene_source"},
+              {"$ref": "session-1.28.schema.json#/$defs/scene_source"},
+              {"$ref": "session-1.29.schema.json#/$defs/scene_source"},
+              {"$ref": "session-1.30.schema.json#/$defs/scene_source"},
+              {"$ref": "session-1.31.schema.json#/$defs/scene_source"},
+              {"$ref": "session-1.32.schema.json#/$defs/scene_source"},
+              {"$ref": "session-1.33.schema.json#/$defs/scene_source"}
+            ]
+          },
+          "contains": {"$ref": "#/$defs/scene_source"}
+        }
+      },
+      "required": ["schema_major", "schema_minor", "required_features", "active_source", "tree", "sources"],
+      "additionalProperties": false,
+      "allOf": [
+        {"$ref": "session-1.27.schema.json#/$defs/scene/allOf/0"},
+        {"$ref": "session-1.27.schema.json#/$defs/scene/allOf/1"},
+        {"$ref": "session-1.27.schema.json#/$defs/scene/allOf/2"},
+        {"$ref": "session-1.27.schema.json#/$defs/scene/allOf/3"},
+        {"$ref": "session-1.27.schema.json#/$defs/scene/allOf/4"},
+        {"$ref": "session-1.27.schema.json#/$defs/scene/allOf/5"},
+        {"$ref": "session-1.27.schema.json#/$defs/scene/allOf/6"},
+        {"$ref": "session-1.27.schema.json#/$defs/scene/allOf/7"}
+      ]
+    },
+    "scene_source": {
+      "type": "object",
+      "properties": {"id": {"$ref": "session-1.6.schema.json#/$defs/node_id"}, "state": {"$ref": "#/$defs/source"}},
+      "required": ["id", "state"],
+      "additionalProperties": false
+    },
+    "view": {
+      "type": "object",
+      "properties": {
+        "camera": {"$ref": "session-1.27.schema.json#/$defs/view/properties/camera"},
+        "style": {"$ref": "#/$defs/style"},
+        "atoms": {"$ref": "session-1.27.schema.json#/$defs/view/properties/atoms"},
+        "representations": {"$ref": "session-1.27.schema.json#/$defs/view/properties/representations"},
+        "cartoon_dash": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1}
+        },
+        "named_selections": {"$ref": "session-1.27.schema.json#/$defs/view/properties/named_selections"},
+        "measure": {"$ref": "session-1.27.schema.json#/$defs/view/properties/measure"},
+        "named_measurements": {"$ref": "session-1.27.schema.json#/$defs/view/properties/named_measurements"}
+      },
+      "required": ["camera", "style", "atoms", "representations", "named_selections", "measure"],
+      "additionalProperties": false
+    },
+    "style": {
+      "type": "object",
+      "properties": {
+        "sticks": {"$ref": "session-1.27.schema.json#/$defs/style/properties/sticks"},
+        "spheres": {"$ref": "session-1.27.schema.json#/$defs/style/properties/spheres"},
+        "lines": {"$ref": "session-1.27.schema.json#/$defs/style/properties/lines"},
+        "cartoon": {"$ref": "session-1.27.schema.json#/$defs/style/properties/cartoon"},
+        "ribbon": {"$ref": "session-1.27.schema.json#/$defs/style/properties/ribbon"},
+        "putty": {"$ref": "session-1.27.schema.json#/$defs/style/properties/putty"},
+        "surface": {"$ref": "session-1.27.schema.json#/$defs/style/properties/surface"},
+        "water_dots": {"$ref": "session-1.27.schema.json#/$defs/style/properties/water_dots"},
+        "surface_kind": {"$ref": "session-1.27.schema.json#/$defs/style/properties/surface_kind"},
+        "surface_draw_mode": {"$ref": "session-1.27.schema.json#/$defs/style/properties/surface_draw_mode"},
+        "surface_spacing": {"$ref": "session-1.27.schema.json#/$defs/style/properties/surface_spacing"},
+        "surface_dot_spacing": {"$ref": "session-1.27.schema.json#/$defs/style/properties/surface_dot_spacing"},
+        "gaussian_radius_scale": {"$ref": "session-1.27.schema.json#/$defs/style/properties/gaussian_radius_scale"},
+        "gaussian_isovalue": {"$ref": "session-1.27.schema.json#/$defs/style/properties/gaussian_isovalue"},
+        "surface_opacity": {"$ref": "session-1.27.schema.json#/$defs/style/properties/surface_opacity"},
+        "stick_radius": {"$ref": "session-1.27.schema.json#/$defs/style/properties/stick_radius"},
+        "sphere_scale": {"$ref": "session-1.27.schema.json#/$defs/style/properties/sphere_scale"},
+        "line_width": {"$ref": "session-1.27.schema.json#/$defs/style/properties/line_width"},
+        "ambient": {"$ref": "session-1.27.schema.json#/$defs/style/properties/ambient"},
+        "direct": {"$ref": "session-1.27.schema.json#/$defs/style/properties/direct"},
+        "reflect": {"$ref": "session-1.27.schema.json#/$defs/style/properties/reflect"},
+        "power": {"$ref": "session-1.27.schema.json#/$defs/style/properties/power"},
+        "shininess": {"$ref": "session-1.27.schema.json#/$defs/style/properties/shininess"},
+        "specular": {"$ref": "session-1.27.schema.json#/$defs/style/properties/specular"},
+        "background": {"$ref": "session-1.27.schema.json#/$defs/style/properties/background"},
+        "selection_color": {"$ref": "session-1.27.schema.json#/$defs/style/properties/selection_color"},
+        "representation_styles": {"$ref": "#/$defs/representation_styles"},
+        "bond_appearance": {"$ref": "session-1.28.schema.json#/$defs/bond_appearance"}
+      },
+      "required": [
+        "sticks",
+        "spheres",
+        "lines",
+        "cartoon",
+        "ribbon",
+        "putty",
+        "surface",
+        "surface_kind",
+        "surface_draw_mode",
+        "surface_spacing",
+        "surface_dot_spacing",
+        "gaussian_radius_scale",
+        "gaussian_isovalue",
+        "surface_opacity",
+        "stick_radius",
+        "sphere_scale",
+        "line_width",
+        "ambient",
+        "direct",
+        "reflect",
+        "power",
+        "shininess",
+        "specular",
+        "background",
+        "selection_color",
+        "representation_styles"
+      ],
+      "additionalProperties": false
+    },
+    "representation_styles": {
+      "type": "object",
+      "properties": {
+        "cartoon": {"$ref": "#/$defs/cartoon"},
+        "cartoon_material": {"$ref": "session-1.27.schema.json#/$defs/material"},
+        "stick_material": {"$ref": "session-1.27.schema.json#/$defs/material"},
+        "sphere_material": {"$ref": "session-1.27.schema.json#/$defs/material"},
+        "stick_ball": {"type": "boolean"},
+        "stick_ball_ratio": {"type": "number", "minimum": 0.05, "maximum": 10}
+      },
+      "required": ["cartoon"],
+      "additionalProperties": false
+    },
+    "cartoon": {
+      "type": "object",
+      "properties": {
+        "oval_length": {"type": "number", "minimum": 0.01, "maximum": 5},
+        "oval_width": {"type": "number", "minimum": 0.01, "maximum": 5},
+        "rect_length": {"type": "number", "minimum": 0.01, "maximum": 5},
+        "rect_width": {"type": "number", "minimum": 0.01, "maximum": 5},
+        "loop_radius": {"type": "number", "minimum": 0.01, "maximum": 5},
+        "round_helices": {"type": "boolean"},
+        "flat_sheets": {"type": "boolean"},
+        "rectangular_sheets": {"type": "boolean"},
+        "fancy_sheets": {"type": "boolean"},
+        "helix_cylinder": {"$ref": "session-1.29.schema.json#/$defs/helix_cylinder"},
+        "helix_profile": {"$ref": "session-1.30.schema.json#/$defs/cartoon/properties/helix_profile"},
+        "arrowheads": {"$ref": "session-1.31.schema.json#/$defs/arrowheads"},
+        "putty": {"$ref": "session-1.33.schema.json#/$defs/putty"},
+        "sampling": {"$ref": "#/$defs/sampling"}
+      },
+      "required": ["sampling"],
+      "additionalProperties": false
+    },
+    "sampling": {
+      "type": "object",
+      "properties": {
+        "longitudinal": {"type": "integer", "minimum": 4, "maximum": 24, "multipleOf": 2},
+        "radial": {"enum": ["eight", "sixteen"]}
+      },
+      "required": ["longitudinal", "radial"],
+      "additionalProperties": false,
+      "not": {"properties": {"longitudinal": {"const": 8}, "radial": {"const": "eight"}}}
+    }
+  }
+}

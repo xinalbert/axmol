@@ -636,6 +636,7 @@ fn swept_triangles_and_atom_solids_share_depth_and_pick_ids() {
                     opacity: 1.0,
                     id: 2,
                     caps: 3,
+                    fine_profile: false,
                 }],
             )
             .unwrap();
@@ -675,7 +676,11 @@ fn swept_triangles_and_atom_solids_share_depth_and_pick_ids() {
 fn crambin_cartoon_ids_cover_helix_strand_and_loop() {
     use crate::{
         representation::Backbone,
-        scene::{HelixMode, HelixProfile},
+        scene::{
+            BackboneRadialSegments, BackboneSampling,
+            HelixMode::{Curved, Ribbon, Straight},
+            HelixProfile::{Dumbbell, Oval, Rectangle, Rounded},
+        },
     };
 
     let (adapter, device, queue) = device();
@@ -692,16 +697,18 @@ fn crambin_cartoon_ids_cover_helix_strand_and_loop() {
     let mut cam = Camera::default();
     cam.fit(mol.radius);
     let mut previous_ids = Vec::new();
-    for (mode, profile, helix_arrow, width, length) in [
-        (HelixMode::Ribbon, HelixProfile::Oval, false, 1.0, 1.0),
-        (HelixMode::Ribbon, HelixProfile::Rectangle, false, 1.0, 1.0),
-        (HelixMode::Ribbon, HelixProfile::Rounded, false, 1.0, 1.0),
-        (HelixMode::Ribbon, HelixProfile::Dumbbell, false, 1.0, 1.0),
-        (HelixMode::Curved, HelixProfile::Dumbbell, true, 1.0, 1.0),
-        (HelixMode::Straight, HelixProfile::Dumbbell, true, 1.0, 1.0),
-        (HelixMode::Ribbon, HelixProfile::Dumbbell, true, 1.0, 1.0),
-        (HelixMode::Ribbon, HelixProfile::Dumbbell, true, 1.6, 1.0),
-        (HelixMode::Ribbon, HelixProfile::Dumbbell, true, 1.6, 1.5),
+    for (mode, profile, helix_arrow, width, length, samples, fine) in [
+        (Ribbon, Oval, false, 1.0, 1.0, 8, false),
+        (Ribbon, Rectangle, false, 1.0, 1.0, 8, false),
+        (Ribbon, Rounded, false, 1.0, 1.0, 8, false),
+        (Ribbon, Dumbbell, false, 1.0, 1.0, 8, false),
+        (Curved, Dumbbell, true, 1.0, 1.0, 8, false),
+        (Straight, Dumbbell, true, 1.0, 1.0, 8, false),
+        (Ribbon, Dumbbell, true, 1.0, 1.0, 8, false),
+        (Ribbon, Dumbbell, true, 1.6, 1.0, 8, false),
+        (Ribbon, Dumbbell, true, 1.6, 1.5, 8, false),
+        (Ribbon, Oval, false, 1.0, 1.0, 8, true),
+        (Ribbon, Oval, false, 1.0, 1.0, 20, false),
     ] {
         let cartoon = &mut style.representation_styles.cartoon;
         cartoon.helix_cylinder.mode = mode;
@@ -712,6 +719,14 @@ fn crambin_cartoon_ids_cover_helix_strand_and_loop() {
             width,
             length,
         };
+        cartoon.sampling = BackboneSampling {
+            longitudinal: samples,
+            radial: if fine {
+                BackboneRadialSegments::Sixteen
+            } else {
+                BackboneRadialSegments::Eight
+            },
+        };
         let backbone = Backbone::build_styled_frame(
             structure,
             0,
@@ -721,13 +736,8 @@ fn crambin_cartoon_ids_cover_helix_strand_and_loop() {
             *cartoon,
         )
         .unwrap();
-        renderer
-            .upload_sweeps(
-                &device,
-                &queue,
-                &render_data::sweeps(&backbone, &mol, &style).unwrap(),
-            )
-            .unwrap();
+        let sweeps = render_data::sweeps(&backbone, &mol, &style).unwrap();
+        renderer.upload_sweeps(&device, &queue, &sweeps).unwrap();
         renderer
             .prepare_frame(&queue, &targets, &cam, mol.center, &style, None)
             .unwrap();
@@ -737,7 +747,7 @@ fn crambin_cartoon_ids_cover_helix_strand_and_loop() {
         let ids = pixels(&device, &queue, &targets.id, targets.size);
         assert!(
             !previous_ids.contains(&ids),
-            "{mode:?} {profile:?} arrows ({helix_arrow}, {width}, {length}) must have distinct coverage"
+            "{mode:?} {profile:?} {samples} {fine}"
         );
         for residue in [3, 10, 20, 25, 34] {
             let id = u32::try_from(mol.atoms.len()).unwrap() + residue;
@@ -822,13 +832,13 @@ fn cartoon_dashes_draw_and_pick_separately() {
                 .map(|atom| dashed.contains(&atom.residue_key))
                 .collect(),
         );
-        renderer
-            .upload_sweeps(
-                &device,
-                &queue,
-                &render_data::sweeps(&backbone, &mol, &style).unwrap(),
-            )
-            .unwrap();
+        let mut sweeps = render_data::sweeps(&backbone, &mol, &style).unwrap();
+        if dashed.len() == 1 {
+            for sweep in &mut sweeps {
+                sweep.fine_profile = sweep.id as usize == first_pick + 1;
+            }
+        }
+        renderer.upload_sweeps(&device, &queue, &sweeps).unwrap();
         renderer
             .prepare_frame(&queue, &targets, &camera, [0.0; 3], &style, None)
             .unwrap();
@@ -893,6 +903,7 @@ fn dumbbell_end_cap_keeps_the_waist_clear() {
                 opacity: 1.0,
                 id: 7,
                 caps: 2,
+                fine_profile: false,
             }],
         )
         .unwrap();
@@ -1131,6 +1142,7 @@ fn transparent_molecular_geometry_exports_alpha_and_preserves_pick_ids() {
             opacity: material.opacity,
             id: 3,
             caps: 3,
+            fine_profile: false,
         };
         renderer.upload(&device, &queue, &primitives).unwrap();
         let sweeps = if slot == 2 {

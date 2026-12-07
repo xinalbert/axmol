@@ -272,7 +272,7 @@ struct Sweep {
     @location(4) right_b: vec4f,
     @location(5) up_b: vec4f,
     @location(6) color: vec4f,
-    // Pick ID, start/end cap flags, and bitcast profile weights for both rings.
+    // Pick ID, start/end cap and radial detail flags, then both profile weights.
     @location(7) ids: vec4u,
 }
 
@@ -313,11 +313,12 @@ fn box_profile(uv: vec2f) -> vec2f {
     return uv / max(abs(uv.x), abs(uv.y));
 }
 
-fn detailed_profile(index: u32, rectangularity: f32, detail: f32) -> vec2f {
+fn detailed_profile(index: u32, rectangularity: f32, detail: f32, fine: bool) -> vec2f {
     let a = SWEEP_OCTAGON[index / 2u];
     let b = SWEEP_OCTAGON[(index / 2u + 1u) % 8u];
     let t = 0.5 * f32(index % 2u);
-    let ellipse = mix(a, b, t);
+    let midpoint = mix(a, b, t);
+    let ellipse = select(midpoint, normalize(midpoint), fine && index % 2u != 0u);
     let rectangle = mix(box_profile(a), box_profile(b), t);
     // Mirror the upper-right quadrant about the two section axes.
     let rounded = array(
@@ -402,15 +403,21 @@ fn vs_sweep(sweep: Sweep, @builtin(vertex_index) vertex: u32) -> TriangleFragmen
     var side_normal = mix(ellipse_normal, face_normal, u.w);
     if detailed {
         let detail = bitcast<f32>(select(sweep.ids.z, sweep.ids.w, end));
-        profile = detailed_profile(index, u.w, detail);
+        let fine = (sweep.ids.y & 4u) != 0u;
+        profile = detailed_profile(index, u.w, detail, fine);
         if index % 2u != 0u {
             let next_uv = SWEEP_OCTAGON[(legacy_index + 1u) % 8u];
             let next_normal = normalize(r.xyz * (next_uv.x / c.w) + u.xyz * (next_uv.y / r.w));
-            side_normal = mix(mix(ellipse_normal, next_normal, 0.5), face_normal, u.w);
+            var bisector = mix(ellipse_normal, next_normal, 0.5);
+            if fine {
+                let middle = uv + next_uv;
+                bisector = normalize(r.xyz * (middle.x / c.w) + u.xyz * (middle.y / r.w));
+            }
+            side_normal = mix(bisector, face_normal, u.w);
         }
         if detail != 0.0 && !cap {
-            let delta = detailed_profile((index + 1u) % 16u, u.w, detail)
-                - detailed_profile((index + 15u) % 16u, u.w, detail);
+            let delta = detailed_profile((index + 1u) % 16u, u.w, detail, fine)
+                - detailed_profile((index + 15u) % 16u, u.w, detail, fine);
             let custom_normal = normalize(vec2f(delta.y, -delta.x) * inverse_radii);
             side_normal = mix(side_normal, r.xyz * custom_normal.x + u.xyz * custom_normal.y, abs(detail));
         }

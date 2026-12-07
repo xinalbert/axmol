@@ -7,7 +7,8 @@ use axmol_core::{BondKind, BondOrder};
 use crate::{
     representation::{self, Backbone, Ring},
     scene::{
-        AromaticStyle, BondValence, BondView, LineValenceMode, Molecule, Representation, Style,
+        AromaticStyle, BackboneRadialSegments, BackboneSampling, BondValence, BondView,
+        LineValenceMode, Molecule, Representation, Style,
     },
 };
 
@@ -86,6 +87,7 @@ pub struct Sweep {
     pub opacity: f32,
     pub id: u32,
     pub caps: u32,
+    pub fine_profile: bool,
 }
 
 pub fn surface_materials(molecule: &Molecule) -> Vec<[f32; 4]> {
@@ -145,6 +147,8 @@ pub fn sweeps(backbone: &Backbone, mol: &Molecule, style: &Style) -> Result<Vec<
     let visibility = backbone_visibility(backbone.anchors.len(), mol, style);
     let mut sweeps: Vec<Sweep> = Vec::new();
     let mut previous = None;
+    let sampling = style.representation_styles.cartoon.sampling;
+    let mut dash_run = 0..0;
     for (span_index, span) in backbone.spans.iter().enumerate() {
         let index = representation::index(span.owner);
         let BackboneVisibility {
@@ -162,41 +166,30 @@ pub fn sweeps(backbone: &Backbone, mol: &Molecule, style: &Style) -> Result<Vec<
         } else {
             continue;
         };
+        let clip = if dash {
+            if !dash_run.contains(&span_index) {
+                dash_run = dash_section(&backbone.spans, span_index);
+            }
+            let Some(clip) = dash_portion(&dash_run, span_index, sampling.longitudinal) else {
+                continue;
+            };
+            Some(clip)
+        } else {
+            None
+        };
         let first = span.first_ring;
         let dash_owner = dash.then_some(span.owner);
         let contiguous = previous == Some((first, kind, dash_owner));
         if contiguous && let Some(prior) = sweeps.last_mut() {
             prior.caps &= !2;
         }
-        let custom = kind == Representation::Cartoon
-            && !dash
-            && !span.nucleic
-            && !backbone.cartoon_rings.is_empty();
-        let source = if custom {
-            &backbone.cartoon_rings
-        } else {
-            &backbone.rings
-        };
-        let mut rings = [source[first], source[first + 1]];
-        for ring in &mut rings {
-            ring.radii = match kind {
-                Representation::Putty => [ring.putty_radius; 2],
-                Representation::Ribbon => [0.15; 2],
-                _ => ring.radii,
-            };
-        }
-        if dash {
-            let tail = backbone
-                .spans
-                .get(span_index + 1)
-                .is_none_or(|next| next.first_ring != first + 1 || next.owner != span.owner);
-            trim_cartoon_dash(
-                &mut rings,
-                !contiguous,
-                tail,
-                style.representation_styles.cartoon.loop_radius,
-            );
-        }
+        let rings = sweep_rings(
+            backbone,
+            span,
+            kind,
+            clip,
+            style.representation_styles.cartoon.loop_radius,
+        );
         let (color, id) = residue_sweep_material(backbone, mol, span.owner)?;
         let (color, opacity) = if kind == Representation::Cartoon {
             (
@@ -212,6 +205,7 @@ pub fn sweeps(backbone: &Backbone, mol: &Molecule, style: &Style) -> Result<Vec<
             opacity,
             id,
             caps: if contiguous { 2 } else { 3 },
+            fine_profile: !span.nucleic && sampling.radial == BackboneRadialSegments::Sixteen,
         });
         previous = Some((first + 1, kind, dash_owner));
     }
@@ -225,6 +219,7 @@ pub fn sweeps(backbone: &Backbone, mol: &Molecule, style: &Style) -> Result<Vec<
                     opacity: cartoon_material.opacity(),
                     id,
                     caps: 3,
+                    fine_profile: false,
                 });
             }
         }
@@ -282,20 +277,70 @@ fn backbone_visibility(count: usize, mol: &Molecule, style: &Style) -> Vec<Backb
     visibility
 }
 
-fn trim_cartoon_dash(rings: &mut [Ring; 2], start: bool, end: bool, radius: f32) {
+fn sweep_rings(
+    backbone: &Backbone,
+    span: &representation::Span,
+    kind: Representation,
+    clip: Option<[f32; 2]>,
+    loop_radius: f32,
+) -> [Ring; 2] {
+    let custom = kind == Representation::Cartoon
+        && clip.is_none()
+        && !span.nucleic
+        && !backbone.cartoon_rings.is_empty();
+    let source = if custom {
+        &backbone.cartoon_rings
+    } else {
+        &backbone.rings
+    };
+    let mut rings = [source[span.first_ring], source[span.first_ring + 1]];
     let [a, b] = rings.map(|ring| ring.center);
-    // Reserve space at each residue boundary. A one-span fragment keeps a
-    // positive length even when it needs both ends trimmed.
-    let trim = if start && end { 0.25 } else { 0.75 };
     for (i, ring) in rings.iter_mut().enumerate() {
-        ring.radii = [radius; 2];
-        ring.rectangularity = 0.0;
-        ring.helix_profile = 0.0;
-        if [start, end][i] {
-            let t = if i == 0 { trim } else { 1.0 - trim };
-            ring.center = std::array::from_fn(|axis| (b[axis] - a[axis]).mul_add(t, a[axis]));
+        if let Some(clip) = clip {
+            ring.radii = [loop_radius; 2];
+            ring.rectangularity = 0.0;
+            ring.helix_profile = 0.0;
+            if clip[i].to_bits() != [0.0_f32, 1.0][i].to_bits() {
+                ring.center =
+                    std::array::from_fn(|axis| (b[axis] - a[axis]).mul_add(clip[i], a[axis]));
+            }
+        } else {
+            ring.radii = match kind {
+                Representation::Putty => [ring.putty_radius; 2],
+                Representation::Ribbon => [0.15; 2],
+                _ => ring.radii,
+            };
         }
     }
+    rings
+}
+
+fn dash_section(spans: &[representation::Span], start: usize) -> std::ops::Range<usize> {
+    let joined = spans[start..]
+        .windows(2)
+        .take_while(|pair| {
+            pair[0].owner == pair[1].owner && pair[0].first_ring + 1 == pair[1].first_ring
+        })
+        .count();
+    start..start + joined + 1
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "sample counts are bounded by the backbone span budget"
+)]
+fn dash_portion(run: &std::ops::Range<usize>, index: usize, samples: u16) -> Option<[f32; 2]> {
+    // Preserve the original gap in Cα interval units as the sample count changes.
+    let length = run.len();
+    let trim = if length == 1 {
+        0.25
+    } else {
+        0.75 * f32::from(samples) / f32::from(BackboneSampling::DEFAULT_LONGITUDINAL)
+    };
+    let step = (index - run.start) as f32;
+    let start = (trim - step).max(0.0);
+    let end = (length as f32 - trim - step).min(1.0);
+    (start < end).then_some([start, end])
 }
 
 impl Overlay {

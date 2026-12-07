@@ -29,7 +29,7 @@ fn arrow_dimensions_move_the_shoulder_without_moving_the_tip() {
     assert!(original.width(-0.75, 0.79, 0.24).is_none());
     assert!(measure(longer, -0.75) > 1.7);
     assert!((measure(longer, 0.5) - tip).abs() < 1e-6);
-    let (step, peak) = longer.shoulder_sample(1.0).unwrap();
+    let (step, peak) = longer.shoulder_sample(1.0, SAMPLES).unwrap();
     assert!((1..SAMPLES / 2).contains(&step));
     assert!((measure(longer, peak - 1.0) - 1.92).abs() < 1e-6);
 
@@ -193,6 +193,37 @@ fn crambin_uses_file_ranges_and_a_continuous_frame() {
                 .windows(2)
                 .all(|pair| dot(pair[0].right, pair[1].right) > 0.0)
         );
+    }
+}
+
+#[test]
+fn protein_sampling_changes_span_density_and_keeps_residue_boundaries() {
+    let text = [
+        atom(1, 1, ' ', "CA", ' ', 0.0),
+        atom(2, 2, ' ', "CA", ' ', 3.8),
+        "TER\n".into(),
+        atom(3, 3, ' ', "CA", ' ', 7.6),
+        atom(4, 4, ' ', "CA", ' ', 11.4),
+    ]
+    .concat();
+    let imported = import_text(ImportFormat::Pdb, &text).unwrap();
+    let structure = &imported.structures()[0];
+    let mol = Molecule::from_structure(structure, 0, "two runs");
+    for longitudinal in [4, 8, 14, 24] {
+        let mut style = CartoonStyle::default();
+        style.sampling.longitudinal = longitudinal;
+        let backbone =
+            Backbone::build_styled_frame(structure, 0, &structure.frames()[0], &mol, None, style)
+                .unwrap();
+        let samples = usize::from(longitudinal);
+        assert_eq!(backbone.spans.len(), 2 * samples);
+        assert_eq!(backbone.rings.len(), 2 * (samples + 1));
+        for (owner, spans) in (1..=4).zip(backbone.spans.chunks_exact(samples / 2)) {
+            assert!(spans.iter().all(|span| span.owner.get() == owner));
+        }
+        assert_eq!(backbone.spans[samples].first_ring, samples + 1);
+        assert!((backbone.rings[samples / 2].center[0] - 1.9).abs() < 1e-6);
+        assert!(backbone.cartoon_rings.is_empty());
     }
 }
 
@@ -472,6 +503,7 @@ fn cartoon_style_changes_protein_profiles_without_moving_ribbon_and_putty() {
         fancy_sheets: false,
         arrowheads: crate::scene::CartoonArrows::default(),
         putty: PuttyStyle::default(),
+        sampling: BackboneSampling::default(),
         helix_cylinder: HelixCylinder::default(),
     };
     let custom =
