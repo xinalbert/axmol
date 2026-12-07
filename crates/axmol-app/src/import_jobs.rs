@@ -14,7 +14,7 @@ use crate::{
     jobs::{Cancellation, Job},
     object_tree::NodeId,
     session::{self, RestoredSession},
-    trajectory_format,
+    trajectory_command_text, trajectory_format,
     volume::Volume,
 };
 
@@ -71,6 +71,7 @@ struct Batch {
     mode: Mode,
     dropped: bool,
     startup: bool,
+    waiting_for_dropped_structure: bool,
 }
 
 struct Running {
@@ -243,6 +244,7 @@ impl AxmolApp {
             mode,
             dropped: false,
             startup: false,
+            waiting_for_dropped_structure: false,
         })
     }
 
@@ -256,20 +258,35 @@ impl AxmolApp {
             mode: Mode::Open,
             dropped: false,
             startup: true,
+            waiting_for_dropped_structure: false,
         })
     }
 
     pub(super) fn open_dropped_files(&mut self, ctx: &egui::Context) {
         let files = ctx.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
-        let requests = files
-            .into_iter()
-            .map(|file| Request::Path(file.path().to_path_buf()))
-            .collect();
+        let mut requests = VecDeque::new();
+        let mut trajectories = Vec::new();
+        for file in files {
+            let path = file.path().to_path_buf();
+            if let Some(format) = trajectory_format(&path) {
+                trajectories.push(Request::Trajectory(path, format, MdcrdBox::Auto));
+            } else {
+                requests.push_back(Request::Path(path));
+            }
+        }
+        let waiting_for_dropped_structure = !requests.is_empty() && !trajectories.is_empty();
+        if waiting_for_dropped_structure && requests.len() > 1 {
+            self.say("Drop one matching structure with the trajectory, or activate a structure and drop the trajectory by itself.");
+            return;
+        }
+        // File managers may deliver a paired drop in either order.
+        requests.extend(trajectories);
         if let Err(error) = self.imports.enqueue(Batch {
             requests,
             mode: Mode::Open,
             dropped: true,
             startup: false,
+            waiting_for_dropped_structure,
         }) {
             self.say(error);
         }
@@ -326,10 +343,10 @@ impl AxmolApp {
                 .front()
                 .expect("running import has a batch")
                 .mode;
-            let result = result
-                .and_then(|prepared| prepared)
-                .and_then(|prepared| self.commit_import(prepared, mode));
-            self.finish_import(result, &running.failure_prefix)?;
+            let prepared = result.and_then(|prepared| prepared);
+            let loaded_structure = matches!(&prepared, Ok(Prepared::Structure(..)));
+            let result = prepared.and_then(|prepared| self.commit_import(prepared, mode));
+            self.finish_import(result, &running.failure_prefix, loaded_structure)?;
         }
         while let Some(batch) = self.imports.batches.front_mut() {
             let Some(request) = batch.requests.pop_front() else {
@@ -337,15 +354,25 @@ impl AxmolApp {
                 continue;
             };
             let mode = batch.mode;
-            if batch.dropped
-                && let Request::Path(path) = &request
-            {
-                let command = if mode == Mode::Open {
-                    Command::Load(path)
-                } else {
-                    Command::Append(path)
-                };
-                self.record_command(&command.console_text(self));
+            if batch.dropped {
+                match &request {
+                    Request::Path(path) => {
+                        let command = if mode == Mode::Open {
+                            Command::Load(path)
+                        } else {
+                            Command::Append(path)
+                        };
+                        self.record_command(&command.console_text(self));
+                    }
+                    Request::Trajectory(path, format, _) => {
+                        if batch.waiting_for_dropped_structure {
+                            self.say(format!("{format} attachment skipped: the structure in the same drop did not load"));
+                            continue;
+                        }
+                        self.record_command(&trajectory_command_text(path, *format));
+                    }
+                    _ => {}
+                }
             }
             let failure_prefix = request.failure_prefix(mode);
             match self.start_import(request, mode) {
@@ -356,20 +383,30 @@ impl AxmolApp {
                     });
                     break;
                 }
-                Err(error) => self.finish_import(Err(error), &failure_prefix)?,
+                Err(error) => self.finish_import(Err(error), &failure_prefix, false)?,
             }
         }
         Ok(())
     }
 
-    fn finish_import(&mut self, result: Result<(), String>, prefix: &str) -> Result<(), String> {
+    fn finish_import(
+        &mut self,
+        result: Result<(), String>,
+        prefix: &str,
+        loaded_structure: bool,
+    ) -> Result<(), String> {
         let batch = self
             .imports
             .batches
             .front_mut()
             .expect("finished import has a batch");
         match result {
-            Ok(()) if batch.dropped => batch.mode = Mode::Append,
+            Ok(()) if batch.dropped => {
+                batch.mode = Mode::Append;
+                if loaded_structure {
+                    batch.waiting_for_dropped_structure = false;
+                }
+            }
             Ok(()) => {}
             Err(error) => {
                 let message = format!("{prefix}: {error}");

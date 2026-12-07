@@ -379,14 +379,7 @@ impl AxmolApp {
     fn attach_trajectory(&mut self, path: &std::path::Path) -> Result<(), String> {
         let format = trajectory_format(path)
             .ok_or("expected an .xtc, .trr, .dcd, .nc or .mdcrd trajectory")?;
-        let verb = match format {
-            TrajectoryFormat::Xtc => "attach_xtc",
-            TrajectoryFormat::Trr => "attach_trr",
-            TrajectoryFormat::Dcd => "attach_dcd",
-            TrajectoryFormat::AmberNetcdf => "attach_netcdf",
-            TrajectoryFormat::AmberAscii => "attach_mdcrd",
-        };
-        self.record_command(&format!("{verb} \"{}\"", path.display()));
+        self.record_command(&trajectory_command_text(path, format));
         self.attach_trajectory_as(path, format, MdcrdBox::Auto)
     }
 
@@ -2819,6 +2812,17 @@ impl AxmolApp {
     }
 }
 
+fn trajectory_command_text(path: &Path, format: TrajectoryFormat) -> String {
+    let verb = match format {
+        TrajectoryFormat::Xtc => "attach_xtc",
+        TrajectoryFormat::Trr => "attach_trr",
+        TrajectoryFormat::Dcd => "attach_dcd",
+        TrajectoryFormat::AmberNetcdf => "attach_netcdf",
+        TrajectoryFormat::AmberAscii => "attach_mdcrd",
+    };
+    format!("{verb} \"{}\"", path.display())
+}
+
 fn trajectory_format(path: &std::path::Path) -> Option<TrajectoryFormat> {
     let extension = path.extension()?;
     if extension.eq_ignore_ascii_case("xtc") {
@@ -2988,6 +2992,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod viewport_input_tests {
     use super::{AxmolApp, Path, PathBuf, SidebarPanel};
+    use axmol_io::ImportFormat;
     use egui::Key::{ArrowDown, ArrowUp, Enter};
 
     #[test]
@@ -3061,6 +3066,112 @@ mod viewport_input_tests {
         }
     }
 
+    fn drop_files_on_viewport(app: &mut AxmolApp, paths: Vec<PathBuf>) {
+        let input = egui::RawInput {
+            dropped_files: paths
+                .into_iter()
+                .map(|path| std::sync::Arc::new(DroppedPath(path)) as egui::DroppedFileHandle)
+                .collect(),
+            ..Default::default()
+        };
+        egui::Context::default()
+            .run_ui(input, |ui| {
+                app.open_dropped_files(ui.ctx());
+                assert!(ui.ctx().input(|input| input.raw.dropped_files.is_empty()));
+            })
+            .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn dropped_xtc_binds_after_structure_load_and_logs_the_attach_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let topology = dir.path().join("水体系.gro");
+        let trajectory = dir.path().join("water trajectory.XTC");
+        std::fs::write(
+            &topology,
+            include_bytes!("../../axmol-io/tests/fixtures/water-topology.gro"),
+        )
+        .unwrap();
+        std::fs::write(
+            &trajectory,
+            include_bytes!("../../axmol-io/tests/fixtures/water-trajectory.xtc"),
+        )
+        .unwrap();
+        for separate in [true, false] {
+            let mut app = AxmolApp::new_empty(None, Vec::new(), None, std::sync::Arc::default());
+            if separate {
+                drop_files_on_viewport(&mut app, vec![topology.clone()]);
+                // Simulate dropping the trajectory before the structure import has finished.
+                drop_files_on_viewport(&mut app, vec![trajectory.clone()]);
+            } else {
+                drop_files_on_viewport(&mut app, vec![trajectory.clone(), topology.clone()]);
+            }
+            app.wait_for_imports();
+            assert_eq!(app.active_structure().unwrap().frame_count(), 3);
+            let commands: Vec<_> = app
+                .log
+                .iter()
+                .filter(|line| line.starts_with("> "))
+                .collect();
+            assert_eq!(
+                commands,
+                [
+                    &format!("> open \"{}\"", topology.display()),
+                    &format!("> attach_xtc \"{}\"", trajectory.display()),
+                ]
+            );
+            let mut replay = AxmolApp::new_empty(None, Vec::new(), None, std::sync::Arc::default());
+            for command in commands {
+                replay.run_command(command);
+                replay.wait_for_imports();
+            }
+            assert_eq!(replay.active_structure().unwrap().frame_count(), 3);
+        }
+    }
+
+    #[test]
+    fn dropped_xtc_preserves_the_scene_after_a_failed_structure_or_count_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let trajectory = dir.path().join("water.xtc");
+        std::fs::write(
+            &trajectory,
+            include_bytes!("../../axmol-io/tests/fixtures/water-trajectory.xtc"),
+        )
+        .unwrap();
+        let mut app = AxmolApp::new_empty(None, Vec::new(), None, std::sync::Arc::default());
+        drop_files_on_viewport(&mut app, vec![trajectory.clone()]);
+        app.wait_for_imports();
+        assert!(
+            app.log
+                .last()
+                .unwrap()
+                .contains("open the matching structure first")
+        );
+
+        app.load_text(super::DEMO_PDB, ImportFormat::Pdb, "demo.pdb");
+        drop_files_on_viewport(&mut app, vec![trajectory.clone()]);
+        app.wait_for_imports();
+        assert!(app.log.last().unwrap().contains("topology has 5684"));
+        assert_eq!(app.loaded.as_ref().unwrap().name, "demo.pdb");
+        assert_eq!(app.active_structure().unwrap().frame_count(), 1);
+
+        app.load_text(
+            include_str!("../../axmol-io/tests/fixtures/water-topology.gro"),
+            ImportFormat::Gro,
+            "old.gro",
+        );
+        drop_files_on_viewport(&mut app, vec![dir.path().join("missing.gro"), trajectory]);
+        app.wait_for_imports();
+        assert!(
+            app.log
+                .last()
+                .unwrap()
+                .contains("structure in the same drop did not load")
+        );
+        assert_eq!(app.loaded.as_ref().unwrap().name, "old.gro");
+        assert_eq!(app.active_structure().unwrap().frame_count(), 1);
+    }
+
     #[test]
     fn dropped_files_use_the_desktop_open_and_add_commands() {
         let mut app = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
@@ -3072,29 +3183,12 @@ mod viewport_input_tests {
         std::fs::write(&first, pdb).unwrap();
         std::fs::write(&second, pdb).unwrap();
 
-        let context = egui::Context::default();
-        let drop_files = |app: &mut AxmolApp, paths: Vec<PathBuf>| {
-            let input = egui::RawInput {
-                dropped_files: paths
-                    .into_iter()
-                    .map(|path| std::sync::Arc::new(DroppedPath(path)) as egui::DroppedFileHandle)
-                    .collect(),
-                ..Default::default()
-            };
-            context
-                .run_ui(input, |ui| {
-                    app.open_dropped_files(ui.ctx());
-                    assert!(ui.ctx().input(|input| input.raw.dropped_files.is_empty()));
-                })
-                .drop_without_applying_deltas();
-        };
-
-        drop_files(&mut app, vec![missing.clone()]);
+        drop_files_on_viewport(&mut app, vec![missing.clone()]);
         app.wait_for_imports();
         assert_eq!(app.loaded.as_ref().unwrap().name, "1tii.pdb");
         assert!(app.log.last().unwrap().contains("missing.pdb"));
 
-        drop_files(&mut app, vec![missing, first, second]);
+        drop_files_on_viewport(&mut app, vec![missing, first, second]);
         app.wait_for_imports();
         assert_eq!(app.loaded.as_ref().unwrap().name, "second.pdb");
         assert_eq!(app.other_objects.len(), 1);
@@ -3107,7 +3201,7 @@ mod viewport_input_tests {
 
         let fasta = dir.path().join("reference sequence.fasta");
         std::fs::write(&fasta, ">reference\naC-N\n").unwrap();
-        drop_files(&mut app, vec![fasta]);
+        drop_files_on_viewport(&mut app, vec![fasta]);
         app.wait_for_imports();
         assert_eq!(app.loaded.as_ref().unwrap().name, "second.pdb");
         assert_eq!(app.other_objects.len(), 1);

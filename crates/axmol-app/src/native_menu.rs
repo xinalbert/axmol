@@ -2,11 +2,21 @@
 
 use std::{
     collections::HashMap,
-    sync::mpsc::{self, Receiver},
+    future::Future,
+    pin::Pin,
+    sync::{
+        Arc,
+        mpsc::{self, Receiver},
+    },
+    task::{Context, Poll, Wake, Waker},
 };
 
 use muda::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
-use rfd::FileDialog;
+#[cfg(target_os = "windows")]
+use raw_window_handle::HasWindowHandle as _;
+use rfd::{AsyncFileDialog, FileHandle};
+#[cfg(target_os = "macos")]
+use winit::raw_window_handle::HasWindowHandle as _;
 
 use crate::{
     AxmolApp, SidebarPanel,
@@ -44,9 +54,36 @@ enum FileAction {
     SavePng,
 }
 
+enum FileSelection {
+    Open(FileHandle),
+    Append(Vec<FileHandle>),
+    Topology {
+        gromacs: bool,
+        topology: FileHandle,
+        coordinates: FileHandle,
+    },
+    Attach(FileHandle),
+    SaveSession {
+        path: FileHandle,
+        linked: bool,
+    },
+    SavePng(FileHandle),
+}
+
+type FileDialogFuture = Pin<Box<dyn Future<Output = Option<FileSelection>>>>;
+
+struct DialogWake(egui::Context);
+
+impl Wake for DialogWake {
+    fn wake(self: Arc<Self>) {
+        self.0.request_repaint();
+    }
+}
+
 pub(super) struct NativeMenu {
     menu: Menu,
     events: Receiver<MenuEvent>,
+    file_dialog: Option<FileDialogFuture>,
     actions: HashMap<MenuId, Action>,
     projections: Vec<(CheckMenuItem, ProjectionMode)>,
     representations: Vec<(CheckMenuItem, Representation)>,
@@ -90,6 +127,7 @@ impl NativeMenu {
         let mut native = Self {
             menu,
             events,
+            file_dialog: None,
             actions: HashMap::new(),
             projections: Vec::new(),
             representations: Vec::new(),
@@ -336,29 +374,84 @@ impl AxmolApp {
             }
             ctx.request_repaint();
         }
+        self.update_file_dialog(ctx);
     }
 
     fn menu_file(&mut self, action: FileAction, frame: &eframe::Frame) {
-        let dialog = FileDialog::new().set_parent(frame);
+        let Some(menu) = &mut self.native_menu else {
+            return;
+        };
+        if menu.file_dialog.is_some() {
+            return;
+        }
+        // Without a live parent rfd may fall back to a blocking modal on macOS.
+        if let Err(error) = frame.window_handle() {
+            self.say(format!("cannot open file dialog: {error}"));
+            return;
+        }
+        menu.file_dialog = Some(file_selection(action, frame, &self.save_name));
+    }
+
+    fn update_file_dialog(&mut self, ctx: &egui::Context) {
+        let Some(menu) = &mut self.native_menu else {
+            return;
+        };
+        let Some(dialog) = &mut menu.file_dialog else {
+            return;
+        };
+        let waker = Waker::from(Arc::new(DialogWake(ctx.clone())));
+        let Poll::Ready(selection) = dialog.as_mut().poll(&mut Context::from_waker(&waker)) else {
+            return;
+        };
+        menu.file_dialog = None;
+        let Some(selection) = selection else { return };
+        match selection {
+            FileSelection::Open(path) => self.submit(Command::Load(path.path())),
+            FileSelection::Append(paths) => {
+                for path in paths {
+                    self.submit(Command::Append(path.path()));
+                }
+            }
+            FileSelection::Topology {
+                gromacs,
+                topology,
+                coordinates,
+            } => {
+                self.submit(Command::LoadTopology {
+                    gromacs,
+                    topology: topology.path(),
+                    coordinates: coordinates.path(),
+                });
+            }
+            FileSelection::Attach(path) => {
+                if let Err(error) = self.attach_trajectory(path.path()) {
+                    self.say(format!("trajectory attachment failed: {error}"));
+                }
+            }
+            FileSelection::SaveSession { path, linked } => {
+                self.save_session_from_ui(path.path(), linked);
+            }
+            FileSelection::SavePng(path) => self.save_png_from_ui(path.path()),
+        }
+    }
+}
+
+fn file_selection(action: FileAction, frame: &eframe::Frame, save_name: &str) -> FileDialogFuture {
+    let dialog = AsyncFileDialog::new().set_parent(frame);
+    let coordinates_dialog = AsyncFileDialog::new().set_parent(frame);
+    let save_name = save_name.to_owned();
+    Box::pin(async move {
         match action {
-            FileAction::Open => {
-                if let Some(path) = dialog
-                    .set_title("Open Structure, FASTA, SMILES, InChI, Session or Map")
-                    .pick_file()
-                {
-                    self.submit(Command::Load(&path));
-                }
-            }
-            FileAction::Append => {
-                if let Some(paths) = dialog
-                    .set_title("Add Structures, FASTA, SMILES or InChI")
-                    .pick_files()
-                {
-                    for path in paths {
-                        self.submit(Command::Append(&path));
-                    }
-                }
-            }
+            FileAction::Open => dialog
+                .set_title("Open Structure, FASTA, SMILES, InChI, Session or Map")
+                .pick_file()
+                .await
+                .map(FileSelection::Open),
+            FileAction::Append => dialog
+                .set_title("Add Structures, FASTA, SMILES or InChI")
+                .pick_files()
+                .await
+                .map(FileSelection::Append),
             FileAction::OpenGromacs | FileAction::OpenTopology => {
                 let gromacs = matches!(action, FileAction::OpenGromacs);
                 let (top_label, top_extensions, coord_label, coord_extensions): (_, &[_], _, &[_]) =
@@ -377,65 +470,56 @@ impl AxmolApp {
                             &["inpcrd", "rst7", "restrt", "pdb", "ent", "dcd", "gz"],
                         )
                     };
-                if let Some(topology) = dialog
+                let topology = dialog
                     .set_title(top_label)
                     .add_filter(top_label, top_extensions)
                     .pick_file()
-                    && let Some(coordinates) = FileDialog::new()
-                        .set_parent(frame)
-                        .set_title(coord_label)
-                        .add_filter(coord_label, coord_extensions)
-                        .pick_file()
-                {
-                    self.submit(Command::LoadTopology {
-                        gromacs,
-                        topology: &topology,
-                        coordinates: &coordinates,
-                    });
-                }
+                    .await?;
+                let coordinates = coordinates_dialog
+                    .set_title(coord_label)
+                    .add_filter(coord_label, coord_extensions)
+                    .pick_file()
+                    .await?;
+                Some(FileSelection::Topology {
+                    gromacs,
+                    topology,
+                    coordinates,
+                })
             }
-            FileAction::Attach => {
-                if let Some(path) = dialog.set_title("Attach Trajectory").pick_file()
-                    && let Err(error) = self.attach_trajectory(&path)
-                {
-                    self.say(format!("trajectory attachment failed: {error}"));
-                }
-            }
+            FileAction::Attach => dialog
+                .set_title("Attach Trajectory")
+                .pick_file()
+                .await
+                .map(FileSelection::Attach),
             FileAction::SaveSession | FileAction::SaveLinkedSession => {
-                let title = if matches!(action, FileAction::SaveLinkedSession) {
+                let linked = matches!(action, FileAction::SaveLinkedSession);
+                let title = if linked {
                     "Save Linked Session"
                 } else {
                     "Save Session"
                 };
-                if let Some(path) = dialog
+                dialog
                     .set_title(title)
                     .add_filter("AXMol session", &["axmol"])
                     .set_file_name("session.axmol")
                     .save_file()
-                {
-                    self.save_session_from_ui(
-                        &path,
-                        matches!(action, FileAction::SaveLinkedSession),
-                    );
-                }
+                    .await
+                    .map(|path| FileSelection::SaveSession { path, linked })
             }
-            FileAction::SavePng => {
-                if let Some(path) = dialog
-                    .add_filter("PNG image", &["png"])
-                    .set_file_name(&self.save_name)
-                    .save_file()
-                {
-                    self.save_png_from_ui(&path);
-                }
-            }
+            FileAction::SavePng => dialog
+                .add_filter("PNG image", &["png"])
+                .set_file_name(save_name)
+                .save_file()
+                .await
+                .map(FileSelection::SavePng),
         }
-    }
+    })
 }
 
 #[cfg(target_os = "windows")]
 #[allow(unsafe_code, reason = "muda requires a live, main-thread Win32 HWND")]
 fn install_menu(menu: &Menu, cc: &eframe::CreationContext<'_>) -> Result<(), String> {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use raw_window_handle::RawWindowHandle;
 
     let handle = cc.window_handle().map_err(|error| error.to_string())?;
     let RawWindowHandle::Win32(handle) = handle.as_raw() else {
