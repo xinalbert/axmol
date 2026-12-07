@@ -520,10 +520,10 @@ fn vs_composite(@builtin(vertex_index) vertex: u32) -> @builtin(position) vec4f 
 @fragment
 fn fs_composite(@builtin(position) position: vec4f) -> @location(0) vec4f {
     let pixel = vec2i(position.xy);
-    let background = textureLoad(opaque_color, pixel, 0).rgb;
+    let background = textureLoad(opaque_color, pixel, 0);
     let accumulated = textureLoad(accumulation, pixel, 0);
     let remaining = clamp(textureLoad(revealage, pixel, 0).r, 0.0, 1.0);
     let alpha = 1.0 - remaining;
     let surface_color = accumulated.rgb / max(accumulated.a, 1e-6);
-    return vec4f(mix(background, surface_color, alpha), 1.0);
+    return mix(background, vec4f(surface_color, 1.0), alpha);
 }

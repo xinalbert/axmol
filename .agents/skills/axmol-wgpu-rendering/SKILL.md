@@ -17,5 +17,5 @@ Work from the current [rendering architecture](../../../docs/benchmark-grounded-
 
 1. Check the APIs of the locked eframe, egui-wgpu and wgpu versions. Pass model-space primitives, materials and ownership to the GPU renderer. Reuse that data for supported CPU fallback drawing. Keep chemistry and Document access in the application and representation layers.
 2. Verify the offscreen pass on an actual adapter with a small asymmetric fixture. Check occlusion, near-plane intersections and ownership where the change affects them. Verify the feature through the default desktop GPU path. Use CPU fallback for diagnostic comparisons where it supports the same representation.
-3. Submit the molecular pass before egui composes its native color texture on the same device. Keep viewport sizing, picking and export consistent in physical pixels. Capture PNGs from the composed window to include labels.
+3. Submit the molecular pass before egui composes its native color texture on the same device. Keep viewport sizing, picking and export consistent in physical pixels. Compose viewport PNGs with the scene labels on a transparent target.
 4. Tie async pick requests to the frame and layout they sampled. Exercise resize or redraw while a readback is pending when the change affects either. Measure a release build when the work changes performance or makes a speed claim.

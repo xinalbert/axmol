@@ -859,6 +859,33 @@ impl Renderer {
         style: &Style,
         timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
     ) {
+        let [r, g, b] = raster::to_u8(style.background).map(|value| f64::from(value) / 255.0);
+        self.encode_with_clear(
+            device,
+            encoder,
+            targets,
+            wgpu::Color { r, g, b, a: 1.0 },
+            timestamps,
+        );
+    }
+
+    pub fn encode_transparent(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        targets: &mut Targets,
+    ) {
+        self.encode_with_clear(device, encoder, targets, wgpu::Color::TRANSPARENT, None);
+    }
+
+    fn encode_with_clear(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        targets: &mut Targets,
+        clear: wgpu::Color,
+        timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
+    ) {
         for draw in self.surfaces.values_mut() {
             draw.geometry.encode_compute(encoder);
         }
@@ -866,7 +893,7 @@ impl Renderer {
             volume.encode_compute(encoder);
         }
         let use_transparency = self.prepare_surface_transparency(device, targets);
-        self.encode_opaque(encoder, targets, style, timestamps, use_transparency);
+        self.encode_opaque(encoder, targets, clear, timestamps, use_transparency);
         if use_transparency {
             self.encode_weighted_transparency(device, encoder, targets);
         }
@@ -904,14 +931,12 @@ impl Renderer {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         targets: &Targets,
-        style: &Style,
+        clear: wgpu::Color,
         timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
         use_transparency: bool,
     ) {
-        let [r, g, b] = raster::to_u8(style.background).map(|value| f64::from(value) / 255.0);
-        let color = wgpu::Color { r, g, b, a: 1.0 };
         let attachments = [
-            (&targets.color_view, color),
+            (&targets.color_view, clear),
             (&targets.id_view, wgpu::Color::TRANSPARENT),
         ]
         .map(|(view, clear)| {

@@ -1,8 +1,8 @@
-//! PNG export from the frame eframe presented, including egui overlays.
+//! Transparent scene export and full-window screenshots.
 
 use std::{
     io,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -10,7 +10,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use egui::{ColorImage, Context, Rect, UserData, ViewportCommand};
+use eframe::{egui_wgpu, wgpu};
+use egui::{ColorImage, Context, Painter, Rect, UserData, ViewportCommand, epaint::ClippedShape};
+
+use crate::gpu::offscreen::{read_pixels, straight_alpha, write_rgba_png};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -62,37 +65,24 @@ pub fn pixel_bounds(rect: Rect, scale: f32) -> Rect {
 }
 
 pub struct Capture {
-    pub viewport_paths: Vec<PathBuf>,
-    pub window_path: Option<PathBuf>,
-    bounds: Rect,
+    pub path: PathBuf,
     tag: UserData,
     last_request: Instant,
 }
 
 impl Capture {
-    pub fn request(
-        ctx: &Context,
-        bounds: Rect,
-        viewport_paths: Vec<PathBuf>,
-        window_path: Option<PathBuf>,
-    ) -> Self {
+    pub fn request(ctx: &Context, path: PathBuf) -> Self {
         let tag = UserData::new(());
         ctx.send_viewport_cmd(ViewportCommand::Screenshot(tag.clone()));
         Self {
-            viewport_paths,
-            window_path,
-            bounds,
+            path,
             tag,
             last_request: Instant::now(),
         }
     }
 
-    pub fn update(&mut self, ctx: &Context, bounds: Rect) {
-        if self.bounds != bounds {
-            // A readback for the old layout must never be cropped with new bounds.
-            self.bounds = bounds;
-            self.tag = UserData::new(());
-        } else if self.last_request.elapsed() < Duration::from_millis(500) {
+    pub fn update(&mut self, ctx: &Context) {
+        if self.last_request.elapsed() < Duration::from_millis(500) {
             return;
         }
         ctx.send_viewport_cmd(ViewportCommand::Screenshot(self.tag.clone()));
@@ -111,14 +101,122 @@ impl Capture {
     }
 
     pub fn save(&self, frame: &ColorImage) -> io::Result<()> {
-        if !self.viewport_paths.is_empty() {
-            let image = viewport_image(frame, self.bounds)?;
-            for path in &self.viewport_paths {
-                write_png(&image, path)?;
-            }
+        let [width, height] = frame.size;
+        let size = [
+            u32::try_from(width).map_err(io::Error::other)?,
+            u32::try_from(height).map_err(io::Error::other)?,
+        ];
+        let rgba: Vec<_> = frame
+            .pixels
+            .iter()
+            .flat_map(egui::Color32::to_srgba_unmultiplied)
+            .collect();
+        write_rgba_png(&self.path, size, &rgba)
+    }
+}
+
+pub struct SceneExport {
+    pub paths: Vec<PathBuf>,
+    shapes: Vec<ClippedShape>,
+    bounds: Rect,
+    scale: f32,
+}
+
+impl SceneExport {
+    pub fn first_shape(painter: &Painter) -> usize {
+        painter.ctx().graphics(|layers| {
+            layers
+                .get(painter.layer_id())
+                .map_or(0, |list| list.all_entries().len())
+        })
+    }
+
+    pub fn new(painter: &Painter, first: usize, bounds: Rect, paths: Vec<PathBuf>) -> Self {
+        let scale = painter.ctx().pixels_per_point();
+        let clip = Rect::from_min_max(bounds.min / scale, bounds.max / scale);
+        let offset = -clip.min.to_vec2();
+        let shapes = painter.ctx().graphics(|layers| {
+            layers
+                .get(painter.layer_id())
+                .into_iter()
+                .flat_map(|list| list.all_entries().skip(first))
+                .cloned()
+                .map(|mut item| {
+                    item.clip_rect = item.clip_rect.intersect(clip).translate(offset);
+                    item.shape.translate(offset);
+                    item
+                })
+                .collect()
+        });
+        Self {
+            paths,
+            shapes,
+            bounds,
+            scale,
         }
-        if let Some(path) = &self.window_path {
-            write_png(frame, path)?;
+    }
+
+    pub fn save(&mut self, ctx: &Context, state: &egui_wgpu::RenderState) -> Result<(), String> {
+        let device = &state.device;
+        let queue = &state.queue;
+        let size = crate::viewport::Layout::new(self.bounds, self.scale).size;
+        if size.contains(&0)
+            || size
+                .into_iter()
+                .any(|edge| edge > device.limits().max_texture_dimension_2d)
+        {
+            return Err(format!(
+                "invalid PNG size {} × {} for the desktop GPU",
+                size[0], size[1]
+            ));
+        }
+        // The previous UI frame has uploaded the scene texture and the font atlas.
+        let paint = ctx.tessellate(std::mem::take(&mut self.shapes), self.scale);
+        let screen = egui_wgpu::ScreenDescriptor {
+            size_in_pixels: size,
+            pixels_per_point: self.scale,
+        };
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("AXMol transparent scene export"),
+            size: wgpu::Extent3d {
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: state.target_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        {
+            let mut renderer = state.renderer.write();
+            let callbacks = renderer.update_buffers(device, queue, &mut encoder, &paint, &screen);
+            if !callbacks.is_empty() {
+                queue.submit(callbacks);
+            }
+            let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            renderer.render(&mut pass.forget_lifetime(), &paint, &screen);
+        }
+        let mut pixels = read_pixels(device, queue, encoder, &texture)?;
+        straight_alpha(&mut pixels);
+        for path in &self.paths {
+            write_rgba_png(path, size, &pixels)
+                .map_err(|error| format!("writing {}: {error}", path.display()))?;
         }
         Ok(())
     }
@@ -137,33 +235,6 @@ pub(super) fn viewport_image(frame: &ColorImage, bounds: Rect) -> io::Result<Col
         return Err(io::Error::other("viewport outside captured window"));
     }
     Ok(frame.region(&bounds, None))
-}
-
-fn write_png(image: &ColorImage, path: &Path) -> io::Result<()> {
-    let encode = || -> io::Result<Vec<u8>> {
-        let [w, h] = image.size.map(u32::try_from);
-        let mut bytes = Vec::new();
-        let mut encoder = png::Encoder::new(
-            &mut bytes,
-            w.map_err(io::Error::other)?,
-            h.map_err(io::Error::other)?,
-        );
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = encoder.write_header()?;
-        let rgba: Vec<_> = image
-            .pixels
-            .iter()
-            .flat_map(egui::Color32::to_srgba_unmultiplied)
-            .collect();
-        writer.write_image_data(&rgba)?;
-        writer.finish()?;
-        Ok(bytes)
-    };
-    let bytes =
-        encode().map_err(|e| io::Error::other(format!("encoding {}: {e}", path.display())))?;
-    std::fs::write(path, bytes)
-        .map_err(|e| io::Error::new(e.kind(), format!("writing {}: {e}", path.display())))
 }
 
 #[cfg(test)]

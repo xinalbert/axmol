@@ -65,8 +65,9 @@ impl Offscreen {
         validate_size(image.size)?;
         let size = image.size;
         let device = self.device.clone();
-        let pixels = checked_gpu(&device, || self.render(image))?;
-        write_png(path, size, &pixels).map_err(|error| error.to_string())?;
+        let mut pixels = checked_gpu(&device, || self.render(image))?;
+        straight_alpha(&mut pixels);
+        write_rgba_png(path, size, &pixels).map_err(|error| error.to_string())?;
         Ok(self.backend.to_str())
     }
 
@@ -89,14 +90,6 @@ impl Offscreen {
                 return Err("scene has no visible molecular geometry to export".into());
             }
             let mut targets = Targets::new(device, image.size)?;
-            let row = image.size[0] * 4;
-            let stride = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("AXMol PNG readback"),
-                size: u64::from(stride) * u64::from(image.size[1]),
-                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                mapped_at_creation: false,
-            });
             self.renderer.upload(device, queue, &primitives)?;
             self.renderer.upload_sweeps(device, queue, &sweeps)?;
             self.renderer
@@ -123,53 +116,16 @@ impl Offscreen {
                 image.style,
                 None,
             )?;
-            Self::finish_surfaces(
-                &mut self.renderer,
-                device,
-                queue,
-                &mut targets,
-                image.style,
-                surfaces,
-            )?;
+            Self::finish_surfaces(&mut self.renderer, device, queue, &mut targets, surfaces)?;
 
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             self.renderer
-                .encode(device, &mut encoder, &mut targets, image.style, None);
-            encoder.copy_texture_to_buffer(
-                targets.color().as_image_copy(),
-                wgpu::TexelCopyBufferInfo {
-                    buffer: &buffer,
-                    layout: wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(stride),
-                        rows_per_image: None,
-                    },
-                },
-                extent(image.size),
-            );
-            let submission = queue.submit([encoder.finish()]);
-            let (sender, receiver) = mpsc::channel();
-            buffer.map_async(wgpu::MapMode::Read, .., move |result| {
-                let _ = sender.send(result);
-            });
-            wait(device, Some(submission))?;
-            receiver
-                .recv_timeout(TIMEOUT)
-                .map_err(|error| format!("GPU readback did not complete: {error}"))?
-                .map_err(|error| format!("cannot map GPU readback: {error}"))?;
+                .encode_transparent(device, &mut encoder, &mut targets);
+            let pixels = read_pixels(device, queue, encoder, targets.color())?;
             if let Some(issue) = self.renderer.take_render_issue(device, queue) {
                 return Err(issue);
             }
-            let mapped = buffer
-                .get_mapped_range(..)
-                .map_err(|error| error.to_string())?;
-            let mut pixels = Vec::with_capacity(row as usize * image.size[1] as usize);
-            for padded_row in mapped.chunks_exact(stride as usize) {
-                pixels.extend_from_slice(&padded_row[..row as usize]);
-            }
-            drop(mapped);
-            buffer.unmap();
             Ok(pixels)
         })();
         self.renderer.clear_scene();
@@ -181,7 +137,6 @@ impl Offscreen {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         targets: &mut Targets,
-        style: &Style,
         mut surfaces: Vec<(RenderObject<'_>, u32)>,
     ) -> Result<(), String> {
         // Generated surfaces may resize their output buffer. Finish the
@@ -193,7 +148,7 @@ impl Offscreen {
             }
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-            renderer.encode(device, &mut encoder, targets, style, None);
+            renderer.encode_transparent(device, &mut encoder, targets);
             wait(device, Some(queue.submit([encoder.finish()])))?;
             if let Some(issue) = renderer.take_render_issue(device, queue) {
                 return Err(issue);
@@ -351,7 +306,85 @@ fn prepare_surface(
     Ok(pending)
 }
 
-fn write_png(path: &Path, [width, height]: [u32; 2], rgba: &[u8]) -> std::io::Result<()> {
+/// Reads an 8-bit color target in RGBA order, preserving its alpha.
+pub fn read_pixels(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    mut encoder: wgpu::CommandEncoder,
+    texture: &wgpu::Texture,
+) -> Result<Vec<u8>, String> {
+    let bgra = match texture.format() {
+        wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Rgba8UnormSrgb => false,
+        wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb => true,
+        format => return Err(format!("cannot read PNG pixels from {format:?}")),
+    };
+    let size = [texture.width(), texture.height()];
+    let row = size[0] * 4;
+    let stride = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+    let buffer_size = u64::from(stride) * u64::from(size[1]);
+    if buffer_size > device.limits().max_buffer_size {
+        return Err("PNG readback exceeds the GPU buffer limit".into());
+    }
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("AXMol PNG readback"),
+        size: buffer_size,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(stride),
+                rows_per_image: None,
+            },
+        },
+        extent(size),
+    );
+    let submission = queue.submit([encoder.finish()]);
+    let (sender, receiver) = mpsc::channel();
+    buffer.map_async(wgpu::MapMode::Read, .., move |result| {
+        let _ = sender.send(result);
+    });
+    wait(device, Some(submission))?;
+    receiver
+        .recv_timeout(TIMEOUT)
+        .map_err(|error| format!("GPU readback did not complete: {error}"))?
+        .map_err(|error| format!("cannot map GPU readback: {error}"))?;
+    let mapped = buffer
+        .get_mapped_range(..)
+        .map_err(|error| error.to_string())?;
+    let mut pixels = Vec::with_capacity(row as usize * size[1] as usize);
+    for padded_row in mapped.chunks_exact(stride as usize) {
+        pixels.extend_from_slice(&padded_row[..row as usize]);
+    }
+    drop(mapped);
+    buffer.unmap();
+    if bgra {
+        for pixel in pixels.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+    }
+    Ok(pixels)
+}
+
+pub fn straight_alpha(rgba: &mut [u8]) {
+    for [red, green, blue, alpha] in rgba.as_chunks_mut::<4>().0 {
+        let alpha = u16::from(*alpha);
+        if alpha == 0 {
+            [*red, *green, *blue] = [0; 3];
+        } else if alpha < 255 {
+            for channel in [red, green, blue] {
+                let value = (u16::from(*channel) * 255 + alpha / 2) / alpha;
+                *channel = u8::try_from(value).unwrap_or(255);
+            }
+        }
+    }
+}
+
+pub fn write_rgba_png(path: &Path, [width, height]: [u32; 2], rgba: &[u8]) -> std::io::Result<()> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())

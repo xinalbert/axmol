@@ -22,19 +22,17 @@ pub struct Frame {
 impl Frame {
     #[must_use]
     pub fn blank(width: u32, height: u32, bg: [u8; 3]) -> Self {
+        let [r, g, b] = bg;
+        Self::cleared([width, height], [r, g, b, 255])
+    }
+
+    fn cleared([width, height]: [u32; 2], color: [u8; 4]) -> Self {
         let w = width.max(1) as usize;
         let h = height.max(1) as usize;
-        let mut rgba = vec![0u8; w * h * 4];
-        for px in rgba.chunks_exact_mut(4) {
-            px[0] = bg[0];
-            px[1] = bg[1];
-            px[2] = bg[2];
-            px[3] = 255;
-        }
         Self {
             width: w,
             height: h,
-            rgba,
+            rgba: color.repeat(w * h),
             depth: vec![f32::MAX; w * h],
             pick_id: vec![-1i64; w * h],
         }
@@ -52,9 +50,7 @@ impl Frame {
         if depth < self.depth[idx] {
             self.depth[idx] = depth;
             let p = idx * 4;
-            self.rgba[p] = rgb[0];
-            self.rgba[p + 1] = rgb[1];
-            self.rgba[p + 2] = rgb[2];
+            self.rgba[p..p + 4].copy_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
             self.pick_id[idx] = pick;
         }
     }
@@ -91,7 +87,8 @@ impl Frame {
                 })
             });
             if edge {
-                self.rgba[index * 4..index * 4 + 3].copy_from_slice(&color);
+                self.rgba[index * 4..index * 4 + 4]
+                    .copy_from_slice(&[color[0], color[1], color[2], 255]);
             }
         }
     }
@@ -137,8 +134,19 @@ pub fn render_primitives(
     size: [u32; 2],
     primitives: impl IntoIterator<Item = Primitive>,
 ) -> Frame {
-    let bg = to_u8(style.background);
-    let mut fr = Frame::blank(size[0], size[1], bg);
+    let [r, g, b] = to_u8(style.background);
+    render_primitives_with_clear(center, cam, style, size, primitives, [r, g, b, 255])
+}
+
+pub fn render_primitives_with_clear(
+    center: [f32; 3],
+    cam: &Camera,
+    style: &Style,
+    size: [u32; 2],
+    primitives: impl IntoIterator<Item = Primitive>,
+    clear: [u8; 4],
+) -> Frame {
+    let mut fr = Frame::cleared(size, clear);
     let [w, h] = projection_size(size);
     let line_size = projection_size(size.map(|edge| edge.max(1)));
     let light = normalize([0.4, 0.6, 0.7]);

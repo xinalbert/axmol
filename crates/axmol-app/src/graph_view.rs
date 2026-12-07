@@ -168,9 +168,12 @@ impl AxmolApp {
             let (rect, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
             let rect = rect.intersect(ui.clip_rect());
             if rect.is_positive() {
+                ui.painter()
+                    .rect_filled(rect, 0.0, Color32::from_rgb(249, 249, 246));
+                let first = self.first_scene_shape(ui.painter());
                 paint_graph(ui.painter(), rect, record);
                 let bounds = crate::capture::pixel_bounds(rect, ui.pixels_per_point());
-                self.capture_viewport(ui.ctx(), bounds, true);
+                self.capture_viewport(ui.painter(), first, bounds, true);
             }
             let (redraw, issues) = self.viewport.poll_surface(ui.ctx());
             self.dirty |= redraw;
@@ -190,9 +193,7 @@ impl AxmolApp {
 #[allow(clippy::cast_possible_truncation)]
 fn paint_graph(painter: &egui::Painter, rect: Rect, record: &MolecularGraphRecord) {
     let painter = painter.with_clip_rect(rect);
-    let paper = Color32::from_rgb(249, 249, 246);
     let ink = Color32::from_rgb(38, 44, 49);
-    painter.rect_filled(rect, 0, paper);
     let bounds = Rect::from_points(
         &record
             .drawing_positions

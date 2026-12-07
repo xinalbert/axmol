@@ -291,12 +291,15 @@ fn check_png(path: &Path, size: [u32; 2], cyan: bool) {
     let width = size[0] as usize;
     let height = size[1] as usize;
     let foreground = bytes
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .enumerate()
-        .filter(|(_, pixel)| pixel[..3] != [0; 3]);
+        .filter(|(_, pixel)| pixel[3] != 0);
     let mut count = 0;
     let mut matching_color = 0;
     for (index, pixel) in foreground {
+        assert_eq!(pixel[3], 255);
         let (x, y) = (index % width, index / width);
         assert!(
             x > 0 && x < width - 1 && y > 0 && y < height - 1,
@@ -307,7 +310,7 @@ fn check_png(path: &Path, size: [u32; 2], cyan: bool) {
         }
         count += 1;
     }
-    assert_eq!(&bytes[..4], &[0, 0, 0, 255]);
+    assert_eq!(&bytes[..4], &[0; 4]);
     assert!(count > 500, "only {count} molecule pixels");
     if cyan {
         assert!(matching_color > count / 2);

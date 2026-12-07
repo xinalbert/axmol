@@ -196,6 +196,7 @@ struct AxmolApp {
     shot: Option<PathBuf>,
     commands: VecDeque<String>,
     viewport_exports: Vec<PathBuf>,
+    scene_export: Option<capture::SceneExport>,
     capture: Option<capture::Capture>,
     deadline: Option<capture::Deadline>,
     occluded_frames: Arc<AtomicUsize>,
@@ -286,6 +287,7 @@ impl AxmolApp {
             shot,
             commands: commands.into(),
             viewport_exports: Vec::new(),
+            scene_export: None,
             capture: None,
             batch_result,
             save_name: "axmol_view.png".to_string(),
@@ -2105,8 +2107,11 @@ impl AxmolApp {
             self.say(issue);
         }
 
-        self.viewport
-            .paint(ui.painter(), rect, self.style.background);
+        let [red, green, blue] = raster::to_u8(self.style.background);
+        ui.painter()
+            .rect_filled(rect, 0.0, Color32::from_rgb(red, green, blue));
+        let first = self.first_scene_shape(ui.painter());
+        self.viewport.paint(ui.painter(), rect);
         self.paint_scene_labels(
             &ui.painter().with_clip_rect(visible_rect),
             rect,
@@ -2144,38 +2149,50 @@ impl AxmolApp {
             self.on_pick(pick, w, h);
         }
         let visible = capture::pixel_bounds(visible_rect, scale);
-        let ready = !redraw && !self.sele.needs_redraw && !self.viewport.surface_status_pending();
-        self.capture_viewport(ui.ctx(), visible, ready);
+        let ready = !redraw
+            && !self.dirty
+            && !self.sele.needs_redraw
+            && !self.viewport.surface_status_pending();
+        self.capture_viewport(ui.painter(), first, visible, ready);
         if self.dirty || self.sele.needs_redraw {
             ui.ctx().request_repaint();
         }
     }
 
-    fn capture_viewport(&mut self, ctx: &egui::Context, bounds: egui::Rect, ready: bool) {
+    fn first_scene_shape(&self, painter: &egui::Painter) -> Option<usize> {
+        (!self.viewport_exports.is_empty()).then(|| capture::SceneExport::first_shape(painter))
+    }
+
+    fn capture_viewport(
+        &mut self,
+        painter: &egui::Painter,
+        first: Option<usize>,
+        bounds: egui::Rect,
+        ready: bool,
+    ) {
+        let ctx = painter.ctx();
         if let Some(request) = &mut self.capture {
-            request.update(ctx, bounds);
-        } else if ready
-            && !self.dssp_pending()
-            && !self.imports_pending()
-            && (!self.viewport_exports.is_empty()
-                || (self.shot.is_some() && self.commands.is_empty() && !self.playback.is_playing()))
-        {
-            let window = if self.commands.is_empty() && !self.playback.is_playing() {
-                self.shot.take()
-            } else {
-                None
-            };
-            self.capture = Some(capture::Capture::request(
-                ctx,
-                bounds,
-                std::mem::take(&mut self.viewport_exports),
-                window,
-            ));
-            self.deadline = Some(capture::Deadline::new(
-                self.occluded_frames.load(Ordering::Relaxed),
-            ));
+            request.update(ctx);
+        } else if ready && !self.dssp_pending() && !self.imports_pending() && !ctx.will_discard() {
+            if let Some(first) = first {
+                self.scene_export = Some(capture::SceneExport::new(
+                    painter,
+                    first,
+                    bounds,
+                    std::mem::take(&mut self.viewport_exports),
+                ));
+            } else if self.scene_export.is_none()
+                && self.commands.is_empty()
+                && !self.playback.is_playing()
+                && let Some(path) = self.shot.take()
+            {
+                self.capture = Some(capture::Capture::request(ctx, path));
+                self.deadline = Some(capture::Deadline::new(
+                    self.occluded_frames.load(Ordering::Relaxed),
+                ));
+            }
         }
-        if self.capture.is_some() {
+        if self.capture.is_some() || self.scene_export.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(30));
         }
     }
@@ -2374,6 +2391,7 @@ impl AxmolApp {
 
     fn run_script_commands(&mut self, ctx: &egui::Context) {
         while self.capture.is_none()
+            && self.scene_export.is_none()
             && self.viewport_exports.is_empty()
             && !self.playback.is_playing()
             && !self.dssp_pending()
@@ -2468,21 +2486,30 @@ fn normalize_selection(expr: &str) -> String {
 
 impl eframe::App for AxmolApp {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if let Some(mut export) = self.scene_export.take() {
+            let result = frame
+                .wgpu_render_state()
+                .ok_or_else(|| "eframe did not provide a wgpu render state".to_owned())
+                .and_then(|state| export.save(ctx, state));
+            if result.is_ok() {
+                for path in &export.paths {
+                    eprintln!("wrote {}", path.display());
+                }
+                if let Some(path) = export.paths.last() {
+                    self.say(format!("saved PNG → {}", path.display()));
+                }
+            }
+            self.finish_capture(ctx, result, false);
+        }
         if let Some(request) = &self.capture
             && let Some(frame) = request.image(ctx)
         {
             let result = request.save(&frame).map_err(|e| e.to_string());
-            let final_window = request.window_path.is_some();
             if result.is_ok() {
-                for path in request.viewport_paths.iter().chain(&request.window_path) {
-                    eprintln!("wrote {}", path.display());
-                }
-                if let Some(path) = request.viewport_paths.last() {
-                    self.say(format!("saved PNG → {}", path.display()));
-                }
+                eprintln!("wrote {}", request.path.display());
             }
             self.capture = None;
-            self.finish_capture(ctx, result, final_window);
+            self.finish_capture(ctx, result, true);
         } else if let Some(deadline) = &self.deadline
             && deadline.expired()
         {

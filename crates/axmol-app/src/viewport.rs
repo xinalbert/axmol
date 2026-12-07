@@ -186,7 +186,7 @@ impl GpuViewport {
         // The host submits egui's composition on this same queue after UI.
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         self.renderer
-            .encode(&device, &mut encoder, targets, frame.style, None);
+            .encode_transparent(&device, &mut encoder, targets);
         queue.submit([encoder.finish()]);
         Ok(())
     }
@@ -647,7 +647,7 @@ impl Viewport {
         } else {
             None
         };
-        let mut cpu = raster::render_primitives(
+        let mut cpu = raster::render_primitives_with_clear(
             frame.molecule.center,
             frame.camera,
             frame.style,
@@ -657,6 +657,7 @@ impl Viewport {
                 .primitives()
                 .into_iter()
                 .chain(frame.overlay.map(Overlay::line)),
+            [0; 4],
         );
         cpu.outline_selection(
             &frame.draw_data().selection_slots(),
@@ -718,7 +719,7 @@ impl Viewport {
             .is_some_and(GpuViewport::molecular_surface_pending)
     }
 
-    pub fn paint(&self, painter: &egui::Painter, rect: Rect, background: [f32; 3]) {
+    pub fn paint(&self, painter: &egui::Painter, rect: Rect) {
         let id = self
             .gpu
             .as_ref()
@@ -727,9 +728,6 @@ impl Viewport {
         if let Some(id) = id {
             let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
             painter.image(id, rect, uv, Color32::WHITE);
-        } else {
-            let [r, g, b] = raster::to_u8(background);
-            painter.rect_filled(rect, 0.0, Color32::from_rgb(r, g, b));
         }
     }
 

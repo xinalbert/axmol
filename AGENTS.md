@@ -6,7 +6,7 @@
 
 先读 [项目地图](docs/project-implementation-tracker/project-map.md) 与 [当前进度](docs/project-implementation-tracker/current.md)，再定位任务文件与适用 skill。小改动只读取相关章节，不每次扫描完整 PyMOL 工作树或全部文档。
 
-当前根 workspace 包含四个 Cargo 包。`axmol-app` 的库目标提供 Document、scene selection、公开的 `select` 模块和 `commands::Session`。用 `--no-default-features` 可构建无窗口命令入口，读取结构、保存和计数选区、着色、切帧及测距。`axmol-python` 将该会话提供给 CPython 3.11 及以上版本。桌面目标 `axmol-desktop-app` 与库共用导入、结构注册、选择解析和调色板。`desktop` feature 默认启用，桌面使用 eframe 和 wgpu 分子视口，附有 CPU 回退。视口保存与整窗截图读取同一合成画面。桌面球棒、线框、cartoon、ribbon 和表面使用整数附件异步拾取。mmCIF 支持 adapter 明列的 `_atom_site`、`_cell`、`_struct_conn`、`_struct_conf` 蛋白螺旋与 `_struct_sheet_range`。显式 PBC 属于 `axmol-app`，仅适用于同一未平移实例和相容 unit cell。
+当前根 workspace 包含四个 Cargo 包。`axmol-app` 的库目标提供 Document、scene selection、公开的 `select` 模块和 `commands::Session`。用 `--no-default-features` 可构建无窗口命令入口，读取结构、保存和计数选区、着色、切帧及测距。`axmol-python` 将该会话提供给 CPython 3.11 及以上版本。桌面目标 `axmol-desktop-app` 与库共用导入、结构注册、选择解析和调色板。`desktop` feature 默认启用，桌面使用 eframe 和 wgpu 分子视口，附有 CPU 回退。分子 PNG 在透明目标上合成，整窗截图记录带预览背景的应用界面。桌面球棒、线框、cartoon、ribbon 和表面使用整数附件异步拾取。mmCIF 支持 adapter 明列的 `_atom_site`、`_cell`、`_struct_conn`、`_struct_conf` 蛋白螺旋与 `_struct_sheet_range`。显式 PBC 属于 `axmol-app`，仅适用于同一未平移实例和相容 unit cell。
 
 ## 源码与模块边界
 

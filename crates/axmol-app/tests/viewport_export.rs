@@ -127,10 +127,12 @@ export png explicit.png --width 253 --height 419
     let spheres = Image::read(&dir.path().join("spheres.png"));
     let explicit = Image::read(&dir.path().join("explicit.png"));
     assert_eq!([explicit.width, explicit.height], [253, 419]);
+    assert_eq!(explicit.pixel(0, 0), &[0; 4]);
     let sized = Image::read(&dir.path().join("sized figure.png"));
     assert_eq!([sized.width, sized.height], [253, 419]);
     assert_eq!(sized.rgba, explicit.rgba);
     let hidden = Image::read(&dir.path().join("hidden.png"));
+    assert!(hidden.rgba.iter().all(|&channel| channel == 0));
     let cyan = |image: &Image| {
         image
             .rgba
@@ -219,14 +221,20 @@ fn desktop_opens_smiles_and_captures_each_graph() {
     assert_eq!((first.width, first.height), (second.width, second.height));
     assert_ne!(first.rgba, second.rgba);
     for graph in [&first, &second] {
-        let paper = graph.pixel(0, 0);
-        assert!(paper[..3].iter().all(|&value| value > 200));
-        assert!(graph.rgba.chunks_exact(4).any(|pixel| pixel[0] < 60));
+        assert_eq!(graph.pixel(0, 0), &[0; 4]);
+        assert!(
+            graph
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p[3] > 0 && p[0] < 60)
+        );
     }
     assert_viewport_crop_with_background(
         &second,
         &Image::read(&dir.path().join("window.png")),
-        second.pixel(0, 0),
+        &[249, 249, 246, 255],
     );
 }
 
@@ -276,13 +284,19 @@ fn desktop_opens_inchi_and_captures_mixed_graphs() {
         (ethanol.width, ethanol.height)
     );
     assert_ne!(benzene.rgba, ethanol.rgba);
-    let paper = ethanol.pixel(0, 0);
-    assert!(paper[..3].iter().all(|&value| value > 200));
-    assert!(ethanol.rgba.chunks_exact(4).any(|pixel| pixel[0] < 60));
+    assert_eq!(ethanol.pixel(0, 0), &[0; 4]);
+    assert!(
+        ethanol
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[3] > 0 && p[0] < 60)
+    );
     assert_viewport_crop_with_background(
         &ethanol,
         &Image::read(&dir.path().join("window.png")),
-        paper,
+        &[249, 249, 246, 255],
     );
 }
 
@@ -1381,7 +1395,7 @@ fn desktop_opens_and_switches_molecular_records() {
             .as_chunks::<4>()
             .0
             .iter()
-            .any(|pixel| *pixel != [0, 0, 0, 255])
+            .any(|pixel| pixel[3] != 0)
     );
 }
 
@@ -1740,6 +1754,10 @@ fn check_viewport(viewport_args: &[&str], gpu: bool) {
             "--run",
             "save initial.png",
             "--run",
+            "background #203040",
+            "--run",
+            "save new-background.png",
+            "--run",
             "select solvent",
             "--run",
             "save selected.png",
@@ -1776,6 +1794,11 @@ fn check_viewport(viewport_args: &[&str], gpu: bool) {
     let viewport = Image::read(&dir.path().join("viewport.png"));
     let window = Image::read(&dir.path().join("window.png"));
     let initial = Image::read(&dir.path().join("initial.png"));
+    assert_eq!(
+        initial.rgba,
+        Image::read(&dir.path().join("new-background.png")).rgba
+    );
+    assert_eq!(initial.pixel(0, 0), &[0; 4]);
     let selected = Image::read(&dir.path().join("selected.png"));
     let unlabelled = Image::read(&dir.path().join("unlabelled.png"));
     let panned = Image::read(&dir.path().join("panned.png"));
@@ -1802,7 +1825,7 @@ fn check_viewport(viewport_args: &[&str], gpu: bool) {
     let has_label = |image: &Image| {
         image.rgba.as_chunks::<4>().0.iter().any(|pixel| {
             // Subpixel glyph coverage can leave the brightest pixels slightly blended.
-            pixel[3] == 255
+            pixel[3] >= 192
                 && pixel[..3]
                     .iter()
                     .zip([240_u8, 230, 120])
@@ -1815,7 +1838,7 @@ fn check_viewport(viewport_args: &[&str], gpu: bool) {
         "measurement text missing from viewport"
     );
 
-    assert_viewport_crop(&viewport, &window);
+    assert_viewport_crop_with_background(&viewport, &window, &[32, 48, 64, 255]);
 }
 
 fn assert_viewport_crop(viewport: &Image, window: &Image) {
@@ -1846,12 +1869,29 @@ fn assert_viewport_crop_with_background(viewport: &Image, window: &Image, backgr
         (viewport.width, viewport.height),
         (right - left, bottom - top)
     );
+    let mut max_error = 0;
     for y in 0..viewport.height {
-        assert!(
-            viewport.row(y) == &window.row(top + y)[left * 4..right * 4],
-            "pixel mismatch on row {y}"
-        );
+        for x in 0..viewport.width {
+            let pixel = viewport.pixel(x, y);
+            let displayed = window.pixel(left + x, top + y);
+            let a = u16::from(pixel[3]);
+            assert_eq!(displayed[3], 255);
+            if a == 0 {
+                assert_eq!(pixel, &[0; 4]);
+            }
+            for channel in 0..3 {
+                let composed = (u16::from(pixel[channel]) * a
+                    + u16::from(background[channel]) * (255 - a)
+                    + 127)
+                    / 255;
+                max_error = max_error.max(u16::from(displayed[channel]).abs_diff(composed));
+            }
+        }
     }
+    assert!(
+        max_error <= 2,
+        "maximum scene-compositing error: {max_error}"
+    );
 }
 
 #[test]
@@ -1920,14 +1960,14 @@ fn desktop_composes_cartoon_ribbon_and_scoped_ligand_sticks() {
     let default = read("default.png");
     assert_eq!(read("dry.png").rgba, mixed.rgba);
     assert_red_water_dots(&default, &mixed);
-    let black = [0, 0, 0, 255];
+    let empty = [0; 4];
     let coverage = |image: &Image| {
         image
             .rgba
             .as_chunks::<4>()
             .0
             .iter()
-            .filter(|&&p| p != black)
+            .filter(|p| p[3] > 0)
             .count()
     };
     assert!(coverage(&cartoon) > coverage(&ribbon));
@@ -1943,9 +1983,9 @@ fn desktop_composes_cartoon_ribbon_and_scoped_ligand_sticks() {
         .iter()
         .zip(mixed.rgba.as_chunks::<4>().0)
     {
-        if *base == black && *displayed != black {
+        if *base == empty && *displayed != empty {
             ligand_pixels += 1;
-        } else if *base != black && base == displayed {
+        } else if *base != empty && base == displayed {
             cartoon_pixels += 1;
         }
     }
@@ -1996,7 +2036,7 @@ fn desktop_exports_scoped_dna_cartoon() {
             .as_chunks::<4>()
             .0
             .iter()
-            .filter(|&&pixel| pixel != [0, 0, 0, 255])
+            .filter(|pixel| pixel[3] > 0)
             .count()
     };
     assert!(nonblack(&chain) > 0);
@@ -2098,14 +2138,13 @@ fn desktop_renders_and_exports_sas_and_ses_surfaces() {
     let ses = Image::read(&dir.path().join("ses.png"));
     let ses_wireframe = Image::read(&dir.path().join("ses_wireframe.png"));
     let window = Image::read(&dir.path().join("window.png"));
-    let black = [0, 0, 0, 255];
     let coverage = |image: &Image| {
         image
             .rgba
             .as_chunks::<4>()
             .0
             .iter()
-            .filter(|&&pixel| pixel != black)
+            .filter(|pixel| pixel[3] > 0)
             .count()
     };
     assert!(coverage(&sas) > coverage(&ses), "{log}");
@@ -2152,7 +2191,7 @@ fn desktop_exports_gaussian_isovalues() {
             .as_chunks::<4>()
             .0
             .iter()
-            .filter(|&&pixel| pixel != [0, 0, 0, 255])
+            .filter(|pixel| pixel[3] > 0)
             .count()
     };
     assert!(coverage(&narrow) > 0);
@@ -2214,14 +2253,13 @@ fn desktop_exports_scoped_surface_styles_and_transparency() {
     let dots_dense = read("dots_dense.png");
     let dots_sparse = read("dots_sparse.png");
     let transparent = read("transparent.png");
-    let black = [0, 0, 0, 255];
     let coverage = |image: &Image| {
         image
             .rgba
             .as_chunks::<4>()
             .0
             .iter()
-            .filter(|&&pixel| pixel != black)
+            .filter(|pixel| pixel[3] > 0)
             .count()
     };
     assert!(coverage(&solid) > coverage(&wireframe));
@@ -2229,6 +2267,14 @@ fn desktop_exports_scoped_surface_styles_and_transparency() {
     assert!(coverage(&dots_dense) > coverage(&dots_sparse));
     assert_ne!(wireframe.rgba, dots_dense.rgba);
     assert!(coverage(&transparent) > 0);
+    assert!(
+        transparent
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| (1..255).contains(&p[3]))
+    );
     assert!(
         solid
             .rgba
