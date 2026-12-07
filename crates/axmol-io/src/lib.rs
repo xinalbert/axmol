@@ -427,6 +427,26 @@ impl ImportResult {
         Some(())
     }
 
+    /// Replaces coordinates of an editable inline frame with data from the same topology.
+    ///
+    /// # Errors
+    ///
+    /// Rejects external trajectories, PDBQT poses, invalid indices and incompatible frames.
+    pub fn replace_inline_frame(
+        &mut self,
+        record: usize,
+        frame: usize,
+        data: CoordinateFrame,
+    ) -> Result<(), String> {
+        let structure = self.structures.get_mut(record).ok_or("unknown record")?;
+        structure.validate_inline_edit(frame)?;
+        if !data.is_compatible_with(&structure.topology) {
+            return Err("replacement frame has a different topology".into());
+        }
+        structure.frames[frame] = data;
+        Ok(())
+    }
+
     /// Transfers the normalized structures and diagnostics to an application.
     #[must_use]
     pub fn into_parts(self) -> (Vec<ImportedStructure>, Vec<ImportDiagnostic>) {

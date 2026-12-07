@@ -118,14 +118,7 @@ impl ImportedStructure {
         frame: usize,
         edit: RecordEdit<'a>,
     ) -> Result<Option<NewAtom<'a>>, String> {
-        if frame >= self.frames.len() || self.trajectory_source().is_some() {
-            return Err("editing requires inline coordinates; an attached trajectory uses the original atom order".into());
-        }
-        if self.provenance().format() == ImportFormat::Pdbqt {
-            return Err(
-                "editing PDBQT would invalidate its torsion tree; export a structure first".into(),
-            );
-        }
+        self.validate_inline_edit(frame)?;
         if matches!(
             edit,
             RecordEdit::Bond { .. } | RecordEdit::SuppressInferredBond(_)
@@ -174,6 +167,23 @@ impl ImportedStructure {
             return Err("no inferred bond connects the selected atoms".into());
         }
         Ok(added_atom)
+    }
+
+    /// Checks whether the given frame can be edited without invalidating source data.
+    ///
+    /// # Errors
+    ///
+    /// Rejects invalid frame indices, external trajectories and PDBQT poses.
+    pub fn validate_inline_edit(&self, frame: usize) -> Result<(), String> {
+        if frame >= self.frames.len() || self.trajectory_source().is_some() {
+            return Err("editing requires inline coordinates; an attached trajectory uses the original atom order".into());
+        }
+        if self.provenance().format() == ImportFormat::Pdbqt {
+            return Err(
+                "editing PDBQT would invalidate its torsion tree; export a structure first".into(),
+            );
+        }
+        Ok(())
     }
 
     fn copy_bond_inference(

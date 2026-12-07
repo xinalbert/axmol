@@ -448,6 +448,26 @@ impl CoordinateFrame {
             .then(|| self.positions_angstrom[index.get()])
     }
 
+    /// Copies this frame with updated positions for the given present atoms.
+    ///
+    /// # Errors
+    ///
+    /// Rejects missing atoms and non-finite positions.
+    pub fn with_updated_positions(
+        &self,
+        updates: &[(AtomIndex, PositionAngstrom)],
+    ) -> Result<Self, CoordinateFrameError> {
+        let mut frame = self.clone();
+        for &(index, position) in updates {
+            if !self.present.contains(index) {
+                return Err(CoordinateFrameError::MissingPosition { index });
+            }
+            validate_position(index.get(), &position)?;
+            frame.positions_angstrom[index.get()] = position;
+        }
+        Ok(frame)
+    }
+
     /// Iterates over compact atom indices and present coordinates only.
     pub fn present_positions(&self) -> impl Iterator<Item = (AtomIndex, PositionAngstrom)> + '_ {
         self.positions_angstrom
@@ -504,16 +524,21 @@ impl CoordinateFrame {
 
 fn validate_positions(positions: &[PositionAngstrom]) -> Result<(), CoordinateFrameError> {
     for (index, position) in positions.iter().enumerate() {
-        for (raw_axis, coordinate) in position.iter().enumerate() {
-            if !coordinate.is_finite() {
-                let axis = match raw_axis {
-                    0 => CoordinateAxis::X,
-                    1 => CoordinateAxis::Y,
-                    2 => CoordinateAxis::Z,
-                    _ => unreachable!("a position always has three axes"),
-                };
-                return Err(CoordinateFrameError::NonFiniteCoordinate { index, axis });
-            }
+        validate_position(index, position)?;
+    }
+    Ok(())
+}
+
+fn validate_position(
+    index: usize,
+    position: &PositionAngstrom,
+) -> Result<(), CoordinateFrameError> {
+    for (axis, coordinate) in [CoordinateAxis::X, CoordinateAxis::Y, CoordinateAxis::Z]
+        .into_iter()
+        .zip(position)
+    {
+        if !coordinate.is_finite() {
+            return Err(CoordinateFrameError::NonFiniteCoordinate { index, axis });
         }
     }
     Ok(())
@@ -542,6 +567,11 @@ pub enum CoordinateFrameError {
         index: usize,
         /// Coordinate axis.
         axis: CoordinateAxis,
+    },
+    /// The edit references an atom without coordinates in the frame.
+    MissingPosition {
+        /// Compact atom index.
+        index: AtomIndex,
     },
     /// Per-frame values are not aligned or finite.
     InvalidProperties(FramePropertiesError),
@@ -573,6 +603,7 @@ impl fmt::Display for CoordinateFrameError {
                     "coordinate {axis} at atom index {index} is not finite"
                 )
             }
+            Self::MissingPosition { index } => write!(formatter, "{index} has no coordinate"),
             Self::InvalidProperties(error) => error.fmt(formatter),
             Self::NonFiniteTime { time_ps } => {
                 write!(formatter, "frame time is not finite: {time_ps}")
