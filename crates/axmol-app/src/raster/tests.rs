@@ -1,6 +1,142 @@
 use super::*;
 
 #[test]
+fn frame_updates_refresh_bounds_and_water_presence_without_stale_coordinates() {
+    use axmol_core::{CoordinateFrame, FrameProperties};
+    let imported = axmol_io::import_text(
+        axmol_io::ImportFormat::Gro,
+        include_str!("../../../axmol-io/tests/fixtures/water-topology.gro"),
+    )
+    .unwrap();
+    let structure = &imported.structures()[0];
+    let mut mol = Molecule::from_structure(structure, 0, "water");
+    mol.selected[0] = true;
+    let mut positions = vec![None; mol.atoms.len()];
+    positions[0] = Some([-5.0, -2.0, 1.0]);
+    positions[3] = Some([15.0, 4.0, 9.0]);
+    // Valid scientific coordinates can exceed the viewport's f32 range.
+    positions[6] = Some([f64::MAX, 0.0, 0.0]);
+    for positions in [
+        positions,
+        vec![None; mol.atoms.len()],
+        vec![Some([2.0; 3]); mol.atoms.len()],
+    ] {
+        let frame = CoordinateFrame::from_optional_positions(
+            structure.topology(),
+            positions,
+            FrameProperties::empty(),
+        )
+        .unwrap();
+        mol.update_frame_positions(&frame);
+        let present = mol.atoms.iter().filter(|atom| atom.present).count();
+        let (center, radius): ([f32; 3], f32) = match present {
+            2 => ([5.0, 1.0, 5.0], 13.0),
+            0 => ([0.0; 3], 10.0),
+            12 => ([2.0; 3], 3.5),
+            _ => panic!("unexpected presence count {present}"),
+        };
+        assert_eq!(mol.center.map(f32::to_bits), center.map(f32::to_bits));
+        assert_eq!(mol.radius.to_bits(), radius.to_bits());
+        assert!(mol.selected[0]);
+        let reference = Molecule::from_frame(structure, Some(&frame), "reference");
+        for (atom, expected) in mol.atoms.iter().zip(&reference.atoms) {
+            assert_eq!(atom.pos, expected.pos);
+            assert_eq!(atom.present, expected.present);
+            assert_eq!(atom.is_water_oxygen(), expected.is_water_oxygen());
+        }
+    }
+}
+
+#[test]
+fn scoped_sticks_distinguish_hidden_bonds_from_unbonded_residues() {
+    use crate::render_data::{Primitive, primitives};
+    use crate::scene::Representation;
+    let imported = axmol_io::import_text(
+        axmol_io::ImportFormat::Gro,
+        include_str!("../../../axmol-io/tests/fixtures/water-topology.gro"),
+    )
+    .unwrap();
+    let mut mol = Molecule::from_structure(&imported.structures()[0], 0, "water");
+    mol.bonds.retain(|bond| bond.a < 6 && bond.b < 6);
+    let mut mask = vec![false; mol.atoms.len()];
+    for slot in [0, 1, 6] {
+        mask[slot] = true;
+    }
+    mol.representation_masks[Representation::Sticks as usize] = Some(mask);
+    mol.visible[1] = false;
+    let spheres = |mol: &Molecule| {
+        primitives(mol, &Style::default(), 0)
+            .into_iter()
+            .map(|primitive| match primitive {
+                Primitive::Sphere { material, .. } => material.slot,
+                _ => panic!("no complete visible bond should be drawn"),
+            })
+            .collect::<Vec<_>>()
+    };
+    // The bonded residue stays hidden; a truly unbonded residue stays visible.
+    assert_eq!(spheres(&mol), [6]);
+    mol.draw_unbonded_atoms = true;
+    assert_eq!(spheres(&mol), [0, 6]);
+    mol.atoms[6].present = false;
+    assert_eq!(spheres(&mol), [0]);
+}
+
+#[test]
+fn scene_primitives_keep_order_and_pick_offsets_after_an_empty_object() {
+    use crate::render_data::{Geometry, Primitive, RenderObject};
+    let mut empty = junction();
+    empty.visible.fill(false);
+    let mol = junction();
+    let style = Style::default();
+    let views = [&empty, &mol, &mol].map(|molecule| RenderObject {
+        node: 0,
+        molecule,
+        style: &style,
+        backbone: None,
+    });
+    let per_object = crate::render_data::primitives(&mol, &style, 0);
+    let scene = Geometry(views.into_iter()).primitives();
+    assert_eq!(scene.len(), per_object.len() * 2);
+    let stride = mol.atoms.len() + mol.bonds.len();
+    for (index, primitive) in scene.iter().enumerate() {
+        let offset = stride * (1 + index / per_object.len());
+        match (*primitive, per_object[index % per_object.len()]) {
+            (
+                Primitive::Sphere {
+                    center, material, ..
+                },
+                Primitive::Sphere {
+                    center: expected,
+                    material: owner,
+                    ..
+                },
+            ) => {
+                assert_eq!(center, expected);
+                assert_eq!(material.slot, owner.slot + offset);
+                assert_eq!(material.color, owner.color);
+            }
+            (
+                Primitive::Cylinder {
+                    ends, materials, ..
+                },
+                Primitive::Cylinder {
+                    ends: expected,
+                    materials: owners,
+                    ..
+                },
+            ) => {
+                assert_eq!(ends, expected);
+                for (material, owner) in materials.into_iter().zip(owners) {
+                    assert_eq!(material.slot, owner.slot + offset);
+                    assert_eq!(material.color, owner.color);
+                }
+            }
+            _ => panic!("primitive order changed"),
+        }
+    }
+}
+
+#[test]
 fn explicit_empty_bond_table_draws_atoms_without_distance_bonds() {
     let text = include_str!("../../../axmol-io/tests/fixtures/ligands/records.sdf");
     let result = axmol_io::import_text(axmol_io::ImportFormat::Sdf, text).unwrap();

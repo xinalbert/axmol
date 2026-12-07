@@ -86,6 +86,7 @@
 | `crates/axmol-app/src/graph_view.rs` | 二维分子图和三维视口切换 | `open_smiles`、`open_inchi`、`graph`、PNG 导出 | 使用后台导入结果绘图，保留来源和当前记录 |
 | `crates/axmol-app/src/sequence_panel.rs`、`sequence_panel/fasta.rs` | 视口上方可调高度的序列面板 | 结构链、残基编号、鼠标选区、FASTA 参考记录、`sequence` 命令 | 按稳定残基身份更新共用选区，FASTA 支持切换记录和折行 |
 | `crates/axmol-app/src/playback.rs` | 轨迹及内嵌多帧播放 | `Playback`、`play`、`pause`、单个在途读帧 | 按统一帧入口读取权威坐标，暂停或切换后废弃过期结果 |
+| `crates/axmol-app/src/gpu/tests/trajectory.rs`、`docs/benchmark-grounded-method-research/rust-molecular-viewer/playback-performance.md` | 大轨迹播放基准与实测 | 可选 GRO/XTC／磁盘坐标逐阶段基准、原生程序对照 | 区分处理速率、阶段等待和屏幕呈现；保留样本及表示条件 |
 | `crates/axmol-app/src/smooth.rs`、`smooth/pbc.rs`、`smooth/streaming.rs`、`trajectory_smooth.rs` | PyMOL 式坐标窗口平均 | `SmoothOptions`、`smooth_structure`、`smooth` 类型化命令及场景撤销 | 同拓扑帧替换、PBC、有界缓存、后台取消／提交及磁盘撤销 |
 | `crates/axmol-io/src/coordinate_store.rs`、`crates/axmol-app/src/session/trajectory/coordinates.rs` | 无损磁盘坐标与会话附属文件 | `CoordinateStore`、`CoordinateStoreWriter`、1.26 外链坐标 | 私有临时文件、逐帧读取、删减投影及 SHA-256 恢复 |
 | `crates/axmol-app/src/dssp_job.rs`、`dssp_job/tests.rs` | 桌面 DSSP 计算调度 | 自动判定、`dssp auto\|on\|file\|list`、帧匹配和取消 | 单个在途计算覆盖活动及其余可见对象，结果按源缓存；切焦点不失效 |

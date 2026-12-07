@@ -5,6 +5,8 @@ use crate::{
 };
 use std::time::Instant;
 
+mod trajectory;
+
 const JUNCTION: &str = include_str!("../../tests/fixtures/stick_junction.pdb");
 const CRAMBIN: &str = include_str!("../../../axmol-io/tests/fixtures/rcsb/1crn.pdb");
 const DNA: &str = include_str!("../../tests/fixtures/1bna.pdb");

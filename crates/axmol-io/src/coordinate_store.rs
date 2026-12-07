@@ -3,7 +3,7 @@
 
 use std::{
     fs::File,
-    io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
+    io::{self, BufWriter, Read, Seek, SeekFrom, Write},
     sync::{Arc, Mutex},
 };
 
@@ -164,13 +164,25 @@ impl CoordinateStore {
             .get(frame)
             .zip(self.offsets.get(frame + 1))
             .ok_or_else(|| invalid("coordinate store frame is outside range"))?;
-        let mut file = self
-            .reader
-            .lock()
-            .map_err(|_| io::Error::other("coordinate reader unavailable"))?;
-        file.seek(SeekFrom::Start(start))?;
-        let mut reader = BufReader::with_capacity(256 * 1024, (&mut *file).take(end - start));
-        let data: FrameData = rmp_serde::from_read(&mut reader).map_err(io::Error::other)?;
+        // Decode a single indexed payload from a slice. The generic Read
+        // deserializer performs millions of tiny reads on a large frame,
+        // even behind a BufReader. This buffer stays bounded to one frame;
+        // opening a trajectory never materializes its full coordinate history.
+        let length = usize::try_from(end - start).map_err(invalid)?;
+        let mut payload = Vec::new();
+        payload
+            .try_reserve_exact(length)
+            .map_err(io::Error::other)?;
+        payload.resize(length, 0);
+        {
+            let mut file = self
+                .reader
+                .lock()
+                .map_err(|_| io::Error::other("coordinate reader unavailable"))?;
+            file.seek(SeekFrom::Start(start))?;
+            file.read_exact(&mut payload)?;
+        }
+        let data: FrameData = rmp_serde::from_slice(&payload).map_err(io::Error::other)?;
         let mut properties = FrameProperties::empty();
         if !data.occupancy.is_empty() {
             properties = properties.with_occupancy(data.occupancy);

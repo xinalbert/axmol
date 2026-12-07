@@ -445,7 +445,7 @@ help set surface_color
 
 ## 轨迹播放与 Smooth
 
-多帧结构和绑定的 XTC、TRR、DCD、AMBER NetCDF、ASCII 轨迹可用 `play [FPS]` 顺序播放，默认 10 FPS，范围 1–60。播放到末帧停止，再次播放从首帧开始；`pause [FRAME]` 暂停并可指定一基帧号。右栏底部提供播放、暂停和 FPS。
+多帧结构和绑定的 XTC、TRR、DCD、AMBER NetCDF、ASCII 轨迹可用 `play [FPS]` 顺序播放，初始默认 30 FPS，范围 1–60；后续省略 FPS 时沿用上次设定。播放到末帧停止，再次播放从首帧开始；`pause [FRAME]` 暂停并可指定一基帧号。右栏底部提供播放、暂停和 FPS。实际速率受读帧和绘制耗时限制，逐帧播放不跳帧。
 
 `smooth` 对选中原子的多帧坐标执行窗口平均，写回当前会话的坐标。先执行命令，再播放即可使用处理结果，也可继续测量和导出。`undo` 恢复处理前坐标，`redo` 重做；原始磁盘轨迹文件不被改写。每次重复执行 `smooth` 都基于当前坐标继续平均。
 

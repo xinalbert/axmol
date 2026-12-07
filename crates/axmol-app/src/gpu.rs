@@ -430,6 +430,7 @@ pub struct Renderer {
     uniforms: wgpu::Buffer,
     view_group: wgpu::BindGroup,
     scene: Option<wgpu::Buffer>,
+    staging_instances: Vec<Instance>,
     instance_count: u32,
     overlay: wgpu::Buffer,
     overlay_visible: bool,
@@ -570,6 +571,7 @@ impl Renderer {
             uniforms,
             view_group,
             scene: None,
+            staging_instances: Vec::new(),
             instance_count: 0,
             overlay,
             overlay_visible: false,
@@ -590,21 +592,21 @@ impl Renderer {
                 "molecular instances need {bytes} bytes, GPU buffer limit is {limit}"
             ));
         }
+        self.staging_instances.clear();
         if count == 0 {
             self.scene = None;
         } else {
-            let instances = primitives
-                .iter()
-                .copied()
-                .map(Instance::new)
-                .collect::<Result<Vec<_>, _>>()?;
+            self.staging_instances.reserve(primitives.len());
+            for &primitive in primitives {
+                self.staging_instances.push(Instance::new(primitive)?);
+            }
             let buffer = self
                 .scene
                 .get_or_insert_with(|| instance_buffer(device, bytes));
             if buffer.size() < bytes {
                 *buffer = instance_buffer(device, bytes);
             }
-            queue.write_buffer(buffer, 0, bytemuck::cast_slice(&instances));
+            queue.write_buffer(buffer, 0, bytemuck::cast_slice(&self.staging_instances));
         }
         self.instance_count = count;
         Ok(())
@@ -816,6 +818,7 @@ impl Renderer {
     pub fn clear_scene(&mut self) {
         self.outline.clear();
         self.scene = None;
+        self.staging_instances = Vec::new();
         self.sweeps = None;
         self.instance_count = 0;
         self.sweep_count = 0;

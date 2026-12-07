@@ -1593,7 +1593,7 @@ impl AxmolApp {
                 "Example: smooth all, 2, 5, pbc=0; then play 12.",
             ],
             "play" | "pause" => &[
-                "play [FPS]   play the active trajectory at FPS (default: current playback rate)",
+                "play [FPS]   play the active trajectory at FPS (initial: 30; then current playback rate)",
                 "pause [FRAME]   stop playback, optionally selecting a 1-based frame",
                 "Examples: play 12, or pause 40",
             ],

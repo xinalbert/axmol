@@ -69,7 +69,7 @@ pub(super) struct Playback {
 impl Default for Playback {
     fn default() -> Self {
         Self {
-            fps: 10,
+            fps: 30,
             playing: None,
             worker: None,
             pending: None,

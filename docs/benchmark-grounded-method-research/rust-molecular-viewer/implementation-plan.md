@@ -174,7 +174,9 @@ AMBER NetCDF（`.nc`）使用经典 CDF-1 或 CDF-2 容器及 AMBER 1.0 轨迹�
 
 AMBER ASCII（`.mdcrd`）在标题行后使用每行最多十个八列坐标字段，坐标单位为 Å。支持无盒、三值盒长和六值盒长与盒角，盒角使用度。三值盒沿用原始 GRO/PDB 的盒角。原结构缺少晶胞时会提示采用 90°。帧索引通过行布局定位，时间和模拟步号留空。文件不带原子数，用户需提供原子顺序一致的结构。桌面默认自动判定盒布局。若多种布局都可成立，可用 `attach_mdcrd --box none "trajectory.mdcrd"`、`--box lengths` 或 `--box lengths-angles` 指定。首版支持普通坐标轨迹，REMD 扩展、合并为一行的自由格式和 AMBER restart 不在支持范围内。 [cpptraj 读写实现](https://raw.githubusercontent.com/Amber-MD/cpptraj/master/src/Traj_AmberCoord.cpp) · [MDTraj 读写实现](https://raw.githubusercontent.com/mdtraj/mdtraj/master/mdtraj/formats/mdcrd.py) · [AMBER ASCII 回归](../../../crates/axmol-io/src/trajectory/mdcrd/tests.rs)
 
-多帧 XTC、TRR、DCD、AMBER NetCDF 和 AMBER ASCII 可用侧栏播放按钮或 `play [FPS]` 顺序播放，默认 10 FPS，可设 1–60 FPS。显示速率为上限，遇到较慢的读帧或绘制时等待。播放到末帧停止，再次播放从首帧开始。后台工作线程与手动切帧共用解码缓存，同时只预读下一帧。暂停、手动切帧或切换对象时废弃在途结果，读帧失败时停在已显示的帧。`--run` 脚本会等播放结束再执行下一条命令。 [播放与预读](../../../crates/axmol-app/src/playback.rs)
+多帧 XTC、TRR、DCD、AMBER NetCDF 和 AMBER ASCII 可用侧栏播放按钮或 `play [FPS]` 顺序播放，初始默认 30 FPS，可设 1–60 FPS，省略 FPS 时沿用上次设定。显示速率为上限，遇到较慢的读帧或绘制时等待。播放到末帧停止，再次播放从首帧开始。后台工作线程与手动切帧共用解码缓存，同时只预读下一帧。暂停、手动切帧或切换对象时废弃在途结果，读帧失败时停在已显示的帧。`--run` 脚本会等播放结束再执行下一条命令。 [播放与预读](../../../crates/axmol-app/src/playback.rs)
+
+2026-12-07 播放性能跟进已完成：对 326,525 原子、1001 帧实测 Release 原生程序并采样，缓存水分类、合并坐标／边界遍历、去除残基散列和单对象几何复制、复用 GPU 实例数组，并从单帧切片解码 smooth 磁盘坐标。原始 XTC 约 44 → 60 帧/s，smooth 会话约 18 → 28–36 帧/s；不同表示分别与自身基线比较。373 项工作区、79 项无桌面及三项 Metal 回归通过，两类同帧 PNG 均逐像素一致。窗口被系统遮挡，速率不代表屏幕实际呈现 FPS，smooth 仍有波动。 [测量条件、阶段基准与限制](playback-performance.md)
 
 `smooth selection, passes, window, first, last, ends, cutoff=..., pbc=...` 显式执行 PyMOL 式坐标窗口平均，默认值为 all/1/5/1/0/0/-1/1，不设置勾选控件。实现覆盖端点加权、循环、重复平均、跳跃 cutoff 和正交／三斜 PBC；缺失坐标保持缺失，逐帧元数据和原子身份保留。小记录使用内嵌副本，大索引轨迹使用有界帧缓存与无损磁盘轮次，不修改源文件。处理后播放、测量、导出及会话读取统一的新坐标；场景撤销按对象批次交换原始记录。大索引轨迹后台处理，支持进度、取消、版本核对与共享文件撤销，移除完整记录 32 MiB 和一亿采样限制；内嵌原始撤销数据仍受 32 MiB 合计预算约束。大 XTC 结果通过关联会话 1.26 和无损坐标附属文件恢复。多对象独立处理自己的帧范围和晶胞。 [平均算法](../../../crates/axmol-app/src/smooth.rs) · [桌面命令与撤销](../../../crates/axmol-app/src/trajectory_smooth.rs) · [用法与参数](../../user-guide/desktop-commands.md#轨迹播放与-smooth)
 

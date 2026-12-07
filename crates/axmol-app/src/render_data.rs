@@ -1,6 +1,6 @@
 //! World-space draw data shared by the desktop renderers.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 
 use axmol_core::{BondKind, BondOrder};
 
@@ -213,12 +213,13 @@ impl Overlay {
 pub fn primitives(mol: &Molecule, style: &Style, residue_slots: usize) -> Vec<Primitive> {
     let mut out = Vec::new();
     let stick_radius = style.stick_radius.max(0.02);
-    let mut joints = vec![None; mol.atoms.len()];
-    let mut bonded_residues = HashSet::new();
+    let mut joints = vec![false; mol.atoms.len()];
+    let mut bonded_residues = Vec::new();
     if mol.has_representation(style, Representation::Lines) {
         append_bond_lines(&mut out, mol, style, mol.atoms.len() + residue_slots);
     }
     if mol.has_representation(style, Representation::Sticks) {
+        bonded_residues = bonded_residue_flags(mol);
         let adjacency = if style.bond_display.valence != BondValence::Off
             && mol.bonds.iter().any(|bond| {
                 bond.kind == BondKind::Covalent
@@ -228,10 +229,6 @@ pub fn primitives(mol: &Molecule, style: &Style, residue_slots: usize) -> Vec<Pr
         } else {
             Vec::new()
         };
-        for bond in &mol.bonds {
-            bonded_residues.insert(mol.atoms[bond.a].residue_key);
-            bonded_residues.insert(mol.atoms[bond.b].residue_key);
-        }
         for (bond_index, bond) in mol.bonds.iter().enumerate() {
             if !mol.visible[bond.a]
                 || !mol.visible[bond.b]
@@ -247,8 +244,8 @@ pub fn primitives(mol: &Molecule, style: &Style, residue_slots: usize) -> Vec<Pr
                 color: mol.color[slot],
                 slot,
             });
-            for material in materials {
-                joints[material.slot] = Some(material);
+            for slot in slots {
+                joints[slot] = true;
             }
             let stick = BondStick {
                 ends: slots.map(|slot| mol.atoms[slot].pos),
@@ -268,28 +265,29 @@ pub fn primitives(mol: &Molecule, style: &Style, residue_slots: usize) -> Vec<Pr
         }
         let ball_radius = if mol.representation_at(style, Representation::Spheres, slot) {
             atom.vdw * style.sphere_scale.max(0.02)
-        } else if ((!bonded_residues.contains(&atom.residue_key)
-            || (mol.draw_unbonded_atoms && joints[slot].is_none()))
-            && mol.representation_at(style, Representation::Sticks, slot))
+        } else if (mol.representation_at(style, Representation::Sticks, slot)
+            && (!bonded_residues[representation::index(atom.residue_key)]
+                || (mol.draw_unbonded_atoms && !joints[slot])))
             || (mol.explicit_bond_table
                 && mol.bonds.is_empty()
                 && mol.representation_at(style, Representation::Lines, slot))
         {
             stick_radius
-        } else if atom.is_water_oxygen()
-            && mol.representation_at(style, Representation::WaterDots, slot)
+        } else if mol.representation_at(style, Representation::WaterDots, slot)
+            && atom.is_water_oxygen()
         {
             0.20
         } else {
             0.0
         };
-        if let Some(material) = joints[slot]
-            && stick_radius > ball_radius
-        {
+        if joints[slot] && stick_radius > ball_radius {
             out.push(Primitive::Sphere {
                 center: atom.pos,
                 radius: stick_radius,
-                material,
+                material: Material {
+                    color: mol.color[slot],
+                    slot,
+                },
             });
         }
         if ball_radius > 0.0 {
@@ -304,6 +302,25 @@ pub fn primitives(mol: &Molecule, style: &Style, residue_slots: usize) -> Vec<Pr
         }
     }
     out
+}
+
+fn bonded_residue_flags(mol: &Molecule) -> Vec<bool> {
+    // Residue ordinals are dense within this molecule's topology. A flag
+    // array avoids hashing every solvent bond and every atom each frame.
+    let count = mol
+        .atoms
+        .iter()
+        .map(|atom| atom.residue_key.get() as usize)
+        .max()
+        .unwrap_or(0);
+    let mut flags = vec![false; count];
+    // Include hidden/masked bonds so hiding a bond does not turn its residue
+    // into an unbonded residue and accidentally reveal isolated atoms.
+    for bond in &mol.bonds {
+        flags[representation::index(mol.atoms[bond.a].residue_key)] = true;
+        flags[representation::index(mol.atoms[bond.b].residue_key)] = true;
+    }
+    flags
 }
 
 // The three dashes in each half stay on their respective atom's side.
@@ -686,14 +703,16 @@ where
         let mut primitives = Vec::new();
         let mut offset = 0;
         for view in self.0.clone() {
-            let start = primitives.len();
-            primitives.extend(self::primitives(
-                view.molecule,
-                view.style,
-                view.residue_slots(),
-            ));
-            for primitive in &mut primitives[start..] {
-                primitive.offset_pick_slots(offset);
+            let mut object = self::primitives(view.molecule, view.style, view.residue_slots());
+            if offset != 0 {
+                for primitive in &mut object {
+                    primitive.offset_pick_slots(offset);
+                }
+            }
+            if primitives.is_empty() {
+                primitives = object;
+            } else {
+                primitives.extend(object);
             }
             offset += view.pick_slots();
         }

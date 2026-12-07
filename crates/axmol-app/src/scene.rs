@@ -42,6 +42,8 @@ pub struct AtomView {
     pub residue: i32,
     pub residue_key: ResidueKey,
     pub residue_name: String,
+    // Derived from immutable topology; frame changes only replace coordinates.
+    water_oxygen: bool,
     pub chain: char,
     pub chain_id: String,
 }
@@ -204,6 +206,8 @@ impl Molecule {
 
     /// Updates coordinates and presence from a frame in the same atom-slot order.
     pub fn update_frame_positions(&mut self, frame: &CoordinateFrame) {
+        let mut mn = [f32::MAX; 3];
+        let mut mx = [f32::MIN; 3];
         if frame.present().count_present() != self.atoms.len() {
             for atom in &mut self.atoms {
                 atom.present = false;
@@ -215,8 +219,14 @@ impl Molecule {
             let position = viewport_position(position);
             atom.present = position.is_some();
             atom.pos = position.unwrap_or_default();
+            if let Some(position) = position {
+                for k in 0..3 {
+                    mn[k] = mn[k].min(position[k]);
+                    mx[k] = mx[k].max(position[k]);
+                }
+            }
         }
-        self.refresh_bounds();
+        self.set_bounds(mn, mx);
     }
 
     pub fn from_frame(
@@ -241,6 +251,7 @@ impl Molecule {
                 .and_then(axmol_core::ResidueNumber::numeric)
                 .unwrap_or(0);
             let residue_name = res.map(|r| r.name().to_string()).unwrap_or_default();
+            let water_oxygen = z == 8 && crate::residue_class::is_water_residue(&residue_name);
             let chain_id = res
                 .and_then(|r| topo.chain(r.chain()))
                 .and_then(|c| c.auth_asym_id().or(c.label_asym_id()))
@@ -257,6 +268,7 @@ impl Molecule {
                 residue: residue_number,
                 residue_key: atom.residue(),
                 residue_name,
+                water_oxygen,
                 chain: chain_id.chars().next().unwrap_or('?'),
                 chain_id: chain_id.to_owned(),
             });
@@ -305,11 +317,6 @@ impl Molecule {
     }
 
     fn refresh_bounds(&mut self) {
-        if !self.atoms.iter().any(|atom| atom.present) {
-            self.center = [0.0; 3];
-            self.radius = 10.0;
-            return;
-        }
         let mut mn = [f32::MAX; 3];
         let mut mx = [f32::MIN; 3];
         for a in self.atoms.iter().filter(|atom| atom.present) {
@@ -317,6 +324,15 @@ impl Molecule {
                 mn[k] = mn[k].min(a.pos[k]);
                 mx[k] = mx[k].max(a.pos[k]);
             }
+        }
+        self.set_bounds(mn, mx);
+    }
+
+    fn set_bounds(&mut self, mn: [f32; 3], mx: [f32; 3]) {
+        if mn[0] > mx[0] {
+            self.center = [0.0; 3];
+            self.radius = 10.0;
+            return;
         }
         self.center = [
             (mn[0] + mx[0]) * 0.5,
@@ -398,7 +414,7 @@ impl Molecule {
 
 impl AtomView {
     pub fn is_water_oxygen(&self) -> bool {
-        self.z == 8 && crate::residue_class::is_water_residue(&self.residue_name)
+        self.water_oxygen
     }
 }
 

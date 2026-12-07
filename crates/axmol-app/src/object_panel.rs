@@ -2650,7 +2650,7 @@ mod tests {
         assert!(app.log.iter().any(|line| line == "> mouse editing"));
         assert!(app.log.iter().any(|line| line == "> sele mode atom"));
         assert!(app.log.iter().any(|line| line == "> frame 2"));
-        assert!(app.log.iter().any(|line| line == "> play 10"));
+        assert!(app.log.iter().any(|line| line == "> play 30"));
         assert!(app.log.iter().any(|line| line == "> pause 2"));
     }
 
