@@ -720,7 +720,9 @@ struct ObjectView<'a> {
 impl ObjectView<'_> {
     fn prepare_backbone(&mut self, document: &axmol_app::Document) {
         if self.backbone.is_none() {
-            *self.backbone = self.file.build_backbone(document, self.molecule);
+            *self.backbone = self
+                .file
+                .build_backbone(document, self.molecule, self.style);
         }
     }
 

@@ -420,11 +420,39 @@ help set surface_color
 | 作用范围 | 参数与目标 |
 | --- | --- |
 | 整个视口 | `orthoscopic`、`fov`、`bg_rgb`、`ambient`、`direct`、`reflect`、`specular`、`shininess`。省略目标。 |
-| 整个对象 | `line_width`、`stick_radius`、`sphere_scale`、表面参数、键显示样式和标签样式。默认作用于活动对象，也可指定 `active`、对象名、`#ID`、组名或 `all`。组和 `all` 包含当前已载入的隐藏对象。 |
+| 整个对象 | `line_width`、`stick_radius`、`sphere_scale`、Cartoon、Sticks、Spheres、表面、键显示和标签样式。默认作用于活动对象，也可指定 `active`、对象名、`#ID`、组名或 `all`。组和 `all` 包含当前已载入的隐藏对象。 |
 
 对象设置跨帧保留。显式 `state` 支持 0，表示对象级设置。按帧、按原子和按键的设置会返回诊断。控制台 `undo` 和 `redo` 与 Edit 菜单使用相同的编辑顺序，一次命令修改多个对象只占一步。用 `help set NAME` 查看参数范围、默认值和示例。
 
 `surface_color` 只改变表面材质。设为 `auto` 或执行 `unset surface_color` 可恢复按链或显式原子颜色。表面参数通过 GPU 分子视口生效。`transparency` 和 `surface_opacity` 互为补数，例如透明度 0.25 等于不透明度 0.75。`bg_rgb` 只影响应用内预览，分子 PNG 的空白区域保持透明。
+
+## Cartoon、Sticks 与 Spheres 参数
+
+从 **Representation → Show Representation Settings** 打开面板，展开对应表示即可调节当前对象。滑块实时预览，释放后生成一条可重放的命令。控制台可用对象名、对象组或 `all` 一次调节多份结构。
+
+| 表示 | 参数 |
+| --- | --- |
+| Cartoon · α 螺旋 | `cartoon_oval_length` 为截面半宽，`cartoon_oval_width` 为半厚度。两项都以 Å 为单位。`cartoon_round_helices` 让截面绕局部螺旋轴转动。 |
+| Cartoon · β 链与 loop | `cartoon_rect_length` 和 `cartoon_rect_width` 分别控制 β 链截面的半宽和半厚度。`cartoon_flat_sheets` 平滑 β 链中心线。AXMol 的 `cartoon_rectangular_sheets` 切换矩形截面，`cartoon_fancy_sheets` 切换末端箭头。`cartoon_loop_radius` 控制蛋白 loop 的半径。尺寸范围为 0.01–5 Å。 |
+| Sticks | `stick_radius` 控制棒半径，单位为 Å。`stick_ball` 启用可调原子球，`stick_ball_ratio` 为球半径与棒半径之比，范围为 0.05–10。`stick_valence_scale` 同时缩放多重键的棒半径和间距，范围为 0.25–3，默认 1。 |
+| Lines | `line_width` 控制屏幕线宽，`line_color` 可指定颜色或用 `auto` 恢复底层配色。`valence_mode` 选择多重键线的位置，`valence_size` 控制分子空间偏移。 |
+| Spheres | `sphere_scale` 为相对于原子半径的倍率。 |
+| 三种表示的颜色与透明度 | 分别用 `cartoon_color`、`stick_color`、`sphere_color` 设置颜色。用 `auto` 恢复底层配色。`cartoon_transparency`、`stick_transparency`、`sphere_transparency` 的范围均为 0–1。0 为不透明，1 为不可见。 |
+
+```text
+show cartoon
+set cartoon_round_helices, on
+set cartoon_flat_sheets, on
+set cartoon_rectangular_sheets, on
+set cartoon_rect_width, 0.18
+set cartoon_loop_radius, 0.18
+set stick_ball, on, ligand
+set stick_ball_ratio, 1.6, ligand
+set sphere_color, cyan, ligand
+set sphere_transparency, 0.35, ligand
+```
+
+Cartoon 的尺寸与样式参数作用于蛋白，颜色与透明度同时适用于蛋白和核酸 cartoon。开启部分透明需要支持浮点混合的 GPU。透明度进入分子 PNG 的 alpha 通道。低于 1 的透明表示仍可拾取。表示设置随 `.axmol` 会话保存。
 
 ## 视口光照与背景
 
@@ -584,11 +612,26 @@ Sticks 和 lines 都显示已知的双键、三键和芳香键。Sticks 默认�
 | --- | --- |
 | `set bond_valence offset` | 默认 sticks 样式，双键与芳香键使用一根主杆和一根偏移细杆 |
 | `set bond_valence symmetric` | sticks 的多重键使用等粗且对称的平行杆 |
-| `set bond_valence off` | sticks 与 lines 的共价键统一显示一条 |
+| `set valence, 0` / `set valence, 1` | 关闭多重键显示或恢复默认的多重键样式，等价于 `bond_valence off` / `bond_valence offset` |
 | `set aromatic_style solid` / `set aromatic_style dashed` | 切换芳香键附加线的线型 |
 | `set bond_spacing 1.5` | 将附加线间距调为默认的 1.5 倍，范围 0.5–3.0 |
+| `set valence_mode, auto` | Lines 按原有屏幕间距排布，新对象和旧版会话默认采用此项 |
+| `set valence_mode, 0` | Lines 按分子空间坐标对称排布双键和三键 |
+| `set valence_mode, 1` | Lines 在识别到的五元或六元环内偏移双键的附加线，其他双键仍居中 |
+| `set valence_size, 0.10` | 设置 Lines 在模式 0 或 1 的偏移基准，单位 Å，范围 0.01–0.5，默认 0.06 |
 
-设置默认作用于活动对象，也可指定对象、组或 `all`，并随 `.axmol` 会话保存。用 `help set bond_valence` 查看参数。
+在 Lines 模式 0 和 1 下，已识别环的芳香附加线均绘制于环内。`line_width` 使用屏幕像素，`valence_size` 描述模型内的距离。单双键交替的 Kekulé 样式与离域芳香样式由导入后的键级决定。
+
+```text
+show lines
+set valence, 1
+set valence_mode, 1
+set valence_size, 0.10
+set line_width, 2
+set line_color, cyan
+```
+
+可从 **Representation → Show Representation Settings** 的 **Bond order**、**Sticks** 和 **Lines** 区域调整这些参数。设置默认作用于活动对象，也可指定对象、组或 `all`，并随 `.axmol` 会话保存。
 
 ### 使用本地 CCD 补齐组件键
 

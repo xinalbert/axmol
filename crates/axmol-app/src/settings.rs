@@ -10,7 +10,11 @@ use crate::{
     appearance::{Appearance, Light, Lighting},
     command::{Command, SceneTarget, rgb_text},
     object_tree::{LabelStyle, NodeId},
-    scene::{AromaticStyle, BondDisplay, BondValence, Camera, ProjectionMode, Style},
+    scene::RepresentationStyles,
+    scene::{
+        AromaticStyle, BondAppearance, BondDisplay, BondValence, Camera, LineValenceMode,
+        ProjectionMode, Style,
+    },
     surface::{GAUSSIAN_ISO_RANGE, GAUSSIAN_SCALE_RANGE},
 };
 
@@ -19,6 +23,14 @@ enum Property {
         read: fn(&Style) -> f32,
         write: fn(&mut Style, f32),
         range: RangeInclusive<f32>,
+    },
+    Toggle {
+        read: fn(&Style) -> bool,
+        write: fn(&mut Style, bool),
+    },
+    MaterialColor {
+        read: fn(&Style) -> Option<[f32; 3]>,
+        write: fn(&mut Style, Option<[f32; 3]>),
     },
     Light(Light),
     Fov,
@@ -29,6 +41,7 @@ enum Property {
     LabelColor,
     LabelSize,
     BondValence,
+    LineValenceMode,
     Aromatic,
 }
 
@@ -40,13 +53,44 @@ pub(super) struct Setting {
 }
 
 macro_rules! number {
-    ($field:ident, $range:expr, $description:literal, $example:literal) => {
+    ($($field:ident).+, $range:expr, $description:literal, $example:literal) => {
+        number!(stringify!($($field).+), $($field).+, $range, $description, $example)
+    };
+    ($name:expr, $($field:ident).+, $range:expr, $description:literal, $example:literal) => {
         Setting {
-            name: stringify!($field),
+            name: $name,
             property: Property::Number {
-                read: |style| style.$field,
-                write: |style, value| style.$field = value,
+                read: |style| style.$($field).+,
+                write: |style, value| style.$($field).+ = value,
                 range: $range,
+            },
+            description: $description,
+            example: $example,
+        }
+    };
+}
+
+macro_rules! toggle {
+    ($name:literal, $($field:ident).+, $description:literal, $example:literal) => {
+        Setting {
+            name: $name,
+            property: Property::Toggle {
+                read: |style| style.representation_styles.$($field).+,
+                write: |style, value| style.representation_styles.$($field).+ = value,
+            },
+            description: $description,
+            example: $example,
+        }
+    };
+}
+
+macro_rules! material_color {
+    ($name:literal, $material:ident, $description:literal, $example:literal) => {
+        Setting {
+            name: $name,
+            property: Property::MaterialColor {
+                read: |style| style.representation_styles.$material.color,
+                write: |style, value| style.representation_styles.$material.color = value,
             },
             description: $description,
             example: $example,
@@ -103,6 +147,28 @@ pub(super) static SETTINGS: &[Setting] = &[
         "Line width in viewport pixels.",
         "set line_width, 3"
     ),
+    Setting {
+        name: "line_color",
+        property: Property::MaterialColor {
+            read: |style| style.bond_appearance.line_color,
+            write: |style, value| style.bond_appearance.line_color = value,
+        },
+        description: "Uniform line color. auto restores atom colors.",
+        example: "set line_color, cyan, ligand",
+    },
+    Setting {
+        name: "valence_mode",
+        property: Property::LineValenceMode,
+        description: "Lines multiple-bond layout. auto uses screen spacing, 0 centers double bonds, 1 offsets the secondary stroke inside rings.",
+        example: "set valence_mode, 1, ligand",
+    },
+    number!(
+        "valence_size",
+        bond_appearance.line_valence_size,
+        BondAppearance::LINE_SIZE,
+        "Line valence half-spacing in Å when valence_mode is 0 or 1.",
+        "set valence_size, 0.1, ligand"
+    ),
     number!(
         stick_radius,
         f32::MIN_POSITIVE..=f32::MAX,
@@ -110,10 +176,128 @@ pub(super) static SETTINGS: &[Setting] = &[
         "set stick_radius, 0.22, ligand"
     ),
     number!(
+        "stick_valence_scale",
+        bond_appearance.stick_valence_scale,
+        BondAppearance::STICK_SCALE,
+        "Scale the thickness and displacement of multiple-bond sticks.",
+        "set stick_valence_scale, 1.2, ligand"
+    ),
+    number!(
         sphere_scale,
         f32::MIN_POSITIVE..=f32::MAX,
         "Multiplier for atom sphere radii.",
         "set sphere_scale, 0.5, #2"
+    ),
+    number!(
+        "stick_ball_ratio",
+        representation_styles.stick_ball_ratio,
+        RepresentationStyles::STICK_BALL_RATIO,
+        "Ball radius as a multiple of stick radius.",
+        "set stick_ball_ratio, 1.6"
+    ),
+    number!(
+        "cartoon_oval_length",
+        representation_styles.cartoon.oval_length,
+        RepresentationStyles::CARTOON_SIZE,
+        "Helix cross-section half-width in Å.",
+        "set cartoon_oval_length, 1.1"
+    ),
+    number!(
+        "cartoon_oval_width",
+        representation_styles.cartoon.oval_width,
+        RepresentationStyles::CARTOON_SIZE,
+        "Helix cross-section half-thickness in Å.",
+        "set cartoon_oval_width, 0.25"
+    ),
+    number!(
+        "cartoon_rect_length",
+        representation_styles.cartoon.rect_length,
+        RepresentationStyles::CARTOON_SIZE,
+        "Strand cross-section half-width in Å.",
+        "set cartoon_rect_length, 0.95"
+    ),
+    number!(
+        "cartoon_rect_width",
+        representation_styles.cartoon.rect_width,
+        RepresentationStyles::CARTOON_SIZE,
+        "Strand cross-section half-thickness in Å.",
+        "set cartoon_rect_width, 0.18"
+    ),
+    number!(
+        "cartoon_loop_radius",
+        representation_styles.cartoon.loop_radius,
+        RepresentationStyles::CARTOON_SIZE,
+        "Protein loop radius in Å.",
+        "set cartoon_loop_radius, 0.18"
+    ),
+    toggle!(
+        "stick_ball",
+        stick_ball,
+        "Show sticks with adjustable balls at atom centers.",
+        "set stick_ball, on"
+    ),
+    toggle!(
+        "cartoon_round_helices",
+        cartoon.round_helices,
+        "Orient helical ribbons around the local helix axis.",
+        "set cartoon_round_helices, on"
+    ),
+    toggle!(
+        "cartoon_flat_sheets",
+        cartoon.flat_sheets,
+        "Smooth the centerline inside each strand.",
+        "set cartoon_flat_sheets, on"
+    ),
+    toggle!(
+        "cartoon_rectangular_sheets",
+        cartoon.rectangular_sheets,
+        "Use a rectangular cross-section for strands.",
+        "set cartoon_rectangular_sheets, on"
+    ),
+    toggle!(
+        "cartoon_fancy_sheets",
+        cartoon.fancy_sheets,
+        "Draw arrowheads at strand ends.",
+        "set cartoon_fancy_sheets, on"
+    ),
+    material_color!(
+        "stick_color",
+        stick_material,
+        "Uniform stick color. Use auto for the existing atom or residue color.",
+        "set stick_color, cyan"
+    ),
+    number!(
+        "stick_transparency",
+        representation_styles.stick_material.transparency,
+        0.0..=1.0,
+        "Stick transparency, from opaque (0) to invisible (1).",
+        "set stick_transparency, 0.4"
+    ),
+    material_color!(
+        "sphere_color",
+        sphere_material,
+        "Uniform sphere color. Use auto for the existing atom or residue color.",
+        "set sphere_color, cyan"
+    ),
+    number!(
+        "sphere_transparency",
+        representation_styles.sphere_material.transparency,
+        0.0..=1.0,
+        "Sphere transparency, from opaque (0) to invisible (1).",
+        "set sphere_transparency, 0.4"
+    ),
+    material_color!(
+        "cartoon_color",
+        cartoon_material,
+        "Uniform cartoon color. Use auto for the existing atom or residue color.",
+        "set cartoon_color, cyan"
+    ),
+    number!(
+        "cartoon_transparency",
+        representation_styles.cartoon_material.transparency,
+        0.0..=1.0,
+        "Cartoon transparency, from opaque (0) to invisible (1).",
+        "set cartoon_transparency, 0.4"
     ),
     number!(
         surface_spacing,
@@ -176,6 +360,12 @@ pub(super) static SETTINGS: &[Setting] = &[
         example: "set bond_valence, symmetric, ligand",
     },
     Setting {
+        name: "valence",
+        property: Property::BondValence,
+        description: "Alias for bond_valence. 1 enables offset valence and 0 draws one stroke per covalent bond.",
+        example: "set valence, 1, ligand",
+    },
+    Setting {
         name: "aromatic_style",
         property: Property::Aromatic,
         description: "Secondary aromatic stroke. dashed or solid.",
@@ -206,6 +396,7 @@ pub(super) enum Value {
     Color([f32; 3]),
     Auto,
     Valence(BondValence),
+    LineValenceMode(LineValenceMode),
     Aromatic(AromaticStyle),
 }
 
@@ -220,6 +411,11 @@ impl fmt::Display for Value {
                 BondValence::Offset => "offset",
                 BondValence::Symmetric => "symmetric",
                 BondValence::Off => "off",
+            }),
+            Self::LineValenceMode(mode) => f.write_str(match mode {
+                LineValenceMode::Screen => "auto",
+                LineValenceMode::Symmetric => "0",
+                LineValenceMode::Offset => "1",
             }),
             Self::Aromatic(mode) => f.write_str(match mode {
                 AromaticStyle::Dashed => "dashed",
@@ -242,10 +438,15 @@ impl Setting {
 
     pub(super) fn values(&self) -> &'static [&'static str] {
         match self.property {
-            Property::Orthoscopic => &["0", "1", "off", "on", "false", "true"],
-            Property::BondValence => &["offset", "symmetric", "off"],
+            Property::Orthoscopic | Property::Toggle { .. } => {
+                &["0", "1", "off", "on", "false", "true"]
+            }
+            Property::BondValence => &["offset", "symmetric", "off", "0", "1"],
+            Property::LineValenceMode => &["auto", "0", "1"],
             Property::Aromatic => &["dashed", "solid"],
-            Property::SurfaceColor | Property::LabelSize => &["auto"],
+            Property::SurfaceColor | Property::MaterialColor { .. } | Property::LabelSize => {
+                &["auto"]
+            }
             _ => &[],
         }
     }
@@ -253,7 +454,10 @@ impl Setting {
     pub(super) fn takes_color(&self) -> bool {
         matches!(
             self.property,
-            Property::Background | Property::SurfaceColor | Property::LabelColor
+            Property::Background
+                | Property::SurfaceColor
+                | Property::MaterialColor { .. }
+                | Property::LabelColor
         )
     }
 
@@ -267,7 +471,24 @@ impl Setting {
     fn needs_object(&self) -> bool {
         matches!(
             self.property,
-            Property::SurfaceColor | Property::LabelColor | Property::LabelSize
+            Property::SurfaceColor
+                | Property::MaterialColor { .. }
+                | Property::LabelColor
+                | Property::LabelSize
+        ) || self.affects_cartoon_geometry()
+            || self.name.starts_with("stick_ball")
+            || self.is_representation_transparency()
+    }
+
+    fn affects_cartoon_geometry(&self) -> bool {
+        self.name.starts_with("cartoon_")
+            && !matches!(self.name, "cartoon_color" | "cartoon_transparency")
+    }
+
+    fn is_representation_transparency(&self) -> bool {
+        matches!(
+            self.name,
+            "stick_transparency" | "sphere_transparency" | "cartoon_transparency"
         )
     }
 
@@ -302,7 +523,9 @@ impl Setting {
             Property::Light(Light::Shininess) => Ok(Value::Number(number()?.max(0.0))),
             Property::Light(_) => Ok(Value::Number(number()?)),
             Property::Transparency => bounded(&(0.0..=1.0)),
-            Property::LabelSize | Property::SurfaceColor if input.eq_ignore_ascii_case("auto") => {
+            Property::LabelSize | Property::SurfaceColor | Property::MaterialColor { .. }
+                if input.eq_ignore_ascii_case("auto") =>
+            {
                 Ok(Value::Auto)
             }
             Property::LabelSize => bounded(&LabelStyle::SIZE_RANGE),
@@ -311,14 +534,16 @@ impl Setting {
                 Err(error) => Err(error),
                 _ => Err("expected a background color".into()),
             },
-            Property::SurfaceColor | Property::LabelColor => {
+            Property::SurfaceColor | Property::MaterialColor { .. } | Property::LabelColor => {
                 crate::color_input::parse(input).map(Value::Color)
             }
-            Property::Orthoscopic => match input.to_ascii_lowercase().as_str() {
-                "1" | "true" | "on" | "yes" => Ok(Value::Bool(true)),
-                "0" | "false" | "off" | "no" => Ok(Value::Bool(false)),
-                _ => Err("expected 0 or 1, off or on, false or true".into()),
-            },
+            Property::Orthoscopic | Property::Toggle { .. } => {
+                match input.to_ascii_lowercase().as_str() {
+                    "1" | "true" | "on" | "yes" => Ok(Value::Bool(true)),
+                    "0" | "false" | "off" | "no" => Ok(Value::Bool(false)),
+                    _ => Err("expected 0 or 1, off or on, false or true".into()),
+                }
+            }
             Property::BondValence => {
                 Ok(Value::Valence(match input.to_ascii_lowercase().as_str() {
                     "1" | "on" | "offset" => BondValence::Offset,
@@ -327,6 +552,14 @@ impl Setting {
                     _ => return Err("expected offset, symmetric, or off".into()),
                 }))
             }
+            Property::LineValenceMode => Ok(Value::LineValenceMode(
+                match input.to_ascii_lowercase().as_str() {
+                    "auto" => LineValenceMode::Screen,
+                    "0" | "symmetric" => LineValenceMode::Symmetric,
+                    "1" | "offset" => LineValenceMode::Offset,
+                    _ => return Err("expected auto, 0 (symmetric), or 1 (offset)".into()),
+                },
+            )),
             Property::Aromatic => Ok(Value::Aromatic(match input.to_ascii_lowercase().as_str() {
                 "dashed" => AromaticStyle::Dashed,
                 "solid" => AromaticStyle::Solid,
@@ -344,6 +577,8 @@ impl Setting {
     fn read(&self, camera: &Camera, style: &Style, labels: LabelStyle) -> Value {
         match self.property {
             Property::Number { read, .. } => Value::Number(read(style)),
+            Property::Toggle { read, .. } => Value::Bool(read(style)),
+            Property::MaterialColor { read, .. } => read(style).map_or(Value::Auto, Value::Color),
             Property::Light(field) => Value::Number(field.value(style)),
             Property::Fov => Value::Number(camera.fov_deg),
             Property::Orthoscopic => Value::Bool(!camera.projection.is_perspective()),
@@ -353,6 +588,9 @@ impl Setting {
             Property::LabelColor => Value::Color(labels.color),
             Property::LabelSize => labels.size.map_or(Value::Auto, Value::Number),
             Property::BondValence => Value::Valence(style.bond_display.valence),
+            Property::LineValenceMode => {
+                Value::LineValenceMode(style.bond_appearance.line_valence_mode)
+            }
             Property::Aromatic => Value::Aromatic(style.bond_display.aromatic),
         }
     }
@@ -360,6 +598,11 @@ impl Setting {
     fn write(&self, value: Value, camera: &mut Camera, style: &mut Style, labels: &mut LabelStyle) {
         match (&self.property, value) {
             (Property::Number { write, .. }, Value::Number(value)) => write(style, value),
+            (Property::Toggle { write, .. }, Value::Bool(value)) => write(style, value),
+            (Property::MaterialColor { write, .. }, Value::Color(value)) => {
+                write(style, Some(value));
+            }
+            (Property::MaterialColor { write, .. }, Value::Auto) => write(style, None),
             (Property::Light(field), Value::Number(value)) => field.apply(style, value),
             (Property::Fov, Value::Number(value)) => camera.fov_deg = value,
             (Property::Orthoscopic, Value::Bool(on)) => {
@@ -376,6 +619,9 @@ impl Setting {
             (Property::LabelSize, Value::Number(value)) => labels.size = Some(value),
             (Property::LabelSize, Value::Auto) => labels.size = None,
             (Property::BondValence, Value::Valence(mode)) => style.bond_display.valence = mode,
+            (Property::LineValenceMode, Value::LineValenceMode(mode)) => {
+                style.bond_appearance.line_valence_mode = mode;
+            }
             (Property::Aromatic, Value::Aromatic(mode)) => style.bond_display.aromatic = mode,
             _ => unreachable!("a parsed setting value has the type declared by its setting"),
         }
@@ -462,6 +708,7 @@ impl<'a> SettingCommand<'a> {
                     && matches!(
                         setting.property,
                         Property::Orthoscopic
+                            | Property::Toggle { .. }
                             | Property::Number { .. }
                             | Property::Fov
                             | Property::Light(_)
@@ -522,7 +769,7 @@ impl<'a> SettingCommand<'a> {
         })
     }
 
-    fn set(setting: &'static Setting, value: Value) -> Self {
+    pub(super) fn set(setting: &'static Setting, value: Value) -> Self {
         Self {
             setting,
             action: Action::Set(value),
@@ -618,9 +865,21 @@ impl<'a> SettingCommand<'a> {
                 || matches!(self.setting.property, Property::Transparency))
             && number > 0.0
             && number < 1.0
-            && app.viewport.supports_surface_transparency() == Some(false)
+            && app.viewport.supports_transparency() == Some(false)
         {
             return Err("surface transparency is unavailable on the active GPU adapter".into());
+        }
+
+        if let Value::Number(number) = value
+            && self.setting.is_representation_transparency()
+            && number > 0.0
+            && number < 1.0
+            && !app.viewport.supports_transparency().unwrap_or(false)
+        {
+            return Err(
+                "partial representation transparency requires a GPU with transparency support"
+                    .into(),
+            );
         }
 
         // Save the canonical opacity value so repeated undo and redo are exact.
@@ -671,6 +930,13 @@ impl SettingPatch {
             app.write_setting(self.setting, *target, *value)?;
             *value = previous;
         }
+        if self.setting.affects_cartoon_geometry() && app.viewport.gpu_enabled() {
+            for object in &mut app.other_objects {
+                if app.object_tree.visible(object.file.node) {
+                    object.prepare_backbone(&app.document);
+                }
+            }
+        }
         self.setting.invalidate(app);
         Ok(())
     }
@@ -713,16 +979,19 @@ impl AxmolApp {
         let mut unused_labels = LabelStyle::default();
         if let Some(id) = target {
             let labels = &mut self.object_tree.node_mut(id)?.label_style;
-            let style = if self.loaded.as_ref().is_some_and(|file| file.node == id) {
-                &mut self.style
+            let (style, backbone) = if self.loaded.as_ref().is_some_and(|file| file.node == id) {
+                (&mut self.style, &mut self.backbone)
             } else {
-                &mut self
+                let object = self
                     .other_objects
                     .iter_mut()
                     .find(|object| object.file.node == id)
-                    .ok_or("setting target has no desktop source")?
-                    .style
+                    .ok_or("setting target has no desktop source")?;
+                (&mut object.style, &mut object.backbone)
             };
+            if setting.affects_cartoon_geometry() {
+                *backbone = None;
+            }
             setting.write(value, &mut self.cam, style, labels);
         } else {
             setting.write(value, &mut self.cam, &mut self.style, &mut unused_labels);

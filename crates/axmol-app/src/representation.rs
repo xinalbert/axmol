@@ -10,7 +10,11 @@ use axmol_core::{
 };
 use axmol_io::{ImportedStructure, SecondaryStructureKind};
 
-use crate::{render_data::Point, residue_class::is_protein_residue, scene::Molecule};
+use crate::{
+    render_data::Point,
+    residue_class::is_protein_residue,
+    scene::{CartoonStyle, Molecule},
+};
 
 const SAMPLES: u16 = 8;
 const MAX_SPANS: usize = 250_000;
@@ -22,6 +26,7 @@ pub struct Ring {
     pub up: Point,
     pub radii: [f32; 2],
     pub putty_radius: f32,
+    pub rectangularity: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -35,6 +40,7 @@ pub struct Span {
 #[derive(Default)]
 pub struct Backbone {
     pub rings: Vec<Ring>,
+    pub cartoon_rings: Vec<Ring>,
     pub spans: Vec<Span>,
     pub anchors: Vec<Option<usize>>,
     pub bases: Vec<nucleic::Base>,
@@ -85,10 +91,28 @@ impl Backbone {
 
     pub fn build_frame(
         structure: &ImportedStructure,
+        frame_index: usize,
+        frame_data: &CoordinateFrame,
+        mol: &Molecule,
+        dssp: Option<&dssp::Assignment>,
+    ) -> Result<Self, String> {
+        Self::build_styled_frame(
+            structure,
+            frame_index,
+            frame_data,
+            mol,
+            dssp,
+            CartoonStyle::default(),
+        )
+    }
+
+    pub fn build_styled_frame(
+        structure: &ImportedStructure,
         frame: usize,
         frame_data: &CoordinateFrame,
         mol: &Molecule,
         dssp: Option<&dssp::Assignment>,
+        style: CartoonStyle,
     ) -> Result<Self, String> {
         let topology = structure.topology();
         let mut backbone = Self {
@@ -146,7 +170,7 @@ impl Backbone {
             for &residue in residues.iter() {
                 let key = residue.key();
                 let Some(guide) = guides[index(key)] else {
-                    backbone.append_run(&run, mol, &shapes, &putty)?;
+                    backbone.append_run(&run, mol, &shapes, &putty, style)?;
                     run.clear();
                     continue;
                 };
@@ -161,12 +185,12 @@ impl Backbone {
                             mol,
                         ))
                 {
-                    backbone.append_run(&run, mol, &shapes, &putty)?;
+                    backbone.append_run(&run, mol, &shapes, &putty, style)?;
                     run.clear();
                 }
                 run.push((residue, guide));
             }
-            backbone.append_run(&run, mol, &shapes, &putty)?;
+            backbone.append_run(&run, mol, &shapes, &putty, style)?;
         }
         nucleic::append(
             &mut backbone,
@@ -185,6 +209,7 @@ impl Backbone {
         mol: &Molecule,
         shapes: &[Option<Annotation>],
         putty: &[f32],
+        style: CartoonStyle,
     ) -> Result<(), String> {
         let edges = run.len().saturating_sub(1);
         if edges == 0 {
@@ -195,65 +220,176 @@ impl Backbone {
                 "protein backbone exceeds {MAX_SPANS} sampled spans"
             ));
         }
-        let position = |i: usize| mol.atoms[run[i].1.ca].pos;
-        let shape = |i: usize| shapes[index(run[i].0.key())];
-        let strand_end = |i: usize| {
-            i > 0
-                && shape(i).is_some_and(|annotation| {
-                    annotation.last
-                        && annotation.kind == SecondaryStructureKind::Strand
-                        && shape(i - 1)
-                            .is_some_and(|previous| previous.segment == annotation.segment)
-                })
-        };
-        let mut previous_frame = None;
         for i in 0..edges {
-            let start = position(i);
-            let end = position(i + 1);
-            let putty_start = putty[index(run[i].0.key())];
-            let putty_end = putty[index(run[i + 1].0.key())];
-            let previous = (i > 0).then(|| position(i - 1));
-            let next = (i + 2 < run.len()).then(|| position(i + 2));
-            let tangents = [
-                spline_tangent(previous, start, end),
-                scale(spline_tangent(next, end, start), -1.0),
-            ];
-            let last_step = if i + 1 == edges { SAMPLES } else { SAMPLES - 1 };
-            for step in 0..=last_step {
-                let t = f32::from(step) / f32::from(SAMPLES);
-                let (center, tangent) = sample([start, end], tangents, t);
-                let owner = i + usize::from(step >= SAMPLES / 2);
-                let hint = run[owner].1.orientation(mol);
-                let right = transported_right(tangent, previous_frame, hint);
-                let up = unit(cross(tangent, right)).unwrap_or_else(|| perpendicular(tangent));
-                previous_frame = Some((tangent, right));
-                let radii = profile(
-                    shape(i),
-                    shape(i + 1),
-                    strand_end(i),
-                    strand_end(i + 1),
-                    i + 1 == edges,
-                    t,
-                );
-                if step < SAMPLES {
-                    self.spans.push(Span {
-                        first_ring: self.rings.len(),
-                        owner: run[owner].0.key(),
-                        trace_only: run[owner].1.trace_only(),
-                        nucleic: false,
-                    });
-                }
-                self.rings.push(Ring {
-                    center,
-                    right,
-                    up,
-                    radii,
-                    putty_radius: (putty_end - putty_start).mul_add(t, putty_start),
+            for step in 0..SAMPLES {
+                let owner = run[i + usize::from(step >= SAMPLES / 2)];
+                self.spans.push(Span {
+                    first_ring: self.rings.len() + i * usize::from(SAMPLES) + usize::from(step),
+                    owner: owner.0.key(),
+                    trace_only: owner.1.trace_only(),
+                    nucleic: false,
                 });
             }
         }
+        sample_run(
+            &mut self.rings,
+            run,
+            mol,
+            shapes,
+            putty,
+            CartoonStyle::default(),
+        );
+        if style != CartoonStyle::default() {
+            sample_run(&mut self.cartoon_rings, run, mol, shapes, putty, style);
+        }
         Ok(())
     }
+}
+
+fn sample_run(
+    rings: &mut Vec<Ring>,
+    run: &[(&Residue, Guide<'_>)],
+    mol: &Molecule,
+    shapes: &[Option<Annotation>],
+    putty: &[f32],
+    style: CartoonStyle,
+) {
+    let edges = run.len() - 1;
+    let anchor = |i: usize| mol.atoms[run[i].1.ca].pos;
+    let shape = |i: usize| shapes[index(run[i].0.key())];
+    let same_segment = |i, j| {
+        shape(i)
+            .zip(shape(j))
+            .is_some_and(|(a, b)| a.segment == b.segment)
+    };
+    let position = |i: usize| {
+        if style.flat_sheets
+            && i > 0
+            && i < edges
+            && shape(i).is_some_and(|a| a.kind == SecondaryStructureKind::Strand)
+            && same_segment(i - 1, i)
+            && same_segment(i, i + 1)
+        {
+            return add(
+                scale(anchor(i), 0.5),
+                scale(add(anchor(i - 1), anchor(i + 1)), 0.25),
+            );
+        }
+        anchor(i)
+    };
+    let helix_axis = |i| {
+        if style.round_helices && shape(i).is_some_and(|a| a.kind == SecondaryStructureKind::Helix)
+        {
+            round_helix_axis(i, edges, anchor, same_segment)
+        } else {
+            None
+        }
+    };
+    let strand_end = |i: usize| {
+        style.fancy_sheets
+            && i > 0
+            && shape(i).is_some_and(|annotation| {
+                annotation.last
+                    && annotation.kind == SecondaryStructureKind::Strand
+                    && shape(i - 1).is_some_and(|previous| previous.segment == annotation.segment)
+            })
+    };
+    let rectangularity = |i| {
+        f32::from(u8::from(
+            style.rectangular_sheets
+                && shape(i).is_some_and(|a| a.kind == SecondaryStructureKind::Strand),
+        ))
+    };
+    let mut previous_frame = None;
+    for i in 0..edges {
+        let start = position(i);
+        let end = position(i + 1);
+        let putty_start = putty[index(run[i].0.key())];
+        let putty_end = putty[index(run[i + 1].0.key())];
+        let previous = (i > 0).then(|| position(i - 1));
+        let next = (i + 2 < run.len()).then(|| position(i + 2));
+        let tangents = [
+            spline_tangent(previous, start, end),
+            scale(spline_tangent(next, end, start), -1.0),
+        ];
+        let helix_directions = [helix_axis(i), helix_axis(i + 1)];
+        let [rect_start, rect_end] = [rectangularity(i), rectangularity(i + 1)];
+        let last_step = if i + 1 == edges { SAMPLES } else { SAMPLES - 1 };
+        for step in 0..=last_step {
+            let t = f32::from(step) / f32::from(SAMPLES);
+            let (center, tangent) = sample([start, end], tangents, t);
+            let owner = i + usize::from(step >= SAMPLES / 2);
+            let hint = run[owner].1.orientation(mol);
+            let transported = transported_right(tangent, previous_frame, hint);
+            let right = round_helix_right(helix_directions, t, tangent, transported);
+            let up = unit(cross(tangent, right)).unwrap_or_else(|| perpendicular(tangent));
+            previous_frame = Some((tangent, right));
+            let radii = profile(
+                [shape(i), shape(i + 1)],
+                [strand_end(i), strand_end(i + 1)],
+                i + 1 == edges,
+                t,
+                style,
+            );
+            rings.push(Ring {
+                center,
+                right,
+                up,
+                radii,
+                putty_radius: (putty_end - putty_start).mul_add(t, putty_start),
+                rectangularity: (rect_end - rect_start).mul_add(t, rect_start),
+            });
+        }
+    }
+}
+
+fn round_helix_axis(
+    i: usize,
+    edges: usize,
+    anchor: impl Fn(usize) -> Point,
+    same_segment: impl Fn(usize, usize) -> bool,
+) -> Option<Point> {
+    let window = |intervals: usize| {
+        let end = edges.checked_sub(intervals)?;
+        (i.saturating_sub(intervals)..=i.min(end))
+            .filter(|&j| same_segment(j, i) && same_segment(j + intervals, i))
+            .min_by_key(|&j| (j * 2 + intervals).abs_diff(i * 2))
+    };
+    if let Some(j) = window(4) {
+        // Difference between two overlapping four-residue weighted centers.
+        let outer = sub(anchor(j + 4), anchor(j));
+        let inner = sub(anchor(j + 3), anchor(j + 1));
+        return unit(add(scale(outer, 0.213), scale(inner, 0.074)));
+    }
+    let j = window(3)?;
+    unit(sub(anchor(j + 3), anchor(j)))
+}
+
+fn round_helix_right(
+    directions: [Option<Point>; 2],
+    t: f32,
+    tangent: Point,
+    transported: Point,
+) -> Point {
+    let (axis, weight) = match directions {
+        [Some(a), Some(b)] => (add(scale(a, 1.0 - t), scale(b, t)), 1.0),
+        [Some(a), None] => (a, 1.0 - t),
+        [None, Some(b)] => (b, t),
+        [None, None] => return transported,
+    };
+    let Some(across) = unit(cross(axis, tangent)) else {
+        return transported;
+    };
+    let aligned = if dot(across, transported) < 0.0 {
+        scale(across, -1.0)
+    } else {
+        across
+    };
+    unit(add(
+        scale(transported, 1.0 - weight),
+        scale(aligned, weight),
+    ))
+    .unwrap_or(transported)
 }
 
 #[expect(
@@ -437,26 +573,26 @@ fn continuous(
 }
 
 fn profile(
-    a: Option<Annotation>,
-    b: Option<Annotation>,
-    arrow_a: bool,
-    arrow_b: bool,
+    [a, b]: [Option<Annotation>; 2],
+    [arrow_a, arrow_b]: [bool; 2],
     terminal_b: bool,
     t: f32,
+    style: CartoonStyle,
 ) -> [f32; 2] {
     let size = |shape: Option<Annotation>| -> [f32; 2] {
         match shape.map(|value| value.kind) {
-            Some(SecondaryStructureKind::Helix) => [0.83, 0.24],
-            Some(SecondaryStructureKind::Strand) => [0.79, 0.15],
-            None => [0.24, 0.24],
+            Some(SecondaryStructureKind::Helix) => [style.oval_length, style.oval_width],
+            Some(SecondaryStructureKind::Strand) => [style.rect_length, style.rect_width],
+            None => [style.loop_radius; 2],
         }
     };
     let [wa, ha] = size(a);
     let [wb, hb] = size(b);
     let base = |t| (wb - wa).mul_add(t, wa);
     let lerp = |a: f32, b: f32, t| (b - a).mul_add(t, a);
-    let shoulder = 1.28;
-    let tip = 0.06;
+    let arrow_scale = style.rect_length / CartoonStyle::default().rect_length;
+    let shoulder = 1.28 * arrow_scale;
+    let tip = 0.06 * arrow_scale;
     // The arrow occupies the final strand residue's midpoint-to-midpoint interval.
     let width = if arrow_a && t <= 0.5 {
         lerp(shoulder, tip, (t + 0.375) / 0.875)

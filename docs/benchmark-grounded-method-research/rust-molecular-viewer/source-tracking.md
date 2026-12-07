@@ -149,6 +149,29 @@
 
 ## 9. PyMOL 表示与 GPU 实施依据
 
+### Cartoon 参数核对
+
+2026-12-07 按用户给出的样式参考核对 PyMOL 开源版 `580fce6523f51860661a26d502c1883d53c20535`。以下结论来自源码的参数声明与实际调用。AXMol 使用现有默认外观和各自的几何算法。
+
+| 核对项 | 源码行为 |
+| --- | --- |
+| 手动 Cartoon 类型 | `cartoon_dict` 包含 `skip=-1` 到 `dash=8`，另有 `cylinder=9`。命令接受选区。 |
+| α 螺旋 | Oval 默认半宽 1.35 Å、半厚 0.25 Å。自动类型优先采用圆柱模式，其次是 Fancy 的 Dumbbell，最后是 Oval。`cartoon_cylindrical_helices` 的 0、1、2 分别对应关闭、弯曲圆柱、直圆柱。`cartoon_helix_radius` 默认 2.25 Å。`cartoon_round_helices` 独立调整带状螺旋的方向向量。 |
+| β 链 | 矩形截面的默认半宽 1.40 Å、半厚 0.40 Å。自动类型根据 `cartoon_fancy_sheets` 选择 Arrow 或 Rectangle，两者都使用矩形截面。`cartoon_flat_sheets` 独立平滑路径与方向，随后用 `cartoon_refine_tips` 修正两端切线。箭头放样使用纵向采样及矩形尺寸。 |
+| Loop、Tube 与精度 | `cartoon_loop_cap` 默认 1（平端），`cartoon_tube_cap` 默认 2（圆端）。`cartoon_sampling` 控制纵向采样，`cartoon_*_quality` 控制截面离散。源码在值为 -1 时按坐标集的原子数选择精度。 |
+| Putty | `cartoon_putty_quality` 在此提交为 -1。变换 0–8 由 `layer0/Base.h` 定义，实际半径变换位于 `ExtrudeComputePuttyScaleFactors`。 |
+| Sticks | `stick_ball_ratio` 与棒半径相乘生成球半径。 |
+
+[类型表](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pymol/viewing.py#L1527) · [参数默认值](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer1/SettingInfo.h#L175) · [自动类型选择](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer2/RepCartoon.cpp#L3144) · [平滑与方向](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer2/RepCartoon.cpp#L4249) · [精度选择](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer2/RepCartoon.cpp#L2482) · [棒球半径](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer2/RepCylBond.cpp#L783)
+
+### Sticks 与 Lines 键级参数核对
+
+2026-12-07 只读核查同一提交的 `SettingInfo.h`、`RepCylBond.cpp` 和 `RepWireBond.cpp`。PyMOL 3.2.0a 的 `valence` 默认 1。Lines 用 `valence_size` 控制分子空间偏移，默认 0.06 Å。`valence_mode=0` 对称排布多重键。默认模式 1 对非末端普通多重键采用偏移线型，芳香键独立按相邻键定向，为附加线生成分段。
+
+PyMOL 的 `stick_valence_scale` 默认 1.0。在 `stick_fixed_radius` 关闭时，它参与多重键圆柱的半径和位置计算。`stick_quality` 默认 8，控制网格化圆柱的边数。AXMol 以解析圆柱在 GPU 上直接求交，沿用自身的棒径与间距比例，将 `stick_valence_scale` 应用于这两项。Lines 默认采用 AXMol 屏幕间距。选择分子空间偏移后，模式 1 从五元和六元环拓扑定位环内侧，环外双键使用对称排布。 [PyMOL 设置](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer1/SettingInfo.h#L148) · [Lines 几何](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer2/RepWireBond.cpp#L92) · [Sticks 半径与间距](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer2/RepCylBond.cpp#L352) · [圆柱网格边数](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer2/RepCylBond.cpp#L1091)
+
+### 表示几何参考
+
 2026-12-04 核查用户指定的 `/Volumes/albert_xin/2026/soft/github/pymol-open-source`。HEAD 为 `580fce6523f51860661a26d502c1883d53c20535`，`layer0/Version.h` 为 3.2.0a，所读的表示与设置文件无未提交改动。与第 1 节的旧参考树比较，cartoon、ribbon、mesh、dots 和设置文件相同。新树的 `RepSurface.cpp` 在 CGO 和渲染入口补了空向量判断，以下源码行号以新树为准。
 
 | 一手本地来源 | 核查范围 | 证据用途 |

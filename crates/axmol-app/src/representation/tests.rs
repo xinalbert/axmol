@@ -342,3 +342,71 @@ fn putty_radii_use_active_frame_and_respect_missing_values_and_chain_breaks() {
         assert_eq!([spans[0].id, spans[edge].id], [5, 7]);
     }
 }
+
+#[test]
+fn cartoon_style_changes_protein_profiles_without_moving_ribbon_and_putty() {
+    let import = import_text(ImportFormat::Pdb, CRAMBIN_PDB).unwrap();
+    let structure = &import.structures()[0];
+    let molecule = Molecule::from_structure(structure, 0, "1CRN");
+    let baseline = Backbone::build(structure, 0, &molecule).unwrap();
+    let style = CartoonStyle {
+        oval_length: 1.2,
+        oval_width: 0.4,
+        rect_length: 1.0,
+        rect_width: 0.2,
+        loop_radius: 0.12,
+        round_helices: true,
+        flat_sheets: true,
+        rectangular_sheets: true,
+        fancy_sheets: false,
+    };
+    let custom =
+        Backbone::build_styled_frame(structure, 0, &structure.frames()[0], &molecule, None, style)
+            .unwrap();
+    assert_eq!(custom.cartoon_rings.len(), baseline.rings.len());
+    for (old, ring) in baseline.rings.iter().zip(&custom.rings) {
+        assert_eq!(ring.center.map(f32::to_bits), old.center.map(f32::to_bits));
+        assert_eq!(ring.putty_radius.to_bits(), old.putty_radius.to_bits());
+        assert_eq!(ring.radii.map(f32::to_bits), old.radii.map(f32::to_bits));
+    }
+    let custom_rings = &custom.cartoon_rings;
+    let has_profile = |radii: [f32; 2], rectangularity: f32| {
+        custom_rings.iter().any(|r| {
+            r.radii.map(f32::to_bits) == radii.map(f32::to_bits)
+                && r.rectangularity.to_bits() == rectangularity.to_bits()
+        })
+    };
+    assert!(has_profile([1.2, 0.4], 0.0));
+    assert!(has_profile([0.12, 0.12], 0.0));
+    assert!(has_profile([1.0, 0.2], 1.0));
+    assert!(custom_rings.iter().all(|ring| ring.radii[0] <= 1.2));
+    assert!(custom_rings.iter().zip(&baseline.rings).any(|(r, old)| {
+        r.rectangularity > 0.9 && dot(sub(r.center, old.center), sub(r.center, old.center)) > 0.01
+    }));
+    let rounded_style = CartoonStyle {
+        rectangular_sheets: false,
+        ..style
+    };
+    let rounded = Backbone::build_styled_frame(
+        structure,
+        0,
+        &structure.frames()[0],
+        &molecule,
+        None,
+        rounded_style,
+    )
+    .unwrap();
+    for (rounded, rectangular) in rounded.cartoon_rings.iter().zip(custom_rings) {
+        assert_eq!(rounded.rectangularity.to_bits(), 0.0_f32.to_bits());
+        assert_eq!(
+            rounded.center.map(f32::to_bits),
+            rectangular.center.map(f32::to_bits)
+        );
+    }
+    assert!(
+        custom_rings
+            .iter()
+            .zip(&baseline.rings)
+            .any(|(r, old)| { r.radii[0] > 1.1 && dot(r.right, old.right) < 0.99 })
+    );
+}

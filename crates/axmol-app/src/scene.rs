@@ -719,6 +719,131 @@ impl Default for BondDisplay {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "desktop", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "desktop", serde(rename_all = "snake_case"))]
+pub enum LineValenceMode {
+    #[default]
+    Screen,
+    Symmetric,
+    Offset,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "desktop", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "desktop", serde(deny_unknown_fields))]
+pub struct BondAppearance {
+    pub stick_valence_scale: f32,
+    pub line_color: Option<[f32; 3]>,
+    pub line_valence_mode: LineValenceMode,
+    pub line_valence_size: f32,
+}
+
+impl BondAppearance {
+    pub const STICK_SCALE: std::ops::RangeInclusive<f32> = 0.25..=3.0;
+    pub const LINE_SIZE: std::ops::RangeInclusive<f32> = 0.01..=0.5;
+
+    #[cfg(feature = "desktop")]
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl Default for BondAppearance {
+    fn default() -> Self {
+        Self {
+            stick_valence_scale: 1.0,
+            line_color: None,
+            line_valence_mode: LineValenceMode::Screen,
+            line_valence_size: 0.06,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "desktop", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "desktop", serde(default, deny_unknown_fields))]
+pub struct RepresentationMaterial {
+    pub color: Option<[f32; 3]>,
+    pub transparency: f32,
+}
+
+impl RepresentationMaterial {
+    pub fn opacity(self) -> f32 {
+        1.0 - self.transparency
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "desktop", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "desktop", serde(default, deny_unknown_fields))]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "orientation, centerline smoothing, strand cross-section and arrowheads are independent"
+)]
+pub struct CartoonStyle {
+    pub oval_length: f32,
+    pub oval_width: f32,
+    pub rect_length: f32,
+    pub rect_width: f32,
+    pub loop_radius: f32,
+    pub round_helices: bool,
+    pub flat_sheets: bool,
+    pub rectangular_sheets: bool,
+    pub fancy_sheets: bool,
+}
+
+impl Default for CartoonStyle {
+    fn default() -> Self {
+        Self {
+            oval_length: 0.83,
+            oval_width: 0.24,
+            rect_length: 0.79,
+            rect_width: 0.15,
+            loop_radius: 0.24,
+            round_helices: false,
+            flat_sheets: false,
+            rectangular_sheets: false,
+            fancy_sheets: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "desktop", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "desktop", serde(default, deny_unknown_fields))]
+pub struct RepresentationStyles {
+    pub cartoon: CartoonStyle,
+    pub cartoon_material: RepresentationMaterial,
+    pub stick_material: RepresentationMaterial,
+    pub sphere_material: RepresentationMaterial,
+    pub stick_ball: bool,
+    pub stick_ball_ratio: f32,
+}
+
+impl Default for RepresentationStyles {
+    fn default() -> Self {
+        Self {
+            cartoon: CartoonStyle::default(),
+            cartoon_material: RepresentationMaterial::default(),
+            stick_material: RepresentationMaterial::default(),
+            sphere_material: RepresentationMaterial::default(),
+            stick_ball: false,
+            stick_ball_ratio: 1.0,
+        }
+    }
+}
+
+impl RepresentationStyles {
+    pub const CARTOON_SIZE: std::ops::RangeInclusive<f32> = 0.01..=5.0;
+    pub const STICK_BALL_RATIO: std::ops::RangeInclusive<f32> = 0.05..=10.0;
+
+    #[cfg(feature = "desktop")]
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// Rendering style (mirrors a subset of the target's settings table).
 ///
 /// Defaults come from `tools/settings_table.tsv` — see MECHANICS.md for row
@@ -747,6 +872,8 @@ pub struct Style {
     pub surface_opacity: f32,
     pub surface_color: Option<[f32; 3]>,
     pub bond_display: BondDisplay,
+    pub bond_appearance: BondAppearance,
+    pub representation_styles: RepresentationStyles,
     pub stick_radius: f32,
     pub sphere_scale: f32,
     pub line_width: f32,
@@ -822,6 +949,8 @@ impl Default for Style {
             surface_opacity: 1.0,
             surface_color: None,
             bond_display: BondDisplay::default(),
+            bond_appearance: BondAppearance::default(),
+            representation_styles: RepresentationStyles::default(),
             stick_radius: 0.25,
             sphere_scale: 1.0,
             line_width: 1.49,

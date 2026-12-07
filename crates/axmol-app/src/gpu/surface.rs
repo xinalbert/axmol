@@ -1185,6 +1185,7 @@ mod tests {
                         center: [center[0], center[1], z],
                         radius: 0.2,
                         material: crate::render_data::Material {
+                            opacity: 1.0,
                             slot: 0,
                             color: [0.0, 1.0, 0.0],
                         },
@@ -1933,6 +1934,7 @@ mod tests {
                     center: [center[0], center[1], center[2] + 2.0],
                     radius: 0.5,
                     material: crate::render_data::Material {
+                        opacity: 1.0,
                         slot: 1,
                         color: [0.0, 1.0, 0.0],
                     },
@@ -1964,7 +1966,7 @@ mod tests {
     fn transparent_surface_composites_and_remains_pickable() {
         let (adapter, device, queue) = crate::gpu::tests::device();
         let mut renderer = Renderer::new(&adapter, &device).unwrap();
-        assert!(renderer.supports_surface_transparency());
+        assert!(renderer.supports_transparency());
         let molecule = one_atom_molecule();
         let center = molecule.atoms[0].pos;
         let style = Style {

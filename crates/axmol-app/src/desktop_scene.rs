@@ -61,16 +61,18 @@ impl LoadedFile {
         &self,
         document: &Document,
         molecule: &Molecule,
+        style: &Style,
     ) -> Option<Result<Backbone, String>> {
         let (record, frame) = self.active?;
         let (key, _) = self.identity()?;
         let data = document.object(key).ok()?.frame();
-        Some(Backbone::build_frame(
+        Some(Backbone::build_styled_frame(
             &self.result.structures()[record],
             frame,
             data,
             molecule,
             self.dssp.assignment(record, key, data),
+            style.representation_styles.cartoon,
         ))
     }
 }
@@ -98,7 +100,9 @@ impl ObjectWorkspace {
         {
             return;
         }
-        self.backbone = self.file.build_backbone(document, &self.molecule);
+        self.backbone = self
+            .file
+            .build_backbone(document, &self.molecule, &self.style);
     }
 
     pub(super) fn render_object(&self) -> RenderObject<'_> {

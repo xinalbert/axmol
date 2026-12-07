@@ -586,7 +586,7 @@ fn surface_picks_follow_the_source_after_focus_and_visibility_changes() {
         surface_config: SurfaceConfig::LOW_LATENCY,
     })
     .unwrap();
-    assert_eq!(view.supports_surface_transparency(), Some(true));
+    assert_eq!(view.supports_transparency(), Some(true));
     let layout = viewport::Layout::new(Rect::from_min_max(Pos2::ZERO, pos2(256.0, 192.0)), 1.0);
     view.set_layout(layout);
     let ctx = egui::Context::default();

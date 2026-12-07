@@ -1,0 +1,240 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AXMol session payload 1.28 with bond appearance",
+  "oneOf": [{"$ref": "#/$defs/source"}, {"$ref": "#/$defs/scene"}],
+  "$defs": {
+    "source": {
+      "type": "object",
+      "properties": {
+        "schema_major": {"const": 1},
+        "schema_minor": {"const": 28},
+        "required_features": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "named_measurements",
+              "gro_records",
+              "external_xtc",
+              "orthographic_camera",
+              "xyz_records",
+              "surface_color_overrides",
+              "water_dots",
+              "gro_topology_records",
+              "pdb_variant_records",
+              "crystal_cif_records",
+              "md_topology_records",
+              "tpr_records",
+              "cml_records",
+              "maestro_records",
+              "bond_inference_edits",
+              "bond_display",
+              "trajectory_atom_projection",
+              "external_coordinate_edits",
+              "representation_styles",
+              "bond_appearance"
+            ]
+          },
+          "contains": {"const": "bond_appearance"},
+          "uniqueItems": true
+        },
+        "source_name": {"$ref": "session-1.26.schema.json#/properties/source_name"},
+        "display_bond_policy": {"$ref": "session-1.26.schema.json#/properties/display_bond_policy"},
+        "records": {"$ref": "session-1.26.schema.json#/properties/records"},
+        "external_xtc": {"$ref": "session-1.26.schema.json#/properties/external_xtc"},
+        "active_record": {"$ref": "session-1.26.schema.json#/properties/active_record"},
+        "active_frame": {"$ref": "session-1.26.schema.json#/properties/active_frame"},
+        "bond_display": {"$ref": "session-1.26.schema.json#/properties/bond_display"},
+        "view": {"$ref": "#/$defs/view"}
+      },
+      "required": [
+        "schema_major",
+        "schema_minor",
+        "required_features",
+        "source_name",
+        "display_bond_policy",
+        "records",
+        "active_record",
+        "active_frame",
+        "view"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {"$ref": "session-1.27.schema.json#/$defs/source/allOf/0"},
+        {"$ref": "session-1.27.schema.json#/$defs/source/allOf/1"},
+        {"$ref": "session-1.27.schema.json#/$defs/source/allOf/2"},
+        {"$ref": "session-1.27.schema.json#/$defs/source/allOf/3"},
+        {"$ref": "session-1.27.schema.json#/$defs/source/allOf/4"},
+        {"$ref": "session-1.27.schema.json#/$defs/source/allOf/5"},
+        {"$ref": "session-1.27.schema.json#/$defs/source/allOf/6"},
+        {"$ref": "session-1.27.schema.json#/$defs/source/allOf/7"},
+        {"$ref": "session-1.27.schema.json#/$defs/source/allOf/8"},
+        {"$ref": "session-1.27.schema.json#/$defs/source/allOf/9"},
+        {"$ref": "session-1.27.schema.json#/$defs/source/allOf/10"},
+        {"$ref": "session-1.27.schema.json#/$defs/source/allOf/11"},
+        {"$ref": "session-1.27.schema.json#/$defs/source/allOf/12"},
+        {"$ref": "session-1.27.schema.json#/$defs/source/allOf/13"},
+        {"$ref": "session-1.27.schema.json#/$defs/source/allOf/14"},
+        {"$ref": "session-1.27.schema.json#/$defs/source/allOf/15"},
+        {"$ref": "session-1.27.schema.json#/$defs/source/allOf/16"},
+        {"$ref": "session-1.27.schema.json#/$defs/source/allOf/17"},
+        {
+          "if": {"properties": {"required_features": {"contains": {"const": "representation_styles"}}}},
+          "then": {"properties": {"view": {"properties": {"style": {"required": ["representation_styles"]}}}}},
+          "else": {"properties": {"view": {"properties": {"style": {"properties": {"representation_styles": false}}}}}}
+        }
+      ]
+    },
+    "scene": {
+      "type": "object",
+      "properties": {
+        "active_source": {"$ref": "session-1.24.schema.json#/properties/active_source"},
+        "tree": {"$ref": "session-1.24.schema.json#/properties/tree"},
+        "scene_measurements": {"$ref": "session-1.24.schema.json#/properties/scene_measurements"},
+        "saved_selections": {"$ref": "session-1.24.schema.json#/properties/saved_selections"},
+        "atom_labels": {"$ref": "session-1.24.schema.json#/properties/atom_labels"},
+        "surface_colors": {"$ref": "session-1.24.schema.json#/properties/surface_colors"},
+        "schema_major": {"const": 1},
+        "schema_minor": {"const": 28},
+        "required_features": {
+          "type": "array",
+          "minItems": 2,
+          "uniqueItems": true,
+          "prefixItems": [{"const": "object_tree"}],
+          "items": {
+            "enum": [
+              "label_content",
+              "label_style",
+              "scene_measurements",
+              "display_controls",
+              "label_background",
+              "selection_state",
+              "label_text",
+              "surface_colors",
+              "representation_styles",
+              "bond_appearance"
+            ]
+          },
+          "contains": {"const": "bond_appearance"}
+        },
+        "sources": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4096,
+          "items": {
+            "oneOf": [
+              {"$ref": "session-1.6.schema.json#/$defs/source"},
+              {"$ref": "#/$defs/scene_source"},
+              {"$ref": "session-1.27.schema.json#/$defs/scene_source"}
+            ]
+          },
+          "contains": {"$ref": "#/$defs/scene_source"}
+        }
+      },
+      "required": ["schema_major", "schema_minor", "required_features", "active_source", "tree", "sources"],
+      "additionalProperties": false,
+      "allOf": [
+        {"$ref": "session-1.27.schema.json#/$defs/scene/allOf/0"},
+        {"$ref": "session-1.27.schema.json#/$defs/scene/allOf/1"},
+        {"$ref": "session-1.27.schema.json#/$defs/scene/allOf/2"},
+        {"$ref": "session-1.27.schema.json#/$defs/scene/allOf/3"},
+        {"$ref": "session-1.27.schema.json#/$defs/scene/allOf/4"},
+        {"$ref": "session-1.27.schema.json#/$defs/scene/allOf/5"},
+        {"$ref": "session-1.27.schema.json#/$defs/scene/allOf/6"},
+        {"$ref": "session-1.27.schema.json#/$defs/scene/allOf/7"}
+      ]
+    },
+    "scene_source": {
+      "type": "object",
+      "properties": {"id": {"$ref": "session-1.6.schema.json#/$defs/node_id"}, "state": {"$ref": "#/$defs/source"}},
+      "required": ["id", "state"],
+      "additionalProperties": false
+    },
+    "view": {
+      "type": "object",
+      "properties": {
+        "camera": {"$ref": "session-1.27.schema.json#/$defs/view/properties/camera"},
+        "style": {"$ref": "#/$defs/style"},
+        "atoms": {"$ref": "session-1.27.schema.json#/$defs/view/properties/atoms"},
+        "representations": {"$ref": "session-1.27.schema.json#/$defs/view/properties/representations"},
+        "named_selections": {"$ref": "session-1.27.schema.json#/$defs/view/properties/named_selections"},
+        "measure": {"$ref": "session-1.27.schema.json#/$defs/view/properties/measure"},
+        "named_measurements": {"$ref": "session-1.27.schema.json#/$defs/view/properties/named_measurements"}
+      },
+      "required": ["camera", "style", "atoms", "representations", "named_selections", "measure"],
+      "additionalProperties": false
+    },
+    "style": {
+      "type": "object",
+      "properties": {
+        "sticks": {"$ref": "session-1.27.schema.json#/$defs/style/properties/sticks"},
+        "spheres": {"$ref": "session-1.27.schema.json#/$defs/style/properties/spheres"},
+        "lines": {"$ref": "session-1.27.schema.json#/$defs/style/properties/lines"},
+        "cartoon": {"$ref": "session-1.27.schema.json#/$defs/style/properties/cartoon"},
+        "ribbon": {"$ref": "session-1.27.schema.json#/$defs/style/properties/ribbon"},
+        "putty": {"$ref": "session-1.27.schema.json#/$defs/style/properties/putty"},
+        "surface": {"$ref": "session-1.27.schema.json#/$defs/style/properties/surface"},
+        "water_dots": {"$ref": "session-1.27.schema.json#/$defs/style/properties/water_dots"},
+        "surface_kind": {"$ref": "session-1.27.schema.json#/$defs/style/properties/surface_kind"},
+        "surface_draw_mode": {"$ref": "session-1.27.schema.json#/$defs/style/properties/surface_draw_mode"},
+        "surface_spacing": {"$ref": "session-1.27.schema.json#/$defs/style/properties/surface_spacing"},
+        "surface_dot_spacing": {"$ref": "session-1.27.schema.json#/$defs/style/properties/surface_dot_spacing"},
+        "gaussian_radius_scale": {"$ref": "session-1.27.schema.json#/$defs/style/properties/gaussian_radius_scale"},
+        "gaussian_isovalue": {"$ref": "session-1.27.schema.json#/$defs/style/properties/gaussian_isovalue"},
+        "surface_opacity": {"$ref": "session-1.27.schema.json#/$defs/style/properties/surface_opacity"},
+        "stick_radius": {"$ref": "session-1.27.schema.json#/$defs/style/properties/stick_radius"},
+        "sphere_scale": {"$ref": "session-1.27.schema.json#/$defs/style/properties/sphere_scale"},
+        "line_width": {"$ref": "session-1.27.schema.json#/$defs/style/properties/line_width"},
+        "ambient": {"$ref": "session-1.27.schema.json#/$defs/style/properties/ambient"},
+        "direct": {"$ref": "session-1.27.schema.json#/$defs/style/properties/direct"},
+        "reflect": {"$ref": "session-1.27.schema.json#/$defs/style/properties/reflect"},
+        "power": {"$ref": "session-1.27.schema.json#/$defs/style/properties/power"},
+        "shininess": {"$ref": "session-1.27.schema.json#/$defs/style/properties/shininess"},
+        "specular": {"$ref": "session-1.27.schema.json#/$defs/style/properties/specular"},
+        "background": {"$ref": "session-1.27.schema.json#/$defs/style/properties/background"},
+        "selection_color": {"$ref": "session-1.27.schema.json#/$defs/style/properties/selection_color"},
+        "representation_styles": {"$ref": "session-1.27.schema.json#/$defs/representation_styles"},
+        "bond_appearance": {"$ref": "#/$defs/bond_appearance"}
+      },
+      "required": [
+        "sticks",
+        "spheres",
+        "lines",
+        "cartoon",
+        "ribbon",
+        "putty",
+        "surface",
+        "surface_kind",
+        "surface_draw_mode",
+        "surface_spacing",
+        "surface_dot_spacing",
+        "gaussian_radius_scale",
+        "gaussian_isovalue",
+        "surface_opacity",
+        "stick_radius",
+        "sphere_scale",
+        "line_width",
+        "ambient",
+        "direct",
+        "reflect",
+        "power",
+        "shininess",
+        "specular",
+        "background",
+        "selection_color",
+        "bond_appearance"
+      ],
+      "additionalProperties": false
+    },
+    "bond_appearance": {
+      "type": "object",
+      "properties": {
+        "stick_valence_scale": {"type": "number", "minimum": 0.25, "maximum": 3},
+        "line_color": {"anyOf": [{"type": "null"}, {"$ref": "session-1.7.schema.json#/$defs/style/properties/background"}]},
+        "line_valence_mode": {"enum": ["screen", "symmetric", "offset"]},
+        "line_valence_size": {"type": "number", "minimum": 0.01, "maximum": 0.5}
+      },
+      "required": ["stick_valence_scale", "line_color", "line_valence_mode", "line_valence_size"],
+      "additionalProperties": false
+    }
+  }
+}

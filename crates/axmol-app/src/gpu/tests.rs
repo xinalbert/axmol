@@ -30,26 +30,62 @@ fn ring_valence_sticks_render_inside_both_rings() {
     camera.set_angles(0.0, 0.0);
     let size = [960, 540];
     let mut targets = Targets::new(&device, size).unwrap();
-    let style = Style::default();
-    let mut render = |mol: &Molecule| {
+    let mut style = Style::default();
+    let mut render = |mol: &Molecule, style: &Style| {
         renderer
-            .upload(&device, &queue, &render_data::primitives(mol, &style, 0))
+            .upload(&device, &queue, &render_data::primitives(mol, style, 0))
             .unwrap();
         renderer
-            .prepare_frame(&queue, &targets, &camera, mol.center, &style, None)
+            .prepare_frame(&queue, &targets, &camera, mol.center, style, None)
             .unwrap();
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        renderer.encode(&device, &mut encoder, &mut targets, &style, None);
+        renderer.encode(&device, &mut encoder, &mut targets, style, None);
         queue.submit([encoder.finish()]);
         pixels(&device, &queue, &targets.id, size)
     };
-    let ring_ids = render(&mol);
+    let ring_ids = render(&mol, &style);
+    style.bond_appearance.stick_valence_scale = 1.45;
+    let scaled_ids = render(&mol, &style);
+    assert!(
+        ring_ids
+            .iter()
+            .zip(&scaled_ids)
+            .any(|(old, new)| old != new),
+        "scaling multiple bonds must change their projected coverage"
+    );
+    style.sticks = false;
+    style.lines = true;
+    style.bond_appearance.line_valence_mode = crate::scene::LineValenceMode::Offset;
+    style.bond_appearance.line_valence_size = 0.16;
+    let line_ids = render(&mol, &style);
+    style.bond_display.valence = crate::scene::BondValence::Off;
+    let line_single_ids = render(&mol, &style);
+    let mut picked = [false; 2];
+    for (pixel, single) in line_ids
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(line_single_ids.as_chunks::<4>().0)
+    {
+        if *pixel == [0; 4] || *single != [0; 4] {
+            continue;
+        }
+        let bond_index = u32::from_le_bytes(*pixel) as usize - mol.atoms.len() - 1;
+        let bond = &mol.bonds[bond_index];
+        if bond.a < 6 && bond.b < 6 {
+            picked[0] = true;
+        } else if (6..11).contains(&bond.a) && (6..11).contains(&bond.b) {
+            picked[1] = true;
+        }
+    }
+    assert_eq!(picked, [true, true]);
+    style = Style::default();
     for bond in &mut mol.bonds {
         if bond.a < 11 && bond.b < 11 {
             bond.order = axmol_core::BondOrder::Single;
         }
     }
-    let single_ids = render(&mol);
+    let single_ids = render(&mol, &style);
     let mut inner_pixels = [0, 0];
     for (with_order, single) in ring_ids
         .as_chunks::<4>()
@@ -163,6 +199,7 @@ fn selection_outline_preserves_materials_occluders_and_pick_ids() {
             radius: 2.0,
             material: Material {
                 color: [1.0, 0.0, 1.0],
+                opacity: 1.0,
                 slot: 0,
             },
         },
@@ -171,6 +208,7 @@ fn selection_outline_preserves_materials_occluders_and_pick_ids() {
             radius: 1.2,
             material: Material {
                 color: [0.0, 1.0, 0.0],
+                opacity: 1.0,
                 slot: 1,
             },
         },
@@ -373,6 +411,7 @@ fn sphere_crossing_the_near_plane_occludes_farther_geometry() {
             center: [0., 0., 0.],
             radius: 0.2,
             material: Material {
+                opacity: 1.0,
                 slot: 1,
                 color: [0., 0., 1.],
             },
@@ -381,6 +420,7 @@ fn sphere_crossing_the_near_plane_occludes_farther_geometry() {
             center: [0., 0., 1.],
             radius: 0.1,
             material: Material {
+                opacity: 1.0,
                 slot: 0,
                 color: [1., 0., 0.],
             },
@@ -593,6 +633,7 @@ fn swept_triangles_and_atom_solids_share_depth_and_pick_ids() {
                 &[Sweep {
                     rings: [ring(-1.0), ring(1.0)],
                     color: [0.0, 1.0, 0.0],
+                    opacity: 1.0,
                     id: 2,
                     caps: 3,
                 }],
@@ -606,6 +647,7 @@ fn swept_triangles_and_atom_solids_share_depth_and_pick_ids() {
                     center: [0.0; 3],
                     radius: 0.45,
                     material: Material {
+                        opacity: 1.0,
                         slot: 0,
                         color: [1.0, 0.0, 0.0],
                     },
@@ -816,4 +858,95 @@ fn dna_cartoon_base_plates_pick_only_the_displayed_chain() {
     );
     wait(&device);
     assert_eq!(pick.try_get().unwrap().unwrap(), Some(id));
+}
+
+#[test]
+#[ignore = "requires a native wgpu adapter with float blending"]
+fn transparent_molecular_geometry_exports_alpha_and_preserves_pick_ids() {
+    use crate::representation::Ring;
+
+    let (adapter, device, queue) = device();
+    let mut renderer = Renderer::new(&adapter, &device).unwrap();
+    assert!(renderer.supports_transparency());
+    let mut targets = Targets::new(&device, [192, 160]).unwrap();
+    let mut camera = Camera {
+        distance: 10.0,
+        projection: crate::scene::ProjectionMode::Orthographic,
+        ..Camera::default()
+    };
+    camera.set_angles(0.0, 0.0);
+    let style = Style {
+        ambient: 1.0,
+        direct: 0.0,
+        specular: 0.0,
+        ..Style::default()
+    };
+    let ring = |x| Ring {
+        center: [x, 0.0, 0.0],
+        right: [0.0, 1.0, 0.0],
+        up: [0.0, 0.0, 1.0],
+        radii: [0.7, 0.2],
+        rectangularity: 1.0,
+        ..Ring::default()
+    };
+    let size = targets.size;
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    for (slot, rgba) in [
+        (0, [127, 0, 0, 127]),
+        (1, [0, 127, 0, 127]),
+        (2, [0, 0, 127, 127]),
+    ] {
+        let material = Material {
+            color: std::array::from_fn(|axis| f32::from(u8::from(axis == slot))),
+            opacity: 0.5,
+            slot,
+        };
+        let primitives: Vec<_> = match slot {
+            0 => vec![Primitive::Sphere {
+                center: [0.0; 3],
+                radius: 0.6,
+                material,
+            }],
+            1 => vec![Primitive::Cylinder {
+                ends: [[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+                radius: 0.6,
+                materials: [material; 2],
+            }],
+            _ => Vec::new(),
+        };
+        let sweep = Sweep {
+            rings: [ring(-1.0), ring(1.0)],
+            color: material.color,
+            opacity: material.opacity,
+            id: 3,
+            caps: 3,
+        };
+        renderer.upload(&device, &queue, &primitives).unwrap();
+        let sweeps = if slot == 2 {
+            std::slice::from_ref(&sweep)
+        } else {
+            &[]
+        };
+        renderer.upload_sweeps(&device, &queue, sweeps).unwrap();
+        renderer
+            .prepare_frame(&queue, &targets, &camera, [0.0; 3], &style, None)
+            .unwrap();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer.encode_transparent(&device, &mut encoder, &mut targets);
+        queue.submit([encoder.finish()]);
+        let pick = targets.request_pick(&device, &queue, [96, 80]);
+        wait(&device);
+        assert_eq!(pick.try_get().unwrap().unwrap(), Some(slot));
+        let image = pixels(&device, &queue, targets.color(), size);
+        let offset = 4 * (80 * 192 + 96);
+        assert!(
+            image[offset..offset + 4]
+                .iter()
+                .zip(rgba)
+                .all(|(&value, expected)| value.abs_diff(expected) <= 2),
+            "slot {slot}, pixel {:?}",
+            &image[offset..offset + 4]
+        );
+    }
+    assert!(pollster::block_on(scope.pop()).is_none());
 }

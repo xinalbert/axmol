@@ -109,6 +109,12 @@ M2 的 `SET1` 用同一设置表处理桌面 `set`、`get`、`unset`、帮助和
 
 蛋白和核酸 cartoon、ribbon、Putty、VdW、SAS、SES 和 Gaussian 已接入共用 GPU 深度与拾取路径。10a–10c 的分子表面以及 7c 的 Putty 和标准核酸 cartoon 已通过 Metal 与 macOS 原生 PNG 验收。10d 的 Gaussian、原子标量着色和规则 OpenDX 等值面已通过 Metal 离屏验收。Gaussian 与 OpenDX 的原生 PNG 待解锁复验。 [实现分工、依赖与验收](gpu-representation-plan.md) · [当前进度](../../project-implementation-tracker/current.md)
 
+#### 对象级表示参数
+
+Cartoon 支持螺旋截面朝向、β 链中心线平滑、β 链截面形状、截面半宽与半厚度、loop 半径和箭头。Sticks 的原子球半径按棒半径缩放。三种表示分别使用对象级颜色和透明度，并复用 GPU 加权透明合成与拾取。参数名称参考 PyMOL 设置，默认外观和取样沿用 AXMol。Apple M1 Pro Metal 已验证三种表示的透明 PNG、透明几何拾取与单对象会话重开的像素一致性。 [桌面命令](../../user-guide/desktop-commands.md#cartoonsticks-与-spheres-参数) · [PyMOL 源码核对](source-tracking.md#cartoon-参数核对)
+
+Sticks 和 Lines 共用多重键与芳香虚实线开关。Sticks 增加多重键半径和间距比例。Lines 增加独立线色、屏幕间距或分子空间排布，以及以 Å 设定的偏移。Apple M1 Pro Metal 验证五元环双键和六元环芳香键的附加图元拾取、样式切换与会话恢复。 [键级与配位键](../../user-guide/desktop-commands.md#键级与配位键) · [键级参数核对](source-tracking.md#sticks-与-lines-键级参数核对)
+
 <a id="dssp-assignment"></a>
 
 #### 第 5 项补充：用 DSSP 从坐标识别蛋白二级结构

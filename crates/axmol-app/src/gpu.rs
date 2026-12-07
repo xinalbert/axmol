@@ -60,7 +60,7 @@ impl Instance {
                 material,
             } => {
                 instance.start = vec4(center, radius);
-                instance.color_a = vec4(material.color, 0.0);
+                instance.color_a = vec4(material.color, material.opacity);
                 instance.ids = [0, id(material.slot)?, 0, 0];
             }
             Primitive::Cylinder {
@@ -70,14 +70,14 @@ impl Instance {
             } => {
                 instance.start = vec4(ends[0], radius);
                 instance.end = vec4(ends[1], 0.0);
-                instance.color_a = vec4(materials[0].color, 0.0);
-                instance.color_b = vec4(materials[1].color, 0.0);
+                instance.color_a = vec4(materials[0].color, materials[0].opacity);
+                instance.color_b = vec4(materials[1].color, materials[1].opacity);
                 instance.ids = [1, id(materials[0].slot)?, id(materials[1].slot)?, 0];
             }
             Primitive::Line(line) => {
                 instance.start = vec4(line.ends[0], line.width);
                 instance.end = vec4(line.ends[1], line.offset_px);
-                instance.color_a = vec4(line.color, 0.0);
+                instance.color_a = vec4(line.color, 1.0);
                 instance.ids = [2, line.pick_slot.map(id).transpose()?.unwrap_or(0), 0, 0];
             }
         }
@@ -418,7 +418,7 @@ pub struct Renderer {
     surface_pick_pipeline: wgpu::RenderPipeline,
     surface_wireframe_pick_pipeline: wgpu::RenderPipeline,
     surface_dots_pick_pipeline: wgpu::RenderPipeline,
-    surface_transparency: Option<SurfaceTransparencyPipelines>,
+    transparency_pipelines: Option<TransparencyPipelines>,
     transparency_issue: Option<String>,
     surface_material_layout: wgpu::BindGroupLayout,
     surface_template: surface::SurfaceRenderer,
@@ -427,19 +427,23 @@ pub struct Renderer {
     volume_material: Option<wgpu::BindGroup>,
     sweeps: Option<wgpu::Buffer>,
     sweep_count: u32,
+    opaque_sweep_count: u32,
     uniforms: wgpu::Buffer,
     view_group: wgpu::BindGroup,
     scene: Option<wgpu::Buffer>,
     staging_instances: Vec<Instance>,
     instance_count: u32,
+    opaque_instance_count: u32,
     overlay: wgpu::Buffer,
     overlay_visible: bool,
 }
 
-struct SurfaceTransparencyPipelines {
+struct TransparencyPipelines {
     solid: wgpu::RenderPipeline,
     wireframe: wgpu::RenderPipeline,
     dots: wgpu::RenderPipeline,
+    molecular_oit: [wgpu::RenderPipeline; 2],
+    molecular_pick: [wgpu::RenderPipeline; 2],
     composite_layout: wgpu::BindGroupLayout,
     composite: wgpu::RenderPipeline,
 }
@@ -518,12 +522,13 @@ impl Renderer {
             .contains(wgpu::TextureFormatFeatureFlags::BLENDABLE)
             && device.limits().max_color_attachments >= 2
             && device.limits().max_color_attachment_bytes_per_sample >= 16;
-        let surface_transparency = transparency_supported.then(|| {
-            create_surface_transparency_pipelines(
+        let transparency_pipelines = transparency_supported.then(|| {
+            create_transparency_pipelines(
                 device,
                 &shader,
                 &view_layout,
                 &surface_material_layout,
+                &layout,
             )
         });
         let outline = outline::Outline::new(device);
@@ -559,7 +564,7 @@ impl Renderer {
             surface_pick_pipeline,
             surface_wireframe_pick_pipeline,
             surface_dots_pick_pipeline,
-            surface_transparency,
+            transparency_pipelines,
             transparency_issue: None,
             surface_material_layout,
             surface_template: surface::SurfaceRenderer::new(device),
@@ -568,11 +573,13 @@ impl Renderer {
             volume_material: None,
             sweeps: None,
             sweep_count: 0,
+            opaque_sweep_count: 0,
             uniforms,
             view_group,
             scene: None,
             staging_instances: Vec::new(),
             instance_count: 0,
+            opaque_instance_count: 0,
             overlay,
             overlay_visible: false,
         })
@@ -593,12 +600,24 @@ impl Renderer {
             ));
         }
         self.staging_instances.clear();
+        let mut opaque = 0;
         if count == 0 {
             self.scene = None;
         } else {
             self.staging_instances.reserve(primitives.len());
             for &primitive in primitives {
-                self.staging_instances.push(Instance::new(primitive)?);
+                if !primitive.is_transparent() {
+                    self.staging_instances.push(Instance::new(primitive)?);
+                    opaque += 1;
+                }
+            }
+            if opaque < count {
+                for &primitive in primitives
+                    .iter()
+                    .filter(|primitive| primitive.is_transparent())
+                {
+                    self.staging_instances.push(Instance::new(primitive)?);
+                }
             }
             let buffer = self
                 .scene
@@ -609,6 +628,7 @@ impl Renderer {
             queue.write_buffer(buffer, 0, bytemuck::cast_slice(&self.staging_instances));
         }
         self.instance_count = count;
+        self.opaque_instance_count = opaque;
         Ok(())
     }
 
@@ -626,10 +646,23 @@ impl Renderer {
                 "backbone controls need {bytes} bytes, GPU buffer limit is {limit}"
             ));
         }
+        let mut opaque = 0;
         if count == 0 {
             self.sweeps = None;
         } else {
-            let instances: Vec<_> = sweeps.iter().map(SweepInstance::new).collect();
+            let mut instances = Vec::with_capacity(sweeps.len());
+            for sweep in sweeps.iter().filter(|sweep| sweep.opacity >= 1.0) {
+                instances.push(SweepInstance::new(sweep));
+                opaque += 1;
+            }
+            if opaque < count {
+                instances.extend(
+                    sweeps
+                        .iter()
+                        .filter(|sweep| sweep.opacity < 1.0)
+                        .map(SweepInstance::new),
+                );
+            }
             let buffer = self
                 .sweeps
                 .get_or_insert_with(|| instance_buffer(device, bytes));
@@ -639,6 +672,7 @@ impl Renderer {
             queue.write_buffer(buffer, 0, bytemuck::cast_slice(&instances));
         }
         self.sweep_count = count;
+        self.opaque_sweep_count = opaque;
         Ok(())
     }
 
@@ -708,8 +742,12 @@ impl Renderer {
         Ok(())
     }
 
+    pub fn supports_transparency(&self) -> bool {
+        self.transparency_pipelines.is_some()
+    }
+
     pub fn supports_surface_transparency(&self) -> bool {
-        self.surface_transparency.is_some()
+        self.supports_transparency()
     }
 
     pub fn upload_surface_materials(
@@ -822,6 +860,8 @@ impl Renderer {
         self.sweeps = None;
         self.instance_count = 0;
         self.sweep_count = 0;
+        self.opaque_sweep_count = 0;
+        self.opaque_instance_count = 0;
         self.overlay_visible = false;
         self.surfaces.clear();
         self.volume = None;
@@ -895,7 +935,7 @@ impl Renderer {
         if let Some(volume) = &mut self.volume {
             volume.encode_compute(encoder);
         }
-        let use_transparency = self.prepare_surface_transparency(device, targets);
+        let use_transparency = self.prepare_transparency(device, targets);
         self.encode_opaque(encoder, targets, clear, timestamps, use_transparency);
         if use_transparency {
             self.encode_weighted_transparency(device, encoder, targets);
@@ -903,18 +943,17 @@ impl Renderer {
         self.outline.encode(device, encoder, targets);
     }
 
-    fn prepare_surface_transparency(
-        &mut self,
-        device: &wgpu::Device,
-        targets: &mut Targets,
-    ) -> bool {
-        if !self.surfaces.values().any(SurfaceDraw::transparent) {
+    fn prepare_transparency(&mut self, device: &wgpu::Device, targets: &mut Targets) -> bool {
+        if self.instance_count == self.opaque_instance_count
+            && self.sweep_count == self.opaque_sweep_count
+            && !self.surfaces.values().any(SurfaceDraw::transparent)
+        {
             self.transparency_issue = None;
             return false;
         }
-        if self.surface_transparency.is_none() {
+        if self.transparency_pipelines.is_none() {
             self.transparency_issue.get_or_insert_with(|| {
-                "surface transparency requires blendable floating-point attachments; drawing the surface opaque".into()
+                "representation transparency requires blendable floating-point attachments; drawing opaque".into()
             });
             return false;
         }
@@ -975,12 +1014,22 @@ impl Renderer {
         pass.set_bind_group(0, &self.view_group, &[]);
         if let Some(instances) = &self.scene {
             pass.set_vertex_buffer(0, instances.slice(..));
-            pass.draw(0..4, 0..self.instance_count);
+            let count = if use_transparency {
+                self.opaque_instance_count
+            } else {
+                self.instance_count
+            };
+            pass.draw(0..4, 0..count);
         }
         if let Some(sweeps) = &self.sweeps {
             pass.set_pipeline(&self.triangles);
             pass.set_vertex_buffer(0, sweeps.slice(..));
-            pass.draw(0..SweepInstance::VERTICES, 0..self.sweep_count);
+            let count = if use_transparency {
+                self.opaque_sweep_count
+            } else {
+                self.sweep_count
+            };
+            pass.draw(0..SweepInstance::VERTICES, 0..count);
         }
         if let Some(materials) = self.volume_material.as_ref()
             && let Some((vertices, control)) = self
@@ -1049,7 +1098,7 @@ impl Renderer {
         targets: &Targets,
     ) {
         let pipelines = self
-            .surface_transparency
+            .transparency_pipelines
             .as_ref()
             .expect("WBOIT pipelines available when transparency is active");
         let transparency = targets
@@ -1078,7 +1127,7 @@ impl Renderer {
         ];
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("AXMol weighted blended surface transparency"),
+                label: Some("AXMol weighted blended transparency"),
                 color_attachments: &oit_attachments,
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &targets.depth_view,
@@ -1092,6 +1141,7 @@ impl Renderer {
                 ..Default::default()
             });
             pass.set_bind_group(0, &self.view_group, &[]);
+            self.draw_transparent_geometry(&mut pass, &pipelines.molecular_oit);
             for draw in self.surfaces.values().filter(|draw| draw.transparent()) {
                 encode_surface(
                     &mut pass,
@@ -1109,7 +1159,7 @@ impl Renderer {
         targets: &Targets,
     ) {
         let pipelines = self
-            .surface_transparency
+            .transparency_pipelines
             .as_ref()
             .expect("WBOIT pipelines available when transparency is active");
         let transparency = targets
@@ -1168,7 +1218,7 @@ impl Renderer {
             },
         })];
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("AXMol transparent surface picking"),
+            label: Some("AXMol transparent representation picking"),
             color_attachments: &id_attachment,
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &targets.depth_view,
@@ -1182,6 +1232,11 @@ impl Renderer {
             ..Default::default()
         });
         pass.set_bind_group(0, &self.view_group, &[]);
+        let pipelines = self
+            .transparency_pipelines
+            .as_ref()
+            .expect("transparency pipelines are available during picking");
+        self.draw_transparent_geometry(&mut pass, &pipelines.molecular_pick);
         for draw in self.surfaces.values().filter(|draw| draw.transparent()) {
             encode_surface(
                 &mut pass,
@@ -1191,6 +1246,29 @@ impl Renderer {
                     &self.surface_wireframe_pick_pipeline,
                     &self.surface_dots_pick_pipeline,
                 ],
+            );
+        }
+    }
+    fn draw_transparent_geometry(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        pipelines: &[wgpu::RenderPipeline; 2],
+    ) {
+        if let Some(buffer) = &self.scene
+            && self.opaque_instance_count < self.instance_count
+        {
+            pass.set_pipeline(&pipelines[0]);
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            pass.draw(0..4, self.opaque_instance_count..self.instance_count);
+        }
+        if let Some(buffer) = &self.sweeps
+            && self.opaque_sweep_count < self.sweep_count
+        {
+            pass.set_pipeline(&pipelines[1]);
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            pass.draw(
+                0..SweepInstance::VERTICES,
+                self.opaque_sweep_count..self.sweep_count,
             );
         }
     }
@@ -1379,12 +1457,13 @@ struct PipelineTargets<'a> {
     write_depth: bool,
 }
 
-fn create_surface_transparency_pipelines(
+fn create_transparency_pipelines(
     device: &wgpu::Device,
     shader: &wgpu::ShaderModule,
     view_layout: &wgpu::BindGroupLayout,
     material_layout: &wgpu::BindGroupLayout,
-) -> SurfaceTransparencyPipelines {
+    molecular_layout: &wgpu::PipelineLayout,
+) -> TransparencyPipelines {
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("AXMol surface transparency layout"),
         bind_group_layouts: &[Some(view_layout), Some(material_layout)],
@@ -1392,24 +1471,75 @@ fn create_surface_transparency_pipelines(
     });
     let (solid, wireframe, dots) = create_surface_oit_draw_pipelines(device, shader, &layout);
     let (composite_layout, composite) = create_surface_oit_composite_pipeline(device, shader);
-    SurfaceTransparencyPipelines {
+    let molecular_oit =
+        create_molecular_transparency_pipelines(device, shader, molecular_layout, false);
+    let molecular_pick =
+        create_molecular_transparency_pipelines(device, shader, molecular_layout, true);
+    TransparencyPipelines {
         solid,
         wireframe,
         dots,
+        molecular_oit,
+        molecular_pick,
         composite_layout,
         composite,
     }
 }
 
-fn create_surface_oit_draw_pipelines(
+fn create_molecular_transparency_pipelines(
     device: &wgpu::Device,
     shader: &wgpu::ShaderModule,
     layout: &wgpu::PipelineLayout,
-) -> (
-    wgpu::RenderPipeline,
-    wgpu::RenderPipeline,
-    wgpu::RenderPipeline,
-) {
+    picking: bool,
+) -> [wgpu::RenderPipeline; 2] {
+    let pick_targets = [Some(target(ID))];
+    let oit_targets = oit_color_targets();
+    let targets = PipelineTargets {
+        colors: if picking { &pick_targets } else { &oit_targets },
+        write_depth: picking,
+    };
+    let make = |vertex, fragment, topology, array_stride, attributes| {
+        molecular_pipeline_with_targets(
+            device,
+            layout,
+            shader,
+            [vertex, fragment],
+            topology,
+            wgpu::VertexBufferLayout {
+                array_stride,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes,
+            },
+            &targets,
+        )
+    };
+    [
+        make(
+            "vs_main",
+            if picking {
+                "fs_primitive_pick"
+            } else {
+                "fs_primitive_oit"
+            },
+            wgpu::PrimitiveTopology::TriangleStrip,
+            size_of::<Instance>() as u64,
+            &Instance::ATTRIBUTES,
+        ),
+        make(
+            "vs_sweep",
+            if picking {
+                "fs_sweep_pick"
+            } else {
+                "fs_sweep_oit"
+            },
+            wgpu::PrimitiveTopology::TriangleList,
+            size_of::<SweepInstance>() as u64,
+            &SweepInstance::ATTRIBUTES,
+        ),
+    ]
+}
+
+fn oit_color_targets() -> [Option<wgpu::ColorTargetState>; 2] {
     let additive = wgpu::BlendComponent {
         src_factor: wgpu::BlendFactor::One,
         dst_factor: wgpu::BlendFactor::One,
@@ -1425,7 +1555,7 @@ fn create_surface_oit_draw_pipelines(
         dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
         operation: wgpu::BlendOperation::Add,
     };
-    let targets = [
+    [
         Some(wgpu::ColorTargetState {
             format: OIT,
             blend: Some(wgpu::BlendState {
@@ -1442,7 +1572,19 @@ fn create_surface_oit_draw_pipelines(
             }),
             write_mask: wgpu::ColorWrites::ALL,
         }),
-    ];
+    ]
+}
+
+fn create_surface_oit_draw_pipelines(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+) -> (
+    wgpu::RenderPipeline,
+    wgpu::RenderPipeline,
+    wgpu::RenderPipeline,
+) {
+    let targets = oit_color_targets();
     let mesh_input = wgpu::VertexBufferLayout {
         array_stride: size_of::<surface::SurfaceVertex>() as u64,
         step_mode: wgpu::VertexStepMode::Vertex,
@@ -1629,13 +1771,13 @@ impl SweepInstance {
             [
                 vec4(ring.center, ring.radii[0]),
                 vec4(ring.right, ring.radii[1]),
-                vec4(ring.up, 0.0),
+                vec4(ring.up, ring.rectangularity),
             ]
         });
         Self {
             a,
             b,
-            color: vec4(sweep.color, 0.0),
+            color: vec4(sweep.color, sweep.opacity),
             ids: [sweep.id, sweep.caps, 0, 0],
         }
     }

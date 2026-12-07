@@ -95,10 +95,10 @@
 | `crates/axmol-app/src/export_structure.rs` | 桌面结构导出命令 | `export_structure`、`--selected`、`--frame`、`--all-frames` | 活动记录、原子选择和用户帧号 |
 | `crates/axmol-app/src/measurement.rs`、`measurement/scene.rs` | 距离、夹角和二面角 | 各对象活动帧的双精度坐标、顺序拾取、视口标注 | 原子槽位及跨对象端点的来源、记录与原子身份 |
 | `crates/axmol-app/src/view_edit.rs` | 桌面视图编辑与撤销 | 全局表示、局部掩码、命名测量 | GUI 与控制台共用有界历史 |
-| `crates/axmol-app/src/session.rs` | 桌面会话与文件读写 | `save_session`、`open_session`、多来源对象树、表示、选区与场景测量 | 读取已定义的 1.0–1.22 格式，全量校验后切换工作现场 |
+| `crates/axmol-app/src/session.rs` | 桌面会话与文件读写 | `save_session`、`open_session`、多来源对象树、表示、选区与场景测量 | 读取已定义的 1.0–1.28 格式，全量校验后切换工作现场 |
 | `crates/axmol-app/src/session/trajectory.rs` | 会话外部 XTC 引用 | 相对路径、帧数和 SHA-256 验证 | 复用已索引文件和源原子顺序 |
 | `crates/axmol-io/src/session.rs` | 会话结构快照 | 持久 ID、拓扑、帧与导入注释 | `session` feature，归一化结构重建 |
-| `crates/axmol-app/src/representation.rs` | 主链表示数据 | `Backbone`、分段、采样、截面及 B-factor 半径 | 蛋白 cartoon、ribbon 和 Putty |
+| `crates/axmol-app/src/representation.rs` | 主链表示数据 | `Backbone`、分段、采样、对象级 Cartoon 截面及 B-factor 半径 | 蛋白 cartoon、ribbon 和 Putty |
 | `crates/axmol-app/src/representation/dssp.rs` | 内置 DSSP 与 cartoon 衔接 | `Assignment`、主链构象、连续段 | 残基身份映射、缺失主链和样式映射 |
 | `crates/axmol-app/src/representation/dssp/rules.rs` | 帧内 DSSP 赋值 | 氢键、β 梯状配对、螺旋、turn、bend、PPII | 当前帧的 Å 坐标、可取消计算 |
 | `crates/axmol-app/tests/fixtures/dssp/` | 独立 DSSP 边界样本 | 1UBQ、1TTA、1FHA 主链坐标与公开 4.6.1 参考表 | 螺旋起止、孤立和跨链 β 配对、断链首残基 |
@@ -108,10 +108,10 @@
 | `crates/axmol-app/src/command.rs` | 桌面类型化命令入口 | `Command`、`Selection`、`Color` | GUI、脚本和控制台加载、选择与着色 |
 | `crates/axmol-app/src/settings.rs` | 桌面显示设置 | `set`、`get`、`unset`、参数帮助与补全 | 视口和对象范围，表示及光照滑块、查询、重置和撤销 |
 | `crates/axmol-app/src/jobs.rs`、`crates/axmol-app/src/import_jobs.rs` | 桌面后台执行 | 可取消 worker、导入 FIFO、主线程提交 | 导入顺序、取消和过期结果隔离 |
-| `crates/axmol-app/src/render_data.rs` | 桌面与离屏绘制数据 | 球体、圆柱、线段、截面、材料和选区拾取槽 | 多重键、配位虚线、五/六元环内线、显示掩码、着色和拾取归属 |
+| `crates/axmol-app/src/render_data.rs` | 桌面与离屏绘制数据 | 球体、圆柱、线段、截面、材料和选区拾取槽 | 多重键的屏幕与分子空间间距、配位虚线、五/六元环内线、显示掩码、着色和拾取归属 |
 | `crates/axmol-app/src/scalar_color.rs` | 原子标量到颜色的映射 | `ScalarField`、选区极值、缺值和色阶 | B-factor、占有率与部分电荷着色 |
 | `crates/axmol-app/src/volume.rs` | 独立体数据状态 | `Volume`、地图范围、名称、单位、等值与面板输入回归 | OpenDX 地图及桌面交互 |
-| `crates/axmol-app/src/gpu.rs` | wgpu 分子渲染器 | 离屏附件、绘制、按对象提交表面、WBOIT、ID 读回 | 分子颜色、球棒与表面遮挡、浮点混合能力和整数拾取 |
+| `crates/axmol-app/src/gpu.rs` | wgpu 分子渲染器 | 离屏附件、绘制、按对象提交表面、WBOIT、ID 读回 | 分子颜色、球棒、Cartoon 与表面遮挡、浮点混合和整数拾取 |
 | `crates/axmol-app/src/gpu/offscreen.rs` | 无窗口 wgpu 和 PNG | 设备初始化、像素读回、行对齐、临时文件替换 | 首次导出失败、尺寸上限及重复导出 |
 | `crates/axmol-app/src/gpu/outline.rs`、`outline.wgsl` | GPU 选区轮廓 | 读取可见 ID 并写入分子颜色附件 | 描边颜色、遮挡及 PNG |
 | `crates/axmol-app/src/gpu/surface.rs`、`surface_compute.wgsl` | GPU 表面场与三角网格 | 有限距离搜索、Gaussian 密度、六四面体提取、间接绘制、网格扩容 | GPU 表面场、容量、显示样式和拾取回归 |

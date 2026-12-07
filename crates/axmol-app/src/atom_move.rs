@@ -587,12 +587,13 @@ impl AxmolApp {
                     .frame
                     .with_updated_positions(&updates)
                     .map_err(|error| error.to_string())?;
-                Backbone::build_frame(
+                Backbone::build_styled_frame(
                     structure,
                     frame,
                     &data,
                     &molecule,
                     file.dssp.assignment(record, motion.object, &motion.frame),
+                    view.style.representation_styles.cartoon,
                 )
             })
             .transpose()?;

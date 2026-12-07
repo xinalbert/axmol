@@ -25,7 +25,10 @@ use crate::{
     measurement::{MEASUREMENT_LIMIT, Measurement, SceneEndpoint, SceneMeasurement, valid_name},
     object_tree::{NodeId, ObjectTree},
     saved_selection::SelectionState,
-    scene::{BondDisplay, Camera, Molecule, ProjectionMode, Representation, Style},
+    scene::{
+        BondAppearance, BondDisplay, Camera, Molecule, ProjectionMode, Representation,
+        RepresentationStyles, Style,
+    },
     selection::SelStore,
     surface::{SurfaceDrawMode, SurfaceKind},
 };
@@ -40,7 +43,11 @@ const CML_MINOR: u16 = 14;
 const MAESTRO_MINOR: u16 = 15;
 const BOND_INFERENCE_EDITS_MINOR: u16 = 18;
 const BOND_DISPLAY_MINOR: u16 = 19;
-const SOURCE_SCHEMA_MINOR: u16 = 26;
+const REPRESENTATION_STYLES_MINOR: u16 = 27;
+const BOND_APPEARANCE_MINOR: u16 = 28;
+const SOURCE_SCHEMA_MINOR: u16 = BOND_APPEARANCE_MINOR;
+const REPRESENTATION_STYLES: &str = "representation_styles";
+const BOND_APPEARANCE: &str = "bond_appearance";
 const COORDINATE_STORE: &str = "external_coordinate_edits";
 const TRAJECTORY_PROJECTION: &str = "trajectory_atom_projection";
 const OBJECT_TREE_MINOR: u16 = 6;
@@ -105,6 +112,7 @@ impl Version {
             !scene.scene_measurements.is_empty(),
             &scene.selection_state,
             !scene.surface_colors.is_empty(),
+            &scene.sources,
         );
         if self.schema_minor != expected.schema_minor
             || self.required_features != expected.required_features
@@ -119,9 +127,16 @@ impl Version {
         has_measurements: bool,
         selection_state: &selections::SelectionRows,
         has_surface_colors: bool,
+        sources: &[SceneSource],
     ) -> Self {
         let mut required_features = vec![OBJECT_TREE.into()];
         let mut schema_minor = OBJECT_TREE_MINOR;
+        let styled = sources
+            .iter()
+            .any(|source| !source.state.view.style.representation_styles.is_default());
+        let has_bond_appearance = sources
+            .iter()
+            .any(|source| !source.state.view.style.bond_appearance.is_default());
         for (enabled, feature, minor) in [
             (tree.has_label_content(), LABEL_CONTENT, LABEL_CONTENT_MINOR),
             (tree.has_label_styles(), LABEL_STYLE, LABEL_STYLE_MINOR),
@@ -151,6 +166,8 @@ impl Version {
                 LABEL_TEXT_MINOR,
             ),
             (has_surface_colors, SURFACE_COLORS, SURFACE_COLORS_MINOR),
+            (styled, REPRESENTATION_STYLES, REPRESENTATION_STYLES_MINOR),
+            (has_bond_appearance, BOND_APPEARANCE, BOND_APPEARANCE_MINOR),
         ] {
             if enabled {
                 required_features.push(feature.into());
@@ -164,17 +181,30 @@ impl Version {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the version and required feature table keeps the source format rules together"
+    )]
     fn for_view(view: &View, structures: &[ImportedStructure], has_external: bool) -> Self {
+        let has_coordinate_store = has_external
+            && structures.iter().any(|structure| {
+                structure.coordinate_store().is_some()
+                    && structure
+                        .xtc_source()
+                        .is_some_and(axmol_io::XtcSource::is_indexed)
+            });
         let features = [
             (
-                has_external
-                    && structures.iter().any(|s| {
-                        s.coordinate_store().is_some()
-                            && s.xtc_source().is_some_and(axmol_io::XtcSource::is_indexed)
-                    }),
-                26,
-                COORDINATE_STORE,
+                !view.style.representation_styles.is_default(),
+                REPRESENTATION_STYLES_MINOR,
+                REPRESENTATION_STYLES,
             ),
+            (
+                !view.style.bond_appearance.is_default(),
+                BOND_APPEARANCE_MINOR,
+                BOND_APPEARANCE,
+            ),
+            (has_coordinate_store, 26, COORDINATE_STORE),
             (!view.named_measurements.is_empty(), 1, NAMED_MEASUREMENTS),
             (
                 contains_format(structures, ImportFormat::Gro),
@@ -288,6 +318,8 @@ impl Version {
                 EXTERNAL_XTC => 3,
                 TRAJECTORY_PROJECTION => 25,
                 COORDINATE_STORE => 26,
+                REPRESENTATION_STYLES => REPRESENTATION_STYLES_MINOR,
+                BOND_APPEARANCE => BOND_APPEARANCE_MINOR,
                 ORTHOGRAPHIC_CAMERA | XYZ_RECORDS => 4,
                 SURFACE_COLOR_OVERRIDES => 5,
                 WATER_DOTS => 7,
@@ -311,6 +343,18 @@ impl Version {
                     self.required_features
                 ));
             }
+        }
+        let has_representation_styles = features.contains(REPRESENTATION_STYLES);
+        if has_representation_styles == view.style.representation_styles.is_default()
+            || (self.schema_minor == REPRESENTATION_STYLES_MINOR && !has_representation_styles)
+        {
+            return Err("session representation styles do not match required features".into());
+        }
+        let has_bond_appearance = features.contains(BOND_APPEARANCE);
+        if has_bond_appearance == view.style.bond_appearance.is_default()
+            || (self.schema_minor == BOND_APPEARANCE_MINOR && !has_bond_appearance)
+        {
+            return Err("session bond appearance does not match required features".into());
         }
         let orthographic = features.contains(ORTHOGRAPHIC_CAMERA);
         let has_surface_colors = features.contains(SURFACE_COLOR_OVERRIDES);
@@ -484,6 +528,20 @@ struct SceneSource {
     state: Session,
 }
 
+impl SceneSource {
+    fn capture(
+        view: &SourceView<'_>,
+        camera: &Camera,
+        path: &Path,
+        link_xtc: bool,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            id: view.file.node,
+            state: capture_source(view, camera, path, link_xtc)?,
+        })
+    }
+}
+
 struct RestoredSource {
     object: ObjectWorkspace,
     camera: Camera,
@@ -581,6 +639,10 @@ struct StyleRow {
     surface_color: Option<[f32; 3]>,
     #[serde(skip)]
     bond_display: BondDisplay,
+    #[serde(default, skip_serializing_if = "BondAppearance::is_default")]
+    bond_appearance: BondAppearance,
+    #[serde(default, skip_serializing_if = "RepresentationStyles::is_default")]
+    representation_styles: RepresentationStyles,
     stick_radius: f32,
     sphere_scale: f32,
     line_width: f32,
@@ -717,6 +779,36 @@ fn validate_style(style: &Style) -> Result<(), String> {
         || !valid_color(style.selection_color)
     {
         return Err("invalid session display settings".into());
+    }
+    let rep = style.representation_styles;
+    let bonds = style.bond_appearance;
+    if !BondAppearance::STICK_SCALE.contains(&bonds.stick_valence_scale)
+        || !BondAppearance::LINE_SIZE.contains(&bonds.line_valence_size)
+        || bonds.line_color.is_some_and(|rgb| !valid_color(rgb))
+    {
+        return Err("invalid session bond appearance".into());
+    }
+    if !RepresentationStyles::STICK_BALL_RATIO.contains(&rep.stick_ball_ratio)
+        || ![
+            rep.cartoon.oval_length,
+            rep.cartoon.oval_width,
+            rep.cartoon.rect_length,
+            rep.cartoon.rect_width,
+            rep.cartoon.loop_radius,
+        ]
+        .into_iter()
+        .all(|v| RepresentationStyles::CARTOON_SIZE.contains(&v))
+        || [
+            rep.cartoon_material,
+            rep.stick_material,
+            rep.sphere_material,
+        ]
+        .into_iter()
+        .any(|m| {
+            !(0.0..=1.0).contains(&m.transparency) || m.color.is_some_and(|rgb| !valid_color(rgb))
+        })
+    {
+        return Err("invalid session representation styles".into());
     }
     Ok(())
 }
@@ -967,10 +1059,7 @@ impl AxmolApp {
             container::write_session(path, &data, link_xtc)?;
         } else {
             let mut sources = Vec::with_capacity(self.other_objects.len() + 1);
-            sources.push(SceneSource {
-                id: file.node,
-                state: capture_source(&active, &self.cam, path, link_xtc)?,
-            });
+            sources.push(SceneSource::capture(&active, &self.cam, path, link_xtc)?);
             for object in &self.other_objects {
                 let view = SourceView {
                     file: &object.file,
@@ -980,10 +1069,7 @@ impl AxmolApp {
                     measure: &object.measure,
                     measurements: &object.measurements,
                 };
-                sources.push(SceneSource {
-                    id: object.file.node,
-                    state: capture_source(&view, &self.cam, path, link_xtc)?,
-                });
+                sources.push(SceneSource::capture(&view, &self.cam, path, link_xtc)?);
             }
             if link_xtc
                 && sources
@@ -1025,6 +1111,7 @@ impl AxmolApp {
                     !scene_measurements.is_empty(),
                     &selection_state,
                     !surface_colors.is_empty(),
+                    &sources,
                 ),
                 active_source: file.node,
                 tree: self.object_tree.clone(),

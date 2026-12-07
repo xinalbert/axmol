@@ -6,7 +6,9 @@ use axmol_core::{BondKind, BondOrder};
 
 use crate::{
     representation::{self, Backbone, Ring},
-    scene::{AromaticStyle, BondValence, BondView, Molecule, Representation, Style},
+    scene::{
+        AromaticStyle, BondValence, BondView, LineValenceMode, Molecule, Representation, Style,
+    },
 };
 
 pub type Point = [f32; 3];
@@ -14,6 +16,7 @@ pub type Point = [f32; 3];
 #[derive(Clone, Copy)]
 pub struct Material {
     pub color: Point,
+    pub opacity: f32,
     pub slot: usize,
 }
 
@@ -42,6 +45,16 @@ pub enum Primitive {
 }
 
 impl Primitive {
+    pub fn is_transparent(self) -> bool {
+        match self {
+            Self::Line(_) => false,
+            Self::Sphere { material, .. } => material.opacity < 1.0,
+            Self::Cylinder { materials, .. } => {
+                materials.iter().any(|material| material.opacity < 1.0)
+            }
+        }
+    }
+
     pub fn offset_pick_slots(&mut self, offset: usize) {
         match self {
             Self::Line(line) => {
@@ -70,6 +83,7 @@ pub struct Overlay {
 pub struct Sweep {
     pub rings: [Ring; 2],
     pub color: Point,
+    pub opacity: f32,
     pub id: u32,
     pub caps: u32,
 }
@@ -127,11 +141,13 @@ pub fn sweeps(backbone: &Backbone, mol: &Molecule, style: &Style) -> Result<Vec<
     {
         return Ok(Vec::new());
     }
+    let cartoon_material = style.representation_styles.cartoon_material;
     let mut visibility = vec![[false; 3]; backbone.anchors.len()];
     for (slot, atom) in mol.atoms.iter().enumerate() {
         if atom.present && mol.visible[slot] {
             let flags = &mut visibility[representation::index(atom.residue_key)];
-            flags[0] |= mol.representation_at(style, Representation::Cartoon, slot);
+            flags[0] |= cartoon_material.transparency < 1.0
+                && mol.representation_at(style, Representation::Cartoon, slot);
             flags[1] |= mol.representation_at(style, Representation::Ribbon, slot);
             flags[2] |= mol.representation_at(style, Representation::Putty, slot);
         }
@@ -164,7 +180,14 @@ pub fn sweeps(backbone: &Backbone, mol: &Molecule, style: &Style) -> Result<Vec<
         if contiguous && let Some(prior) = sweeps.last_mut() {
             prior.caps &= !2;
         }
-        let mut rings = [backbone.rings[first], backbone.rings[first + 1]];
+        let custom =
+            kind == Representation::Cartoon && !span.nucleic && !backbone.cartoon_rings.is_empty();
+        let source = if custom {
+            &backbone.cartoon_rings
+        } else {
+            &backbone.rings
+        };
+        let mut rings = [source[first], source[first + 1]];
         for ring in &mut rings {
             ring.radii = match kind {
                 Representation::Putty => [ring.putty_radius; 2],
@@ -175,7 +198,16 @@ pub fn sweeps(backbone: &Backbone, mol: &Molecule, style: &Style) -> Result<Vec<
         let (color, id) = residue_material(span.owner)?;
         sweeps.push(Sweep {
             rings,
-            color,
+            color: if kind == Representation::Cartoon {
+                cartoon_material.color.unwrap_or(color)
+            } else {
+                color
+            },
+            opacity: if kind == Representation::Cartoon {
+                cartoon_material.opacity()
+            } else {
+                1.0
+            },
             id,
             caps: if contiguous { 2 } else { 3 },
         });
@@ -187,7 +219,8 @@ pub fn sweeps(backbone: &Backbone, mol: &Molecule, style: &Style) -> Result<Vec<
             for rings in [base.stem, base.plate].into_iter().flatten() {
                 sweeps.push(Sweep {
                     rings,
-                    color,
+                    color: cartoon_material.color.unwrap_or(color),
+                    opacity: cartoon_material.opacity(),
                     id,
                     caps: 3,
                 });
@@ -213,22 +246,34 @@ impl Overlay {
 pub fn primitives(mol: &Molecule, style: &Style, residue_slots: usize) -> Vec<Primitive> {
     let mut out = Vec::new();
     let stick_radius = style.stick_radius.max(0.02);
+    let stick_material = style.representation_styles.stick_material;
+    let stick_opacity = stick_material.opacity();
+    let sticks = stick_opacity > 0.0 && mol.has_representation(style, Representation::Sticks);
     let mut joints = vec![false; mol.atoms.len()];
     let mut bonded_residues = Vec::new();
-    if mol.has_representation(style, Representation::Lines) {
-        append_bond_lines(&mut out, mol, style, mol.atoms.len() + residue_slots);
+    let lines = mol.has_representation(style, Representation::Lines);
+    let spatial_lines = lines && style.bond_appearance.line_valence_mode != LineValenceMode::Screen;
+    let adjacency = if (sticks || spatial_lines)
+        && style.bond_display.valence != BondValence::Off
+        && mol.bonds.iter().any(|bond| {
+            bond.kind == BondKind::Covalent
+                && !matches!(bond.order, BondOrder::Single | BondOrder::Unknown)
+        }) {
+        bond_adjacency(mol)
+    } else {
+        Vec::new()
+    };
+    if lines {
+        append_bond_lines(
+            &mut out,
+            mol,
+            style,
+            mol.atoms.len() + residue_slots,
+            &adjacency,
+        );
     }
-    if mol.has_representation(style, Representation::Sticks) {
+    if sticks {
         bonded_residues = bonded_residue_flags(mol);
-        let adjacency = if style.bond_display.valence != BondValence::Off
-            && mol.bonds.iter().any(|bond| {
-                bond.kind == BondKind::Covalent
-                    && !matches!(bond.order, BondOrder::Single | BondOrder::Unknown)
-            }) {
-            bond_adjacency(mol)
-        } else {
-            Vec::new()
-        };
         for (bond_index, bond) in mol.bonds.iter().enumerate() {
             if !mol.visible[bond.a]
                 || !mol.visible[bond.b]
@@ -241,7 +286,8 @@ pub fn primitives(mol: &Molecule, style: &Style, residue_slots: usize) -> Vec<Pr
             }
             let slots = [bond.a, bond.b];
             let materials = slots.map(|slot| Material {
-                color: mol.color[slot],
+                color: stick_material.color.unwrap_or(mol.color[slot]),
+                opacity: stick_opacity,
                 slot,
             });
             for slot in slots {
@@ -259,49 +305,93 @@ pub fn primitives(mol: &Molecule, style: &Style, residue_slots: usize) -> Vec<Pr
             }
         }
     }
+    append_atom_spheres(&mut out, mol, style, &joints, &bonded_residues);
+    out
+}
+
+fn append_atom_spheres(
+    out: &mut Vec<Primitive>,
+    mol: &Molecule,
+    style: &Style,
+    joints: &[bool],
+    bonded_residues: &[bool],
+) {
+    let stick_radius = style.stick_radius.max(0.02);
+    let rep = style.representation_styles;
+    let stick_opacity = rep.stick_material.opacity();
+    let sphere_opacity = rep.sphere_material.opacity();
     for (slot, atom) in mol.atoms.iter().enumerate() {
         if !mol.visible[slot] || !atom.present {
             continue;
         }
-        let ball_radius = if mol.representation_at(style, Representation::Spheres, slot) {
-            atom.vdw * style.sphere_scale.max(0.02)
-        } else if (mol.representation_at(style, Representation::Sticks, slot)
-            && (!bonded_residues[representation::index(atom.residue_key)]
-                || (mol.draw_unbonded_atoms && !joints[slot])))
-            || (mol.explicit_bond_table
-                && mol.bonds.is_empty()
-                && mol.representation_at(style, Representation::Lines, slot))
-        {
-            stick_radius
-        } else if mol.representation_at(style, Representation::WaterDots, slot)
-            && atom.is_water_oxygen()
-        {
-            0.20
-        } else {
-            0.0
+        let color = mol.color[slot];
+        let stick_ball_radius = stick_radius
+            * if rep.stick_ball {
+                rep.stick_ball_ratio
+            } else {
+                1.0
+            };
+        let draw_sphere = |radius, color, opacity| Primitive::Sphere {
+            center: atom.pos,
+            radius,
+            material: Material {
+                color,
+                opacity,
+                slot,
+            },
         };
-        if joints[slot] && stick_radius > ball_radius {
-            out.push(Primitive::Sphere {
-                center: atom.pos,
-                radius: stick_radius,
-                material: Material {
-                    color: mol.color[slot],
-                    slot,
-                },
-            });
+        let draw_stick_ball = || {
+            draw_sphere(
+                stick_ball_radius,
+                rep.stick_material.color.unwrap_or(color),
+                stick_opacity,
+            )
+        };
+        let sphere = if sphere_opacity > 0.0
+            && mol.representation_at(style, Representation::Spheres, slot)
+        {
+            let radius = atom.vdw * style.sphere_scale.max(0.02);
+            Some((
+                radius,
+                sphere_opacity,
+                draw_sphere(
+                    radius,
+                    rep.sphere_material.color.unwrap_or(color),
+                    sphere_opacity,
+                ),
+            ))
+        } else if !bonded_residues.is_empty()
+            && mol.representation_at(style, Representation::Sticks, slot)
+            && (!bonded_residues[representation::index(atom.residue_key)]
+                || (mol.draw_unbonded_atoms && !joints[slot]))
+        {
+            Some((stick_ball_radius, stick_opacity, draw_stick_ball()))
+        } else if mol.explicit_bond_table
+            && mol.bonds.is_empty()
+            && mol.representation_at(style, Representation::Lines, slot)
+        {
+            let line_color = style.bond_appearance.line_color.unwrap_or(color);
+            Some((
+                stick_radius,
+                1.0,
+                draw_sphere(stick_radius, line_color, 1.0),
+            ))
+        } else if atom.is_water_oxygen()
+            && mol.representation_at(style, Representation::WaterDots, slot)
+        {
+            Some((0.20, 1.0, draw_sphere(0.20, color, 1.0)))
+        } else {
+            None
+        };
+        if joints[slot]
+            && sphere.is_none_or(|(radius, opacity, _)| stick_ball_radius > radius || opacity < 1.0)
+        {
+            out.push(draw_stick_ball());
         }
-        if ball_radius > 0.0 {
-            out.push(Primitive::Sphere {
-                center: atom.pos,
-                radius: ball_radius,
-                material: Material {
-                    color: mol.color[slot],
-                    slot,
-                },
-            });
+        if let Some((_, _, sphere)) = sphere {
+            out.push(sphere);
         }
     }
-    out
 }
 
 fn bonded_residue_flags(mol: &Molecule) -> Vec<bool> {
@@ -374,7 +464,7 @@ impl BondStick {
 
 fn append_covalent_stick(
     out: &mut Vec<Primitive>,
-    stick: BondStick,
+    mut stick: BondStick,
     mol: &Molecule,
     adjacency: &[Vec<(usize, usize)>],
     bond_index: usize,
@@ -389,6 +479,7 @@ fn append_covalent_stick(
         return;
     }
 
+    stick.radius *= style.bond_appearance.stick_valence_scale;
     let spacing = stick.radius * 1.45 * display.spacing;
     let ring_offset = (display.valence == BondValence::Offset && bond.order != BondOrder::Triple)
         .then(|| shortest_ring_center(mol, adjacency, bond_index))
@@ -600,7 +691,13 @@ fn bond_order_direction(
     Some(scale(perpendicular, magnitude.recip()))
 }
 
-fn append_bond_lines(out: &mut Vec<Primitive>, mol: &Molecule, style: &Style, first_slot: usize) {
+fn append_bond_lines(
+    out: &mut Vec<Primitive>,
+    mol: &Molecule,
+    style: &Style,
+    first_slot: usize,
+    adjacency: &[Vec<(usize, usize)>],
+) {
     // Offsets are in physical pixels so the strokes remain distinct at every zoom.
     let spacing = (style.line_width.max(1.0).floor() + 2.0) * style.bond_display.spacing;
     for (index, bond) in mol.bonds.iter().enumerate() {
@@ -609,27 +706,48 @@ fn append_bond_lines(out: &mut Vec<Primitive>, mol: &Molecule, style: &Style, fi
             continue;
         }
         let [a, b] = slots.map(|slot| mol.atoms[slot].pos);
-        let point = |t: f32| std::array::from_fn(|axis| a[axis] + (b[axis] - a[axis]) * t);
+        let point =
+            |t: f32| -> Point { std::array::from_fn(|axis| a[axis] + (b[axis] - a[axis]) * t) };
         let coordination = bond.kind == BondKind::Coordination;
-        let valence = !coordination && style.bond_display.valence != BondValence::Off;
-        let offsets: &[f32] = match (valence, bond.order) {
-            (true, BondOrder::Double | BondOrder::Aromatic) => &[-0.5, 0.5],
-            (true, BondOrder::Triple) => &[-1.0, 0.0, 1.0],
+        let order = if coordination || style.bond_display.valence == BondValence::Off {
+            BondOrder::Single
+        } else {
+            bond.order
+        };
+        let mode = style.bond_appearance.line_valence_mode;
+        let (world_offset, inward) = if mode != LineValenceMode::Screen
+            && !matches!(order, BondOrder::Single | BondOrder::Unknown)
+        {
+            spatial_line_offset(mol, adjacency, index, style)
+        } else {
+            ([0.0; 3], false)
+        };
+        let offsets: &[f32] = match (order, inward) {
+            (BondOrder::Double | BondOrder::Aromatic, true) => &[0.0, 1.0],
+            (BondOrder::Double | BondOrder::Aromatic, false) => &[-0.5, 0.5],
+            (BondOrder::Triple, _) => &[-1.0, 0.0, 1.0],
             _ => &[0.0],
         };
         for (half, slot) in slots.into_iter().enumerate() {
             if !mol.visible[slot] || !mol.representation_at(style, Representation::Lines, slot) {
                 continue;
             }
-            let color = mol.color[slot];
+            let color = style.bond_appearance.line_color.unwrap_or(mol.color[slot]);
             let [start, end] = if half == 0 { [0.0, 0.5] } else { [0.5, 1.0] };
             for &offset in offsets {
                 let mut draw = |range: [f32; 2]| {
                     out.push(Primitive::Line(Line {
-                        ends: range.map(point),
+                        ends: range.map(|t| {
+                            let position = point(t);
+                            std::array::from_fn(|axis| position[axis] + offset * world_offset[axis])
+                        }),
                         width: style.line_width,
                         color,
-                        offset_px: offset * spacing,
+                        offset_px: if mode == LineValenceMode::Screen {
+                            offset * spacing
+                        } else {
+                            0.0
+                        },
                         pick_slot: Some(first_slot + index),
                     }));
                 };
@@ -637,19 +755,57 @@ fn append_bond_lines(out: &mut Vec<Primitive>, mol: &Molecule, style: &Style, fi
                     for range in COORDINATION_DASHES {
                         draw(half_range(range, half));
                     }
-                } else if valence
-                    && bond.order == BondOrder::Aromatic
+                } else if order == BondOrder::Aromatic
                     && style.bond_display.aromatic == AromaticStyle::Dashed
                     && offset > 0.0
                 {
-                    let length = end - start;
-                    draw([start + 0.10 * length, start + 0.34 * length]);
-                    draw([start + 0.60 * length, start + 0.84 * length]);
+                    if mode == LineValenceMode::Screen {
+                        let length = end - start;
+                        draw([start + 0.10 * length, start + 0.34 * length]);
+                        draw([start + 0.60 * length, start + 0.84 * length]);
+                    } else {
+                        draw(half_range([0.14, 0.40], half));
+                    }
+                } else if inward && offset > 0.0 && order == BondOrder::Double {
+                    draw(if half == 0 {
+                        [style.bond_appearance.line_valence_size.min(0.18), end]
+                    } else {
+                        [
+                            start,
+                            1.0 - style.bond_appearance.line_valence_size.min(0.18),
+                        ]
+                    });
                 } else {
                     draw([start, end]);
                 }
             }
         }
+    }
+}
+
+fn spatial_line_offset(
+    mol: &Molecule,
+    adjacency: &[Vec<(usize, usize)>],
+    bond_index: usize,
+    style: &Style,
+) -> (Point, bool) {
+    let bond = &mol.bonds[bond_index];
+    let size = style.bond_appearance.line_valence_size * style.bond_display.spacing;
+    let ends = [bond.a, bond.b].map(|slot| mol.atoms[slot].pos);
+    let prefer_inward = bond.order == BondOrder::Aromatic
+        || (bond.order == BondOrder::Double
+            && style.bond_appearance.line_valence_mode == LineValenceMode::Offset);
+    if prefer_inward
+        && let Some(offset) = shortest_ring_center(mol, adjacency, bond_index)
+            .and_then(|center| ring_inner_offset(ends, center, 2.0 * size))
+    {
+        return (offset, true);
+    }
+    let direction = bond_order_direction(mol, adjacency, bond).unwrap_or([0.0; 3]);
+    if bond.order == BondOrder::Aromatic {
+        (scale(direction, -2.0 * size), true)
+    } else {
+        (scale(direction, 2.0 * size), false)
     }
 }
 

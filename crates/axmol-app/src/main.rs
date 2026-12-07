@@ -76,7 +76,10 @@ use crate::{
     mouse_mode::DragAction,
     representation::Backbone,
     scalar_color::ScalarField,
-    scene::{Camera, Molecule, ProjectionMode, Representation, Style},
+    scene::{
+        AromaticStyle, BondAppearance, BondDisplay, BondValence, Camera, LineValenceMode, Molecule,
+        ProjectionMode, Representation, RepresentationMaterial, RepresentationStyles, Style,
+    },
     surface::{GAUSSIAN_ISO_RANGE, GAUSSIAN_SCALE_RANGE, SurfaceDrawMode, SurfaceKind},
     view_edit::{History, ViewEdit},
     volume::Volume,
@@ -807,8 +810,14 @@ impl AxmolApp {
             .into_iter()
             .any(|kind| kind.is_backbone() && mol.has_representation(&self.style, kind))
         {
-            let backbone =
-                Backbone::build_frame(structure, frame, data, mol, self.dssp_assignment());
+            let backbone = Backbone::build_styled_frame(
+                structure,
+                frame,
+                data,
+                mol,
+                self.dssp_assignment(),
+                self.style.representation_styles.cartoon,
+            );
             if let Err(error) = &backbone {
                 self.say(error);
             }
@@ -1932,7 +1941,7 @@ impl AxmolApp {
         {
             self.set_color_setting("surface_color", settings::Value::Auto);
         }
-        let transparency_supported = self.viewport.supports_surface_transparency();
+        let transparency_supported = self.viewport.supports_transparency();
         self.setting_slider(
             ui,
             "surface_opacity",
@@ -2036,31 +2045,278 @@ impl AxmolApp {
                 }
             });
         }
-        self.surface_type_control(ui);
-        self.setting_slider(
+        let styles = self.style.representation_styles;
+        let object = self.loaded.is_some();
+        ui.add_enabled_ui(object, |ui| {
+            ui.collapsing("Cartoon", |ui| self.cartoon_controls(ui, styles));
+            ui.collapsing("Bond order", |ui| self.bond_order_controls(ui));
+            ui.collapsing("Sticks", |ui| {
+                self.setting_slider(
+                    ui,
+                    "stick_radius",
+                    self.style.stick_radius,
+                    0.01..=1.5,
+                    "Stick radius (Å)",
+                    true,
+                );
+                self.setting_slider(
+                    ui,
+                    "stick_valence_scale",
+                    self.style.bond_appearance.stick_valence_scale,
+                    BondAppearance::STICK_SCALE,
+                    "Multiple-bond scale",
+                    self.style.bond_display.valence != BondValence::Off,
+                );
+                self.setting_checkbox(ui, "stick_ball", "Ball and stick", styles.stick_ball);
+                self.setting_slider(
+                    ui,
+                    "stick_ball_ratio",
+                    styles.stick_ball_ratio,
+                    RepresentationStyles::STICK_BALL_RATIO,
+                    "Ball radius ratio",
+                    styles.stick_ball,
+                );
+                self.representation_material_controls(
+                    ui,
+                    styles.stick_material,
+                    "stick_color",
+                    "stick_transparency",
+                );
+            });
+            ui.collapsing("Lines", |ui| self.line_controls(ui));
+            ui.collapsing("Spheres", |ui| {
+                self.setting_slider(
+                    ui,
+                    "sphere_scale",
+                    self.style.sphere_scale,
+                    0.05..=3.0,
+                    "Radius scale",
+                    true,
+                );
+                self.representation_material_controls(
+                    ui,
+                    styles.sphere_material,
+                    "sphere_color",
+                    "sphere_transparency",
+                );
+            });
+        });
+        ui.collapsing("Surface", |ui| self.surface_type_control(ui));
+    }
+
+    fn bond_order_controls(&mut self, ui: &mut egui::Ui) {
+        use settings::Value;
+        let display = self.style.bond_display;
+        self.setting_choices(
             ui,
-            "stick_radius",
-            self.style.stick_radius,
-            0.01..=1.5,
-            "stick_radius",
-            true,
+            "bond_valence",
+            "Multiple bonds",
+            Value::Valence(display.valence),
+            &[
+                ("Offset sticks", Value::Valence(BondValence::Offset)),
+                ("Centered sticks", Value::Valence(BondValence::Symmetric)),
+                ("Off", Value::Valence(BondValence::Off)),
+            ],
+        );
+        self.setting_choices(
+            ui,
+            "aromatic_style",
+            "Aromatic stroke",
+            Value::Aromatic(display.aromatic),
+            &[
+                ("Dashed", Value::Aromatic(AromaticStyle::Dashed)),
+                ("Solid", Value::Aromatic(AromaticStyle::Solid)),
+            ],
         );
         self.setting_slider(
             ui,
-            "sphere_scale",
-            self.style.sphere_scale,
-            0.05..=3.0,
-            "sphere_scale",
-            true,
+            "bond_spacing",
+            display.spacing,
+            BondDisplay::SPACING,
+            "Multiple-bond spacing",
+            display.valence != BondValence::Off,
         );
+    }
+
+    fn line_controls(&mut self, ui: &mut egui::Ui) {
+        use settings::Value;
+        let display = self.style.bond_appearance;
         self.setting_slider(
             ui,
             "line_width",
             self.style.line_width,
             0.5..=8.0,
-            "line_width",
+            "Line width (px)",
             true,
         );
+        self.setting_choices(
+            ui,
+            "valence_mode",
+            "Multiple-bond layout",
+            Value::LineValenceMode(display.line_valence_mode),
+            &[
+                (
+                    "Screen spacing",
+                    Value::LineValenceMode(LineValenceMode::Screen),
+                ),
+                (
+                    "Centered",
+                    Value::LineValenceMode(LineValenceMode::Symmetric),
+                ),
+                (
+                    "Ring inward",
+                    Value::LineValenceMode(LineValenceMode::Offset),
+                ),
+            ],
+        );
+        self.setting_slider(
+            ui,
+            "valence_size",
+            display.line_valence_size,
+            BondAppearance::LINE_SIZE,
+            "Multiple-bond half-spacing (Å)",
+            display.line_valence_mode != LineValenceMode::Screen
+                && self.style.bond_display.valence != BondValence::Off,
+        );
+        ui.push_id("line_color", |ui| {
+            self.representation_color_control(ui, display.line_color, "line_color");
+        });
+    }
+
+    fn setting_choices(
+        &mut self,
+        ui: &mut egui::Ui,
+        name: &str,
+        label: &str,
+        value: settings::Value,
+        choices: &[(&str, settings::Value)],
+    ) {
+        let selected = choices.iter().find(|(_, choice)| *choice == value);
+        egui::ComboBox::new(name, label)
+            .selected_text(selected.map_or("", |(text, _)| text))
+            .show_ui(ui, |ui| {
+                for &(text, choice) in choices {
+                    if ui.selectable_label(value == choice, text).clicked() && choice != value {
+                        let setting = settings::Setting::find(name).expect("registered choice");
+                        self.submit(Command::Setting(settings::SettingCommand::set(
+                            setting, choice,
+                        )));
+                    }
+                }
+            });
+    }
+
+    fn cartoon_controls(&mut self, ui: &mut egui::Ui, styles: RepresentationStyles) {
+        let cartoon = styles.cartoon;
+        for (name, value, label) in [
+            (
+                "cartoon_oval_length",
+                cartoon.oval_length,
+                "Helix half-width (Å)",
+            ),
+            (
+                "cartoon_oval_width",
+                cartoon.oval_width,
+                "Helix half-thickness (Å)",
+            ),
+            (
+                "cartoon_rect_length",
+                cartoon.rect_length,
+                "Strand half-width (Å)",
+            ),
+            (
+                "cartoon_rect_width",
+                cartoon.rect_width,
+                "Strand half-thickness (Å)",
+            ),
+            (
+                "cartoon_loop_radius",
+                cartoon.loop_radius,
+                "Loop radius (Å)",
+            ),
+        ] {
+            self.setting_slider(
+                ui,
+                name,
+                value,
+                RepresentationStyles::CARTOON_SIZE,
+                label,
+                true,
+            );
+        }
+        for (name, label, value) in [
+            (
+                "cartoon_round_helices",
+                "Round helices",
+                cartoon.round_helices,
+            ),
+            ("cartoon_flat_sheets", "Flat sheets", cartoon.flat_sheets),
+            (
+                "cartoon_rectangular_sheets",
+                "Rectangular sheets",
+                cartoon.rectangular_sheets,
+            ),
+            (
+                "cartoon_fancy_sheets",
+                "Strand arrowheads",
+                cartoon.fancy_sheets,
+            ),
+        ] {
+            self.setting_checkbox(ui, name, label, value);
+        }
+        self.representation_material_controls(
+            ui,
+            styles.cartoon_material,
+            "cartoon_color",
+            "cartoon_transparency",
+        );
+    }
+
+    fn setting_checkbox(&mut self, ui: &mut egui::Ui, name: &str, label: &str, mut value: bool) {
+        if ui.checkbox(&mut value, label).changed() {
+            let setting = settings::Setting::find(name).expect("checkbox has a registered setting");
+            self.submit(Command::Setting(settings::SettingCommand::set(
+                setting,
+                settings::Value::Bool(value),
+            )));
+        }
+    }
+
+    fn representation_material_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        material: RepresentationMaterial,
+        color_setting: &str,
+        transparency_setting: &str,
+    ) {
+        ui.push_id(color_setting, |ui| {
+            self.representation_color_control(ui, material.color, color_setting);
+            self.setting_slider(
+                ui,
+                transparency_setting,
+                material.transparency,
+                0.0..=1.0,
+                "Transparency",
+                self.viewport.supports_transparency() == Some(true),
+            );
+        });
+    }
+
+    fn representation_color_control(
+        &mut self,
+        ui: &mut egui::Ui,
+        color: Option<[f32; 3]>,
+        setting: &str,
+    ) {
+        if let Some(rgb) = color_input::color_button(ui, "Color", color.unwrap_or([1.0; 3])) {
+            self.set_color_setting(setting, settings::Value::Color(rgb));
+        }
+        if ui
+            .add_enabled(color.is_some(), egui::Button::new("Use atom colors"))
+            .clicked()
+        {
+            self.set_color_setting(setting, settings::Value::Auto);
+        }
     }
 
     #[expect(

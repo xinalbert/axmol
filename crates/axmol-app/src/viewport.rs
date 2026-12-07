@@ -463,8 +463,8 @@ impl GpuViewport {
         self.molecular_surface_pending() || self.renderer.volume_status_pending()
     }
 
-    fn supports_surface_transparency(&self) -> bool {
-        self.renderer.supports_surface_transparency()
+    fn supports_transparency(&self) -> bool {
+        self.renderer.supports_transparency()
     }
 }
 
@@ -556,10 +556,8 @@ impl Viewport {
         self.gpu.is_some()
     }
 
-    pub fn supports_surface_transparency(&self) -> Option<bool> {
-        self.gpu
-            .as_ref()
-            .map(GpuViewport::supports_surface_transparency)
+    pub fn supports_transparency(&self) -> Option<bool> {
+        self.gpu.as_ref().map(GpuViewport::supports_transparency)
     }
 
     pub fn with_gpu(state: RenderState) -> Result<Self, String> {

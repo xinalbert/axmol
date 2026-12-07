@@ -507,6 +507,69 @@ fn bond_display_round_trips_per_object_and_legacy_sessions_use_defaults() {
 }
 
 #[test]
+fn bond_appearance_commands_undo_and_restore_the_target_object() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("appearance.axmol");
+    let input = dir.path().join("extra.xyz");
+    fs::write(&input, "1\noxygen\nO 3 0 0\n").unwrap();
+    let mut viewer = app();
+    viewer.load_text(MODELS, ImportFormat::Pdb, "models.pdb");
+    viewer.append_path(&input).unwrap();
+    for command in [
+        "set valence, 0, #1",
+        "set valence_mode, 1, #1",
+        "set valence_size, 0.1, #1",
+        "set stick_valence_scale, 1.25, #1",
+        "set line_color, cyan, #1",
+    ] {
+        viewer.run_command(command);
+    }
+    let custom = viewer.other_objects[0].style.bond_appearance;
+    assert_eq!(
+        custom,
+        BondAppearance {
+            stick_valence_scale: 1.25,
+            line_color: Some([0.0, 1.0, 1.0]),
+            line_valence_mode: crate::scene::LineValenceMode::Offset,
+            line_valence_size: 0.1,
+        }
+    );
+    assert_eq!(
+        viewer.other_objects[0].style.bond_display.valence,
+        crate::scene::BondValence::Off
+    );
+    assert_eq!(viewer.style.bond_appearance, BondAppearance::default());
+    viewer.run_command("undo");
+    assert_eq!(
+        viewer.other_objects[0].style.bond_appearance.line_color,
+        None
+    );
+    viewer.run_command("redo");
+    assert_eq!(viewer.other_objects[0].style.bond_appearance, custom);
+    viewer.save_session(&path, false).unwrap();
+    let mut saved = payload(&path);
+    assert_eq!(saved["schema_minor"], BOND_APPEARANCE_MINOR);
+    viewer.open_session(&path).unwrap();
+    assert_eq!(viewer.other_objects[0].style.bond_appearance, custom);
+    assert_eq!(viewer.style.bond_appearance, BondAppearance::default());
+    let source = saved["sources"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|source| source["id"] == 1)
+        .unwrap();
+    source["state"]["view"]["style"]["bond_appearance"]["line_valence_size"] = json!(2.0);
+    container::write(&path, &saved).unwrap();
+    assert!(
+        viewer
+            .open_session(&path)
+            .unwrap_err()
+            .contains("bond appearance")
+    );
+    assert_eq!(viewer.other_objects[0].style.bond_appearance, custom);
+}
+
+#[test]
 fn opens_frozen_v1_file() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("session-1.0.axmol");
@@ -2193,4 +2256,91 @@ fn linked_atom_projection_validates_mapping_features_and_original_source_before_
             .contains("water.xtc")
     );
     assert_eq!(viewer.document.scene_revision(), before);
+}
+
+#[test]
+fn representation_styles_round_trip_and_keep_legacy_defaults() {
+    let dir = tempfile::tempdir().unwrap();
+    let legacy = dir.path().join("legacy.axmol");
+    let source = dir.path().join("single.axmol");
+    let scene = dir.path().join("scene.axmol");
+    let mut viewer = app();
+    viewer.load_text(MODELS, ImportFormat::Pdb, "models.pdb");
+    viewer.save_session(&legacy, false).unwrap();
+    assert!(payload(&legacy)["view"]["style"]["representation_styles"].is_null());
+
+    for command in [
+        "set cartoon_oval_length, 1.25",
+        "set cartoon_flat_sheets",
+        "set cartoon_rectangular_sheets, on",
+        "set stick_ball, on",
+        "set stick_ball_ratio, 2.5",
+        "set stick_color, red",
+        "set sphere_color, cyan",
+        "set cartoon_transparency, 1",
+        "set sphere_transparency, 0",
+    ] {
+        viewer.run_command(command);
+    }
+    let settings = viewer.style.representation_styles;
+    assert_eq!(settings.cartoon.oval_length.to_bits(), 1.25_f32.to_bits());
+    assert!(settings.cartoon.flat_sheets);
+    assert!(settings.cartoon.rectangular_sheets);
+    assert!(settings.stick_ball);
+    assert_eq!(settings.stick_ball_ratio.to_bits(), 2.5_f32.to_bits());
+    assert_eq!(
+        settings.cartoon_material.transparency.to_bits(),
+        1_f32.to_bits()
+    );
+    viewer.run_command("unset cartoon_transparency");
+    assert_eq!(
+        viewer
+            .style
+            .representation_styles
+            .cartoon_material
+            .transparency
+            .to_bits(),
+        0_f32.to_bits()
+    );
+    viewer.run_command("undo");
+    assert_eq!(viewer.style.representation_styles, settings);
+
+    viewer.save_session(&source, false).unwrap();
+    assert_eq!(
+        payload(&source)["schema_minor"],
+        REPRESENTATION_STYLES_MINOR
+    );
+    viewer.open_session(&legacy).unwrap();
+    assert!(viewer.style.representation_styles.is_default());
+    viewer.open_session(&source).unwrap();
+    assert_eq!(viewer.style.representation_styles, settings);
+    viewer.activate_record(0, 1).unwrap();
+    assert_eq!(viewer.style.representation_styles, settings);
+
+    let imported = axmol_io::import_text(ImportFormat::Xyz, "1\nprobe\nC 0 0 0\n").unwrap();
+    viewer.append_result(imported, "probe".into()).unwrap();
+    assert!(viewer.style.representation_styles.is_default());
+    viewer.save_session(&scene, false).unwrap();
+    let mut saved = payload(&scene);
+    assert_eq!(saved["schema_minor"], REPRESENTATION_STYLES_MINOR);
+    viewer.open_session(&scene).unwrap();
+    assert_eq!(
+        viewer.other_objects[0].style.representation_styles,
+        settings
+    );
+    let styled_source = saved["sources"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|source| source["state"]["schema_minor"] == REPRESENTATION_STYLES_MINOR)
+        .unwrap();
+    styled_source["state"]["view"]["style"]["representation_styles"]["stick_ball_ratio"] =
+        json!(0.0);
+    container::write(&scene, &saved).unwrap();
+    assert!(
+        viewer
+            .open_session(&scene)
+            .unwrap_err()
+            .contains("invalid session representation styles")
+    );
 }

@@ -32,8 +32,8 @@ struct Fragment {
     @builtin(position) pixel: vec4f,
     @location(0) @interpolate(flat) start: vec4f,
     @location(1) @interpolate(flat) end: vec4f,
-    @location(2) @interpolate(flat) color_a: vec3f,
-    @location(3) @interpolate(flat) color_b: vec3f,
+    @location(2) @interpolate(flat) color_a: vec4f,
+    @location(3) @interpolate(flat) color_b: vec4f,
     @location(4) @interpolate(flat) ids: vec3u,
 }
 
@@ -110,7 +110,7 @@ fn vs_main(primitive: Primitive, @builtin(vertex_index) vertex: u32) -> Fragment
     let ndc = pixel / view.viewport.xy * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0);
     return Fragment(
         vec4f(ndc, 0.0, 1.0), vec4f(a, radius), vec4f(b, 0.0),
-        primitive.color_a.xyz, primitive.color_b.xyz, primitive.ids.xyz,
+        primitive.color_a, primitive.color_b, primitive.ids.xyz,
     );
 }
 
@@ -166,7 +166,7 @@ fn orthographic_depth(depth: f32) -> f32 {
     return (view.viewport.w - depth) / (view.viewport.w - NEAR);
 }
 
-fn output(color: vec3f, id: u32, depth: f32) -> Output {
+fn output(color: vec4f, id: u32, depth: f32) -> Output {
     // Reverse depth in both modes. The finite orthographic clip uses linear depth.
     var reversed = min(NEAR / depth, 1.0);
     if orthographic() {
@@ -175,11 +175,10 @@ fn output(color: vec3f, id: u32, depth: f32) -> Output {
         }
         reversed = min(orthographic_depth(depth), 1.0);
     }
-    return Output(quantized_rgba(color), vec4u(id, 0u, 0u, 0u), reversed);
+    return Output(vec4f(quantized_rgba(color.rgb).rgb, color.a), vec4u(id, 0u, 0u, 0u), reversed);
 }
 
-@fragment
-fn fs_main(fragment: Fragment) -> Output {
+fn shade_primitive(fragment: Fragment) -> Output {
     let pixel = fragment.pixel.xy - 0.5;
     let a = fragment.start.xyz;
     let b = fragment.end.xyz;
@@ -211,7 +210,7 @@ fn fs_main(fragment: Fragment) -> Output {
             discard;
         }
         let normal = (offset + ray * distance) / radius;
-        return output(shade(fragment.color_a, normal), fragment.ids.y, depth);
+        return output(vec4f(shade(fragment.color_a.rgb, normal), fragment.color_a.a), fragment.ids.y, depth);
     }
 
     let axis = b - a;
@@ -237,21 +236,42 @@ fn fs_main(fragment: Fragment) -> Output {
             let color = select(fragment.color_a, fragment.color_b, near_b);
             let id = select(fragment.ids.y, fragment.ids.z, near_b);
             let normal = (radial + direction * distance) / radius;
-            return output(shade(color, normal), id, depth);
+            return output(vec4f(shade(color.rgb, normal), color.a), id, depth);
         }
     }
     discard;
+}
+
+@fragment
+fn fs_main(fragment: Fragment) -> Output {
+    var hit = shade_primitive(fragment);
+    hit.rgba.a = 1.0;
+    return hit;
+}
+
+struct PrimitivePick {
+    @location(0) pick: vec4u,
+    @builtin(frag_depth) depth: f32,
+}
+
+@fragment
+fn fs_primitive_pick(fragment: Fragment) -> PrimitivePick {
+    let hit = shade_primitive(fragment);
+    if hit.rgba.a <= 0.0 {
+        discard;
+    }
+    return PrimitivePick(hit.pick, hit.depth);
 }
 
 struct Sweep {
     // Model-space center and half width; unit right and half thickness.
     @location(0) center_a: vec4f,
     @location(1) right_a: vec4f,
-    @location(2) up_a: vec3f,
+    @location(2) up_a: vec4f,
     @location(3) center_b: vec4f,
     @location(4) right_b: vec4f,
-    @location(5) up_b: vec3f,
-    @location(6) color: vec3f,
+    @location(5) up_b: vec4f,
+    @location(6) color: vec4f,
     // Pick ID and bit flags for start/end caps.
     @location(7) ids: vec4u,
 }
@@ -264,6 +284,7 @@ struct TriangleFragment {
     @location(3) barycentric: vec3f,
     @location(4) @interpolate(flat) primitive: u32,
     @location(5) view_depth: f32,
+    @location(6) @interpolate(flat) opacity: f32,
 }
 
 fn triangle_vertex(world: vec3f, normal: vec3f, color: vec3f, id: u32) -> TriangleFragment {
@@ -278,7 +299,7 @@ fn triangle_vertex(world: vec3f, normal: vec3f, color: vec3f, id: u32) -> Triang
     }
     let clip = vec4f(xy.x, -xy.y, depth, w);
     let view_normal = vec3f(dot(normal, view.right), dot(normal, view.up), dot(normal, view.forward));
-    return TriangleFragment(clip, view_normal, color, id, vec3f(0.0), 0u, p.z);
+    return TriangleFragment(clip, view_normal, color, id, vec3f(0.0), 0u, p.z, 1.0);
 }
 
 @vertex
@@ -304,11 +325,12 @@ fn vs_sweep(sweep: Sweep, @builtin(vertex_index) vertex: u32) -> TriangleFragmen
             return TriangleFragment(
                 vec4f(2.0, 2.0, 0.0, 1.0),
                 vec3f(0.0),
-                sweep.color,
+                sweep.color.rgb,
                 sweep.ids.x,
                 vec3f(0.0),
                 0u,
                 0.0,
+                sweep.color.a,
             );
         }
     }
@@ -316,14 +338,22 @@ fn vs_sweep(sweep: Sweep, @builtin(vertex_index) vertex: u32) -> TriangleFragmen
     let r = select(sweep.right_a, sweep.right_b, end);
     let u = select(sweep.up_a, sweep.up_b, end);
     let uv = octagon[(side + u32(next)) % 8u];
-    let radial = r.xyz * (uv.x * c.w) + u * (uv.y * r.w);
+    let profile = mix(uv, uv / max(abs(uv.x), abs(uv.y)), u.w);
+    let radial = r.xyz * (profile.x * c.w) + u.xyz * (profile.y * r.w);
+    let face_uv = octagon[side % 8u] + octagon[(side + 1u) % 8u];
+    let face = select(vec2f(0.0, sign(face_uv.y)), vec2f(sign(face_uv.x), 0.0),
+        abs(face_uv.x) > abs(face_uv.y));
+    let ellipse_normal = normalize(r.xyz * (uv.x / c.w) + u.xyz * (uv.y / r.w));
+    let side_normal = mix(ellipse_normal, r.xyz * face.x + u.xyz * face.y, u.w);
     let position = c.xyz + select(radial, vec3f(0.0), cap && corner == 0u);
     let normal = select(
-        normalize(r.xyz * (uv.x / c.w) + u * (uv.y / r.w)),
-        cross(r.xyz, u) * select(-1.0, 1.0, end),
+        side_normal,
+        cross(r.xyz, u.xyz) * select(-1.0, 1.0, end),
         cap,
     );
-    return triangle_vertex(position, normal, sweep.color, sweep.ids.x);
+    var fragment = triangle_vertex(position, normal, sweep.color.rgb, sweep.ids.x);
+    fragment.opacity = sweep.color.a;
+    return fragment;
 }
 
 struct SurfaceMaterials {
@@ -422,8 +452,7 @@ struct OitOutput {
     @location(1) revealage: vec4f,
 }
 
-fn oit_output(color: vec3f, reversed_depth: f32) -> OitOutput {
-    let alpha = clamp(surface_materials.opacity, 0.0, 1.0);
+fn oit_output(color: vec3f, reversed_depth: f32, alpha: f32) -> OitOutput {
     var linear_depth = NEAR / max(reversed_depth, 1e-6);
     if orthographic() {
         linear_depth = view.viewport.w - reversed_depth * (view.viewport.w - NEAR);
@@ -432,9 +461,45 @@ fn oit_output(color: vec3f, reversed_depth: f32) -> OitOutput {
     return OitOutput(vec4f(color * alpha * weight, alpha * weight), vec4f(alpha));
 }
 
+struct PrimitiveOitOutput {
+    @location(0) accumulation: vec4f,
+    @location(1) revealage: vec4f,
+    @builtin(frag_depth) depth: f32,
+}
+
+@fragment
+fn fs_primitive_oit(fragment: Fragment) -> PrimitiveOitOutput {
+    let hit = shade_primitive(fragment);
+    let result = oit_output(hit.rgba.rgb, hit.depth, hit.rgba.a);
+    return PrimitiveOitOutput(result.accumulation, result.revealage, hit.depth);
+}
+
+fn sweep_front_facing(fragment: TriangleFragment, normal: vec3f) -> bool {
+    let sample = (fragment.position.xy - 0.5 - view.projection.xy) / view.viewport.z * vec2f(1.0, -1.0);
+    let ray = vec3f(select(sample, vec2f(0.0), orthographic()), 1.0);
+    return dot(ray, normal) < 0.0;
+}
+
+@fragment
+fn fs_sweep_pick(fragment: TriangleFragment) -> @location(0) vec4u {
+    if !sweep_front_facing(fragment, normalize(fragment.normal)) {
+        discard;
+    }
+    return triangle_pick(fragment);
+}
+
+@fragment
+fn fs_sweep_oit(fragment: TriangleFragment) -> OitOutput {
+    let normal = normalize(fragment.normal);
+    if !sweep_front_facing(fragment, normal) {
+        discard;
+    }
+    return oit_output(shade(fragment.color, normal), fragment.position.z, fragment.opacity);
+}
+
 @fragment
 fn fs_surface_oit(fragment: TriangleFragment) -> OitOutput {
-    return oit_output(surface_triangle_color(fragment), fragment.position.z);
+    return oit_output(surface_triangle_color(fragment), fragment.position.z, surface_materials.opacity);
 }
 
 @fragment
@@ -442,7 +507,7 @@ fn fs_surface_wireframe_oit(fragment: TriangleFragment) -> OitOutput {
     if !surface_edge(fragment) {
         discard;
     }
-    return oit_output(surface_triangle_color(fragment), fragment.position.z);
+    return oit_output(surface_triangle_color(fragment), fragment.position.z, surface_materials.opacity);
 }
 
 struct SurfaceDotInput {
@@ -504,7 +569,7 @@ fn fs_surface_dot_oit(fragment: SurfaceDotFragment) -> OitOutput {
     if dot(fragment.uv, fragment.uv) > 1.0 {
         discard;
     }
-    return oit_output(shade_lit(fragment.color, vec3f(0.0, 0.0, -1.0), true), fragment.position.z);
+    return oit_output(shade_lit(fragment.color, vec3f(0.0, 0.0, -1.0), true), fragment.position.z, surface_materials.opacity);
 }
 
 @group(0) @binding(1) var opaque_color: texture_2d<f32>;
