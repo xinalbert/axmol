@@ -54,7 +54,7 @@ const STYLE_HELP: &[&str] = &[
     "  line-width POINTS     0.5–4 pt (default 1)",
     "  offset X Y            −80 to 80 pt per axis. Positive values move right and down.",
     "  reset                 restore the default style",
-    "COLOR accepts a named color or three RGB values in 0..1.",
+    "COLOR accepts a named color, #RGB, #RRGGBB, 0xRRGGBB, rgb(R,G,B) in 0..255, or linear RGB in 0..1.",
     "Examples",
     "label style font mono",
     "label style size 18, #2",
@@ -303,7 +303,7 @@ impl<'a> LabelCommand<'a> {
     }
 
     fn parse_preset(arguments: &'a str) -> Result<Self, String> {
-        let (action, target) = if let Some((action, target)) = arguments.split_once(',') {
+        let (action, target) = if let Some((action, target)) = split_label_arguments(arguments) {
             let target = target.trim();
             if target.is_empty() {
                 return Err(USAGE.into());
@@ -411,6 +411,7 @@ impl<'a> LabelCommand<'a> {
 fn split_label_arguments(arguments: &str) -> Option<(&str, &str)> {
     let mut quoted = false;
     let mut escaped = false;
+    let mut depth = 0_u32;
     for (index, ch) in arguments.char_indices() {
         if escaped {
             escaped = false;
@@ -419,7 +420,11 @@ fn split_label_arguments(arguments: &str) -> Option<(&str, &str)> {
         match ch {
             '\\' if quoted => escaped = true,
             '"' => quoted = !quoted,
-            ',' if !quoted => return Some((&arguments[..index], &arguments[index + 1..])),
+            '(' | '[' if !quoted => depth += 1,
+            ')' | ']' if !quoted => depth = depth.saturating_sub(1),
+            ',' if !quoted && depth == 0 => {
+                return Some((&arguments[..index], &arguments[index + 1..]));
+            }
             _ => {}
         }
     }

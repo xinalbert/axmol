@@ -49,6 +49,127 @@ struct Image {
     rgba: Vec<u8>,
 }
 
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_srgb_colors_match_hex_rgb_undo_and_session_restore() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("water.pdb"),
+        include_str!("../../axmol-io/tests/fixtures/water-topology.pdb"),
+    )
+    .unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command
+        .current_dir(dir.path())
+        .args(["--open", "water.pdb"]);
+    for line in [
+        "hide sticks",
+        "show spheres",
+        "zoom all",
+        "color #3399CC, all",
+        "save hex.png",
+        "color rgb(51,153,204), all",
+        "save rgb.png",
+        "select pocket, resi 1",
+        "select none",
+        "color rgb(204,102,51), pocket",
+        "save partial.png",
+        "undo",
+        "save undo.png",
+        "redo",
+        "save redo.png",
+        "save_session colors.axmol",
+        "color blue, all",
+        "open_session colors.axmol",
+        "save restored.png",
+        "color rgb(256,0,0), all",
+        "save invalid.png",
+    ] {
+        command.args(["--run", line]);
+    }
+    command.args(["--screenshot", "window.png"]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    let original = Image::read(&dir.path().join("hex.png"));
+    let partial = Image::read(&dir.path().join("partial.png"));
+    assert!(!original.rgba.iter().eq(&partial.rgba));
+    assert!(original.rgba.chunks_exact(4).any(|pixel| pixel[3] > 0));
+    for name in ["rgb.png", "undo.png"] {
+        let image = Image::read(&dir.path().join(name));
+        assert!(
+            image.rgba.iter().eq(&original.rgba),
+            "pixel mismatch in {name}"
+        );
+    }
+    for name in ["redo.png", "restored.png", "invalid.png"] {
+        let image = Image::read(&dir.path().join(name));
+        assert!(
+            image.rgba.iter().eq(&partial.rgba),
+            "pixel mismatch in {name}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_shared_surface_and_label_colors_match_hex_rgb_and_session_restore() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("probe.xyz"),
+        "2\nProbe\nC 0 0 0\nO 1.4 0 0\n",
+    )
+    .unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command
+        .current_dir(dir.path())
+        .args(["--open", "probe.xyz"]);
+    for line in [
+        "show surface",
+        "label atom-name",
+        "label style size 22",
+        "label style line show",
+        "label style offset 25 -30",
+        "set surface_color, #3399CC",
+        "label style color #CC6633",
+        "label style background #123456",
+        "label style line-color #66CC99",
+        "background #203040",
+        "zoom all",
+        "save hex.png",
+        "save_session colors.axmol",
+        "set surface_color, rgb(51,153,204)",
+        "label style color rgb(204,102,51)",
+        "label style background rgb(18,52,86)",
+        "label style line-color rgb(102,204,153)",
+        "set bg_rgb, rgb(32,48,64)",
+        "save rgb.png",
+        "set surface_color, green",
+        "label style reset",
+        "open_session colors.axmol",
+        "save restored.png",
+    ] {
+        command.args(["--run", line]);
+    }
+    command.args(["--screenshot", "window.png"]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    let original = Image::read(&dir.path().join("hex.png"));
+    assert!(original.rgba.chunks_exact(4).any(|pixel| pixel[3] > 0));
+    for name in ["rgb.png", "restored.png"] {
+        assert!(
+            Image::read(&dir.path().join(name))
+                .rgba
+                .iter()
+                .eq(&original.rgba),
+            "pixel mismatch in {name}"
+        );
+    }
+}
+
 impl Image {
     fn read(path: &Path) -> Self {
         let mut reader = png::Decoder::new(File::open(path).unwrap())

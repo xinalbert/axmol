@@ -289,3 +289,60 @@ fn parses_color_names_and_validates_rgb() {
         assert!(Color::parse(text).is_err(), "{text}");
     }
 }
+
+#[test]
+fn srgb_inputs_share_conversion_and_reject_malformed_colors() {
+    let Color::Solid(expected) = Color::from_srgb([51, 153, 204]) else {
+        unreachable!()
+    };
+    for value in [
+        "#39C",
+        "#3399cc",
+        "0x3399CC",
+        "0X3399cc",
+        "rgb(51, 153, 204)",
+        "RGB(51 153 204)",
+        "rgb 51 153 204",
+    ] {
+        let Color::Solid(rgb) = Color::parse(value).unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(rgb.map(f32::to_bits), expected.map(f32::to_bits), "{value}");
+    }
+    let Color::Solid(mid) = Color::parse("#80800A").unwrap() else {
+        unreachable!()
+    };
+    assert!((mid[0] - 0.215_860_5).abs() < 0.000_001);
+    assert!((mid[2] - 10.0 / 255.0 / 12.92).abs() < 0.000_001);
+    for value in ["0.2 0.7 0.9", "0.2,0.7,0.9", "[0.2,0.7,0.9]"] {
+        let Color::Solid(rgb) = Color::parse(value).unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(rgb.map(f32::to_bits), [0.2_f32, 0.7, 0.9].map(f32::to_bits));
+    }
+    for value in [
+        "#",
+        "#12",
+        "#12345",
+        "#12345678",
+        "#GG0000",
+        "#你好",
+        "0x1234567",
+        "rgb(256,0,0)",
+        "rgb(-1,0,0)",
+        "rgb(NaN,0,0)",
+        "rgb(1.5,0,0)",
+        "rgb(1,2)",
+        "rgb(1,2,3,4)",
+        "rgb(1,,2,3)",
+        "rgb(1,2,3,)",
+        "rgb(1,2,3",
+        "rgb(1,2,3) extra",
+        "[0.2 0.7]",
+        "0.2,,0.7,0.9",
+        "NaN 0 0",
+        "2 0 0",
+    ] {
+        assert!(Color::parse(value).is_err(), "{value}");
+    }
+}

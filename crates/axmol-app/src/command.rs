@@ -13,7 +13,6 @@ use crate::{
     graph_view::GraphCommand,
     labels::{LabelCommand, LabelContent},
     mouse_mode::MouseMode,
-    named_color,
     object_panel::{DisplayCommand, SelectionStyle},
     object_tree::{NodeId, Palette},
     scalar_color::ScalarField,
@@ -247,7 +246,18 @@ impl<'a> Command<'a> {
 fn parse_color_command(arguments: &str) -> Result<Command<'_>, String> {
     use crate::object_panel::{SceneCommand, parse_palette};
 
-    if let Some((color, scope)) = arguments.split_once(',') {
+    let mut depth = 0_usize;
+    let separator = arguments.char_indices().find_map(|(i, c)| {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => return Some(i),
+            _ => {}
+        }
+        None
+    });
+    if let Some(separator) = separator {
+        let (color, scope) = (&arguments[..separator], &arguments[separator + 1..]);
         let scope = scope.trim();
         if scope.is_empty() {
             return Err("specify a color target after the comma".into());
@@ -548,6 +558,7 @@ impl<'a> Color<'a> {
     }
 
     pub(super) fn parse(arguments: &'a str) -> Result<Self, String> {
+        let value = arguments.trim();
         let args: Vec<_> = arguments
             .split(|c: char| c == ',' || c.is_whitespace())
             .filter(|arg| !arg.is_empty())
@@ -582,20 +593,17 @@ impl<'a> Color<'a> {
             "chain" | "spectrum" => Self::Chain,
             "all" if args.len() == 1 => Self::Grey,
             label => {
-                let rgb = if let Ok(red) = label.parse::<f32>() {
-                    let green = args.get(1).and_then(|value| value.parse().ok());
-                    let blue = args.get(2).and_then(|value| value.parse().ok());
-                    let (Some(green), Some(blue)) = (green, blue) else {
-                        return Err("colour needs three numbers 0..1".into());
-                    };
-                    let rgb = [red, green, blue];
-                    if !rgb.into_iter().all(f32::is_finite) {
-                        return Err("colour needs three finite numbers 0..1".into());
+                let rgb = crate::color_input::parse(value).map_err(|error| {
+                    if args.len() == 1
+                        && !value.starts_with(['#', '['])
+                        && !value.starts_with("0x")
+                        && !value.starts_with("0X")
+                    {
+                        unknown_color(label)
+                    } else {
+                        error
                     }
-                    rgb.map(|value| value.clamp(0.0, 1.0))
-                } else {
-                    named_color(label).ok_or_else(|| unknown_color(label))?
-                };
+                })?;
                 Self::Solid { rgb, label }
             }
         })
@@ -928,6 +936,46 @@ mod tests {
             Color::parse("by"),
             Err(error) if error == "usage: color by element|chain"
         ));
+    }
+
+    #[test]
+    fn explicit_srgb_commands_parse_targets_outside_rgb_parentheses() {
+        let rgb = crate::object_panel::parse_palette(Color::parse("#39C").unwrap()).unwrap();
+        for (text, target) in [
+            ("#39C, #3", "#3"),
+            ("rgb(51, 153, 204), #3", "#3"),
+            ("rgb(51,153,204), all", "all"),
+            ("rgb(51,153,204), \"Pocket, one\"", "\"Pocket, one\""),
+        ] {
+            let command = parse_color_command(text).unwrap();
+            let expected = format!("color {}, {target}", palette_text(rgb));
+            let app = AxmolApp::new_empty(None, Vec::new(), None, std::sync::Arc::default());
+            assert_eq!(command.console_text(&app), expected);
+        }
+        for text in [
+            "#39C",
+            "rgb(51,153,204)",
+            "RGB(51, 153, 204)",
+            "0.2,0.7,0.9",
+            "0.2 0.7 0.9",
+        ] {
+            assert!(
+                matches!(
+                    parse_color_command(text),
+                    Ok(Command::Color(Color::Solid { .. }))
+                ),
+                "{text}"
+            );
+        }
+        for text in [
+            "rgb(1,2,3),",
+            "rgb(1,2,3), #bad",
+            "rgb(1,2,3",
+            "#ab, #1",
+            "rgb(300,0,0), all",
+        ] {
+            assert!(parse_color_command(text).is_err(), "{text}");
+        }
     }
 
     #[test]

@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use crate::{
     CAMERA_PRESETS,
-    appearance::{Appearance, Lighting},
+    appearance::Lighting,
     command::SceneTarget,
     elements,
     labels::{LABEL_HELP_TOPICS, LabelContent},
@@ -146,11 +146,7 @@ fn candidates(before: &str) -> Vec<&'static str> {
         ("label", ["name"]) => vec!["off", "on"],
         ("label", ["style", rest @ ..]) => label_style_candidates(rest),
         ("lighting", []) => Lighting::ALL.map(Lighting::name).to_vec(),
-        ("background" | "bg_color", []) => Appearance::BACKGROUNDS
-            .iter()
-            .copied()
-            .chain(colors())
-            .collect(),
+        ("background" | "bg_color", []) => colors().collect(),
         ("set" | "get" | "unset", []) | ("help", ["set" | "get" | "unset"]) => {
             SETTINGS.iter().map(|setting| setting.name).collect()
         }

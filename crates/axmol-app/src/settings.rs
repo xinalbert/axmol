@@ -81,7 +81,7 @@ pub(super) static SETTINGS: &[Setting] = &[
     Setting {
         name: "bg_rgb",
         property: Property::Background,
-        description: "Preview background. Accepts a named color, #RRGGBB, or three RGB channels in 0..=1. Molecular PNGs keep a transparent background.",
+        description: "Preview background. Accepts a named color, HEX, rgb(R,G,B) in 0..255, or legacy RGB in 0..=1. Molecular PNGs keep a transparent background.",
         example: "set bg_rgb, slate",
     },
     light!(Ambient, "Ambient light intensity.", "set ambient, 0.65"),
@@ -154,13 +154,13 @@ pub(super) static SETTINGS: &[Setting] = &[
     Setting {
         name: "surface_color",
         property: Property::SurfaceColor,
-        description: "Uniform surface color. Accepts a name, hex or RGB. auto restores chain or explicit atom colors.",
+        description: "Uniform surface color. Accepts a named color, HEX, rgb(R,G,B) in 0..255, or linear RGB in 0..1. auto restores chain or explicit atom colors.",
         example: "set surface_color, white, ligand",
     },
     Setting {
         name: "label_color",
         property: Property::LabelColor,
-        description: "Object and atom label text color. Accepts a name, hex or RGB.",
+        description: "Object and atom label text color. Accepts a named color, HEX, rgb(R,G,B) in 0..255, or linear RGB in 0..1.",
         example: "set label_color, cyan, ligand",
     },
     Setting {
@@ -306,17 +306,13 @@ impl Setting {
                 Ok(Value::Auto)
             }
             Property::LabelSize => bounded(&LabelStyle::SIZE_RANGE),
-            Property::Background | Property::SurfaceColor | Property::LabelColor => {
-                let rgb = input
-                    .strip_prefix('[')
-                    .and_then(|text| text.strip_suffix(']'))
-                    .map(|text| text.replace(',', " "));
-                match Appearance::background(rgb.as_deref().unwrap_or(input)) {
-                    Ok(Appearance::Background(rgb)) => Ok(Value::Color(rgb)),
-                    _ => Err(
-                        "expected a named color, hex color, or three RGB channels in 0..=1".into(),
-                    ),
-                }
+            Property::Background => match Appearance::background(input) {
+                Ok(Appearance::Background(rgb)) => Ok(Value::Color(rgb)),
+                Err(error) => Err(error),
+                _ => Err("expected a background color".into()),
+            },
+            Property::SurfaceColor | Property::LabelColor => {
+                crate::color_input::parse(input).map(Value::Color)
             }
             Property::Orthoscopic => match input.to_ascii_lowercase().as_str() {
                 "1" | "true" | "on" | "yes" => Ok(Value::Bool(true)),
@@ -421,19 +417,19 @@ impl Action {
     }
 }
 
-// Quoted scene names and bracketed RGB triples can contain commas.
+// Quoted scene names, bracketed triples and rgb(...) can contain commas.
 pub(super) fn arguments(input: &str) -> impl Iterator<Item = &str> {
     let mut quoted = false;
-    let mut bracketed = false;
+    let mut depth = 0_u32;
     input
         .split(move |ch| {
             match ch {
                 '"' => quoted = !quoted,
-                '[' if !quoted => bracketed = true,
-                ']' if !quoted => bracketed = false,
+                '[' | '(' if !quoted => depth += 1,
+                ']' | ')' if !quoted => depth = depth.saturating_sub(1),
                 _ => {}
             }
-            ch == ',' && !quoted && !bracketed
+            ch == ',' && !quoted && depth == 0
         })
         .map(str::trim)
 }
@@ -681,6 +677,14 @@ impl SettingPatch {
 }
 
 impl AxmolApp {
+    pub(super) fn set_color_setting(&mut self, name: &str, value: Value) {
+        if let Some(setting) = Setting::find(name) {
+            self.submit(Command::Setting(SettingCommand::set(setting, value)));
+        } else {
+            self.say(format!("unknown color setting: {name}"));
+        }
+    }
+
     fn setting_value(&self, setting: &Setting, target: Option<NodeId>) -> Result<Value, String> {
         let (style, labels) = if let Some(id) = target {
             let style = if self.loaded.as_ref().is_some_and(|file| file.node == id) {

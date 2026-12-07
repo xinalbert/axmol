@@ -1944,14 +1944,20 @@ fn desktop_settings_restore_independent_surface_and_label_styles() {
         json!(["object_tree", "label_style", "surface_colors"])
     );
     let saved_rgb: [f32; 3] = serde_json::from_value(data["surface_colors"]["1"].clone()).unwrap();
-    assert_eq!(crate::raster::to_u8(saved_rgb), [32, 64, 96]);
+    assert_eq!(
+        crate::color_input::to_color32(saved_rgb).to_array()[..3],
+        [32, 64, 96]
+    );
     viewer.run_command("unset surface_color, #1");
     viewer.run_command("unset label_size, #1");
     assert_eq!(viewer.style.surface_color, None);
     assert_eq!(viewer.object_tree.node(1).unwrap().label_style.size, None);
     viewer.open_session(&path).unwrap();
     assert_eq!(
-        viewer.style.surface_color.map(crate::raster::to_u8),
+        viewer.style.surface_color.map(|rgb| {
+            let [r, g, b, _] = crate::color_input::to_color32(rgb).to_array();
+            [r, g, b]
+        }),
         Some([32, 64, 96])
     );
     assert_eq!(viewer.style.surface_opacity.to_bits(), 0.75_f32.to_bits());
@@ -1962,7 +1968,10 @@ fn desktop_settings_restore_independent_surface_and_label_styles() {
     assert_eq!(viewer.mol.as_ref().unwrap().color, atoms);
     viewer.activate_record(0, 1).unwrap();
     assert_eq!(
-        viewer.style.surface_color.map(crate::raster::to_u8),
+        viewer.style.surface_color.map(|rgb| {
+            let [r, g, b, _] = crate::color_input::to_color32(rgb).to_array();
+            [r, g, b]
+        }),
         Some([32, 64, 96])
     );
 
@@ -1975,7 +1984,10 @@ fn desktop_settings_restore_independent_surface_and_label_styles() {
             .contains("unknown source")
     );
     assert_eq!(
-        viewer.style.surface_color.map(crate::raster::to_u8),
+        viewer.style.surface_color.map(|rgb| {
+            let [r, g, b, _] = crate::color_input::to_color32(rgb).to_array();
+            [r, g, b]
+        }),
         Some([32, 64, 96])
     );
 }

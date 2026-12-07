@@ -1,4 +1,4 @@
-use crate::{AxmolApp, command::Command, named_color, scene::Style};
+use crate::{AxmolApp, command::Command, scene::Style};
 
 const WINDOW_USAGE: &str = "appearance show|hide";
 pub(super) const WINDOW_HELP: &str = "appearance show|hide  open or close the Appearance window";
@@ -8,7 +8,7 @@ pub(super) const HELP: [&str; 6] = [
     "lighting classic  original lighting with specular highlights",
     "lighting flat     even ambient lighting",
     "set NAME VALUE    ambient, direct, reflect, specular or shininess",
-    "background [black|white|slate|COLOR|#RRGGBB|R G B]  set or report the viewport background",
+    "background [COLOR|#RGB|#RRGGBB|0xRRGGBB|rgb(R,G,B)|R G B]  set or report the viewport background",
 ];
 
 #[derive(Clone, Copy)]
@@ -138,7 +138,7 @@ impl Light {
 }
 
 impl Appearance {
-    pub(super) const BACKGROUNDS: &[&str] = &["black", "white", "slate"];
+    pub(super) const BACKGROUNDS: &[&str] = &["black", "white", "dark"];
 
     pub(super) fn console_text(self) -> String {
         match self {
@@ -177,26 +177,24 @@ impl Appearance {
     }
 
     pub(super) fn background(argument: &str) -> Result<Self, String> {
-        let color = match argument.split_whitespace().collect::<Vec<_>>().as_slice() {
-            [] => return Ok(Self::ReportBackground),
-            [name] if name.eq_ignore_ascii_case("slate") => Some([0.10, 0.12, 0.16]),
-            [name] => parse_hex(name).or_else(|| named_color(name)),
-            [r, g, b] => {
-                let mut rgb = [0.0; 3];
-                for (channel, value) in rgb.iter_mut().zip([r, g, b]) {
-                    *channel = value
-                        .parse::<f32>()
-                        .ok()
-                        .filter(|value| (0.0..=1.0).contains(value))
-                        .ok_or("background RGB values must be between 0 and 1")?;
-                }
-                Some(rgb)
-            }
-            _ => None,
-        };
-        color
-            .map(Self::Background)
-            .ok_or_else(|| "usage: background [black|white|slate|COLOR|#RRGGBB|R G B]".into())
+        if argument.trim().is_empty() {
+            return Ok(Self::ReportBackground);
+        }
+        let linear = crate::color_input::parse(argument)?;
+        // Preserve legacy numeric background commands and session values. Explicit
+        // sRGB syntax and named colors use the same displayed color as atom/label inputs.
+        let numeric = argument
+            .trim()
+            .trim_start_matches('[')
+            .trim_end_matches(']');
+        let numeric = numeric.replace(',', " ");
+        let numeric = numeric.split_whitespace().collect::<Vec<_>>();
+        let legacy = numeric.len() == 3 && numeric.iter().all(|value| value.parse::<f32>().is_ok());
+        Ok(Self::Background(if legacy {
+            linear
+        } else {
+            crate::color_input::linear_to_background(linear)
+        }))
     }
 
     fn apply(self, style: &mut Style) {
@@ -206,18 +204,6 @@ impl Appearance {
             Self::Window(_) | Self::ReportLighting | Self::ReportBackground => {}
         }
     }
-}
-
-fn parse_hex(text: &str) -> Option<[f32; 3]> {
-    let hex = text.strip_prefix('#').or_else(|| text.strip_prefix("0x"))?;
-    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
-    let mut rgb = [0.0; 3];
-    for (index, channel) in rgb.iter_mut().enumerate() {
-        *channel = f32::from(u8::from_str_radix(&hex[2 * index..2 * index + 2], 16).ok()?) / 255.0;
-    }
-    Some(rgb)
 }
 
 const APPEARANCE_WINDOW_ID: &str = "appearance_window";
@@ -293,27 +279,24 @@ impl AxmolApp {
             }
         }
         ui.separator();
-        ui.horizontal(|ui| {
-            ui.label("Background");
-            let rgb = crate::raster::to_u8(self.style.background);
-            let mut color = egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
-            let response = egui::color_picker::color_edit_button_srgba(
-                ui,
-                &mut color,
-                egui::color_picker::Alpha::Opaque,
+        if let Some(linear) = crate::color_input::color_button(
+            ui,
+            "Background",
+            crate::color_input::background_to_linear(self.style.background),
+        ) {
+            self.set_color_setting(
+                "bg_rgb",
+                crate::settings::Value::Color(crate::color_input::linear_to_background(linear)),
             );
-            if response.changed() {
-                let rgb =
-                    [color.r(), color.g(), color.b()].map(|channel| f32::from(channel) / 255.0);
-                let action = Appearance::Background(rgb);
-                self.submit_quiet(Command::Appearance(action));
-                self.log_control(&response, action.console_text());
-            }
-        });
+        }
         ui.horizontal(|ui| {
             for &name in Appearance::BACKGROUNDS {
                 if ui.button(name).clicked()
-                    && let Ok(appearance) = Appearance::background(name)
+                    && let Ok(appearance) = Appearance::background(if name == "dark" {
+                        "0.10 0.12 0.16"
+                    } else {
+                        name
+                    })
                 {
                     self.submit(Command::Appearance(appearance));
                 }

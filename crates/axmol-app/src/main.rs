@@ -18,6 +18,7 @@
 mod appearance;
 mod atom_move;
 mod capture;
+mod color_input;
 mod command;
 mod command_console;
 mod console;
@@ -1560,14 +1561,17 @@ impl AxmolApp {
             ],
             "color" => &[
                 "color PALETTE [, TARGET]   use element, chain, a named color or RGB channels in 0..1",
+                "color #RRGGBB / #RGB / 0xRRGGBB or rgb(R,G,B)   sRGB integers 0..255",
                 "color by element|chain   use atom element or chain colors",
-                "TARGET: active, sele, a named selection, #ID from scene list, or an object or group name.",
+                "TARGET: all, active, sele, a named selection, #ID from scene list, or an object or group name.",
                 "color FIELD [MIN MAX]   fields: b_factor, occupancy, partial_charge",
                 "Examples",
                 "color cyan, #2",
                 "color cyan, pocket",
                 "color cyan, \"My complex\"",
                 "color 0.2 0.7 0.9, sele",
+                "color #3399CC, pocket",
+                "color rgb(51,153,204), all",
                 "color by chain",
                 "color b_factor 0 50",
             ],
@@ -1916,6 +1920,22 @@ impl AxmolApp {
             });
         if draw_mode != self.style.surface_draw_mode {
             self.run_command(&format!("surface_display {}", draw_mode.name()));
+        }
+        if let Some(rgb) = color_input::color_button(
+            ui,
+            "Surface color",
+            self.style.surface_color.unwrap_or([1.0; 3]),
+        ) {
+            self.set_color_setting("surface_color", settings::Value::Color(rgb));
+        }
+        if ui
+            .add_enabled(
+                self.style.surface_color.is_some(),
+                egui::Button::new("Use atom colors"),
+            )
+            .clicked()
+        {
+            self.set_color_setting("surface_color", settings::Value::Auto);
         }
         let transparency_supported = self.viewport.supports_surface_transparency();
         self.setting_slider(

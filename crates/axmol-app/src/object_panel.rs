@@ -1,5 +1,6 @@
 //! Docked scene controls and the shared desktop scene commands.
 
+mod colors;
 mod display;
 mod status;
 
@@ -49,7 +50,7 @@ const LABEL_HELP: &[&str] = &[
     "scene label ID style line show|hide | line-color COLOR | line-width POINTS",
     "scene label ID style offset X Y | reset",
     "Size 6–32 pt, line width 0.5–4 pt, offsets -80 to 80 pt. Positive offsets move right and down.",
-    "Use a named color or three RGB values in 0..1. Group edits apply to all current descendants.",
+    "Use a named color, HEX, rgb(R,G,B) in 0..255, or linear RGB in 0..1. Group edits apply to all current descendants.",
     "Example: scene label 1 style line show",
     "Example: scene label 1 style offset 20 -12",
     "Example: scene label 1 by residues",
@@ -280,21 +281,7 @@ pub(super) fn parse_label_style_property(arguments: &str) -> Result<LabelStylePr
             .filter(|number| number.is_finite())
             .ok_or_else(usage)
     };
-    let parse_color = |value: &str| -> Result<[f32; 3], String> {
-        let color = |message: &str| format!("invalid label color: {message}");
-        let channels: Vec<_> = value.split_whitespace().collect();
-        match channels.as_slice() {
-            [name] => crate::named_color(name).ok_or_else(|| color("expected a named color")),
-            [r, g, b] => {
-                let rgb = [parse_number(r)?, parse_number(g)?, parse_number(b)?];
-                rgb.into_iter()
-                    .all(|channel| (0.0..=1.0).contains(&channel))
-                    .then_some(rgb)
-                    .ok_or_else(|| color("RGB channels must be in 0..1"))
-            }
-            _ => Err(color("expected a named color or three RGB channels")),
-        }
-    };
+    let parse_color = crate::color_input::parse;
     match property {
         "reset" if value.is_empty() => Ok(LabelStyleProperty::Reset),
         "font" if split_word(value).1.is_empty() => LabelFont::parse(value)
@@ -382,6 +369,7 @@ pub(super) struct ObjectPanel {
     collapsed: HashSet<NodeId>,
     name_edit: Option<NameEdit>,
     label_style_target: Option<NodeId>,
+    color_edit: Option<colors::ColorEdit>,
 }
 
 impl Default for ObjectPanel {
@@ -392,6 +380,7 @@ impl Default for ObjectPanel {
             collapsed: HashSet::new(),
             name_edit: None,
             label_style_target: None,
+            color_edit: None,
         }
     }
 }
@@ -907,6 +896,16 @@ impl AxmolApp {
     }
 
     fn color_target(&mut self, target: SceneTarget<'_>, palette: Palette) -> Result<(), String> {
+        if matches!(target, SceneTarget::Selected) {
+            return self.style_sele(SelectionStyle::Color(palette));
+        }
+        if matches!(target, SceneTarget::All) {
+            let targets = self
+                .displayed_objects()
+                .map(|(file, _)| file.node)
+                .collect();
+            return self.color_scene_targets(targets, palette);
+        }
         if let SceneTarget::Name(name) = target
             && let Some(scopes) = self.named_selection_masks(name)
         {
@@ -923,6 +922,14 @@ impl AxmolApp {
 
     fn color_scene_objects(&mut self, id: NodeId, palette: Palette) -> Result<(), String> {
         let targets = self.object_tree.targets(id)?;
+        self.color_scene_targets(targets, palette)
+    }
+
+    fn color_scene_targets(
+        &mut self,
+        targets: Vec<NodeId>,
+        palette: Palette,
+    ) -> Result<(), String> {
         if targets.is_empty() {
             return Err("this group has no molecular objects".into());
         }
@@ -1411,6 +1418,7 @@ impl AxmolApp {
         }
         self.draw_object_name(ui.ctx());
         self.draw_label_style(ui.ctx());
+        self.draw_atom_color(ui.ctx());
         visible
     }
 
@@ -1623,9 +1631,7 @@ impl AxmolApp {
                     }
                     "S" | "H" => self.display_menu(ui, SceneTarget::Selected, None, letter == "S"),
                     "L" => self.selection_label_menu(ui, SceneTarget::Selected),
-                    "C" => color_menu(ui, |palette| {
-                        self.submit(Command::Select(Selection::Color(palette)));
-                    }),
+                    "C" => self.atom_color_menu(ui, SceneTarget::Selected),
                     _ => unreachable!(),
                 });
             });
@@ -1665,9 +1671,7 @@ impl AxmolApp {
                     }
                     "S" | "H" => self.display_menu(ui, target, None, letter == "S"),
                     "L" => self.selection_label_menu(ui, target),
-                    "C" => color_menu(ui, |palette| {
-                        self.submit(Command::Scene(SceneCommand::Color(target, palette)));
-                    }),
+                    "C" => self.atom_color_menu(ui, target),
                     _ => unreachable!(),
                 });
             });
@@ -1681,12 +1685,7 @@ impl AxmolApp {
                 self.display_menu(ui, SceneTarget::Node(node.id), Some(node), letter == "S");
             }
             "L" => self.object_label_menu(ui, node),
-            "C" => color_menu(ui, |palette| {
-                self.submit(Command::Scene(SceneCommand::Color(
-                    SceneTarget::Node(node.id),
-                    palette,
-                )));
-            }),
+            "C" => self.atom_color_menu(ui, SceneTarget::Node(node.id)),
             _ => unreachable!(),
         });
     }
@@ -1990,7 +1989,7 @@ pub(super) fn paint_label(
         LabelFont::Sans => egui::FontId::proportional(size),
         LabelFont::Monospace => egui::FontId::monospace(size),
     };
-    let color = label_color(style.color);
+    let color = crate::color_input::to_color32(style.color);
     let galley = painter.layout_no_wrap(text.to_owned(), font, color);
     let [x, y] = style.offset;
     let gap = if style.leader { 12.0 } else { 0.0 };
@@ -2006,12 +2005,15 @@ pub(super) fn paint_label(
         if anchor != endpoint {
             painter.line_segment(
                 [anchor, endpoint],
-                egui::Stroke::new(style.leader_width, label_color(style.leader_color)),
+                egui::Stroke::new(
+                    style.leader_width,
+                    crate::color_input::to_color32(style.leader_color),
+                ),
             );
         }
     }
     if let Some(rgb) = style.background {
-        painter.rect_filled(bounds, 2.0, label_color(rgb));
+        painter.rect_filled(bounds, 2.0, crate::color_input::to_color32(rgb));
     }
     painter.galley(position, galley, color);
 }
@@ -2101,8 +2103,8 @@ fn label_controls(
         style(LabelStyleProperty::Size(size), Some(response.id));
     }
 
-    if let Some((control, color)) = label_color_picker(ui, "Text color", current.color) {
-        style(LabelStyleProperty::Color(color), Some(control));
+    if let Some(color) = crate::color_input::color_button(ui, "Text color", current.color) {
+        style(LabelStyleProperty::Color(color), None);
     }
 
     let mut show_background = current.background.is_some();
@@ -2115,9 +2117,9 @@ fn label_controls(
             None,
         );
     } else if let Some(background) = current.background
-        && let Some((control, color)) = label_color_picker(ui, "Background color", background)
+        && let Some(color) = crate::color_input::color_button(ui, "Background color", background)
     {
-        style(LabelStyleProperty::Background(Some(color)), Some(control));
+        style(LabelStyleProperty::Background(Some(color)), None);
     }
 
     let mut leader = current.leader;
@@ -2125,8 +2127,10 @@ fn label_controls(
         style(LabelStyleProperty::Leader(leader), None);
     }
     if leader {
-        if let Some((control, color)) = label_color_picker(ui, "Line color", current.leader_color) {
-            style(LabelStyleProperty::LeaderColor(color), Some(control));
+        if let Some(color) =
+            crate::color_input::color_button(ui, "Line color", current.leader_color)
+        {
+            style(LabelStyleProperty::LeaderColor(color), None);
         }
 
         let mut width = current.leader_width;
@@ -2161,36 +2165,12 @@ fn label_controls(
     }
 }
 
-fn label_color_picker(
-    ui: &mut egui::Ui,
-    title: &str,
-    rgb: [f32; 3],
-) -> Option<(egui::Id, [f32; 3])> {
-    let mut color = label_color(rgb);
-    let changed = egui::CollapsingHeader::new(title)
-        .show(ui, |ui| {
-            egui::widgets::color_picker::color_picker_color32(
-                ui,
-                &mut color,
-                egui::widgets::color_picker::Alpha::Opaque,
-            )
-        })
-        .body_returned
-        .unwrap_or(false);
-    changed.then(|| {
-        let linear = egui::Rgba::from(color);
-        (
-            ui.make_persistent_id(title),
-            [linear.r(), linear.g(), linear.b()],
-        )
-    })
-}
-
-fn label_color(rgb: [f32; 3]) -> egui::Color32 {
-    egui::Color32::from(egui::Rgba::from_rgb(rgb[0], rgb[1], rgb[2]))
-}
-
-fn color_menu(ui: &mut egui::Ui, mut action: impl FnMut(Palette)) {
+fn color_menu(ui: &mut egui::Ui, mut action: impl FnMut(Palette)) -> bool {
+    let custom = ui.button("Custom color / cards…").clicked();
+    if custom {
+        ui.close();
+    }
+    ui.separator();
     for (name, palette) in [
         ("By element", Palette::Element),
         ("By chain", Palette::Chain),
@@ -2206,13 +2186,17 @@ fn color_menu(ui: &mut egui::Ui, mut action: impl FnMut(Palette)) {
     ] {
         if let Some(rgb) = crate::named_color(name)
             && ui
-                .button((egui::RichText::new("●").color(label_color(rgb)), name))
+                .button((
+                    egui::RichText::new("●").color(crate::color_input::to_color32(rgb)),
+                    name,
+                ))
                 .clicked()
         {
             action(Palette::Solid(rgb));
             ui.close();
         }
     }
+    custom
 }
 
 #[derive(Clone, Copy)]
@@ -2248,7 +2232,7 @@ mod tests {
     use super::*;
     use axmol_io::{ImportFormat, import_text};
 
-    const ATOM_CATEGORIES: &str = concat!(
+    pub(super) const ATOM_CATEGORIES: &str = concat!(
         "HETATM    1  C1  LIG A   1       0.000   0.000   0.000  1.00  0.00           C\n",
         "HETATM    2  H1  LIG A   1       1.000   0.000   0.000  1.00  0.00           H\n",
         "HETATM    3  O   HOH A   2       4.000   0.000   0.000  1.00  0.00           O\n",
@@ -2399,7 +2383,10 @@ mod tests {
         assert_eq!(resized, next_frame);
     }
 
-    fn label_bounds(shapes: &[egui::epaint::ClippedShape], name: &str) -> Option<egui::Rect> {
+    pub(super) fn label_bounds(
+        shapes: &[egui::epaint::ClippedShape],
+        name: &str,
+    ) -> Option<egui::Rect> {
         shapes.iter().find_map(|shape| match &shape.shape {
             egui::Shape::Text(text) if text.galley.text() == name => {
                 let bounds = text.visual_bounding_rect();
@@ -2414,7 +2401,7 @@ mod tests {
         })
     }
 
-    fn row_action_center(
+    pub(super) fn row_action_center(
         shapes: &[egui::epaint::ClippedShape],
         name: &str,
         letter: &str,
@@ -2622,6 +2609,77 @@ mod tests {
                 .iter()
                 .any(|line| line == "> label style line show, #1")
         );
+    }
+
+    #[test]
+    fn label_color_editors_apply_hex_as_one_undoable_command() {
+        let mut app = AxmolApp::new_empty(None, Vec::new(), None, std::sync::Arc::default());
+        app.load_text("1\nProbe\nC 0 0 0\n", ImportFormat::Xyz, "probe.xyz");
+        app.run_command("label style background black, #1");
+        app.run_command("label style line show, #1");
+        app.object_panel.label_style_target = Some(1);
+        let context = egui::Context::default();
+        context.all_styles_mut(|style| style.animation_time = 0.0);
+        let draw = |app: &mut AxmolApp, events| draw_tree(&context, app, events);
+        draw(&mut app, Vec::new());
+        let mut shapes = draw(&mut app, Vec::new());
+        for (index, title) in ["Text color", "Background color", "Line color"]
+            .into_iter()
+            .enumerate()
+        {
+            let pos = label_bounds(&shapes, title).unwrap().center();
+            click_tree(&context, &mut app, pos);
+            shapes = draw(&mut app, Vec::new());
+            let hex = label_bounds(&shapes, "HEX").unwrap();
+            let pos = egui::pos2(hex.right() + 60.0, hex.center().y);
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            draw(
+                &mut app,
+                vec![egui::Event::PointerMoved(pos), button(pos, true)],
+            );
+            draw(&mut app, vec![button(pos, false)]);
+            draw(
+                &mut app,
+                vec![
+                    egui::Event::Key {
+                        key: egui::Key::A,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::COMMAND,
+                    },
+                    egui::Event::Paste("#3399CC".into()),
+                ],
+            );
+            let color = |app: &AxmolApp| {
+                let style = app.object_tree.node(1).unwrap().label_style;
+                [style.color, style.background.unwrap(), style.leader_color][index]
+                    .map(f32::to_bits)
+            };
+            let before = color(&app);
+            shapes = draw(&mut app, Vec::new());
+            let pos = label_bounds(&shapes, "Apply color").unwrap().center();
+            draw(
+                &mut app,
+                vec![egui::Event::PointerMoved(pos), button(pos, true)],
+            );
+            draw(&mut app, vec![button(pos, false)]);
+            let expected = crate::color_input::parse("#3399CC")
+                .unwrap()
+                .map(f32::to_bits);
+            assert_eq!(color(&app), expected, "{title}");
+            app.run_command("undo");
+            assert_eq!(color(&app), before, "{title}");
+            app.run_command("redo");
+            assert_eq!(color(&app), expected, "{title}");
+            draw(&mut app, Vec::new());
+            shapes = draw(&mut app, Vec::new());
+        }
     }
 
     #[test]
@@ -3253,7 +3311,7 @@ mod tests {
         assert_eq!(app.saved_selection.saved["pocket"].len(), 2);
     }
 
-    fn draw_tree(
+    pub(super) fn draw_tree(
         context: &egui::Context,
         app: &mut AxmolApp,
         events: Vec<egui::Event>,
@@ -3273,7 +3331,7 @@ mod tests {
         output.shapes
     }
 
-    fn click_tree(
+    pub(super) fn click_tree(
         context: &egui::Context,
         app: &mut AxmolApp,
         pos: egui::Pos2,

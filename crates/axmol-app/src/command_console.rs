@@ -830,7 +830,7 @@ mod tests {
             ("help save", "--width 2400 --height 1600"),
             ("scene group --help", "create a named group"),
             ("dist --help", "measure NAME distance|angle|dihedral"),
-            ("appearance --help", "background [black|white|slate"),
+            ("appearance --help", "background [COLOR|#RGB|#RRGGBB"),
             ("help appearance", "appearance show|hide"),
             ("help set", "set NAME [, VALUE [, TARGET [, STATE]]]"),
             ("help set surface_color", "set surface_color, white, ligand"),
