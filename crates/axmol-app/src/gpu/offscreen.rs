@@ -301,7 +301,7 @@ fn prepare_surface(
             opacity: view.style.surface_opacity,
             pick_base,
         },
-        &render_data::surface_materials(view.molecule),
+        &render_data::object_surface_materials(view.molecule, view.style),
     )?;
     Ok(pending)
 }

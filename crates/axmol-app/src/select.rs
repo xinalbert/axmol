@@ -166,7 +166,7 @@ impl AtomSet {
         complement
     }
 
-    fn evaluate_predicate(
+    pub(super) fn evaluate_predicate(
         topology: &Topology,
         predicate: impl Fn(&Topology, usize) -> bool,
     ) -> Self {

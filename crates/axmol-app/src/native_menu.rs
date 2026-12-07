@@ -22,6 +22,8 @@ use crate::{
     AxmolApp, SidebarPanel,
     appearance::Appearance,
     command::{Color, Command, Selection},
+    edit_menu::{EDIT_GROUPS, EditAction},
+    mouse_mode::MouseMode,
     scalar_color::ScalarField,
     scene::{ProjectionMode, Representation},
     sequence_panel::SequenceCommand,
@@ -33,7 +35,7 @@ enum Action {
     Representation(Representation),
     File(FileAction),
     Panel(SidebarPanel),
-    Undo,
+    Edit(EditAction),
     Fit,
     ToggleObjects,
     ToggleAppearance,
@@ -85,7 +87,9 @@ pub(super) struct NativeMenu {
     events: Receiver<MenuEvent>,
     file_dialog: Option<FileDialogFuture>,
     actions: HashMap<MenuId, Action>,
+    edit_items: Vec<(MenuItem, EditAction)>,
     projections: Vec<(CheckMenuItem, ProjectionMode)>,
+    mouse_modes: Vec<(CheckMenuItem, MouseMode)>,
     representations: Vec<(CheckMenuItem, Representation)>,
     linked_session: MenuItem,
     appearance_window: CheckMenuItem,
@@ -95,6 +99,7 @@ pub(super) struct NativeMenu {
 impl NativeMenu {
     pub(super) fn install(cc: &eframe::CreationContext<'_>) -> Result<Self, String> {
         let file = Submenu::new("&File", true);
+        let edit = Submenu::new("&Edit", true);
         let selection = Submenu::new("Selection", true);
         let view = Submenu::new("&View", true);
         let representation = Submenu::new("&Representation", true);
@@ -121,7 +126,7 @@ impl NativeMenu {
                 .map_err(|error| error.to_string())?;
         }
 
-        menu.append_items(&[&file, &view, &representation, &measure])
+        menu.append_items(&[&file, &edit, &view, &representation, &measure])
             .map_err(|error| error.to_string())?;
         let (send, events) = mpsc::channel();
         let mut native = Self {
@@ -129,7 +134,9 @@ impl NativeMenu {
             events,
             file_dialog: None,
             actions: HashMap::new(),
+            edit_items: Vec::new(),
             projections: Vec::new(),
+            mouse_modes: Vec::new(),
             representations: Vec::new(),
             linked_session: MenuItem::new("Save Linked Session…", false, None),
             appearance_window: CheckMenuItem::new("Appearance", true, false, None),
@@ -137,6 +144,7 @@ impl NativeMenu {
         };
         native
             .populate_file(&file)
+            .and_then(|()| native.populate_edit(&edit))
             .map_err(|error| error.to_string())?;
         native
             .populate_display(&view, &selection, &representation, &projection, &color)
@@ -162,13 +170,10 @@ impl NativeMenu {
             .and_then(|()| {
                 native.add_items(
                     &measure,
-                    &[
-                        (
-                            "Show Measurements Panel",
-                            Action::Panel(SidebarPanel::Measurements),
-                        ),
-                        ("Undo Last View Edit", Action::Undo),
-                    ],
+                    &[(
+                        "Show Measurements Panel",
+                        Action::Panel(SidebarPanel::Measurements),
+                    )],
                 )
             })
             .map_err(|error| error.to_string())?;
@@ -185,6 +190,21 @@ impl NativeMenu {
             }
         }));
         Ok(native)
+    }
+
+    fn populate_edit(&mut self, menu: &Submenu) -> muda::Result<()> {
+        for (index, group) in EDIT_GROUPS.into_iter().enumerate() {
+            if index > 0 {
+                menu.append(&PredefinedMenuItem::separator())?;
+            }
+            for &(label, action) in group {
+                let item = MenuItem::new(label, true, action.accelerator());
+                menu.append(&item)?;
+                self.actions.insert(item.id().clone(), Action::Edit(action));
+                self.edit_items.push((item, action));
+            }
+        }
+        Ok(())
     }
 
     fn populate_file(&mut self, file: &Submenu) -> muda::Result<()> {
@@ -252,6 +272,17 @@ impl NativeMenu {
             self.projections.push((item, mode));
         }
         view.append(projection)?;
+        let mouse = Submenu::new("Mouse Mode", true);
+        for mode in MouseMode::ALL {
+            let item = CheckMenuItem::new(mode.label(), true, mode == MouseMode::default(), None);
+            mouse.append(&item)?;
+            self.actions.insert(
+                item.id().clone(),
+                Action::Command(Command::Mouse(Some(mode))),
+            );
+            self.mouse_modes.push((item, mode));
+        }
+        view.append(&mouse)?;
         view.append(selection)?;
         self.add_items(
             view,
@@ -322,14 +353,23 @@ impl NativeMenu {
         Ok(())
     }
 
-    pub(super) fn sync(&self, app: &AxmolApp) {
+    pub(super) fn sync(&self, app: &AxmolApp, ctx: &egui::Context) {
         sync_check(&self.appearance_window, app.appearance_window.is_open());
         sync_check(&self.sequence_panel, app.sequence_panel.open);
         for (item, mode) in &self.projections {
             sync_check(item, app.cam.projection == *mode);
         }
+        for (item, mode) in &self.mouse_modes {
+            sync_check(item, app.mouse_mode == *mode);
+        }
         for (item, kind) in &self.representations {
             sync_check(item, app.representation_visible(*kind));
+        }
+        for (item, action) in &self.edit_items {
+            let enabled = app.edit_action_enabled(ctx, *action);
+            if item.is_enabled() != enabled {
+                item.set_enabled(enabled);
+            }
         }
         let can_save_linked = app.can_save_linked_session();
         if self.linked_session.is_enabled() != can_save_linked {
@@ -358,7 +398,7 @@ impl AxmolApp {
                 }
                 Action::File(action) => self.menu_file(action, frame),
                 Action::Panel(panel) => self.submit(Command::Panel(Some(panel))),
-                Action::Undo => self.run_command("undo"),
+                Action::Edit(action) => self.pending_edit_actions.push(action.into()),
                 Action::ToggleObjects => self.submit(Command::Scene(
                     crate::object_panel::SceneCommand::Panel(!self.object_panel.open),
                 )),

@@ -1,0 +1,912 @@
+//! Desktop setting definitions, command arguments and reversible changes.
+
+use std::{
+    fmt::{self, Write as _},
+    ops::RangeInclusive,
+};
+
+use crate::{
+    AxmolApp,
+    appearance::{Appearance, Light, Lighting},
+    command::{Command, SceneTarget, rgb_text},
+    object_tree::{LabelStyle, NodeId},
+    scene::{AromaticStyle, BondDisplay, BondValence, Camera, ProjectionMode, Style},
+    surface::{GAUSSIAN_ISO_RANGE, GAUSSIAN_SCALE_RANGE},
+};
+
+enum Property {
+    Number {
+        read: fn(&Style) -> f32,
+        write: fn(&mut Style, f32),
+        range: RangeInclusive<f32>,
+    },
+    Light(Light),
+    Fov,
+    Orthoscopic,
+    Background,
+    SurfaceColor,
+    Transparency,
+    LabelColor,
+    LabelSize,
+    BondValence,
+    Aromatic,
+}
+
+pub(super) struct Setting {
+    pub(super) name: &'static str,
+    property: Property,
+    description: &'static str,
+    example: &'static str,
+}
+
+macro_rules! number {
+    ($field:ident, $range:expr, $description:literal, $example:literal) => {
+        Setting {
+            name: stringify!($field),
+            property: Property::Number {
+                read: |style| style.$field,
+                write: |style, value| style.$field = value,
+                range: $range,
+            },
+            description: $description,
+            example: $example,
+        }
+    };
+}
+
+macro_rules! light {
+    ($field:ident, $description:literal, $example:literal) => {
+        Setting {
+            name: Light::$field.name(),
+            property: Property::Light(Light::$field),
+            description: $description,
+            example: $example,
+        }
+    };
+}
+
+pub(super) static SETTINGS: &[Setting] = &[
+    Setting {
+        name: "orthoscopic",
+        property: Property::Orthoscopic,
+        description: "Use orthographic projection. 0 selects perspective, 1 selects orthographic.",
+        example: "set orthoscopic",
+    },
+    Setting {
+        name: "fov",
+        property: Property::Fov,
+        description: "Vertical camera field of view in degrees. Values are clamped to 1..=120.",
+        example: "set fov, 35",
+    },
+    Setting {
+        name: "bg_rgb",
+        property: Property::Background,
+        description: "Preview background. Accepts a named color, #RRGGBB, or three RGB channels in 0..=1. Molecular PNGs keep a transparent background.",
+        example: "set bg_rgb, slate",
+    },
+    light!(Ambient, "Ambient light intensity.", "set ambient, 0.65"),
+    light!(Direct, "Direct light intensity.", "set direct, 0.35"),
+    light!(Reflect, "Fill light intensity.", "set reflect, 0.45"),
+    light!(
+        Specular,
+        "Specular highlight strength.",
+        "set specular, 0.15"
+    ),
+    light!(
+        Shininess,
+        "Specular exponent, clamped to a minimum of 0.",
+        "set shininess, 32"
+    ),
+    number!(
+        line_width,
+        f32::MIN_POSITIVE..=f32::MAX,
+        "Line width in viewport pixels.",
+        "set line_width, 3"
+    ),
+    number!(
+        stick_radius,
+        f32::MIN_POSITIVE..=f32::MAX,
+        "Stick radius in Å.",
+        "set stick_radius, 0.22, ligand"
+    ),
+    number!(
+        sphere_scale,
+        f32::MIN_POSITIVE..=f32::MAX,
+        "Multiplier for atom sphere radii.",
+        "set sphere_scale, 0.5, #2"
+    ),
+    number!(
+        surface_spacing,
+        0.25..=1.0,
+        "Surface sampling spacing in Å.",
+        "set surface_spacing, 0.5"
+    ),
+    number!(
+        surface_dot_spacing,
+        0.5..=4.0,
+        "Surface dot spacing in Å.",
+        "set surface_dot_spacing, 2"
+    ),
+    number!(
+        gaussian_radius_scale,
+        GAUSSIAN_SCALE_RANGE,
+        "Gaussian surface radius scale.",
+        "set gaussian_radius_scale, 0.7"
+    ),
+    number!(
+        gaussian_isovalue,
+        GAUSSIAN_ISO_RANGE,
+        "Gaussian surface isovalue.",
+        "set gaussian_isovalue, 0.3"
+    ),
+    number!(
+        surface_opacity,
+        0.0..=1.0,
+        "Opacity of a molecular surface, from transparent (0) to opaque (1).",
+        "set surface_opacity, 0.8, ligand"
+    ),
+    Setting {
+        name: "transparency",
+        property: Property::Transparency,
+        description: "Molecular surface transparency, 0..=1. Equivalent to 1 minus surface_opacity.",
+        example: "set transparency, 0.25, ligand",
+    },
+    Setting {
+        name: "surface_color",
+        property: Property::SurfaceColor,
+        description: "Uniform surface color. Accepts a name, hex or RGB. auto restores chain or explicit atom colors.",
+        example: "set surface_color, white, ligand",
+    },
+    Setting {
+        name: "label_color",
+        property: Property::LabelColor,
+        description: "Object and atom label text color. Accepts a name, hex or RGB.",
+        example: "set label_color, cyan, ligand",
+    },
+    Setting {
+        name: "label_size",
+        property: Property::LabelSize,
+        description: "Label text size in viewport points, 6..=32, or auto for the default size.",
+        example: "set label_size, 18, ligand",
+    },
+    Setting {
+        name: "bond_valence",
+        property: Property::BondValence,
+        description: "Multiple-bond display. offset, symmetric, or off.",
+        example: "set bond_valence, symmetric, ligand",
+    },
+    Setting {
+        name: "aromatic_style",
+        property: Property::Aromatic,
+        description: "Secondary aromatic stroke. dashed or solid.",
+        example: "set aromatic_style, solid",
+    },
+    Setting {
+        name: "bond_spacing",
+        property: Property::Number {
+            read: |style| style.bond_display.spacing,
+            write: |style, value| style.bond_display.spacing = value,
+            range: BondDisplay::SPACING,
+        },
+        description: "Multiplier for the spacing of multiple-bond strokes.",
+        example: "set bond_spacing, 1.5",
+    },
+    number!(
+        power,
+        -f32::MAX..=f32::MAX,
+        "Legacy session parameter. The current renderer does not use it.",
+        "get power"
+    ),
+];
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Value {
+    Number(f32),
+    Bool(bool),
+    Color([f32; 3]),
+    Auto,
+    Valence(BondValence),
+    Aromatic(AromaticStyle),
+}
+
+impl fmt::Display for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::Number(value) => write!(f, "{value}"),
+            Self::Bool(on) => write!(f, "{}", u8::from(on)),
+            Self::Color(rgb) => f.write_str(&rgb_text(rgb)),
+            Self::Auto => f.write_str("auto"),
+            Self::Valence(mode) => f.write_str(match mode {
+                BondValence::Offset => "offset",
+                BondValence::Symmetric => "symmetric",
+                BondValence::Off => "off",
+            }),
+            Self::Aromatic(mode) => f.write_str(match mode {
+                AromaticStyle::Dashed => "dashed",
+                AromaticStyle::Solid => "solid",
+            }),
+        }
+    }
+}
+
+impl Setting {
+    pub(super) fn find(name: &str) -> Option<&'static Self> {
+        SETTINGS
+            .iter()
+            .find(|setting| setting.name.eq_ignore_ascii_case(name))
+    }
+
+    pub(super) fn light(field: Light) -> &'static Self {
+        Self::find(field.name()).expect("all light fields have a setting")
+    }
+
+    pub(super) fn values(&self) -> &'static [&'static str] {
+        match self.property {
+            Property::Orthoscopic => &["0", "1", "off", "on", "false", "true"],
+            Property::BondValence => &["offset", "symmetric", "off"],
+            Property::Aromatic => &["dashed", "solid"],
+            Property::SurfaceColor | Property::LabelSize => &["auto"],
+            _ => &[],
+        }
+    }
+
+    pub(super) fn takes_color(&self) -> bool {
+        matches!(
+            self.property,
+            Property::Background | Property::SurfaceColor | Property::LabelColor
+        )
+    }
+
+    pub(super) fn is_viewport(&self) -> bool {
+        matches!(
+            self.property,
+            Property::Fov | Property::Orthoscopic | Property::Light(_) | Property::Background
+        )
+    }
+
+    fn needs_object(&self) -> bool {
+        matches!(
+            self.property,
+            Property::SurfaceColor | Property::LabelColor | Property::LabelSize
+        )
+    }
+
+    fn parse_value(&self, input: &str) -> Result<Value, String> {
+        let number = || {
+            input
+                .parse::<f32>()
+                .ok()
+                .filter(|n| n.is_finite())
+                .ok_or("expected a finite number")
+        };
+        let bounded = |range: &RangeInclusive<f32>| {
+            let value = number().map_err(str::to_owned)?;
+            if range.contains(&value) {
+                Ok(Value::Number(value))
+            } else {
+                Err(format!("expected {range:?}"))
+            }
+        };
+        match &self.property {
+            Property::Number { range, .. }
+                if range.start().to_bits() == f32::MIN_POSITIVE.to_bits() =>
+            {
+                number()
+                    .ok()
+                    .filter(|n| range.contains(n))
+                    .map(Value::Number)
+                    .ok_or_else(|| "expected a positive finite number".into())
+            }
+            Property::Number { range, .. } => bounded(range),
+            Property::Fov => Ok(Value::Number(number()?.clamp(1.0, 120.0))),
+            Property::Light(Light::Shininess) => Ok(Value::Number(number()?.max(0.0))),
+            Property::Light(_) => Ok(Value::Number(number()?)),
+            Property::Transparency => bounded(&(0.0..=1.0)),
+            Property::LabelSize | Property::SurfaceColor if input.eq_ignore_ascii_case("auto") => {
+                Ok(Value::Auto)
+            }
+            Property::LabelSize => bounded(&LabelStyle::SIZE_RANGE),
+            Property::Background | Property::SurfaceColor | Property::LabelColor => {
+                let rgb = input
+                    .strip_prefix('[')
+                    .and_then(|text| text.strip_suffix(']'))
+                    .map(|text| text.replace(',', " "));
+                match Appearance::background(rgb.as_deref().unwrap_or(input)) {
+                    Ok(Appearance::Background(rgb)) => Ok(Value::Color(rgb)),
+                    _ => Err(
+                        "expected a named color, hex color, or three RGB channels in 0..=1".into(),
+                    ),
+                }
+            }
+            Property::Orthoscopic => match input.to_ascii_lowercase().as_str() {
+                "1" | "true" | "on" | "yes" => Ok(Value::Bool(true)),
+                "0" | "false" | "off" | "no" => Ok(Value::Bool(false)),
+                _ => Err("expected 0 or 1, off or on, false or true".into()),
+            },
+            Property::BondValence => {
+                Ok(Value::Valence(match input.to_ascii_lowercase().as_str() {
+                    "1" | "on" | "offset" => BondValence::Offset,
+                    "symmetric" => BondValence::Symmetric,
+                    "0" | "off" => BondValence::Off,
+                    _ => return Err("expected offset, symmetric, or off".into()),
+                }))
+            }
+            Property::Aromatic => Ok(Value::Aromatic(match input.to_ascii_lowercase().as_str() {
+                "dashed" => AromaticStyle::Dashed,
+                "solid" => AromaticStyle::Solid,
+                _ => return Err("expected dashed or solid".into()),
+            })),
+        }
+    }
+
+    fn default_value(&self) -> Value {
+        let mut style = Style::default();
+        Lighting::Soft.apply(&mut style);
+        self.read(&Camera::default(), &style, LabelStyle::default())
+    }
+
+    fn read(&self, camera: &Camera, style: &Style, labels: LabelStyle) -> Value {
+        match self.property {
+            Property::Number { read, .. } => Value::Number(read(style)),
+            Property::Light(field) => Value::Number(field.value(style)),
+            Property::Fov => Value::Number(camera.fov_deg),
+            Property::Orthoscopic => Value::Bool(!camera.projection.is_perspective()),
+            Property::Background => Value::Color(style.background),
+            Property::SurfaceColor => style.surface_color.map_or(Value::Auto, Value::Color),
+            Property::Transparency => Value::Number(1.0 - style.surface_opacity),
+            Property::LabelColor => Value::Color(labels.color),
+            Property::LabelSize => labels.size.map_or(Value::Auto, Value::Number),
+            Property::BondValence => Value::Valence(style.bond_display.valence),
+            Property::Aromatic => Value::Aromatic(style.bond_display.aromatic),
+        }
+    }
+
+    fn write(&self, value: Value, camera: &mut Camera, style: &mut Style, labels: &mut LabelStyle) {
+        match (&self.property, value) {
+            (Property::Number { write, .. }, Value::Number(value)) => write(style, value),
+            (Property::Light(field), Value::Number(value)) => field.apply(style, value),
+            (Property::Fov, Value::Number(value)) => camera.fov_deg = value,
+            (Property::Orthoscopic, Value::Bool(on)) => {
+                camera.projection = if on {
+                    ProjectionMode::Orthographic
+                } else {
+                    ProjectionMode::Perspective
+                };
+            }
+            (Property::Background, Value::Color(value)) => style.background = value,
+            (Property::SurfaceColor, Value::Color(value)) => style.surface_color = Some(value),
+            (Property::SurfaceColor, Value::Auto) => style.surface_color = None,
+            (Property::LabelColor, Value::Color(value)) => labels.color = value,
+            (Property::LabelSize, Value::Number(value)) => labels.size = Some(value),
+            (Property::LabelSize, Value::Auto) => labels.size = None,
+            (Property::BondValence, Value::Valence(mode)) => style.bond_display.valence = mode,
+            (Property::Aromatic, Value::Aromatic(mode)) => style.bond_display.aromatic = mode,
+            _ => unreachable!("a parsed setting value has the type declared by its setting"),
+        }
+    }
+
+    fn invalidate(&self, app: &mut AxmolApp) {
+        if self.is_viewport()
+            || matches!(self.property, Property::LabelColor | Property::LabelSize)
+            || matches!(self.name, "surface_opacity" | "power")
+        {
+            app.dirty = true;
+        } else {
+            app.invalidate_geometry();
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct SettingCommand<'a> {
+    setting: &'static Setting,
+    action: Action,
+    target: Option<SceneTarget<'a>>,
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Set(Value),
+    Get,
+    Unset,
+}
+
+impl Action {
+    fn verb(self) -> &'static str {
+        match self {
+            Self::Set(_) => "set",
+            Self::Get => "get",
+            Self::Unset => "unset",
+        }
+    }
+}
+
+// Quoted scene names and bracketed RGB triples can contain commas.
+pub(super) fn arguments(input: &str) -> impl Iterator<Item = &str> {
+    let mut quoted = false;
+    let mut bracketed = false;
+    input
+        .split(move |ch| {
+            match ch {
+                '"' => quoted = !quoted,
+                '[' if !quoted => bracketed = true,
+                ']' if !quoted => bracketed = false,
+                _ => {}
+            }
+            ch == ',' && !quoted && !bracketed
+        })
+        .map(str::trim)
+}
+
+pub(super) fn setting_name(input: &str) -> (&str, &str) {
+    input
+        .split_once(char::is_whitespace)
+        .map_or((input, ""), |(name, tail)| (name, tail.trim()))
+}
+
+impl<'a> SettingCommand<'a> {
+    pub(super) fn parse(verb: &str, input: &'a str) -> Result<Self, String> {
+        let mut fields = arguments(input);
+        let (name, tail) = setting_name(fields.next().unwrap_or_default());
+        let setting = Setting::find(name).ok_or_else(|| {
+            if name.is_empty() {
+                format!("usage: {verb} NAME; use help {verb} for parameters and examples")
+            } else {
+                format!("unknown setting {name:?}; use help {verb} for available settings")
+            }
+        })?;
+        let action = match verb {
+            "set" => {
+                let value = if tail.is_empty() {
+                    fields.next().unwrap_or_default()
+                } else {
+                    tail
+                };
+                let value = if value.is_empty()
+                    && matches!(
+                        setting.property,
+                        Property::Orthoscopic
+                            | Property::Number { .. }
+                            | Property::Fov
+                            | Property::Light(_)
+                            | Property::Transparency
+                            | Property::BondValence
+                    ) {
+                    "1"
+                } else {
+                    value
+                };
+                Action::Set(
+                    setting
+                        .parse_value(value)
+                        .map_err(|error| format!("set {}: {error}", setting.name))?,
+                )
+            }
+            "get" | "unset" if !tail.is_empty() => {
+                return Err(format!("usage: {verb} NAME [, TARGET [, STATE]]"));
+            }
+            "get" => Action::Get,
+            _ => Action::Unset,
+        };
+        let target = fields
+            .next()
+            .filter(|value| !value.is_empty())
+            .map(SceneTarget::parse)
+            .transpose()?;
+        if let Some(state) = fields.next().filter(|state| !state.is_empty()) {
+            if state.parse::<i32>() != Ok(0) {
+                return Err(format!(
+                    "{verb} {}: only state 0 is supported for object settings",
+                    setting.name
+                ));
+            }
+            if setting.is_viewport() {
+                return Err(format!(
+                    "{} is a viewport setting and takes no state",
+                    setting.name
+                ));
+            }
+        }
+        if fields.next().is_some() {
+            return Err(format!(
+                "too many arguments for {verb} {}; see help {verb}",
+                setting.name
+            ));
+        }
+        if setting.is_viewport() && target.is_some() {
+            return Err(format!(
+                "{} is a viewport setting and takes no object target",
+                setting.name
+            ));
+        }
+        Ok(Self {
+            setting,
+            action,
+            target,
+        })
+    }
+
+    fn set(setting: &'static Setting, value: Value) -> Self {
+        Self {
+            setting,
+            action: Action::Set(value),
+            target: None,
+        }
+    }
+
+    pub(super) fn console_text(self) -> String {
+        let mut line = format!("{} {}", self.action.verb(), self.setting.name);
+        if let Action::Set(value) = self.action {
+            let _ = write!(line, " {value}");
+        }
+        if let Some(target) = self.target {
+            let _ = write!(line, ", {}", target.console_text());
+        }
+        line
+    }
+
+    fn targets(self, app: &AxmolApp) -> Result<Vec<Option<NodeId>>, String> {
+        if self.setting.is_viewport() {
+            return Ok(vec![None]);
+        }
+        let targets = match self.target {
+            None if app.loaded.is_none() && !self.setting.needs_object() => return Ok(vec![None]),
+            None | Some(SceneTarget::Active) => {
+                vec![Some(app.loaded.as_ref().ok_or("no active object")?.node)]
+            }
+            Some(SceneTarget::All) => app
+                .displayed_objects()
+                .map(|(file, _)| Some(file.node))
+                .collect(),
+            Some(SceneTarget::Selected) => {
+                return Err(format!(
+                    "{} takes a whole object or group target. Atom selections are unsupported.",
+                    self.setting.name
+                ));
+            }
+            Some(target) => {
+                let id = app
+                    .scene_target_node(target)?
+                    .ok_or("setting requires a whole object or group target")?;
+                app.object_tree.targets(id)?.into_iter().map(Some).collect()
+            }
+        };
+        if targets.is_empty() {
+            return Err("setting target has no molecular objects".into());
+        }
+        Ok(targets)
+    }
+
+    pub(super) fn execute(self, app: &mut AxmolApp) -> Result<(), String> {
+        let targets = self.targets(app)?;
+        if matches!(self.action, Action::Get) {
+            let multiple = targets.len() > 1 || self.target.is_some();
+            for target in targets {
+                let value = app.setting_value(self.setting, target)?;
+                if let Some(id) = target.filter(|_| multiple) {
+                    let name = &app.object_tree.node(id)?.name;
+                    app.say(format!("{} = {value} (#{} {name})", self.setting.name, id));
+                } else {
+                    app.say(format!("{} = {value}", self.setting.name));
+                }
+            }
+        } else {
+            let value = match self.action {
+                Action::Set(value) => value,
+                Action::Unset => self.setting.default_value(),
+                Action::Get => unreachable!(),
+            };
+            if let Some(patch) = self.apply(app, targets, value)? {
+                app.record_scene_patch(crate::object_panel::ScenePatch::setting(patch));
+            }
+            app.say(format!(
+                "{} {} = {value}",
+                self.action.verb(),
+                self.setting.name
+            ));
+            if self.setting.name == "power" {
+                app.say(self.setting.description);
+            }
+        }
+        Ok(())
+    }
+
+    fn apply(
+        self,
+        app: &mut AxmolApp,
+        targets: Vec<Option<NodeId>>,
+        value: Value,
+    ) -> Result<Option<SettingPatch>, String> {
+        if let Value::Number(number) = value
+            && (self.setting.name == "surface_opacity"
+                || matches!(self.setting.property, Property::Transparency))
+            && number > 0.0
+            && number < 1.0
+            && app.viewport.supports_surface_transparency() == Some(false)
+        {
+            return Err("surface transparency is unavailable on the active GPU adapter".into());
+        }
+
+        // Save the canonical opacity value so repeated undo and redo are exact.
+        let (setting, value) = if let (Property::Transparency, Value::Number(value)) =
+            (&self.setting.property, value)
+        {
+            (
+                Setting::find("surface_opacity").expect("surface opacity setting"),
+                Value::Number(1.0 - value),
+            )
+        } else {
+            (self.setting, value)
+        };
+        let mut pending = SettingPatch {
+            setting,
+            values: Vec::new(),
+        };
+        for target in targets {
+            if app.setting_value(setting, target)? != value {
+                pending.values.push((target, value));
+            }
+        }
+        if pending.values.is_empty() {
+            return Ok(None);
+        }
+        pending.exchange(app)?;
+        Ok(Some(pending))
+    }
+}
+
+pub(super) struct SettingPatch {
+    setting: &'static Setting,
+    values: Vec<(Option<NodeId>, Value)>,
+}
+
+impl SettingPatch {
+    pub(super) fn bytes(&self) -> usize {
+        std::mem::size_of_val(self.values.as_slice())
+    }
+
+    pub(super) fn exchange(&mut self, app: &mut AxmolApp) -> Result<(), String> {
+        let previous = self
+            .values
+            .iter()
+            .map(|&(target, _)| app.setting_value(self.setting, target))
+            .collect::<Result<Vec<_>, _>>()?;
+        for ((target, value), previous) in self.values.iter_mut().zip(previous) {
+            app.write_setting(self.setting, *target, *value)?;
+            *value = previous;
+        }
+        self.setting.invalidate(app);
+        Ok(())
+    }
+}
+
+impl AxmolApp {
+    fn setting_value(&self, setting: &Setting, target: Option<NodeId>) -> Result<Value, String> {
+        let (style, labels) = if let Some(id) = target {
+            let style = if self.loaded.as_ref().is_some_and(|file| file.node == id) {
+                &self.style
+            } else {
+                &self
+                    .other_objects
+                    .iter()
+                    .find(|object| object.file.node == id)
+                    .ok_or("setting target has no desktop source")?
+                    .style
+            };
+            (style, self.object_tree.node(id)?.label_style)
+        } else {
+            (&self.style, LabelStyle::default())
+        };
+        Ok(setting.read(&self.cam, style, labels))
+    }
+
+    fn write_setting(
+        &mut self,
+        setting: &Setting,
+        target: Option<NodeId>,
+        value: Value,
+    ) -> Result<(), String> {
+        let mut unused_labels = LabelStyle::default();
+        if let Some(id) = target {
+            let labels = &mut self.object_tree.node_mut(id)?.label_style;
+            let style = if self.loaded.as_ref().is_some_and(|file| file.node == id) {
+                &mut self.style
+            } else {
+                &mut self
+                    .other_objects
+                    .iter_mut()
+                    .find(|object| object.file.node == id)
+                    .ok_or("setting target has no desktop source")?
+                    .style
+            };
+            setting.write(value, &mut self.cam, style, labels);
+        } else {
+            setting.write(value, &mut self.cam, &mut self.style, &mut unused_labels);
+            if matches!(setting.property, Property::Light(_) | Property::Background) {
+                for object in &mut self.other_objects {
+                    setting.write(value, &mut self.cam, &mut object.style, &mut unused_labels);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn preview_setting(
+        &mut self,
+        response: &egui::Response,
+        setting: &'static Setting,
+        value: Value,
+    ) {
+        let command = SettingCommand::set(setting, value);
+        self.begin_control_change(response.id);
+        match command
+            .targets(self)
+            .and_then(|targets| command.apply(self, targets, value))
+        {
+            Ok(Some(patch)) => {
+                self.log_control_change(
+                    &response.ctx,
+                    response.id,
+                    Command::Setting(command).console_text(self),
+                    Some(crate::object_panel::ScenePatch::setting(patch)),
+                );
+            }
+            Ok(None) => {}
+            Err(error) => self.say(error),
+        }
+    }
+
+    pub(super) fn setting_help(&mut self, verb: &str, topic: Option<&str>) {
+        if let Some(name) = topic {
+            let Some(setting) = Setting::find(name) else {
+                self.say(format!("unknown setting {name:?}; use help {verb}"));
+                return;
+            };
+            self.say(format!("{}   {}", setting.name, setting.description));
+            let scope = if setting.is_viewport() {
+                "Viewport scope. Omit the target."
+            } else {
+                "Object scope. Defaults to active. Targets include active, #ID, an object or group name, and all. State 0 is optional."
+            };
+            self.say(scope);
+            if let Property::Number { range, .. } = &setting.property
+                && range.end().to_bits() != f32::MAX.to_bits()
+            {
+                self.say(format!("Range {range:?}"));
+            }
+            self.say(format!("Default {}", setting.default_value()));
+            self.say(setting.example);
+            self.say(format!("get {}   /   unset {}", setting.name, setting.name));
+            return;
+        }
+
+        self.say(match verb {
+            "get" => "get NAME [, TARGET [, STATE]]",
+            "unset" => "unset NAME [, TARGET [, STATE]]",
+            _ => "set NAME [, VALUE [, TARGET [, STATE]]]   set NAME VALUE also works",
+        });
+        self.say("Viewport: orthoscopic, fov, bg_rgb and lighting. Object settings default to the active object.");
+        self.say("Object targets: active, #ID, an object or group name, or all (current objects, including hidden objects). Quote names with spaces.");
+        self.say("State 0 uses the object setting. Per-state, per-atom and per-bond settings are unsupported.");
+        self.say(
+            "Unset restores AXMol defaults. An omitted numeric or boolean value uses 1 when valid.",
+        );
+        for line in [
+            "set orthoscopic",
+            "set line_width, 3",
+            "set surface_color, white, ligand",
+            "get line_width, all",
+            "unset surface_color, ligand",
+        ] {
+            self.say(line);
+        }
+        self.say(format!(
+            "Settings: {}",
+            SETTINGS
+                .iter()
+                .map(|setting| setting.name)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+        self.say(format!(
+            "Use help {verb} NAME for the parameter scope, default and an example."
+        ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axmol_io::{ImportFormat, import_text};
+
+    #[test]
+    fn viewport_settings_support_short_commands_and_defaults() {
+        let mut app = AxmolApp::new_empty(None, Vec::new(), None, std::sync::Arc::default());
+        for command in [
+            "set orthoscopic",
+            "get orthoscopic",
+            "set bg_rgb, [0.125, 0.25, 0.5]",
+            "set ambient 2",
+        ] {
+            app.run_command(command);
+        }
+        assert_eq!(app.cam.projection, ProjectionMode::Orthographic);
+        assert!(app.log.iter().any(|line| line == "orthoscopic = 1"));
+        assert_eq!(
+            app.style.background.map(f32::to_bits),
+            [0.125_f32, 0.25, 0.5].map(f32::to_bits)
+        );
+        assert_eq!(app.style.ambient.to_bits(), 2.0_f32.to_bits());
+
+        for command in ["unset orthoscopic", "unset bg_rgb", "unset ambient"] {
+            app.run_command(command);
+        }
+        assert_eq!(app.cam.projection, ProjectionMode::Perspective);
+        assert_eq!(
+            app.style.background.map(f32::to_bits),
+            [0.0_f32; 3].map(f32::to_bits)
+        );
+        assert_eq!(app.style.ambient.to_bits(), 0.34_f32.to_bits());
+        app.run_command("undo");
+        assert_eq!(app.style.ambient.to_bits(), 2.0_f32.to_bits());
+    }
+
+    #[test]
+    fn object_settings_resolve_groups_and_undo_as_one_edit() {
+        let mut app = AxmolApp::new_empty(None, Vec::new(), None, std::sync::Arc::default());
+        let xyz = "1\natom\nC 0 0 0\n";
+        app.load_text(xyz, ImportFormat::Xyz, "first");
+        app.append_result(
+            import_text(ImportFormat::Xyz, xyz).unwrap(),
+            "second".into(),
+        )
+        .unwrap();
+        let width = |app: &AxmolApp, id| {
+            app.setting_value(Setting::find("line_width").unwrap(), Some(id))
+                .unwrap()
+                .to_string()
+        };
+        app.run_command("set line_width, 3, first");
+        app.run_command("set line_width 2");
+        assert_eq!([width(&app, 1), width(&app, 2)], ["3", "2"]);
+
+        for command in [
+            "scene group \"Parts, all\"",
+            "scene move 1 3",
+            "scene move 2 3",
+            "scene hide 1",
+            "set line_width, 5, \"Parts, all\", 0",
+            "get line_width, all",
+        ] {
+            app.run_command(command);
+        }
+        assert_eq!([width(&app, 1), width(&app, 2)], ["5", "5"]);
+        assert!(
+            app.log
+                .iter()
+                .any(|line| line == "line_width = 5 (#1 first)")
+        );
+        for bad in [
+            "set line_width, 7, all, 2",
+            "set line_width, NaN, all",
+            "set line_width, 7, sele",
+            "set line_width, -2, all",
+            "set orthoscopic, on, first",
+            "set line_width, 7, all, 0, extra",
+        ] {
+            app.run_command(bad);
+            assert!(
+                !app.log.last().unwrap().starts_with("set line_width ="),
+                "{bad}"
+            );
+            assert_eq!([width(&app, 1), width(&app, 2)], ["5", "5"], "{bad}");
+        }
+        assert_eq!(app.cam.projection, ProjectionMode::Perspective);
+        app.run_command("undo");
+        assert_eq!([width(&app, 1), width(&app, 2)], ["3", "2"]);
+        app.run_command("redo");
+        assert_eq!([width(&app, 1), width(&app, 2)], ["5", "5"]);
+        app.run_command("unset line_width, all");
+        assert_eq!([width(&app, 1), width(&app, 2)], ["1.49", "1.49"]);
+    }
+}

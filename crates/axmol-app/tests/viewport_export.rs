@@ -693,6 +693,10 @@ fn desktop_append_draws_both_objects_and_focus_keeps_the_scene() {
 
 #[test]
 #[ignore = "opens a native desktop window"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "checks the save, edit and reopen sequence together"
+)]
 fn desktop_round_trips_two_surfaces_and_a_scene_measurement() {
     let dir = tempfile::tempdir().unwrap();
     for (name, x) in [("left.pdb", "-3.000"), ("right.pdb", " 3.000")] {
@@ -710,40 +714,35 @@ fn desktop_round_trips_two_surfaces_and_a_scene_measurement() {
         command
     };
     let mut save = desktop();
-    save.args([
-        "--open",
-        "left.pdb",
-        "--run",
+    save.args(["--open", "left.pdb"]);
+    for action in [
         "hide everything",
-        "--run",
-        "show surface",
-        "--run",
-        "color red",
-        "--run",
+        "show surface, #1",
+        "color cyan, #1",
+        "set surface_color, red, left.pdb",
         "append right.pdb",
-        "--run",
         "hide everything",
-        "--run",
-        "show surface",
-        "--run",
-        "color cyan",
-        "--run",
-        "set surface_opacity 0.5",
-        "--run",
-        "view front",
-        "--run",
-        "measure gap distance #1:0 #2:0",
-        "--run",
-        "save_session scene.axmol",
-        "--run",
-        "save both.png",
-        "--run",
+        "show surface, #2",
+        "color red, #2",
+        "set surface_color, cyan, #2",
         "scene focus 1",
-        "--run",
+        "set transparency, 0.5, #2",
+        "view front",
+        "measure gap distance #1:0 #2:0",
+        "set transparency, 1, #2",
+        "save clear-right.png",
+        "undo",
+        "save_session scene.axmol",
+        "save both.png",
+        "hide everything, #1",
+        "save hidden.png",
+        "scene undo",
+        "scene focus 2",
         "save focus.png",
-        "--screenshot",
-        "first-window.png",
-    ]);
+    ] {
+        save.args(["--run", action]);
+    }
+    save.args(["--screenshot", "first-window.png"]);
     let output = run_desktop(save, dir.path());
     let log = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -755,12 +754,37 @@ fn desktop_round_trips_two_surfaces_and_a_scene_measurement() {
         "{log}"
     );
     let before = Image::read(&dir.path().join("both.png"));
+    let hidden = Image::read(&dir.path().join("hidden.png"));
     let focus = Image::read(&dir.path().join("focus.png"));
     assert!(
         before.rgba == focus.rgba,
         "focusing changed surface appearance"
     );
     assert_colored_surfaces_and_measurement(&before);
+    let clear_right = Image::read(&dir.path().join("clear-right.png"));
+    assert!(
+        !clear_right
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .copied()
+            .map(over_black)
+            .any(|[r, g, b]| g > r.saturating_add(30) && b > r.saturating_add(30))
+    );
+    let mut colors = hidden
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .copied()
+        .map(over_black);
+    assert!(
+        !colors
+            .clone()
+            .any(|[r, g, b]| r > g.saturating_add(25) && r > b.saturating_add(25))
+    );
+    assert!(colors.any(|[r, g, b]| g > r.saturating_add(30) && b > r.saturating_add(30)));
     for name in ["left.pdb", "right.pdb"] {
         std::fs::remove_file(dir.path().join(name)).unwrap();
     }
@@ -799,13 +823,27 @@ fn assert_rebuilt_surface_pixels(before: &Image, restored: &Image) {
     let mut rounded_pixels = 0;
     for (a, b) in before
         .rgba
-        .chunks_exact(4)
-        .zip(restored.rgba.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(restored.rgba.as_chunks::<4>().0)
     {
-        assert!(a.iter().zip(b).all(|(&a, &b)| a.abs_diff(b) <= 1));
+        let [ar, ag, ab] = over_black(*a);
+        let [br, bg, bb] = over_black(*b);
+        assert!(
+            [ar, ag, ab, a[3]]
+                .into_iter()
+                .zip([br, bg, bb, b[3]])
+                .all(|(a, b)| a.abs_diff(b) <= 1)
+        );
         rounded_pixels += usize::from(a != b);
     }
     assert!(rounded_pixels <= before.rgba.len() / 4 / 10_000);
+}
+
+fn over_black([red, green, blue, alpha]: [u8; 4]) -> [u8; 3] {
+    [red, green, blue]
+        .map(|channel| u8::try_from((u16::from(channel) * u16::from(alpha) + 127) / 255).unwrap())
 }
 
 fn assert_colored_surfaces_and_measurement(image: &Image) {
@@ -900,7 +938,13 @@ fn desktop_scene_script_restores_a_hidden_active_object_and_group_style() {
 #[test]
 #[ignore = "opens a native desktop window"]
 fn desktop_scene_script_restores_molecular_labels() {
-    assert_desktop_scene_labels_round_trip("scene label 3 by element");
+    assert_desktop_scene_labels_round_trip("label element, sele");
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_scene_script_restores_expression_labels() {
+    assert_desktop_scene_labels_round_trip(r#"label pair, "%s-%s" % (elem,index)"#);
 }
 
 fn assert_desktop_scene_labels_round_trip(label_command: &str) {
@@ -910,26 +954,37 @@ fn assert_desktop_scene_labels_round_trip(label_command: &str) {
     std::fs::write(path.join("right.xyz"), "1\nright\nO 3 0 0\n").unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
     command.current_dir(path).args(["--open", "left.xyz"]);
+    let save_pair = if label_command.starts_with("label pair,") {
+        "select pair, all"
+    } else {
+        "sele save pair"
+    };
     for action in [
         "append right.xyz",
         "scene group Complex",
         "scene move 1 3",
         "scene move 2 3",
         "scene before 2 1",
-        "scene color 3 cyan",
-        "scene repr 3 show spheres",
+        "select sele, all",
+        save_pair,
+        "show spheres, pair",
+        "color cyan, pair",
         label_command,
-        "scene label 3 style font mono",
+        "unselect",
+        "label style font mono, #3",
         "scene label 3 style size 22",
         "scene label 3 style color magenta",
         "scene label 3 style line show",
         "scene label 3 style line-color yellow",
         "scene label 3 style line-width 3",
         "scene label 3 style offset 20 -32",
+        "zoom 3",
         "scene hide 2",
         "scene list",
-        "save_session scene.axmol",
         "save original.png",
+        "label style background red, #3",
+        "save colored.png",
+        "save_session scene.axmol",
     ] {
         command.args(["--run", action]);
     }
@@ -945,45 +1000,88 @@ fn assert_desktop_scene_labels_round_trip(label_command: &str) {
     std::fs::remove_file(path.join("left.xyz")).unwrap();
     std::fs::remove_file(path.join("right.xyz")).unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
-    command.current_dir(path).args([
-        "--open",
-        "scene.axmol",
-        "--run",
+    command.current_dir(path).args(["--open", "scene.axmol"]);
+    let label_target = if label_command.starts_with("scene label ") {
+        "#3"
+    } else {
+        "pair"
+    };
+    let clear_command = if label_command.starts_with("label pair,") {
+        r#"label pair, """#
+    } else {
+        "label clear, #3"
+    };
+    for action in [
         "scene list",
-        "--run",
+        "select pair",
+        "unselect",
         "save restored.png",
-        "--run",
-        "scene label 3 clear",
-        "--run",
+        "label style background none, #3",
+        &format!("hide labels, {label_target}"),
+        "save hidden.png",
+        &format!("show labels, {label_target}"),
+        "save shown.png",
+        clear_command,
         "save unlabelled.png",
-        "--run",
         "scene undo",
-        "--run",
         "scene show 2",
-        "--run",
         "save both.png",
-        "--screenshot",
-        "restored-window.png",
-    ]);
+        "hide everything, all",
+        "save blank.png",
+        "scene undo",
+        "save undone.png",
+    ] {
+        command.args(["--run", action]);
+    }
+    command.args(["--screenshot", "restored-window.png"]);
     let output = run_desktop(command, path);
     let log = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{log}");
+    assert!(log.contains("(sele): 2 atoms selected"), "{log}");
     let group = log.find("3 group Complex [visible]").unwrap();
     let right = log.find("2 object right.xyz [hidden] [active]").unwrap();
     let left = log.find("1 object left.xyz [visible]").unwrap();
     assert!(group < right && right < left, "{log}");
+    assert_scene_label_exports(path);
+}
+
+fn assert_scene_label_exports(path: &Path) {
     let original = Image::read(&path.join("original.png"));
+    let colored = Image::read(&path.join("colored.png"));
     let restored = Image::read(&path.join("restored.png"));
     let unlabelled = Image::read(&path.join("unlabelled.png"));
     let both = Image::read(&path.join("both.png"));
+    assert_eq!(
+        (colored.width, colored.height),
+        (restored.width, restored.height)
+    );
     assert!(
-        original.rgba == restored.rgba,
-        "reopening changed the viewport"
+        colored.rgba == restored.rgba,
+        "reopening changed the labelled viewport"
+    );
+    assert!(
+        colored
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(original.rgba.as_chunks::<4>().0)
+            .any(|(colored, plain)| *colored == [255, 0, 0, 255] && *plain == [0; 4]),
+        "a configured background must fill pixels that are transparent with the default label style"
     );
     assert_ne!(
         original.rgba, unlabelled.rgba,
         "label did not affect the viewport"
     );
+    assert_eq!(Image::read(&path.join("hidden.png")).rgba, unlabelled.rgba);
+    assert_eq!(Image::read(&path.join("shown.png")).rgba, original.rgba);
+    assert!(
+        Image::read(&path.join("blank.png"))
+            .rgba
+            .iter()
+            .all(|&channel| channel == 0)
+    );
+    assert_eq!(Image::read(&path.join("undone.png")).rgba, both.rgba);
     assert_label_colors(&original, &unlabelled);
     let cyan =
         |rgba: &[u8]| rgba[1] > rgba[0].saturating_add(25) && rgba[2] > rgba[0].saturating_add(25);
@@ -995,7 +1093,7 @@ fn assert_desktop_scene_labels_round_trip(label_command: &str) {
             .zip(both.rgba.chunks_exact(4))
             .any(|(hidden, shown)| !cyan(hidden) && cyan(shown))
     );
-    assert_viewport_crop(&original, &Image::read(&path.join("window.png")));
+    assert_viewport_crop(&colored, &Image::read(&path.join("window.png")));
 }
 
 fn assert_label_colors(labelled: &Image, unlabelled: &Image) {
@@ -1752,9 +1850,13 @@ fn check_viewport(viewport_args: &[&str], gpu: bool) {
         .arg(fixture)
         .args([
             "--run",
+            "mouse",
+            "--run",
+            "mouse editing",
+            "--run",
             "save initial.png",
             "--run",
-            "background #203040",
+            "set bg_rgb, #203040",
             "--run",
             "save new-background.png",
             "--run",
@@ -1789,6 +1891,8 @@ fn check_viewport(viewport_args: &[&str], gpu: bool) {
 
     let log = String::from_utf8_lossy(&output.stderr);
     assert_eq!(log.contains("molecular viewport: wgpu"), gpu, "{log}");
+    assert!(log.contains("> mouse\nmouse viewing"), "{log}");
+    assert!(log.contains("> mouse editing\nmouse editing"), "{log}");
     assert!(!log.contains("using CPU viewport:"), "{log}");
 
     let viewport = Image::read(&dir.path().join("viewport.png"));

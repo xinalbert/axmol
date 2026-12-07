@@ -57,6 +57,8 @@ pub(super) struct LabelStyle {
     pub font: LabelFont,
     pub size: Option<f32>,
     pub color: [f32; 3],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<[f32; 3]>,
     pub leader: bool,
     pub leader_color: [f32; 3],
     pub leader_width: f32,
@@ -69,6 +71,7 @@ impl Default for LabelStyle {
             font: LabelFont::Sans,
             size: None,
             color: [1.0; 3],
+            background: None,
             leader: false,
             leader_color: [1.0; 3],
             leader_width: 1.0,
@@ -78,6 +81,8 @@ impl Default for LabelStyle {
 }
 
 impl LabelStyle {
+    pub(super) const SIZE_RANGE: std::ops::RangeInclusive<f32> = 6.0..=32.0;
+
     pub(super) fn is_default(&self) -> bool {
         *self == Self::default()
     }
@@ -88,6 +93,7 @@ impl LabelStyle {
             LabelStyleProperty::Font(value) => self.font = value,
             LabelStyleProperty::Size(value) => self.size = Some(value),
             LabelStyleProperty::Color(value) => self.color = value,
+            LabelStyleProperty::Background(value) => self.background = value,
             LabelStyleProperty::Leader(value) => self.leader = value,
             LabelStyleProperty::LeaderColor(value) => self.leader_color = value,
             LabelStyleProperty::LeaderWidth(value) => self.leader_width = value,
@@ -101,8 +107,11 @@ impl LabelStyle {
                 .into_iter()
                 .all(|channel| channel.is_finite() && (0.0..=1.0).contains(&channel))
         };
-        if self.size.is_some_and(|size| !(6.0..=32.0).contains(&size))
+        if self
+            .size
+            .is_some_and(|size| !Self::SIZE_RANGE.contains(&size))
             || !valid_color(self.color)
+            || self.background.is_some_and(|rgb| !valid_color(rgb))
             || !valid_color(self.leader_color)
             || !self.leader_width.is_finite()
             || !(0.5..=4.0).contains(&self.leader_width)
@@ -123,6 +132,7 @@ pub(super) enum LabelStyleProperty {
     Font(LabelFont),
     Size(f32),
     Color([f32; 3]),
+    Background(Option<[f32; 3]>),
     Leader(bool),
     LeaderColor([f32; 3]),
     LeaderWidth(f32),
@@ -131,6 +141,10 @@ pub(super) enum LabelStyleProperty {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "node kind and persisted display flags are independent"
+)]
 pub(super) struct Node {
     pub id: NodeId,
     pub name: String,
@@ -141,6 +155,8 @@ pub(super) struct Node {
     pub label: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label_content: Option<LabelContent>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub labels_hidden: bool,
     #[serde(default, skip_serializing_if = "LabelStyle::is_default")]
     pub label_style: LabelStyle,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -164,8 +180,23 @@ impl ObjectTree {
         self.0.iter().any(|node| !node.label_style.is_default())
     }
 
+    pub fn has_label_backgrounds(&self) -> bool {
+        self.0
+            .iter()
+            .any(|node| node.label_style.background.is_some())
+    }
+
     pub fn has_label_content(&self) -> bool {
         self.0.iter().any(|node| node.label_content.is_some())
+    }
+
+    pub fn has_display_controls(&self) -> bool {
+        self.0.iter().any(|node| {
+            node.labels_hidden
+                || node
+                    .representations
+                    .contains_key(&crate::Representation::Surface)
+        })
     }
 
     pub fn node(&self, id: NodeId) -> Result<&Node, String> {
@@ -222,6 +253,7 @@ impl ObjectTree {
             group,
             label: false,
             label_content: None,
+            labels_hidden: false,
             label_style: LabelStyle::default(),
             palette: None,
             representations: BTreeMap::new(),
@@ -372,7 +404,10 @@ impl ObjectTree {
                 return Err("invalid scene parent group".into());
             }
             if node.group
-                && (node.label || node.label_content.is_some() || !node.label_style.is_default())
+                && (node.label
+                    || node.labels_hidden
+                    || node.label_content.is_some()
+                    || !node.label_style.is_default())
             {
                 return Err("scene labels must belong to source objects".into());
             }
@@ -382,11 +417,12 @@ impl ObjectTree {
             {
                 return Err("invalid scene node color".into());
             }
-            if (node.group && !node.representations.is_empty())
-                || node
-                    .representations
-                    .contains_key(&crate::Representation::Surface)
-            {
+            if node.labels_hidden && !(node.label || node.label_content.is_some()) {
+                return Err(
+                    "hidden labels require an object name or a molecular label field".into(),
+                );
+            }
+            if node.group && !node.representations.is_empty() {
                 return Err("invalid scene node representation".into());
             }
         }

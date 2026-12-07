@@ -1,16 +1,24 @@
 //! Desktop molecular labels use the current frame and stable topology identities.
 
-use std::{borrow::Cow, collections::HashSet};
+mod command;
+mod expression;
+
+pub(super) use command::{LABEL_HELP_TOPICS, LabelAction, LabelCommand};
+
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, HashSet},
+};
 
 use axmol_core::{CoordinateFrame, Topology};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     AxmolApp, LoadedFile, Molecule, object_panel::paint_label, object_tree::LabelStyle,
-    scene::AtomView,
+    saved_selection::AtomLabelContent, scene::AtomView,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(super) enum LabelContent {
     Residues,
@@ -148,8 +156,7 @@ impl LabelViewport<'_> {
         data: LabelData<'_>,
         content: LabelContent,
         style: LabelStyle,
-        selection_only: bool,
-        limit: &mut usize,
+        slots: &(impl Iterator<Item = usize> + Clone),
     ) {
         let LabelData {
             molecule,
@@ -157,14 +164,12 @@ impl LabelViewport<'_> {
             frame,
         } = data;
         let candidates = |preferred| {
-            molecule
-                .atoms
-                .iter()
-                .enumerate()
+            slots
+                .clone()
+                .map(|slot| (slot, &molecule.atoms[slot]))
                 .filter(move |&(slot, atom)| {
                     atom.present
                         && molecule.visible[slot]
-                        && (!selection_only || molecule.selected[slot])
                         && (!content.grouped() || preferred_anchor(atom) == preferred)
                 })
         };
@@ -191,10 +196,6 @@ impl LabelViewport<'_> {
                 continue;
             };
             paint_label(self.painter, point, &text, style, 11.0, 1.0);
-            *limit -= 1;
-            if *limit == 0 {
-                break;
-            }
         }
     }
 }
@@ -236,34 +237,60 @@ impl AxmolApp {
             camera: &self.cam,
             center: active.center,
         };
-        let mut object_limit = 256;
-        let mut selection_limit = 256;
         for (file, object) in self.visible_objects() {
             let Ok(node) = self.object_tree.node(file.node) else {
                 continue;
             };
             if node.label
+                && !node.labels_hidden
                 && let Some(anchor) = viewport.project(object.molecule.center)
             {
                 paint_label(painter, anchor, &node.name, node.label_style, 12.0, 2.0);
             }
-            let object_content = node.label_content.filter(|_| object_limit != 0);
-            let selection_content = self.sele.labels.filter(|_| selection_limit != 0);
-            if (object_content.is_some() || selection_content.is_some())
-                && let Some(data) = self.label_data(file, object.molecule)
-            {
-                if let Some(content) = object_content {
-                    viewport.paint_atoms(data, content, node.label_style, false, &mut object_limit);
+            let object_content = node.label_content.filter(|_| !node.labels_hidden);
+            let Some((record, _)) = file.active else {
+                continue;
+            };
+            let atom_labels = self.saved_selection.labels.get(&(file.node, record));
+            if object_content.is_none() && atom_labels.is_none() {
+                continue;
+            }
+            let Some(data) = self.label_data(file, object.molecule) else {
+                continue;
+            };
+            if let Some(content) = object_content {
+                viewport.paint_atoms(
+                    data,
+                    content,
+                    node.label_style,
+                    &(0..data.molecule.atoms.len()),
+                );
+            }
+            let mut by_content = BTreeMap::<_, Vec<_>>::new();
+            for (&atom, label) in atom_labels.into_iter().flatten() {
+                if !label.hidden
+                    && let Some(slot) = data.topology.atom_index(atom)
+                {
+                    match &label.content {
+                        AtomLabelContent::Field(content) => by_content
+                            .entry(*content)
+                            .or_insert_with(Vec::new)
+                            .push(slot.get()),
+                        AtomLabelContent::Text { text } => {
+                            let atom = &data.molecule.atoms[slot.get()];
+                            if atom.present
+                                && data.molecule.visible[slot.get()]
+                                && let Some(point) = viewport.project(atom.pos)
+                            {
+                                paint_label(painter, point, text, node.label_style, 11.0, 1.0);
+                            }
+                        }
+                    }
                 }
-                if let Some(content) = selection_content {
-                    viewport.paint_atoms(
-                        data,
-                        content,
-                        node.label_style,
-                        true,
-                        &mut selection_limit,
-                    );
-                }
+            }
+            for (content, mut slots) in by_content {
+                slots.sort_unstable();
+                viewport.paint_atoms(data, content, node.label_style, &slots.into_iter());
             }
         }
     }
@@ -272,6 +299,36 @@ impl AxmolApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn demo_labels_cover_all_protein_residues() {
+        let mut app = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
+        app.run_command("hide water, #1");
+        app.run_command("zoom #1");
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 1000.0));
+        let count_labels = |app: &AxmolApp| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    ..Default::default()
+                },
+                |ui| app.paint_scene_labels(ui.painter(), rect, [1000.0; 2], 1.0),
+            );
+            output.textures_delta.clear();
+            output
+                .shapes
+                .iter()
+                .filter(|shape| matches!(shape.shape, egui::Shape::Text(_)))
+                .count()
+        };
+        app.run_command("label residues, #1");
+        assert_eq!(count_labels(&app), 712);
+        app.run_command("label clear, #1");
+        app.run_command("select sele, polymer");
+        app.run_command("label residues, sele");
+        assert_eq!(count_labels(&app), 712);
+    }
 
     #[test]
     fn labels_use_stable_groups_and_current_frame_properties() {
@@ -325,6 +382,15 @@ mod tests {
         assert_eq!(text(&app), ["G"]);
         app.run_command("sele label by atom-id");
         assert_eq!(text(&app), ["8"]);
+        app.run_command("unselect");
+        assert_eq!(text(&app), ["8"]);
+        app.run_command("select name N");
+        assert_eq!(text(&app), ["8"]);
+        app.run_command("label element, sele");
+        assert_eq!(text(&app), ["N", "8"]);
+        app.run_command("label clear, sele");
+        assert_eq!(text(&app), ["8"]);
+        app.run_command("select sele, resi 10 and name CA");
         app.run_command("sele label by b-factor");
         assert_eq!(text(&app), ["18.00"]);
         app.activate_record(0, 1).unwrap();

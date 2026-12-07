@@ -5,7 +5,7 @@ use axmol_core::{AtomKey, PositionAngstrom};
 use super::{Kind, Measurement};
 use crate::{AxmolApp, LoadedFile, object_tree::NodeId};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct SceneEndpoint {
     pub source: NodeId,
     pub record: usize,

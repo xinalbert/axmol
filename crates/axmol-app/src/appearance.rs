@@ -1,8 +1,7 @@
 use crate::{AxmolApp, command::Command, named_color, scene::Style};
 
-const WINDOW_USAGE: &str = "appearance window show|hide";
-pub(super) const WINDOW_HELP: &str =
-    "appearance window show|hide  open or close the Appearance window";
+const WINDOW_USAGE: &str = "appearance show|hide";
+pub(super) const WINDOW_HELP: &str = "appearance show|hide  open or close the Appearance window";
 pub(super) const HELP: [&str; 6] = [
     WINDOW_HELP,
     "lighting soft     diffuse lighting with ambient fill and no specular highlight (default)",
@@ -16,7 +15,6 @@ pub(super) const HELP: [&str; 6] = [
 pub(super) enum Appearance {
     Window(AppearanceWindow),
     Lighting(Lighting),
-    Light(Light, f32),
     Background([f32; 3]),
     ReportLighting,
     ReportBackground,
@@ -110,7 +108,7 @@ impl Light {
         }
     }
 
-    fn value(self, style: &Style) -> f32 {
+    pub(super) fn value(self, style: &Style) -> f32 {
         match self {
             Self::Ambient => style.ambient,
             Self::Direct => style.direct,
@@ -120,7 +118,7 @@ impl Light {
         }
     }
 
-    fn apply(self, style: &mut Style, value: f32) {
+    pub(super) fn apply(self, style: &mut Style, value: f32) {
         match self {
             Self::Ambient => style.ambient = value,
             Self::Direct => style.direct = value,
@@ -144,12 +142,10 @@ impl Appearance {
 
     pub(super) fn console_text(self) -> String {
         match self {
-            Self::Window(window) => format!(
-                "appearance window {}",
-                crate::command::show_hide(window.is_open())
-            ),
+            Self::Window(window) => {
+                format!("appearance {}", crate::command::show_hide(window.is_open()))
+            }
             Self::Lighting(preset) => format!("lighting {}", preset.name()),
-            Self::Light(field, value) => format!("set {} {value}", field.name()),
             Self::Background(rgb) => format!("background {}", crate::command::rgb_text(rgb)),
             Self::ReportLighting => "lighting".into(),
             Self::ReportBackground => "background".into(),
@@ -158,9 +154,13 @@ impl Appearance {
 
     pub(super) fn window(argument: &str) -> Result<Self, String> {
         let mut words = argument.split_whitespace();
-        match (words.next(), words.next(), words.next()) {
-            (Some("window"), Some("show"), None) => Ok(Self::Window(AppearanceWindow::Open)),
-            (Some("window"), Some("hide"), None) => Ok(Self::Window(AppearanceWindow::Closed)),
+        let action = match words.next() {
+            Some("window") => words.next(),
+            action => action,
+        };
+        match (action, words.next()) {
+            (Some("show"), None) => Ok(Self::Window(AppearanceWindow::Open)),
+            (Some("hide"), None) => Ok(Self::Window(AppearanceWindow::Closed)),
             _ => Err(format!("usage: {WINDOW_USAGE}")),
         }
     }
@@ -174,13 +174,6 @@ impl Appearance {
             .find(|preset| preset.name().eq_ignore_ascii_case(argument))
             .map(Self::Lighting)
             .ok_or_else(|| "usage: lighting [soft|classic|flat]".into())
-    }
-
-    pub(super) fn setting(name: &str, value: f32) -> Option<Self> {
-        Light::ALL
-            .into_iter()
-            .find(|field| field.name() == name)
-            .map(|field| Self::Light(field, value))
     }
 
     pub(super) fn background(argument: &str) -> Result<Self, String> {
@@ -209,7 +202,6 @@ impl Appearance {
     fn apply(self, style: &mut Style) {
         match self {
             Self::Lighting(preset) => preset.apply(style),
-            Self::Light(field, value) => field.apply(style, value),
             Self::Background(rgb) => style.background = rgb,
             Self::Window(_) | Self::ReportLighting | Self::ReportBackground => {}
         }
@@ -217,7 +209,7 @@ impl Appearance {
 }
 
 fn parse_hex(text: &str) -> Option<[f32; 3]> {
-    let hex = text.strip_prefix('#')?;
+    let hex = text.strip_prefix('#').or_else(|| text.strip_prefix("0x"))?;
     if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
@@ -243,7 +235,7 @@ impl AxmolApp {
                     .map(|field| format!("{}={:.2}", field.name(), field.value(&self.style)));
                 self.say(format!("lighting {}", values.join("  ")));
             }
-            Appearance::Lighting(_) | Appearance::Light(..) | Appearance::Background(_) => {
+            Appearance::Lighting(_) | Appearance::Background(_) => {
                 appearance.apply(&mut self.style);
                 for object in &mut self.other_objects {
                     appearance.apply(&mut object.style);
@@ -289,12 +281,15 @@ impl AxmolApp {
             let response = ui.add(
                 egui::Slider::new(&mut value, field.range())
                     .clamping(egui::SliderClamping::Edits)
+                    .update_while_editing(false)
                     .text(field.name()),
             );
             if response.changed() {
-                let action = Appearance::Light(field, value);
-                self.submit_quiet(Command::Appearance(action));
-                self.log_control(&response, action.console_text());
+                self.preview_setting(
+                    &response,
+                    crate::settings::Setting::light(field),
+                    crate::settings::Value::Number(value),
+                );
             }
         }
         ui.separator();
@@ -339,6 +334,10 @@ mod tests {
     use super::*;
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "compares menu and command changes in one live UI"
+    )]
     fn appearance_window_reflects_commands_and_edits_the_live_view() {
         let mut app = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
         let ctx = egui::Context::default();
@@ -356,6 +355,9 @@ mod tests {
                     app.draw_appearance_window(ui.ctx());
                     egui::CentralPanel::default().show(ui, |ui| app.draw_viewport(ui));
                     app.draw_settings(ui.ctx(), true);
+                    if !ui.input(|input| input.pointer.any_down()) {
+                        app.flush_control_command();
+                    }
                 },
             );
             output.textures_delta.clear();
@@ -382,7 +384,7 @@ mod tests {
         };
 
         assert!(locate(&draw(&mut app, Vec::new()), "Appearance").is_none());
-        app.run_command("appearance window show");
+        app.run_command("appearance show");
         app.run_command("lighting classic");
         app.run_command("set ambient 2");
         app.run_command("background #203040");
@@ -403,6 +405,7 @@ mod tests {
             .unwrap();
         let start = egui::pos2(window.left() + 45.0, locate(&shapes, "ambient").unwrap().y);
         let end = start + egui::vec2(65.0, 0.0);
+        let log_start = app.log.len();
         draw(
             &mut app,
             vec![egui::Event::PointerMoved(start), button(start, true)],
@@ -411,6 +414,18 @@ mod tests {
         draw(&mut app, vec![egui::Event::PointerMoved(end)]);
         assert!(app.style.ambient > ambient + 0.2);
         draw(&mut app, vec![button(end, false)]);
+        let adjusted = app.style.ambient.to_bits();
+        assert_eq!(
+            app.log[log_start..]
+                .iter()
+                .filter(|line| line.starts_with("> set ambient "))
+                .count(),
+            1
+        );
+        app.run_command("undo");
+        assert!(Lighting::Soft.matches(&app.style));
+        app.run_command("redo");
+        assert_eq!(app.style.ambient.to_bits(), adjusted);
         click(&mut app, locate(&shapes, "white").unwrap());
         assert_eq!(crate::raster::to_u8(app.style.background), [255; 3]);
         assert_eq!(
@@ -424,7 +439,7 @@ mod tests {
         let shapes = draw(&mut app, Vec::new());
         assert!(locate(&shapes, "Appearance").is_some());
         assert!(locate(&shapes, "Scene").is_some());
-        app.run_command("appearance window hide");
+        app.run_command("appearance hide");
         let shapes = draw(&mut app, Vec::new());
         assert!(locate(&shapes, "Appearance").is_none());
         assert!(locate(&shapes, "Scene").is_some());
@@ -443,6 +458,6 @@ mod tests {
                 locate(&shapes, "Appearance").unwrap().y,
             ),
         );
-        assert!(!app.appearance_window.is_open());
+        assert_eq!(app.log.last().unwrap(), "> appearance hide");
     }
 }

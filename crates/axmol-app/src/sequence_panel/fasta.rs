@@ -68,7 +68,7 @@ impl FastaPanel {
         &mut self,
         ui: &mut Ui,
         has_structure: bool,
-    ) -> Option<SequenceCommand<'static>> {
+    ) -> Option<(SequenceCommand<'static>, Option<egui::Response>)> {
         let (source, record) = self.records.get(self.index)?;
         let total = self.records.len();
         let position = self.index + 1;
@@ -76,18 +76,18 @@ impl FastaPanel {
         let action = ui
             .horizontal(|ui| {
                 if has_structure && ui.button("Structure").clicked() {
-                    return Some(SequenceCommand::Structure);
+                    return Some((SequenceCommand::Structure, None));
                 }
                 let mut selected = position;
-                if total > 1 {
+                let control = (total > 1).then(|| {
                     ui.add(
                         egui::DragValue::new(&mut selected)
                             .range(1..=total)
                             .suffix(format!(" / {total}"))
                             .update_while_editing(false),
                     )
-                    .on_hover_text("FASTA record number");
-                }
+                    .on_hover_text("FASTA record number")
+                });
                 ui.label(format!("{count} symbols"));
                 let header = record.header();
                 let display = header.char_indices().nth(200).map_or_else(
@@ -103,7 +103,7 @@ impl FastaPanel {
                             ui.label(header);
                         }
                     });
-                (selected != position).then_some(SequenceCommand::FastaRecord(selected))
+                (selected != position).then_some((SequenceCommand::FastaRecord(selected), control))
             })
             .inner;
         let sequence = record.sequence();

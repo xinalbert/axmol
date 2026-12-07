@@ -32,6 +32,49 @@ fn payload(path: &Path) -> Value {
 }
 
 #[test]
+fn text_atom_labels_round_trip_with_saved_evaluation_and_legacy_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("text-labels.axmol");
+    let mut viewer = app();
+    viewer.load_text(MODELS, ImportFormat::Pdb, "frames.pdb");
+    viewer.run_command("select name C1");
+    viewer.run_command("label element, sele");
+    viewer.run_command(r#"label name C2, "%.1f" % b"#);
+    viewer.run_command("frame 2");
+    viewer.run_command("select name C2");
+    viewer.run_command("hide labels, sele");
+    viewer.run_command("unselect");
+    viewer.save_session(&path, false).unwrap();
+    let saved = payload(&path);
+    assert_eq!(saved["schema_minor"], LABEL_TEXT_MINOR);
+    assert_eq!(
+        saved["required_features"],
+        json!([OBJECT_TREE, SELECTION_STATE, LABEL_TEXT])
+    );
+    assert_eq!(saved["atom_labels"][0]["label"]["content"], "element");
+    assert_eq!(
+        saved["atom_labels"][1]["label"],
+        json!({"content":{"text":"10.0"},"hidden":true})
+    );
+
+    let mut reopened = app();
+    reopened.open_session(&path).unwrap();
+    assert_eq!(reopened.selection_count(), 0);
+    reopened.save_session(&path, false).unwrap();
+    assert_eq!(payload(&path)["atom_labels"], saved["atom_labels"]);
+
+    let mut invalid = saved;
+    invalid["atom_labels"][1]["label"]["content"]["text"] = json!("");
+    container::write(&path, &invalid).unwrap();
+    assert!(
+        reopened
+            .open_session(&path)
+            .unwrap_err()
+            .contains("invalid atom label text length")
+    );
+}
+
+#[test]
 fn label_styles_round_trip_with_and_without_scene_measurements() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("labels.axmol");
@@ -97,6 +140,66 @@ fn label_styles_round_trip_with_and_without_scene_measurements() {
 }
 
 #[test]
+fn label_background_round_trips_and_can_be_cleared() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("labels.axmol");
+    let mut viewer = app();
+    viewer.run_command("label residues, #1");
+    viewer.save_session(&path, false).unwrap();
+    assert_eq!(payload(&path)["schema_minor"], LABEL_CONTENT_MINOR);
+    viewer.open_session(&path).unwrap();
+    assert_eq!(
+        viewer.object_tree.node(1).unwrap().label_style.background,
+        None
+    );
+
+    viewer.run_command("label style background 0.25 0.5 0.75, #1");
+    viewer.save_session(&path, false).unwrap();
+    let saved = payload(&path);
+    assert_eq!(saved["schema_minor"], LABEL_BACKGROUND_MINOR);
+    assert_eq!(
+        saved["required_features"],
+        json!([OBJECT_TREE, LABEL_CONTENT, LABEL_STYLE, LABEL_BACKGROUND])
+    );
+    assert_eq!(
+        saved["tree"][0]["label_style"]["background"],
+        json!([0.25, 0.5, 0.75])
+    );
+    viewer.open_session(&path).unwrap();
+    let background = Some([0.25, 0.5, 0.75]);
+    assert_eq!(
+        viewer.object_tree.node(1).unwrap().label_style.background,
+        background
+    );
+    viewer.run_command("label style background none, #1");
+    assert_eq!(
+        viewer.object_tree.node(1).unwrap().label_style.background,
+        None
+    );
+    viewer.save_session(&path, false).unwrap();
+    assert_eq!(payload(&path)["schema_minor"], LABEL_CONTENT_MINOR);
+    viewer.run_command("scene undo");
+    assert_eq!(
+        viewer.object_tree.node(1).unwrap().label_style.background,
+        background
+    );
+
+    let mut invalid = saved;
+    invalid["required_features"] = json!([OBJECT_TREE, LABEL_CONTENT, LABEL_STYLE]);
+    container::write(&path, &invalid).unwrap();
+    assert!(
+        viewer
+            .open_session(&path)
+            .unwrap_err()
+            .contains("required features")
+    );
+    assert_eq!(
+        viewer.object_tree.node(1).unwrap().label_style.background,
+        background
+    );
+}
+
+#[test]
 fn molecular_labels_round_trip_as_scene_state_and_clear_with_undo() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("molecular-labels.axmol");
@@ -118,7 +221,7 @@ fn molecular_labels_round_trip_as_scene_state_and_clear_with_undo() {
         viewer.object_tree.node(1).unwrap().label_content,
         Some(LabelContent::Residues)
     );
-    assert_eq!(viewer.sele.labels, None);
+    assert!(viewer.saved_selection.labels.is_empty());
     viewer.run_command("scene label 1 clear");
     assert_eq!(viewer.object_tree.node(1).unwrap().label_content, None);
     assert_eq!(
@@ -130,6 +233,104 @@ fn molecular_labels_round_trip_as_scene_state_and_clear_with_undo() {
         viewer.object_tree.node(1).unwrap().label_content,
         Some(LabelContent::Residues)
     );
+}
+
+#[test]
+fn row_display_controls_save_hidden_labels_and_surface_overrides() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("display.axmol");
+    let mut viewer = app();
+    viewer.run_command("label residues, #1");
+    viewer.run_command("show surface, #1");
+    viewer.run_command("hide labels, #1");
+    viewer.save_session(&path, false).unwrap();
+    let saved = payload(&path);
+    assert_eq!(saved["schema_minor"], DISPLAY_CONTROLS_MINOR);
+    assert_eq!(
+        saved["required_features"],
+        json!([OBJECT_TREE, LABEL_CONTENT, DISPLAY_CONTROLS])
+    );
+    assert_eq!(saved["tree"][0]["labels_hidden"], true);
+    assert_eq!(saved["tree"][0]["representations"]["surface"], true);
+    viewer.open_session(&path).unwrap();
+    assert!(viewer.object_tree.node(1).unwrap().labels_hidden);
+    assert!(viewer.style.surface);
+    viewer.run_command("show labels, #1");
+    let node = viewer.object_tree.node(1).unwrap();
+    assert!(!node.labels_hidden);
+    assert_eq!(node.label_content, Some(LabelContent::Residues));
+}
+
+#[test]
+fn saved_scene_selection_and_labels_restore_across_sources_without_current_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("saved-selection.axmol");
+    let structure = "2\nlabelled\nC -1 0 0\nO 1 0 0\n";
+    let mut viewer = app();
+    viewer.load_text(structure, ImportFormat::Xyz, "left.xyz");
+    viewer
+        .append_result(
+            axmol_io::import_text(ImportFormat::Xyz, structure).unwrap(),
+            "right.xyz".into(),
+        )
+        .unwrap();
+    for command in [
+        "select sele, elem O",
+        "label element, sele",
+        "sele save pocket",
+        "unselect",
+    ] {
+        viewer.run_command(command);
+    }
+    assert_eq!(viewer.selection_count(), 0);
+    assert_eq!(viewer.saved_selection.labels.len(), 2);
+    viewer.save_session(&path, false).unwrap();
+    let saved = payload(&path);
+    assert_eq!(saved["schema_minor"], SELECTION_STATE_MINOR);
+    assert_eq!(
+        saved["required_features"],
+        json!([OBJECT_TREE, SELECTION_STATE])
+    );
+    assert_eq!(
+        saved["saved_selections"]["pocket"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(saved["atom_labels"][0]["target"]["atom"], "atom-2");
+    viewer.open_session(&path).unwrap();
+    assert_eq!(viewer.selection_count(), 0);
+    viewer.run_command("select pocket");
+    assert_eq!(viewer.selection_count(), 2);
+    for atom in viewer.selected_atoms() {
+        assert_eq!(
+            viewer.saved_selection.label(atom).unwrap().content,
+            crate::saved_selection::AtomLabelContent::Field(LabelContent::Element)
+        );
+    }
+    viewer.run_command("label clear, #1");
+    assert_eq!(viewer.saved_selection.labels.len(), 1);
+    viewer.run_command("scene undo");
+    assert_eq!(viewer.saved_selection.labels.len(), 2);
+    viewer.run_command("sele delete pocket");
+    assert!(viewer.saved_selection.saved.is_empty());
+    viewer.run_command("scene undo");
+    assert!(viewer.saved_selection.saved.contains_key("pocket"));
+    viewer.run_command("scene delete 1");
+    assert_eq!(viewer.saved_selection.saved["pocket"].len(), 1);
+    assert_eq!(viewer.saved_selection.labels.len(), 1);
+
+    let mut invalid = saved;
+    invalid["atom_labels"][0]["target"]["atom"] = json!("missing");
+    container::write(&path, &invalid).unwrap();
+    assert!(
+        viewer
+            .open_session(&path)
+            .unwrap_err()
+            .contains("unknown selection atom")
+    );
+    assert_eq!(viewer.saved_selection.saved["pocket"].len(), 1);
 }
 
 #[test]
@@ -719,6 +920,11 @@ fn bad_references_and_versions_do_not_change_the_view() {
             "requires the object_tree feature",
         ),
         (
+            "/schema_minor",
+            json!(DISPLAY_CONTROLS_MINOR),
+            "requires the object_tree feature",
+        ),
+        (
             "/required_features",
             json!(["unknown"]),
             "unsupported required session features",
@@ -745,7 +951,7 @@ fn bad_references_and_versions_do_not_change_the_view() {
         assert_eq!(file.active, Some((1, 0)));
     }
     let mut future = good;
-    future["schema_minor"] = json!(SOURCE_SCHEMA_MINOR + 1);
+    future["schema_minor"] = json!(SURFACE_COLORS_MINOR + 1);
     future["notes"] = json!({"nested": ["unknown optional data"]});
     container::write(&path, &future).unwrap();
     let original = fs::read(&path).unwrap();
@@ -1639,10 +1845,17 @@ fn desktop_structural_edits_survive_a_session_round_trip() {
     let node = viewer.loaded.as_ref().unwrap().node;
     viewer.run_command(&format!("scene rename {node} example"));
     viewer.run_command("select keep, name CA");
+    viewer.run_command("select sele, all");
+    viewer.run_command("label atom-name, sele");
+    viewer.run_command("sele save initial");
     viewer.run_command("select sele, name N");
-    viewer.run_command("ax atom set example --selection sele --position 0,-1,0");
-    viewer.run_command("ax atom delete example --selection sele");
-    assert_eq!(viewer.sel_store.get("keep").unwrap(), &[true, true]);
+    viewer.run_command("select nitrogen, name N");
+    viewer.run_command("ax atom set example --selection nitrogen --position 0,-1,0");
+    viewer.run_command("ax atom delete example --selection nitrogen");
+    assert_eq!(
+        viewer.named_selection_masks("keep").unwrap()[0].1,
+        [true, true]
+    );
     assert!(
         viewer
             .active_structure()
@@ -1670,6 +1883,15 @@ fn desktop_structural_edits_survive_a_session_round_trip() {
     viewer.save_session(&path, false).unwrap();
     let mut reopened = app();
     reopened.open_session(&path).unwrap();
+    reopened.run_command("select initial");
+    assert_eq!(reopened.selection_count(), 2);
+    assert_eq!(reopened.saved_selection.labels[&(node, 0)].len(), 2);
+    assert!(
+        reopened
+            .selected_atoms()
+            .into_iter()
+            .all(|atom| reopened.saved_selection.label(atom).is_some())
+    );
     let topology = reopened.active_structure().unwrap().topology();
     assert_eq!((topology.atoms().len(), topology.residues().len()), (4, 3));
     assert!(
@@ -1697,4 +1919,63 @@ fn desktop_structural_edits_survive_a_session_round_trip() {
     reopened.run_command(&format!("scene delete {node}"));
     assert!(reopened.document.objects().is_empty());
     assert!(reopened.loaded.is_none());
+}
+
+#[test]
+fn desktop_settings_restore_independent_surface_and_label_styles() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("surface-style.axmol");
+    let mut viewer = app();
+    viewer.load_text(MODELS, ImportFormat::Pdb, "models.pdb");
+
+    viewer.run_command("color red");
+    let atoms = viewer.mol.as_ref().unwrap().color.clone();
+    viewer.run_command("set surface_color, #204060, models.pdb");
+    viewer.run_command("set transparency, 0.25, #1");
+    viewer.run_command("set label_color, cyan, #1");
+    viewer.run_command("set label_size, 18, #1");
+    assert_eq!(viewer.mol.as_ref().unwrap().color, atoms);
+    viewer.save_session(&path, false).unwrap();
+
+    let mut data = payload(&path);
+    assert_eq!(data["schema_minor"], 24);
+    assert_eq!(
+        data["required_features"],
+        json!(["object_tree", "label_style", "surface_colors"])
+    );
+    let saved_rgb: [f32; 3] = serde_json::from_value(data["surface_colors"]["1"].clone()).unwrap();
+    assert_eq!(crate::raster::to_u8(saved_rgb), [32, 64, 96]);
+    viewer.run_command("unset surface_color, #1");
+    viewer.run_command("unset label_size, #1");
+    assert_eq!(viewer.style.surface_color, None);
+    assert_eq!(viewer.object_tree.node(1).unwrap().label_style.size, None);
+    viewer.open_session(&path).unwrap();
+    assert_eq!(
+        viewer.style.surface_color.map(crate::raster::to_u8),
+        Some([32, 64, 96])
+    );
+    assert_eq!(viewer.style.surface_opacity.to_bits(), 0.75_f32.to_bits());
+    assert_eq!(
+        viewer.object_tree.node(1).unwrap().label_style.size,
+        Some(18.0)
+    );
+    assert_eq!(viewer.mol.as_ref().unwrap().color, atoms);
+    viewer.activate_record(0, 1).unwrap();
+    assert_eq!(
+        viewer.style.surface_color.map(crate::raster::to_u8),
+        Some([32, 64, 96])
+    );
+
+    data["surface_colors"]["2"] = json!([1.0, 1.0, 1.0]);
+    container::write(&path, &data).unwrap();
+    assert!(
+        viewer
+            .open_session(&path)
+            .unwrap_err()
+            .contains("unknown source")
+    );
+    assert_eq!(
+        viewer.style.surface_color.map(crate::raster::to_u8),
+        Some([32, 64, 96])
+    );
 }

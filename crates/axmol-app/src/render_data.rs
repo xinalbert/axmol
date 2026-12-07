@@ -90,6 +90,14 @@ pub fn surface_materials(molecule: &Molecule) -> Vec<[f32; 4]> {
         .collect()
 }
 
+pub fn object_surface_materials(molecule: &Molecule, style: &Style) -> Vec<[f32; 4]> {
+    if let Some([r, g, b]) = style.surface_color {
+        vec![[r, g, b, 1.0]; molecule.atoms.len()]
+    } else {
+        surface_materials(molecule)
+    }
+}
+
 /// Append flags in the same atom, residue, and bond order as the pick slots.
 pub fn append_selection_slots(slots: &mut Vec<u32>, mol: &Molecule, residue_slots: usize) {
     let start = slots.len();

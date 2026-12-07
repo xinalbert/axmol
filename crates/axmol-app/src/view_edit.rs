@@ -1,7 +1,6 @@
-use std::collections::VecDeque;
-
 use crate::{
     AxmolApp,
+    edit_history::{EditHistory, HistoryAction, PatchSize},
     measurement::{MEASUREMENT_LIMIT, Measurement, SceneMeasurement, valid_name},
     scene::{Molecule, Representation, Style},
     selection::is_water_residue,
@@ -21,21 +20,21 @@ pub(super) enum ViewEdit<'a> {
         name: String,
         value: Option<SceneMeasurement>,
     },
-    Undo,
 }
 
-struct RepresentationPatch {
+pub(super) struct RepresentationPatch {
     kind: Representation,
     show: bool,
     mask: Option<Vec<bool>>,
 }
 
-enum Patch {
+pub(super) enum Patch {
     Representations(Vec<RepresentationPatch>),
     Measurement(String, Option<Measurement>),
+    Coordinates(crate::atom_move::CoordinatePatch),
 }
 
-fn default_surface_mask(molecule: &Molecule) -> Option<Vec<bool>> {
+pub(super) fn default_surface_mask(molecule: &Molecule) -> Option<Vec<bool>> {
     let includes_atom = |atom: &crate::scene::AtomView| !is_water_residue(&atom.residue_name);
     if molecule.atoms.iter().any(includes_atom) && !molecule.atoms.iter().all(includes_atom) {
         return Some(molecule.atoms.iter().map(includes_atom).collect());
@@ -58,7 +57,7 @@ pub(super) fn scoped_representation_mask(
     mask
 }
 
-impl Patch {
+impl PatchSize for Patch {
     fn bytes(&self) -> usize {
         match self {
             Self::Representations(parts) => parts
@@ -66,34 +65,36 @@ impl Patch {
                 .map(|p| p.mask.as_ref().map_or(0, Vec::len))
                 .sum(),
             Self::Measurement(..) => 0,
+            Self::Coordinates(patch) => patch.bytes(),
         }
     }
 }
 
-#[derive(Default)]
-pub(super) struct History {
-    patches: VecDeque<Patch>,
-    bytes: usize,
-}
+pub(super) type History = EditHistory<Patch>;
 
 impl History {
-    pub(super) fn is_empty(&self) -> bool {
-        self.patches.is_empty()
+    pub(super) fn record_coordinates(
+        &mut self,
+        order: u64,
+        patch: crate::atom_move::CoordinatePatch,
+    ) -> bool {
+        self.record(order, Patch::Coordinates(patch))
     }
 
     pub(super) fn edit_scoped_representation(
         &mut self,
         molecule: &mut Molecule,
         style: &Style,
-        kind: Representation,
+        edit: (Representation, bool),
         slots: &[usize],
-        show: bool,
-    ) {
+        order: u64,
+    ) -> bool {
+        let (kind, show) = edit;
         if slots
             .iter()
             .all(|&slot| molecule.representation_at(style, kind, slot) == show)
         {
-            return;
+            return false;
         }
         let enabled = style.representation(kind);
         let previous = &mut molecule.representation_masks[kind as usize];
@@ -104,34 +105,15 @@ impl History {
             next[slot] = show;
         }
         let mask = previous.replace(next);
-        self.push(Patch::Representations(vec![RepresentationPatch {
-            kind,
-            show: enabled,
-            mask,
-        }]));
-    }
-
-    fn push(&mut self, patch: Patch) -> bool {
-        const BYTE_LIMIT: usize = 32 * 1024 * 1024;
-        let bytes = patch.bytes();
-        if bytes > BYTE_LIMIT {
-            *self = Self::default();
-            return false;
-        }
-        while self.patches.len() >= 32 || self.bytes + bytes > BYTE_LIMIT {
-            if let Some(old) = self.patches.pop_front() {
-                self.bytes -= old.bytes();
-            }
-        }
-        self.bytes += bytes;
-        self.patches.push_back(patch);
+        self.record(
+            order,
+            Patch::Representations(vec![RepresentationPatch {
+                kind,
+                show: enabled,
+                mask,
+            }]),
+        );
         true
-    }
-
-    fn pop(&mut self) -> Option<Patch> {
-        let patch = self.patches.pop_back()?;
-        self.bytes -= patch.bytes();
-        Some(patch)
     }
 }
 
@@ -174,9 +156,9 @@ impl AxmolApp {
             ViewEdit::SceneMeasurement { name, value } => {
                 return self.edit_scene_measurement(name, value);
             }
-            ViewEdit::Undo => return self.undo_view(),
         };
-        if !self.history.push(patch) {
+        let order = self.record_edit_order();
+        if !self.history.record(order, patch) {
             self.say("edit exceeded the undo budget; earlier history was cleared");
         }
         Ok(())
@@ -246,27 +228,51 @@ impl AxmolApp {
         Ok(parts)
     }
 
-    fn undo_view(&mut self) -> Result<(), String> {
-        match self.history.pop().ok_or("nothing to undo")? {
+    pub(super) fn apply_view_history(&mut self, action: HistoryAction) -> Result<(), String> {
+        let mut entry = self
+            .history
+            .pop(action)
+            .ok_or_else(|| format!("nothing to {}", action.command()))?;
+        let description = match &mut entry.patch {
             Patch::Representations(parts) => {
                 for part in parts {
+                    let enabled = self.style.representation(part.kind);
                     self.style.set_representation(part.kind, part.show);
+                    part.show = enabled;
                     if let Some(mol) = &mut self.mol {
-                        mol.representation_masks[part.kind as usize] = part.mask;
+                        std::mem::swap(
+                            &mut mol.representation_masks[part.kind as usize],
+                            &mut part.mask,
+                        );
                     }
                 }
                 self.invalidate_geometry();
+                "last view edit"
             }
             Patch::Measurement(name, previous) => {
-                if let Some(previous) = previous {
-                    self.named_measurements.insert(name, previous);
+                *previous = if let Some(value) = *previous {
+                    self.named_measurements.insert(name.clone(), value)
                 } else {
-                    self.named_measurements.remove(&name);
-                }
+                    self.named_measurements.remove(name)
+                };
                 self.dirty = true;
+                "last view edit"
             }
-        }
-        self.say("undid last view edit");
+            Patch::Coordinates(patch) => {
+                if let Err(error) = self.exchange_positions(patch) {
+                    self.history.push(action, entry);
+                    return Err(error);
+                }
+                "atom movement"
+            }
+        };
+        entry.order = self.next_edit_order();
+        self.history.push(action.opposite(), entry);
+        let verb = match action {
+            HistoryAction::Undo => "undid",
+            HistoryAction::Redo => "redid",
+        };
+        self.say(format!("{verb} {description}"));
         Ok(())
     }
 }

@@ -3,12 +3,8 @@ use egui::{
     text::{LayoutJob, TextFormat},
 };
 
-use super::completion::{COMMANDS, SELECTION, SETTINGS};
-use crate::{
-    appearance::{Light, Lighting},
-    elements,
-    scene::Representation,
-};
+use super::completion::{COMMANDS, SELECTION};
+use crate::{appearance::Lighting, elements, scene::Representation, settings::Setting};
 
 pub(crate) fn log(ui: &Ui, line: &str) -> egui::WidgetText {
     if line.starts_with("> ") {
@@ -81,7 +77,7 @@ pub(super) fn code(ui: &Ui, line: &str) -> LayoutJob {
             let word = lower.as_str();
             let color = if COMMANDS.contains(&word)
                 || SELECTION.contains(&word)
-                || SETTINGS.contains(&word)
+                || Setting::find(word).is_some()
                 || matches!(
                     word,
                     "atom" | "mode" | "residue" | "highlight" | "label" | "by" | "active"
@@ -89,7 +85,6 @@ pub(super) fn code(ui: &Ui, line: &str) -> LayoutJob {
                 || Lighting::ALL
                     .into_iter()
                     .any(|preset| preset.name() == word)
-                || Light::ALL.into_iter().any(|field| field.name() == word)
                 || Representation::ALL
                     .into_iter()
                     .any(|kind| kind.name() == word)

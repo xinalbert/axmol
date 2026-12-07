@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AXMol session payload 1.22",
+  "type": "object",
+  "properties": {
+    "schema_major": {"const":1},
+    "schema_minor": {"const":22},
+    "required_features": {
+      "type":"array",
+      "minItems":2,
+      "uniqueItems":true,
+      "prefixItems":[{"const":"object_tree"}],
+      "items":{"enum":["label_content","label_style","scene_measurements","display_controls","label_background","selection_state"]},
+      "contains":{"const":"selection_state"}
+    },
+    "active_source": {"$ref":"session-1.21.schema.json#/properties/active_source"},
+    "tree": {
+      "type":"array", "minItems":1, "maxItems":4096,
+      "items":{"$ref":"session-1.21.schema.json#/$defs/node"}
+    },
+    "sources": {"$ref":"session-1.21.schema.json#/properties/sources"},
+    "scene_measurements": {"$ref":"session-1.21.schema.json#/properties/scene_measurements"},
+    "atom_labels": {
+      "type":"array", "minItems":1, "uniqueItems":true,
+      "items":{
+        "type":"object",
+        "properties":{
+          "target":{"$ref":"#/$defs/atom"},
+          "label":{
+            "type":"object",
+            "properties":{
+              "content":{"$ref":"session-1.20.schema.json#/$defs/node/properties/label_content"},
+              "hidden":{"const":true}
+            },
+            "required":["content"],
+            "additionalProperties":false
+          }
+        },
+        "required":["target","label"],
+        "additionalProperties":false
+      }
+    },
+    "saved_selections": {
+      "type":"object", "minProperties":1,
+      "propertyNames":{"minLength":1},
+      "additionalProperties":{
+        "type":"array", "minItems":1, "uniqueItems":true,
+        "items":{"$ref":"#/$defs/atom"}
+      }
+    }
+  },
+  "required":["schema_major","schema_minor","required_features","active_source","tree","sources"],
+  "anyOf":[{"required":["atom_labels"]},{"required":["saved_selections"]}],
+  "allOf":[
+    {"$ref":"session-1.20.schema.json#/allOf/0"},
+    {"$ref":"session-1.20.schema.json#/allOf/1"},
+    {"$ref":"session-1.20.schema.json#/allOf/2"},
+    {"$ref":"session-1.21.schema.json#/allOf/2"},
+    {
+      "if":{"properties":{"required_features":{"contains":{"const":"label_background"}}}},
+      "then":{"properties":{"tree":{"contains":{"$ref":"#/$defs/background"}}}},
+      "else":{"properties":{"tree":{"not":{"contains":{"$ref":"#/$defs/background"}}}}}
+    }
+  ],
+  "additionalProperties":false,
+  "$defs":{
+    "background":{
+      "required":["label_style"],
+      "properties":{"label_style":{"required":["background"]}}
+    },
+    "atom":{
+      "type":"object",
+      "properties":{
+        "source":{"$ref":"session-1.6.schema.json#/$defs/node_id"},
+        "record":{"type":"string","minLength":1},
+        "atom":{"type":"string","minLength":1}
+      },
+      "required":["source","record","atom"],
+      "additionalProperties":false
+    }
+  }
+}

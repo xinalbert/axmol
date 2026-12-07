@@ -729,6 +729,7 @@ pub struct Style {
     pub gaussian_radius_scale: f32,
     pub gaussian_isovalue: f32,
     pub surface_opacity: f32,
+    pub surface_color: Option<[f32; 3]>,
     pub bond_display: BondDisplay,
     pub stick_radius: f32,
     pub sphere_scale: f32,
@@ -803,6 +804,7 @@ impl Default for Style {
             gaussian_radius_scale: 0.60,
             gaussian_isovalue: 0.20,
             surface_opacity: 1.0,
+            surface_color: None,
             bond_display: BondDisplay::default(),
             stick_radius: 0.25,
             sphere_scale: 1.0,
@@ -1019,18 +1021,32 @@ impl Camera {
         [w, h]: [f32; 2],
     ) -> [f32; 3] {
         let transform = self.view_transform(center);
-        let scale = self.projection_scale(h);
-        let units_per_pixel = if self.projection.is_perspective() {
-            depth
-        } else {
-            1.0
-        } / scale;
+        let units_per_pixel = self.units_per_pixel(depth, h);
         let [right, up, forward] = transform.basis;
         let vx = (x - w * 0.5 - self.pan[0]) * units_per_pixel;
         let vy = (h * 0.5 + self.pan[1] - y) * units_per_pixel;
         std::array::from_fn(|axis| {
             transform.eye[axis] + vx * right[axis] + vy * up[axis] + depth * forward[axis]
         })
+    }
+
+    /// Converts a pointer displacement in physical pixels to an Å displacement
+    /// parallel to the screen at the given view-space depth.
+    pub fn view_plane_offset(&self, [dx, dy]: [f32; 2], depth: f32, height: f32) -> [f64; 3] {
+        let scale = f64::from(self.units_per_pixel(depth, height));
+        let [right, up, _] = self.axes;
+        std::array::from_fn(|axis| {
+            (f64::from(dx) * f64::from(right[axis]) - f64::from(dy) * f64::from(up[axis])) * scale
+        })
+    }
+
+    fn units_per_pixel(&self, depth: f32, height: f32) -> f32 {
+        let scale = self.projection_scale(height);
+        if self.projection.is_perspective() {
+            depth / scale
+        } else {
+            1.0 / scale
+        }
     }
 }
 

@@ -80,7 +80,12 @@ mod tests {
                     events,
                     ..Default::default()
                 },
-                |ui| app.volume_controls(ui),
+                |ui| {
+                    app.volume_controls(ui);
+                    if !ui.input(|input| input.pointer.any_down()) {
+                        app.flush_control_command();
+                    }
+                },
             );
             output.textures_delta.clear();
             output
@@ -115,6 +120,7 @@ mod tests {
         assert!(label_position(&expanded, "0 to 16 unspecified unit").is_some());
         let start = label_position(&expanded, "Isovalue ").unwrap();
         let finish = start + egui::vec2(25.0, 0.0);
+        app.log.clear();
         draw(
             &mut app,
             vec![
@@ -122,9 +128,18 @@ mod tests {
                 primary_button(start, true),
             ],
         );
+        draw(
+            &mut app,
+            vec![egui::Event::PointerMoved(start + egui::vec2(12.0, 0.0))],
+        );
+        let preview = app.volume.as_ref().unwrap().level;
+        assert!((preview - 8.0).abs() > 0.01);
         draw(&mut app, vec![egui::Event::PointerMoved(finish)]);
+        assert!((app.volume.as_ref().unwrap().level - preview).abs() > 0.01);
+        assert!(app.log.is_empty());
         let changed = draw(&mut app, vec![primary_button(finish, false)]);
         assert!((app.volume.as_ref().unwrap().level - 12.0).abs() < 0.01);
+        assert_eq!(app.log, ["> volume level 12"]);
         assert!(app.geometry_dirty);
 
         app.cam.zoom = 2.0;

@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AXMol session payload 1.24",
+  "type": "object",
+  "properties": {
+    "schema_major": {"const":1},
+    "schema_minor": {"const":24},
+    "required_features": {
+      "type":"array",
+      "minItems":2,
+      "uniqueItems":true,
+      "prefixItems":[{"const":"object_tree"}],
+      "items":{"enum":["label_content","label_style","scene_measurements","display_controls","label_background","selection_state","label_text","surface_colors"]},
+      "contains":{"const":"surface_colors"}
+    },
+    "active_source": {"$ref":"session-1.22.schema.json#/properties/active_source"},
+    "tree": {"$ref":"session-1.22.schema.json#/properties/tree"},
+    "sources": {"$ref":"session-1.22.schema.json#/properties/sources"},
+    "scene_measurements": {"$ref":"session-1.22.schema.json#/properties/scene_measurements"},
+    "saved_selections": {"$ref":"session-1.22.schema.json#/properties/saved_selections"},
+    "atom_labels": {
+      "type":"array", "minItems":1, "uniqueItems":true,
+      "items":{"$ref":"session-1.23.schema.json#/properties/atom_labels/items"}
+    },
+    "surface_colors": {
+      "type":"object", "minProperties":1, "maxProperties":4096,
+      "propertyNames":{"pattern":"^[1-9][0-9]{0,9}$"},
+      "additionalProperties":{
+        "type":"array", "minItems":3, "maxItems":3,
+        "items":{"type":"number","minimum":0,"maximum":1}
+      }
+    }
+  },
+  "required":["schema_major","schema_minor","required_features","active_source","tree","sources","surface_colors"],
+  "allOf":[
+    {"$ref":"session-1.22.schema.json#/allOf/0"},
+    {"$ref":"session-1.22.schema.json#/allOf/1"},
+    {"$ref":"session-1.22.schema.json#/allOf/2"},
+    {"$ref":"session-1.22.schema.json#/allOf/3"},
+    {"$ref":"session-1.22.schema.json#/allOf/4"},
+    {
+      "if":{"properties":{"required_features":{"contains":{"const":"selection_state"}}}},
+      "then":{"anyOf":[{"required":["atom_labels"]},{"required":["saved_selections"]}]},
+      "else":{"not":{"anyOf":[{"required":["atom_labels"]},{"required":["saved_selections"]}]}}
+    },
+    {
+      "if":{"properties":{"required_features":{"contains":{"const":"label_text"}}}},
+      "then":{
+        "required":["atom_labels"],
+        "properties":{"atom_labels":{"$ref":"session-1.23.schema.json#/properties/atom_labels"}}
+      },
+      "else":{"properties":{"atom_labels":{"$ref":"session-1.22.schema.json#/properties/atom_labels"}}}
+    }
+  ],
+  "additionalProperties":false
+}

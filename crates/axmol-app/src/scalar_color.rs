@@ -30,6 +30,20 @@ impl ScalarField {
         }
     }
 
+    pub fn value(
+        self,
+        structure: &ImportedStructure,
+        frame: &axmol_core::CoordinateFrame,
+        index: axmol_core::AtomIndex,
+    ) -> Option<f64> {
+        match self {
+            Self::BFactor => frame.b_factor(index).map(f64::from),
+            Self::Occupancy => frame.occupancy(index).map(f64::from),
+            Self::PartialCharge => structure.record()?.atoms.get(index.get())?.partial_charge,
+        }
+        .filter(|value| value.is_finite())
+    }
+
     #[cfg(test)]
     pub fn apply(
         self,
@@ -71,14 +85,8 @@ impl ScalarField {
                         return None;
                     }
                     let index = topology.atom_index(atom.key())?;
-                    let value = match self {
-                        Self::BFactor => frame.b_factor(index).map(f64::from),
-                        Self::Occupancy => frame.occupancy(index).map(f64::from),
-                        Self::PartialCharge => {
-                            structure.record()?.atoms.get(index.get())?.partial_charge
-                        }
-                    }?;
-                    value.is_finite().then_some((slot, value))
+                    self.value(structure, frame, index)
+                        .map(|value| (slot, value))
                 })
         };
         let [min, max] = limits.unwrap_or_else(|| {

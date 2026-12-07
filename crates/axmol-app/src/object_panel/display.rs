@@ -1,0 +1,242 @@
+use std::mem;
+
+use crate::{
+    AxmolApp, Representation,
+    command::{SceneTarget, show_hide},
+    object_tree::{Node, NodeId},
+    view_edit::default_surface_mask,
+};
+
+use super::{AtomCategory, ObjectPatch, ObjectView, ScenePatch, SelectionStyle, find_object_view};
+
+#[derive(Clone, Copy)]
+pub(super) enum DisplayAction {
+    Representation(Representation, bool),
+    Atoms(AtomCategory, bool),
+    Labels(bool),
+    HideAll,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct DisplayCommand<'a> {
+    target: SceneTarget<'a>,
+    action: DisplayAction,
+}
+
+impl<'a> DisplayCommand<'a> {
+    pub(super) fn new(target: SceneTarget<'a>, action: DisplayAction) -> Self {
+        Self { target, action }
+    }
+
+    pub(crate) fn representation(
+        target: SceneTarget<'a>,
+        kind: Representation,
+        show: bool,
+    ) -> Self {
+        Self::new(target, DisplayAction::Representation(kind, show))
+    }
+
+    pub(crate) fn parse(verb: &str, arguments: &'a str) -> Option<Result<Self, String>> {
+        let split = arguments.split_once(',');
+        let (name, target) = split.map_or((arguments, ""), |(name, target)| {
+            (name.trim(), target.trim())
+        });
+        let show = verb == "show";
+        let name = name.to_ascii_lowercase();
+        let action = match name.as_str() {
+            "everything" if !show && split.is_some() => DisplayAction::HideAll,
+            "labels" | "label" => DisplayAction::Labels(show),
+            name if let Some(category) = AtomCategory::parse(name) => {
+                DisplayAction::Atoms(category, show)
+            }
+            _ => return None,
+        };
+        let target = match (split, target) {
+            (None, _) => Ok(SceneTarget::Active),
+            (_, "") => Err("specify a display target after the comma".into()),
+            _ => SceneTarget::parse(target),
+        };
+        Some(target.map(|target| Self { target, action }))
+    }
+
+    pub(crate) fn console_text(self) -> String {
+        let (name, show) = match self.action {
+            DisplayAction::Representation(kind, show) => (kind.name(), show),
+            DisplayAction::Atoms(category, show) => (category.name(), show),
+            DisplayAction::Labels(show) => ("labels", show),
+            DisplayAction::HideAll => ("everything", false),
+        };
+        format!("{} {name}, {}", show_hide(show), self.target.console_text())
+    }
+
+    pub(crate) fn execute(self, app: &mut AxmolApp) -> Result<(), String> {
+        if matches!(self.target, SceneTarget::Selected) {
+            if let DisplayAction::Representation(kind, show) = self.action {
+                return app.display_sele(kind, show);
+            }
+            return app.style_sele(self.selection_style());
+        }
+        if let Some(result) = self.execute_named(app) {
+            return result;
+        }
+        let targets = if matches!(self.target, SceneTarget::All) {
+            app.displayed_objects().map(|(file, _)| file.node).collect()
+        } else {
+            let id = app
+                .scene_target_node(self.target)?
+                .ok_or("specify a display target")?;
+            app.object_tree.targets(id)?
+        };
+        if let DisplayAction::Atoms(category, show) = self.action {
+            app.change_atom_visibility_on_sources(&targets, category, show)
+        } else {
+            app.change_display_on_sources(&targets, self.action)
+        }
+    }
+
+    pub(crate) fn execute_named(self, app: &mut AxmolApp) -> Option<Result<(), String>> {
+        let SceneTarget::Name(name) = self.target else {
+            return None;
+        };
+        let scopes = app.named_selection_masks(name)?;
+        if scopes.iter().all(|(_, mask)| !mask.contains(&true)) {
+            return Some(Err(format!("selection matches no atoms: {name}")));
+        }
+        Some(app.style_selection(self.selection_style(), &scopes))
+    }
+
+    fn selection_style(self) -> SelectionStyle {
+        match self.action {
+            DisplayAction::Representation(kind, show) => SelectionStyle::Representation(kind, show),
+            DisplayAction::Atoms(category, show) => SelectionStyle::Atoms(category, show),
+            DisplayAction::Labels(show) => SelectionStyle::Labels(show),
+            DisplayAction::HideAll => SelectionStyle::HideAll,
+        }
+    }
+}
+
+impl AxmolApp {
+    pub(super) fn change_scene_display(
+        &mut self,
+        id: NodeId,
+        action: DisplayAction,
+    ) -> Result<(), String> {
+        let targets = self.object_tree.targets(id)?;
+        self.change_display_on_sources(&targets, action)
+    }
+
+    fn change_display_on_sources(
+        &mut self,
+        targets: &[NodeId],
+        action: DisplayAction,
+    ) -> Result<(), String> {
+        if targets.is_empty() {
+            return Err("the display target has no molecular objects".into());
+        }
+        let (kinds, show): (&[Representation], bool) = match &action {
+            DisplayAction::Representation(kind, show) => (std::slice::from_ref(kind), *show),
+            DisplayAction::HideAll => (&Representation::ALL, false),
+            _ => (&[], false),
+        };
+        let gpu = self.viewport.gpu_enabled();
+        let mut patch = ScenePatch::default();
+        if let Some(hidden) = label_hidden(action) {
+            patch.selection_labels = self.edit_labels_on_sources(targets, |label| {
+                Some(super::AtomLabel {
+                    hidden,
+                    ..label.clone()
+                })
+            });
+        }
+        for &id in targets {
+            let node = self.object_tree.node_mut(id)?;
+            if let Some(hidden) = label_hidden(action)
+                && node.labels_hidden != hidden
+                && (node.label || node.label_content.is_some())
+            {
+                patch
+                    .object_labels
+                    .push((id, mem::replace(&mut node.labels_hidden, hidden)));
+            }
+            if kinds.is_empty() {
+                continue;
+            }
+            let Some(mut view) = find_object_view(
+                &mut self.loaded,
+                &mut self.mol,
+                &mut self.style,
+                &mut self.backbone,
+                &mut self.other_objects,
+                id,
+            ) else {
+                continue;
+            };
+            let record = view.file.active.ok_or("object has no active record")?.0;
+            for &kind in kinds {
+                patch
+                    .objects
+                    .extend(object_representation(node, &mut view, record, kind, show));
+            }
+            if gpu && show && kinds.iter().any(|kind| kind.is_backbone()) {
+                view.prepare_backbone(&self.document);
+            }
+        }
+        if !patch.object_labels.is_empty()
+            || !patch.objects.is_empty()
+            || !patch.selection_labels.is_empty()
+        {
+            let geometry_changed = !patch.objects.is_empty();
+            self.record_scene_patch(patch);
+            if geometry_changed {
+                self.invalidate_geometry();
+            }
+        }
+        if !gpu
+            && show
+            && kinds
+                .iter()
+                .any(|kind| kind.is_backbone() || *kind == Representation::Surface)
+        {
+            self.say("this representation needs the wgpu viewport");
+        }
+        Ok(())
+    }
+}
+
+fn label_hidden(action: DisplayAction) -> Option<bool> {
+    match action {
+        DisplayAction::Labels(show) => Some(!show),
+        DisplayAction::HideAll => Some(true),
+        _ => None,
+    }
+}
+
+fn object_representation(
+    node: &mut Node,
+    view: &mut ObjectView<'_>,
+    record: usize,
+    kind: Representation,
+    show: bool,
+) -> Option<ObjectPatch> {
+    let next = if show && kind == Representation::Surface {
+        default_surface_mask(view.molecule)
+    } else {
+        None
+    };
+    let enabled = view.style.representation(kind);
+    let mask = &mut view.molecule.representation_masks[kind as usize];
+    let previous = node.representations.insert(kind, show);
+    if previous == Some(show) && enabled == show && *mask == next {
+        return None;
+    }
+    view.style.set_representation(kind, show);
+    Some(ObjectPatch::Representation {
+        id: node.id,
+        record,
+        scoped: false,
+        kind,
+        previous,
+        enabled,
+        mask: mem::replace(mask, next),
+    })
+}

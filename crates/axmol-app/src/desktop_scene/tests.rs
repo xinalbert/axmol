@@ -52,6 +52,67 @@ fn app() -> AxmolApp {
     AxmolApp::new(None, Vec::new(), None, Arc::new(AtomicUsize::new(0)))
 }
 
+#[test]
+fn named_and_parenthesized_queries_use_scene_coordinates_and_freeze_membership() {
+    let left = "ATOM      1  CA  GLY A 142       0.000   0.000   0.000  1.00  0.00           C\n";
+    let right = concat!(
+        "MODEL        1\n",
+        "ATOM      1  CA  HIS A  12       5.000   0.000   0.000  1.00  0.00           C\n",
+        "ATOM      2  CB  HIS A  12       6.000   0.000   0.000  1.00  0.00           C\n",
+        "ENDMDL\nMODEL        2\n",
+        "ATOM      1  CA  HIS A  12       7.000   0.000   0.000  1.00  0.00           C\n",
+        "ATOM      2  CB  HIS A  12       8.000   0.000   0.000  1.00  0.00           C\n",
+        "ENDMDL\n",
+    );
+    let mut app = app();
+    app.load_text(left, ImportFormat::Pdb, "left.pdb");
+    app.append_result(
+        import_text(ImportFormat::Pdb, right).unwrap(),
+        "right.pdb".into(),
+    )
+    .unwrap();
+    app.run_command("select name CB");
+    let selected = app.selected_atoms();
+    app.run_command("select chA, chain A");
+    assert_eq!(app.saved_selection.saved["cha"].len(), 3);
+    assert_eq!(app.selected_atoms(), selected);
+    app.run_command("scene rename 1 \"left  unit\"");
+    app.run_command("select left_only, object \"left  unit\"");
+    assert_eq!(
+        app.named_selection_masks("left_only").unwrap(),
+        [(1, vec![true])]
+    );
+    app.run_command("select near142, resi 142 around 5");
+    assert_eq!(
+        app.named_selection_masks("near142").unwrap(),
+        [(2, vec![true, false])]
+    );
+    app.run_command("select shell, byres (near142)");
+    assert_eq!(
+        app.named_selection_masks("shell").unwrap(),
+        [(2, vec![true, true])]
+    );
+    app.run_command("select (all within 5 of resi 142)");
+    assert_eq!(app.selection_count(), 2);
+    assert_eq!(app.other_objects[0].molecule.selected, [true]);
+    assert_eq!(app.mol.as_ref().unwrap().selected, [true, false]);
+    app.run_command("select (resn HIS)");
+    assert_eq!(app.other_objects[0].molecule.selected, [false]);
+    assert_eq!(app.mol.as_ref().unwrap().selected, [true, true]);
+
+    app.run_command("frame 2");
+    app.run_command("select near142, resi 142 around 5");
+    assert!(
+        app.log
+            .last()
+            .unwrap()
+            .contains("selection matches no atoms")
+    );
+    app.run_command("select near142");
+    assert_eq!(app.mol.as_ref().unwrap().selected, [true, false]);
+    assert_eq!(app.selection_count(), 1);
+}
+
 fn two_objects() -> AxmolApp {
     let mut app = app();
     app.load_text(LEFT, ImportFormat::Pdb, "fixture.pdb");
@@ -619,13 +680,13 @@ fn measurement_picks_span_sources_and_replay_the_logged_references() {
 fn scene_commands_target_inactive_objects_and_keep_child_visibility() {
     let mut app = two_objects();
     for command in [
-        "scene group Complex",
+        "scene group \"My  complex\"",
         "scene group Ligands",
         "scene move 4 3",
         "scene move 1 3",
         "scene move 2 4",
-        "scene color 3 cyan",
-        "scene repr 3 show lines",
+        "color cyan, \"My  complex\"",
+        "show lines, \"My  complex\"",
         "scene rename 1 Receptor",
         "scene before 4 1",
     ] {
@@ -645,11 +706,29 @@ fn scene_commands_target_inactive_objects_and_keep_child_visibility() {
     let cyan = crate::named_color("cyan").unwrap();
     assert_eq!(app.mol.as_ref().unwrap().color, [cyan]);
     assert_eq!(app.other_objects[0].molecule.color, [cyan]);
-    app.run_command("scene color 1 orange");
+    app.run_command("color orange, #1");
     assert_eq!(app.mol.as_ref().unwrap().color, [cyan]);
     assert_ne!(app.other_objects[0].molecule.color, [cyan]);
     app.run_command("scene undo");
     assert_eq!(app.other_objects[0].molecule.color, [cyan]);
+    app.run_command("hide lines, active");
+    assert!(!app.style.lines && app.other_objects[0].style.lines);
+    app.run_command("scene undo");
+    app.run_command("select saved, all");
+    app.run_command("hide lines, \"saved\"");
+    assert!(
+        !app.mol
+            .as_ref()
+            .unwrap()
+            .has_representation(&app.style, crate::Representation::Lines)
+    );
+    let first = &app.other_objects[0];
+    assert!(
+        !first
+            .molecule
+            .has_representation(&first.style, crate::Representation::Lines)
+    );
+    app.run_command("scene undo");
     app.run_command("scene hide 2");
     assert_eq!(app.resolve_pick(0).unwrap().identity.object().get(), 1);
     app.run_command("scene hide 3");

@@ -490,14 +490,21 @@ impl AxmolApp {
                     })
                     .inner;
                 ui.take_available_height();
-                edit
+                edit.map(|edit| (edit, None))
             })
             .inner;
         if let Some(size) = Self::resized_panel(ui, "sequence_panel") {
             self.echo_command(&SequenceCommand::Height(size.y).console_text());
         }
-        if let Some(edit) = edit {
-            self.submit(Command::Sequence(edit));
+        if let Some((edit, control)) = edit {
+            if let Some(response) = control {
+                match self.execute(Command::Sequence(edit)) {
+                    Ok(()) => self.log_control(&response, edit.console_text()),
+                    Err(error) => self.say(error),
+                }
+            } else {
+                self.submit(Command::Sequence(edit));
+            }
         }
         if let Some(id) = focus {
             self.submit(Command::Scene(SceneCommand::Focus(id)));

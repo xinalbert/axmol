@@ -1,13 +1,15 @@
 //! Desktop controls for the current selection and viewport picking.
 
+use std::collections::HashMap;
+
 use axmol_app::select::SelectionExpr;
 use axmol_app::{SceneAtomRef, commands::SelectionQuery};
 
 use crate::{
-    AxmolApp, LoadedFile, Molecule,
-    labels::LabelContent,
-    normalize_selection,
+    AxmolApp, LoadedFile, Molecule, normalize_selection,
     object_panel::SelectionStyle,
+    object_tree::NodeId,
+    saved_selection::saved_mask,
     scene::Representation,
     selection::{self, SelStore},
     view_edit::ViewEdit,
@@ -23,7 +25,6 @@ pub(super) enum PickMode {
 pub(super) struct SelectionView {
     pub mode: PickMode,
     pub highlight: bool,
-    pub labels: Option<LabelContent>,
     pub needs_redraw: bool,
 }
 
@@ -32,7 +33,6 @@ impl Default for SelectionView {
         Self {
             mode: PickMode::default(),
             highlight: true,
-            labels: None,
             needs_redraw: false,
         }
     }
@@ -43,12 +43,11 @@ pub(super) fn is_sele(text: &str) -> bool {
     text.eq_ignore_ascii_case("sele") || text.eq_ignore_ascii_case("(sele)")
 }
 
-fn selection_mask(molecule: &Molecule, store: &mut SelStore, expr: &SelectionExpr) -> Vec<bool> {
+pub(super) fn remember_selection(molecule: &Molecule, store: &mut SelStore) {
     store.define("sel", molecule.selected.clone());
     if molecule.selected.contains(&true) {
         store.define("previous", molecule.selected.clone());
     }
-    selection::eval(molecule, store, expr)
 }
 
 impl AxmolApp {
@@ -72,21 +71,124 @@ impl AxmolApp {
     }
 
     pub(super) fn select_scene(&mut self, expression: &str) -> Result<(), String> {
-        let active = self.mol.as_mut().ok_or("load a molecule first")?;
         if expression.is_empty() {
             return Err("usage: select sele, <expression>".into());
         }
-        let expr = SelectionQuery(&normalize_selection(expression))
-            .parse()
-            .map_err(|error| error.to_string())?;
-        let mask = selection_mask(active, &mut self.sel_store, &expr);
-        active.set_selection(mask);
+        let mut masks = self.selection_scopes(expression, true)?;
+        if let Some((file, molecule)) = self.loaded.as_ref().zip(self.mol.as_mut()) {
+            remember_selection(molecule, &mut self.sel_store);
+            molecule.set_selection(
+                masks
+                    .remove(&file.node)
+                    .ok_or("missing active selection mask")?,
+            );
+        }
         for entry in &mut self.other_objects {
-            let mask = selection_mask(&entry.molecule, &mut entry.selections, &expr);
-            entry.molecule.set_selection(mask);
+            remember_selection(&entry.molecule, &mut entry.selections);
+            entry.molecule.set_selection(
+                masks
+                    .remove(&entry.file.node)
+                    .ok_or("missing object selection mask")?,
+            );
         }
         self.sele.needs_redraw = true;
         self.report_sele();
+        Ok(())
+    }
+
+    pub(super) fn selection_scopes(
+        &self,
+        expression: &str,
+        scene: bool,
+    ) -> Result<HashMap<NodeId, Vec<bool>>, String> {
+        let expr = SelectionQuery(&normalize_selection(expression))
+            .parse()
+            .map_err(|error| error.to_string())?;
+        let active = self
+            .loaded
+            .as_ref()
+            .zip(self.mol.as_ref())
+            .ok_or("load a molecule first")?;
+        let mut sources = HashMap::new();
+        let mut masks = HashMap::new();
+        let mut instances = Vec::new();
+        let others = self
+            .other_objects
+            .iter()
+            .filter(|_| scene)
+            .map(|entry| (&entry.file, &entry.molecule, &entry.selections));
+        for (file, molecule, store) in
+            std::iter::once((active.0, active.1, &self.sel_store)).chain(others)
+        {
+            let (_, instance) = file.identity().ok_or("object has no active record")?;
+            instances.push(instance);
+            sources.insert(instance, (file, molecule, store));
+            masks.insert(file.node, vec![false; molecule.atoms.len()]);
+        }
+        let evaluated = self
+            .document
+            .evaluate_in_instances(&expr, &instances, |instance, leaf| {
+                let (file, molecule, store) = sources[&instance];
+                let size = molecule.atoms.len();
+                match leaf {
+                    SelectionExpr::Named(name) => {
+                        if name.eq_ignore_ascii_case("sel")
+                            || (name.eq_ignore_ascii_case("previous")
+                                && molecule.selected.contains(&true))
+                        {
+                            return Some(molecule.selected.clone());
+                        }
+                        if let Some(atoms) =
+                            self.saved_selection.saved.get(&name.to_ascii_lowercase())
+                        {
+                            return Some(saved_mask(file, size, atoms));
+                        }
+                    }
+                    SelectionExpr::Object(name) => {
+                        let matches = self
+                            .object_tree
+                            .node(file.node)
+                            .is_ok_and(|node| node.name.eq_ignore_ascii_case(name));
+                        return Some(vec![
+                            matches || molecule.name.eq_ignore_ascii_case(name);
+                            size
+                        ]);
+                    }
+                    SelectionExpr::Instance(raw) => {
+                        return Some(vec![instance.get() == *raw; size]);
+                    }
+                    _ => {}
+                }
+                selection::leaf_mask(molecule, store, leaf)
+            })
+            .map_err(|error| error.to_string())?;
+        for atom in evaluated
+            .atom_refs(&self.document)
+            .map_err(|error| error.to_string())?
+        {
+            let file = sources[&atom.instance()].0;
+            let record = file.active.ok_or("object has no active record")?.0;
+            let endpoint = crate::measurement::SceneEndpoint {
+                source: file.node,
+                record,
+                atom: atom.atom(),
+            };
+            let mask = masks
+                .get_mut(&file.node)
+                .ok_or("missing object selection mask")?;
+            mask[endpoint.slot(file)?] = true;
+        }
+        Ok(masks)
+    }
+
+    pub(super) fn define_selection(&mut self, name: &str, expression: &str) -> Result<(), String> {
+        axmol_app::commands::validate_selection_name(name).map_err(|error| error.to_string())?;
+        let scopes = self.selection_scopes(expression, true)?;
+        let atoms = self.atoms_in_masks(|file, _| scopes.get(&file.node).map(Vec::as_slice));
+        if atoms.is_empty() {
+            return Err(format!("selection matches no atoms: {expression}"));
+        }
+        self.update_saved_selection(name, Some(atoms));
         Ok(())
     }
 
@@ -154,24 +256,23 @@ impl AxmolApp {
 
     pub(super) fn display_sele(&mut self, kind: Representation, show: bool) -> Result<(), String> {
         if kind == Representation::Surface {
-            if self
+            let active_only = !self
                 .other_objects
                 .iter()
-                .any(|entry| entry.molecule.selected.contains(&true))
-            {
-                return Err("Surface requires a selection on the active object only".into());
+                .any(|entry| entry.molecule.selected.contains(&true));
+            if active_only {
+                let mask = self
+                    .mol
+                    .as_ref()
+                    .map(|mol| mol.selected.clone())
+                    .filter(|mask| mask.contains(&true))
+                    .ok_or("sele is empty")?;
+                return self.edit_view(ViewEdit::Representations {
+                    kinds: &[kind],
+                    show,
+                    scope: Some(&mask),
+                });
             }
-            let mask = self
-                .mol
-                .as_ref()
-                .map(|mol| mol.selected.clone())
-                .filter(|mask| mask.contains(&true))
-                .ok_or("sele is empty")?;
-            return self.edit_view(ViewEdit::Representations {
-                kinds: &[kind],
-                show,
-                scope: Some(&mask),
-            });
         }
         self.style_sele(SelectionStyle::Representation(kind, show))
     }
@@ -182,21 +283,32 @@ impl AxmolApp {
             "Click the background or use unselect to clear (sele).",
             "sele count | sele mode atom|residue (default: residue)",
             "sele toggle NODE ATOM_INDEX   toggle the picked atom or residue (index starts at 0)",
-            "select sele, EXPR   replace (sele) across the scene",
-            "select EXPR   replace the active object's selection",
-            "select NAME, EXPR   save or replace a named selection on the active object",
-            "select NAME   make a saved selection current; create NAME, EXPR also saves it",
+            "select NAME, EXPR   save matching atoms across the scene without changing (sele)",
+            "create NAME, EXPR   alias for select NAME, EXPR",
+            "select (EXPR) | select sele, EXPR   replace (sele) across the scene",
+            "select EXPR   update the active object's selection",
+            "select NAME   recall a saved selection across the scene",
+            "sele save NAME   save the current selection, like (sele) → A → Save selection as…",
+            "Saved selections appear in Objects. Click a row to recall it. Use sele delete NAME to delete it.",
+            "Saved selections retain the same atoms across frame changes and can be restored from a session.",
             "Use chain, resi, name, resn and elem or their aliases c., i., n., r. and e.",
             "Join values with +. Use not (!), and (&), or (|) and parentheses.",
             "select ca   select atoms named CA unless a saved selection named ca exists",
-            "select sele, c. A & i. 10-20 & n. CA+CB",
-            "select small, resn GLY+ALA & !solvent",
-            "show sticks, small   display a named selection",
-            "color red, small   color a named selection",
+            "A within 5 of B   atoms in A no farther than 5 Å from B, including shared atoms",
+            "B around 5   atoms no farther than 5 Å from B, excluding B itself",
+            "byres (EXPR)   expand the matching atoms to their complete residues",
+            "Scene distances use the current frames of all loaded sources and include neighbors in other objects.",
+            "select chA, chain A",
+            "select (resn HIS)",
+            "select near142, resi 142 around 5",
+            "select pocket, byres (polymer.protein within 5 of organic)",
+            "show sticks, pocket",
+            "color cyan, pocket",
+            "label pocket, \"%s-%s\" % (resn,resi)",
             "hide everything   hide all representations",
             "sele highlight show|hide   toggle the selection outline",
             "sele label show|hide|clear   show atom names or clear selection labels",
-            "sele label by FIELD   label the current selection (help scene label)",
+            "sele label by FIELD   attach labels to the currently selected atoms (help label fields)",
             "Example: sele label by residues",
             "measure pick NAME distance|angle|dihedral   measure via clicks",
         ] {

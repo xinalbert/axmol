@@ -5,14 +5,36 @@ use self::completion::Completion;
 use crate::object_tree::Node;
 use std::collections::VecDeque;
 
-pub(super) use syntax::log as log_text;
-
 use egui::{
-    Event, Id, Key, Modifiers, TextEdit, Ui,
+    Context, Event, Id, Key, Modifiers, TextEdit, Ui,
     text::{CCursor, CCursorRange},
 };
 
 const HISTORY_CAPACITY: usize = 200;
+
+pub(super) fn command_id() -> Id {
+    Id::new("console_command")
+}
+
+pub(super) fn copy_log(ctx: &Context, lines: &[String]) {
+    ctx.copy_text(lines.join("\n"));
+}
+
+pub(super) fn show_log(ui: &mut Ui, lines: &[String]) {
+    for line in lines {
+        let row = ui.add(egui::Label::new(syntax::log(ui, line)).selectable(true));
+        row.context_menu(|ui| {
+            if ui.button("Copy Line").clicked() {
+                ui.copy_text(line.clone());
+                ui.close();
+            }
+            if ui.button("Copy Console Log").clicked() {
+                copy_log(ui.ctx(), lines);
+                ui.close();
+            }
+        });
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Console {
@@ -36,7 +58,7 @@ struct TabCycle {
 
 impl Console {
     pub(super) fn show(&mut self, ui: &mut Ui, nodes: &[Node]) -> Option<String> {
-        let id = Id::new("console_command");
+        let id = command_id();
         if !self.initialized {
             ui.memory_mut(|memory| memory.request_focus(id));
             self.initialized = true;
@@ -45,6 +67,20 @@ impl Console {
         let focused = ui.memory(|memory| memory.has_focus(id));
         let complete = focused && consume_key(ui, Key::Tab);
         if focused {
+            // TextEdit coalesces typing. Keep a separate undo point for a cut
+            // or paste even when it immediately follows typing a draft.
+            if ui.input(|input| {
+                input
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, Event::Cut | Event::Paste(_)))
+            }) && let Some(mut state) = TextEdit::load_state(ui.ctx(), id)
+                && let Some(cursor) = state.cursor.char_range()
+            {
+                let mut undoer = state.undoer();
+                undoer.add_undo(&(cursor, self.input.clone()));
+                state.set_undoer(undoer);
+            }
             let recalled = if consume_key(ui, Key::ArrowUp) {
                 self.recall_previous()
             } else if consume_key(ui, Key::ArrowDown) {
@@ -113,9 +149,39 @@ impl Console {
             ui.ctx().request_repaint();
         }
         if response.has_focus() && consume_key(ui, Key::Enter) {
-            return self.submit();
+            let command = self.submit();
+            if let Some(mut state) = TextEdit::load_state(ui.ctx(), id) {
+                state.clear_undoer();
+                state
+                    .cursor
+                    .set_char_range(Some(CCursorRange::one(CCursor::new(0))));
+                state.store(ui.ctx(), id);
+            }
+            return command;
         }
         None
+    }
+
+    pub(super) fn has_text_edit(
+        &self,
+        ctx: &Context,
+        action: crate::edit_history::HistoryAction,
+    ) -> bool {
+        if !self.input.is_empty() {
+            return true;
+        }
+        let Some(state) = TextEdit::load_state(ctx, command_id()) else {
+            return false;
+        };
+        let cursor = state
+            .cursor
+            .char_range()
+            .unwrap_or_else(|| CCursorRange::one(CCursor::new(0)));
+        let current = (cursor, self.input.clone());
+        match action {
+            crate::edit_history::HistoryAction::Undo => state.undoer().has_undo(&current),
+            crate::edit_history::HistoryAction::Redo => state.undoer().has_redo(&current),
+        }
     }
 
     fn set_cursor(&self, ui: &Ui, id: Id, byte: usize) {
@@ -283,10 +349,10 @@ mod tests {
         );
         assert_eq!(console.input, "show cartoon, chain 蛋白");
         assert!(Completion::at("open \"demo 蛋白", "open \"demo 蛋白".len(), &[]).is_none());
-        console.input = "appearance win".into();
+        console.input = "appearance sh".into();
         console.complete(console.input.len(), &[]);
-        assert_eq!(console.input, "appearance window ");
-        console.input.push('h');
+        assert_eq!(console.input, "appearance show ");
+        console.input = "appearance window hi".into();
         console.complete(console.input.len(), &[]);
         assert_eq!(console.input, "appearance window hide ");
     }
@@ -309,6 +375,18 @@ mod tests {
             ("centre fr", "centre front "),
             ("scene atoms 1 hide hy", "scene atoms 1 hide hydrogens "),
             ("orient \"蛋白 c", "orient \"蛋白 complex\" "),
+            ("label resi", "label residue"),
+            ("label residues, se", "label residues, sele "),
+            ("label chains, #", "label chains, #1 "),
+            ("show sticks, #", "show sticks, #1 "),
+            ("hide water, act", "hide water, active "),
+            ("color cyan, act", "color cyan, active "),
+            ("show sticks, \"蛋白 c", "show sticks, \"蛋白 complex\" "),
+            ("color cyan, \"蛋白 c", "color cyan, \"蛋白 complex\" "),
+            (
+                "label style size 18, \"蛋白 c",
+                "label style size 18, \"蛋白 complex\" ",
+            ),
         ] {
             console.input = before.into();
             assert_eq!(
@@ -325,11 +403,28 @@ mod tests {
         assert_eq!(choices("help sav"), ["save", "save_session"]);
         assert_eq!(choices("help lo"), ["load", "log"]);
         assert_eq!(choices("help scene g"), ["group"]);
+        assert_eq!(choices("help set orth"), ["orthoscopic"]);
+        assert_eq!(choices("get label_c"), ["label_color"]);
+        assert_eq!(choices("unset stick_r"), ["stick_radius"]);
+        assert_eq!(choices("set orthoscopic, tr"), ["true"]);
+        assert_eq!(choices("set surface_color, cy"), ["cyan"]);
+        assert_eq!(choices("get surface_color, al"), ["all"]);
+        assert_eq!(choices("set line_width, 3, act"), ["active"]);
+        assert_eq!(choices("set surface_color [0.1, 0.2, 0.3], al"), ["all"]);
+        assert_eq!(choices("mouse "), ["editing", "viewing"]);
+        assert_eq!(
+            choices("help label "),
+            ["expressions", "fields", "style", "targets"]
+        );
         assert_eq!(
             choices("scene label 1 by resi"),
             ["residue-code", "residue-id", "residue-name", "residues"]
         );
         assert_eq!(choices("sele label by occ"), ["occupancy"]);
+        assert_eq!(choices("label occ"), ["occupancy"]);
+        assert_eq!(choices("label style font s"), ["sans"]);
+        assert_eq!(choices("label style bac"), ["background"]);
+        assert_eq!(choices("label style background non"), ["none"]);
         assert_eq!(choices("save \"my figure.png\" --w"), ["--width"]);
         assert_eq!(
             choices("save \"my figure.png\" --width 1200 "),

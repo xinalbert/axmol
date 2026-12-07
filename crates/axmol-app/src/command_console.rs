@@ -16,8 +16,9 @@ impl AxmolApp {
         for line in [
             SAVE_USAGE,
             "PATH defaults to axmol_view.png. Quote a path containing spaces when using options.",
-            "Without dimensions, capture the current viewport at its displayed pixel size.",
+            "Without dimensions, export the current scene at the viewport's displayed pixel size.",
             "Supply both --width and --height in pixels to render the 3D scene with wgpu.",
+            "PNG exports have a transparent background.",
             "Example: save \"publication figure.png\" --width 2400 --height 1600",
         ] {
             self.say(line);
@@ -120,20 +121,7 @@ impl AxmolApp {
                 representation,
                 selection,
                 show,
-            } => {
-                let scopes =
-                    commands::representation_slots(&self.document, representation, selection)
-                        .map_err(|error| error.to_string())?;
-                let kind = representation.render_kind();
-                let atoms = self.edit_ax_view(&scopes, |_, molecule, style, history, slots| {
-                    history.edit_scoped_representation(molecule, style, kind, slots, show);
-                })?;
-                Ok(Outcome::Displayed {
-                    representation,
-                    show,
-                    atoms,
-                })
-            }
+            } => self.ax_display(representation, selection, show),
             Command::Color { color, selection } => {
                 let scopes = commands::selection_slots(&self.document, selection)
                     .map_err(|error| error.to_string())?;
@@ -181,6 +169,31 @@ impl AxmolApp {
                 unreachable!("handled by execute_document")
             }
         }
+    }
+
+    fn ax_display(
+        &mut self,
+        representation: commands::ScriptRepresentation,
+        selection: Option<&str>,
+        show: bool,
+    ) -> Result<Outcome, String> {
+        let scopes = commands::representation_slots(&self.document, representation, selection)
+            .map_err(|error| error.to_string())?;
+        let kind = representation.render_kind();
+        let order = self.edit_order.saturating_add(1);
+        let mut changed = false;
+        let atoms = self.edit_ax_view(&scopes, |_, molecule, style, history, slots| {
+            changed |=
+                history.edit_scoped_representation(molecule, style, (kind, show), slots, order);
+        })?;
+        if changed {
+            self.record_edit_order();
+        }
+        Ok(Outcome::Displayed {
+            representation,
+            show,
+            atoms,
+        })
     }
 
     #[expect(
@@ -315,6 +328,8 @@ impl AxmolApp {
         }
         if replace && prepared.previous.is_some() {
             self.viewport.forget_surface(node);
+            self.saved_selection.forget_source(node);
+            self.scene_history = crate::object_panel::SceneHistory::default();
         }
         self.install_appended(document, file, molecule);
         self.sequence_panel.show_structure();
@@ -340,21 +355,21 @@ impl AxmolApp {
 
     fn edit_selection_document(
         &self,
-        node: crate::object_tree::NodeId,
+        file: &crate::LoadedFile,
         instance: axmol_app::InstanceKey,
         molecule: &Molecule,
     ) -> Result<axmol_app::Document, String> {
         let selections = if self
             .loaded
             .as_ref()
-            .is_some_and(|active| active.node == node)
+            .is_some_and(|active| active.node == file.node)
         {
             &self.sel_store
         } else {
             &self
                 .other_objects
                 .iter()
-                .find(|entry| entry.file.node == node)
+                .find(|entry| entry.file.node == file.node)
                 .ok_or("object has no desktop workspace")?
                 .selections
         };
@@ -378,6 +393,20 @@ impl AxmolApp {
                     .map_err(|error| error.to_string())?;
             }
         }
+        for (name, atoms) in &self.saved_selection.saved {
+            let mask = crate::saved_selection::saved_mask(file, molecule.atoms.len(), atoms);
+            let selection = selection_document
+                .selection_at_slots(
+                    instance,
+                    mask.into_iter()
+                        .enumerate()
+                        .filter_map(|(slot, selected)| selected.then_some(slot)),
+                )
+                .map_err(|error| error.to_string())?;
+            selection_document
+                .define_named_snapshot(name, selection)
+                .map_err(|error| error.to_string())?;
+        }
         Ok(selection_document)
     }
 
@@ -395,7 +424,7 @@ impl AxmolApp {
         let node = file.node;
         let old = &file.result.structures()[record];
         let (_, instance) = file.identity().ok_or("no active object")?;
-        let selection_document = self.edit_selection_document(node, instance, view.molecule)?;
+        let selection_document = self.edit_selection_document(file, instance, view.molecule)?;
         let edited = commands::prepare_edit(&selection_document, key, old, frame, edit)
             .map_err(|error| error.to_string())?;
         let data = edited
@@ -446,6 +475,13 @@ impl AxmolApp {
         self.playback.pause();
         self.document = document;
         let file = self.loaded.as_mut().expect("focused source");
+        self.saved_selection.remap_record(
+            node,
+            record,
+            file.result.structures()[record].topology(),
+            edited.structure.topology(),
+            &edited.previous_slots,
+        );
         file.result
             .replace_record(record, edited.structure)
             .expect("active record");
@@ -610,14 +646,24 @@ mod tests {
                 "measure NAME distance|angle|dihedral",
             ),
             ("scene --help", "scene group NAME"),
-            ("show --help", "REPRESENTATION [, EXPR]"),
+            ("show --help", "REPRESENTATION [, TARGET|EXPR]"),
+            ("help show", "show surface, #2"),
+            ("help hide", "hide hydrogens, #2"),
+            ("help color", "color 0.2 0.7 0.9, sele"),
             ("help open_topology", "open_topology"),
             ("help projection", "perspective|orthographic"),
+            ("help", "See help mouse for 3D dragging."),
+            ("help mouse", "In Editing, hold Ctrl + Shift"),
             ("help surface_mode", "surface_mode vdw|sas|ses|gaussian"),
             ("help save", "--width 2400 --height 1600"),
             ("scene group --help", "create a named group"),
             ("dist --help", "measure NAME distance|angle|dihedral"),
             ("appearance --help", "background [black|white|slate"),
+            ("help appearance", "appearance show|hide"),
+            ("help set", "set NAME [, VALUE [, TARGET [, STATE]]]"),
+            ("help set surface_color", "set surface_color, white, ligand"),
+            ("get line_width --help", "Default 1.49"),
+            ("help unset bg_rgb", "Viewport scope"),
             ("open_inchi --help", "open_inchi InChI [TITLE]"),
             ("sequence --help", "sequence show|hide"),
             ("jobs --help", "jobs cancel"),
@@ -625,12 +671,10 @@ mod tests {
             ("orient --help", "principal axes"),
             ("ax --help", "ax help [COMMAND]"),
         ] {
-            let previous_log_len = app.log.len();
+            app.log.clear();
             app.run_command(command);
             assert!(
-                app.log[previous_log_len..]
-                    .iter()
-                    .any(|line| line.contains(expected)),
+                app.log.iter().any(|line| line.contains(expected)),
                 "{command} did not show {expected:?}"
             );
         }

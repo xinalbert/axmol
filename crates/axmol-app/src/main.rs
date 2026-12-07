@@ -16,27 +16,33 @@
 #![deny(rust_2018_idioms)]
 
 mod appearance;
+mod atom_move;
 mod capture;
 mod command;
 mod command_console;
 mod console;
 mod desktop_scene;
 mod dssp_job;
+mod edit_history;
+mod edit_menu;
 mod export_structure;
 mod graph_view;
 mod import_jobs;
 mod labels;
 mod measurement;
+mod mouse_mode;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod native_menu;
 mod object_panel;
 mod object_tree;
 mod playback;
+mod saved_selection;
 mod selection;
 mod selection_ui;
 mod selftest;
 mod sequence_panel;
 mod session;
+mod settings;
 mod sheet;
 mod view_edit;
 mod viewport;
@@ -56,19 +62,15 @@ use egui::{Color32, ViewportCommand};
 
 use axmol_app::{gpu, jobs, raster, render_data, representation, scalar_color, scene, surface};
 
-use axmol_app::{
-    Document, InstanceKey, ObjectKey,
-    commands::{SelectionQuery, named_color},
-    elements,
-    select::parse_selection,
-};
+use axmol_app::{Document, InstanceKey, ObjectKey, commands::named_color, elements};
 use axmol_io::{
     ImportFormat, ImportResult, ImportedStructure, MdcrdBox, PartialChargeSource, TrajectoryFormat,
 };
 
 use crate::{
-    command::{BondDisplaySetting, Color, Command, Selection},
+    command::{Color, Command, SceneTarget, Selection},
     measurement::Measurement,
+    mouse_mode::DragAction,
     representation::Backbone,
     scalar_color::ScalarField,
     scene::{Camera, Molecule, ProjectionMode, Representation, Style},
@@ -100,6 +102,7 @@ struct Measure {
 
 struct ViewportDrag {
     button: egui::PointerButton,
+    action: DragAction,
     previous: Option<egui::Pos2>,
 }
 
@@ -155,6 +158,12 @@ impl SidebarPanel {
     }
 }
 
+struct PendingControl {
+    id: egui::Id,
+    command: String,
+    patch: Option<object_panel::ScenePatch>,
+}
+
 struct AxmolApp {
     mol: Option<Molecule>,
     loaded: Option<LoadedFile>,
@@ -181,17 +190,22 @@ struct AxmolApp {
     measure_name: String,
     measure_kind: measurement::Kind,
     history: History,
+    edit_order: u64,
+    pending_edit_actions: Vec<edit_menu::EditRequest>,
     playback: playback::Playback,
     dssp_job: Option<dssp_job::Job>,
     imports: import_jobs::ImportJobs,
     startup_failure: Option<mpsc::Sender<String>>,
     viewport: viewport::Viewport,
     viewport_drag: Option<ViewportDrag>,
+    mouse_mode: mouse_mode::MouseMode,
+    viewport_press: Option<(egui::PointerButton, DragAction)>,
+    atom_drag: Option<atom_move::AtomDrag>,
     viewport_scrolling: bool,
     pending_orientation: Option<[[f32; 3]; 3]>,
     pending_pan: Option<[f32; 2]>,
     pending_zoom: Option<f32>,
-    pending_control: Option<(egui::Id, String)>,
+    pending_control: Option<PendingControl>,
     console_width: Option<f32>,
     shot: Option<PathBuf>,
     commands: VecDeque<String>,
@@ -209,6 +223,7 @@ struct AxmolApp {
     /// Selections the user saved by name (`create sel1, ...`).
     sel_store: selection::SelStore,
     sele: selection_ui::SelectionView,
+    saved_selection: saved_selection::SelectionState,
     sequence_panel: sequence_panel::SequencePanel,
     graph_view: graph_view::GraphView,
     dirty: bool,
@@ -270,12 +285,17 @@ impl AxmolApp {
             measure_name: String::new(),
             measure_kind: measurement::Kind::default(),
             history: History::default(),
+            edit_order: 0,
+            pending_edit_actions: Vec::new(),
             playback: playback::Playback::default(),
             dssp_job: None,
             imports: import_jobs::ImportJobs::default(),
             startup_failure: None,
             viewport: viewport::Viewport::default(),
             viewport_drag: None,
+            mouse_mode: mouse_mode::MouseMode::default(),
+            viewport_press: None,
+            atom_drag: None,
             viewport_scrolling: false,
             pending_orientation: None,
             pending_pan: None,
@@ -293,6 +313,7 @@ impl AxmolApp {
             save_name: "axmol_view.png".to_string(),
             sel_store: selection::SelStore::default(),
             sele: selection_ui::SelectionView::default(),
+            saved_selection: saved_selection::SelectionState::default(),
             dirty: true,
             geometry_dirty: true,
         }
@@ -331,6 +352,7 @@ impl AxmolApp {
         self.playback.pause();
         self.document = document;
         self.other_objects.clear();
+        self.style.surface_color = None;
         self.loaded = Some(file);
         self.activate_record(0, 0)?;
         self.sequence_panel.show_structure();
@@ -504,7 +526,12 @@ impl AxmolApp {
             for (kind, show) in representations {
                 self.style.set_representation(kind, show);
                 if let Some(molecule) = &mut self.mol {
-                    molecule.representation_masks[kind as usize] = None;
+                    molecule.representation_masks[kind as usize] =
+                        if kind == Representation::Surface && show {
+                            view_edit::default_surface_mask(molecule)
+                        } else {
+                            None
+                        };
                 }
             }
             self.prepare_backbone();
@@ -550,6 +577,7 @@ impl AxmolApp {
             ui.add(
                 egui::DragValue::new(&mut record_number)
                     .range(1..=structures.len())
+                    .update_while_editing(false)
                     .prefix("Record ")
                     .suffix(format!(" / {}", structures.len())),
             )
@@ -558,6 +586,7 @@ impl AxmolApp {
             ui.add(
                 egui::DragValue::new(&mut frame_number)
                     .range(1..=structure.frame_count())
+                    .update_while_editing(false)
                     .prefix("Frame ")
                     .suffix(format!(" / {}", structure.frame_count())),
             )
@@ -600,8 +629,12 @@ impl AxmolApp {
             None
         };
         if let Some((response, verb, number)) = edit {
-            let number = number.to_string();
-            match self.handle_record_command(verb, Some(&number)) {
+            let (record, frame) = if verb == "record" {
+                (number - 1, 0)
+            } else {
+                (record, number - 1)
+            };
+            match self.activate_record_with_report(record, frame, false) {
                 Ok(()) => self.log_control(&response, format!("{verb} {number}")),
                 Err(error) => self.say(error),
             }
@@ -613,45 +646,24 @@ impl AxmolApp {
     /// evaluating any expression.
     fn refresh_sel(&mut self) {
         let Some(mol) = self.mol.as_ref() else { return };
-        let prev = mol.selected.clone();
-        let n = prev.iter().filter(|b| **b).count();
-        self.sel_store.define("sel", prev.clone());
-        if n > 0 {
-            self.sel_store.define("previous", prev);
-        }
+        selection_ui::remember_selection(mol, &mut self.sel_store);
     }
 
     fn select_expr(&mut self, expr: &str) -> Result<(), String> {
-        if self.mol.is_none() {
-            return Err("load a molecule first".into());
+        if self.recall_saved_selection(expr) {
+            return Ok(());
         }
-        let text = normalize_selection(expr);
-        let parsed = SelectionQuery(&text)
-            .parse()
-            .map_err(|error| error.to_string())?;
+        let mut masks = self.selection_scopes(expr, false)?;
+        let file = self.loaded.as_ref().ok_or("load a molecule first")?;
+        let mask = masks
+            .remove(&file.node)
+            .ok_or("missing active selection mask")?;
         self.refresh_sel();
         let mol = self.mol.as_mut().ok_or("load a molecule first")?;
-        let mask = selection::eval(mol, &self.sel_store, &parsed);
         let n = mask.iter().filter(|b| **b).count();
         mol.set_selection(mask);
-        self.say(format!("selected {n} atoms  ({})", text.trim()));
+        self.say(format!("selected {n} atoms  ({})", expr.trim()));
         self.invalidate_geometry();
-        Ok(())
-    }
-
-    fn define_selection(&mut self, name: &str, expression: &str) -> Result<(), String> {
-        use axmol_app::commands::validate_selection_name;
-
-        validate_selection_name(name).map_err(|error| error.to_string())?;
-        let parsed = SelectionQuery(&normalize_selection(expression))
-            .parse()
-            .map_err(|error| error.to_string())?;
-        self.refresh_sel();
-        let mol = self.mol.as_ref().ok_or("load a molecule first")?;
-        let mask = selection::eval(mol, &self.sel_store, &parsed);
-        let count = mask.iter().filter(|&&selected| selected).count();
-        self.sel_store.define(name, mask);
-        self.say(format!("created {name}: {count} atoms"));
         Ok(())
     }
 
@@ -667,18 +679,42 @@ impl AxmolApp {
             if scope.is_some_and(selection_ui::is_sele) {
                 return self.execute(Command::Select(Selection::Display(kind, show)));
             }
+            if let Some(scope) = scope.filter(|scope| !scope.is_empty()) {
+                if SceneTarget::is_explicit_object(scope) || scope.eq_ignore_ascii_case("all") {
+                    let target = SceneTarget::parse(scope)?;
+                    return self.execute(Command::Display(
+                        object_panel::DisplayCommand::representation(target, kind, show),
+                    ));
+                }
+                let target = SceneTarget::Name(scope);
+                let command = object_panel::DisplayCommand::representation(target, kind, show);
+                if let Some(result) = command.execute_named(self) {
+                    return result;
+                }
+                if !scope.contains(char::is_whitespace)
+                    && self
+                        .object_tree
+                        .nodes()
+                        .iter()
+                        .any(|node| node.name == scope)
+                {
+                    return self.execute(Command::Display(command));
+                }
+            }
             let mask = if let Some(scope) = scope {
-                let mol = self.mol.as_ref().ok_or("load a molecule first")?;
                 if scope.is_empty() {
                     return Err(format!("usage: show|hide {}, <selection>", kind.name()));
                 }
-                let expr =
-                    parse_selection(&normalize_selection(scope)).map_err(|e| e.to_string())?;
-                let mut mask = selection::eval(mol, &self.sel_store, &expr);
+                let mut masks = self.selection_scopes(scope, false)?;
+                let file = self.loaded.as_ref().ok_or("load a molecule first")?;
+                let mut mask = masks
+                    .remove(&file.node)
+                    .ok_or("missing active selection mask")?;
                 if !mask.iter().any(|&selected| selected) {
                     return Err(format!("selection matches no atoms: {scope}"));
                 }
                 if kind.is_backbone() {
+                    let mol = self.mol.as_ref().ok_or("load a molecule first")?;
                     selection::expand_residues(mol, &mut mask);
                 }
                 Some(mask)
@@ -793,18 +829,23 @@ impl AxmolApp {
             self.show_named_desktop_help(&args);
             return;
         }
-        if matches!(args.as_slice(), ["--help" | "-h"])
-            && self.run_desktop_help(&normalized_command)
-        {
-            return;
-        }
-        if normalized_command == "scene"
-            && args
-                .last()
-                .is_some_and(|arg| matches!(*arg, "--help" | "-h"))
-        {
-            self.show_scene_help(args.first().copied());
-            return;
+        if let Some((&("--help" | "-h"), topic)) = args.split_last() {
+            match (normalized_command.as_str(), topic) {
+                ("scene", [topic, ..]) => {
+                    self.show_scene_help(Some(topic));
+                    return;
+                }
+                ("set" | "get" | "unset", [topic]) => {
+                    self.setting_help(&normalized_command, Some(topic));
+                    return;
+                }
+                ("label", [topic]) => {
+                    self.label_help(Some(topic));
+                    return;
+                }
+                (_, []) if self.run_desktop_help(&normalized_command) => return,
+                _ => {}
+            }
         }
         if normalized_command == "ax" {
             if let Err(error) = self.ax_command(line[cmd.len()..].trim()) {
@@ -822,7 +863,7 @@ impl AxmolApp {
         match normalized_command.as_str() {
             "show" | "hide" => {
                 if let Err(error) =
-                    self.display_command(cmd.eq_ignore_ascii_case("show"), &args.join(" "))
+                    self.display_command(normalized_command == "show", line[cmd.len()..].trim())
                 {
                     self.say(error);
                 }
@@ -867,7 +908,7 @@ impl AxmolApp {
                 self.invalidate_geometry();
                 self.say(format!("surface display: {}", mode.name()));
             }
-            "angle" | "dihedral" | "measure" | "undo" => {
+            "angle" | "dihedral" | "measure" => {
                 if let Err(error) = self.measurement_command(cmd, &args) {
                     self.say(error);
                 }
@@ -907,7 +948,6 @@ impl AxmolApp {
                     Err(error) => self.say(error),
                 }
             }
-            "set" => self.set_setting(&args),
             "atoms" => {
                 // List atoms matching the current selection (or the first few).
                 let Some(mol) = self.mol.as_ref() else {
@@ -1127,6 +1167,7 @@ impl AxmolApp {
                     self.loaded = None;
                     self.document = Document::default();
                     self.other_objects.clear();
+                    self.style.surface_color = None;
                     self.replace_object_tree(object_tree::ObjectTree::default());
                     self.backbone = None;
                     self.sel_store = selection::SelStore::default();
@@ -1167,20 +1208,25 @@ impl AxmolApp {
             }
             "help" if args.is_empty() => {
                 for h in [
-                    "help COMMAND  show parameters and examples for common desktop commands",
+                    "help COMMAND or COMMAND --help   show parameters and examples",
+                    "mouse [viewing|editing]   report or set the viewport mouse mode",
+                    "Try help label, help label style, help show, or help hide",
                     "select <expr>    e.g. select c. A & i. 10-20 & n. CA",
                     "                 resn GLY+ALA | e. C+N | ca",
                     "                 within 4 of sel / chain A around 5 / byres name CA",
-                    "select NAME, EXPR   save a selection on the active object (help select)",
+                    "select NAME, EXPR   save a scene selection (help select)",
                     "unselect|invert  selection / help select for mouse selection and sele",
                     "dist A B | angle A B C | dihedral A B C D",
                     "measure          help measure for named, mouse, and cross-object measurements",
+                    "undo | redo      reverse or reapply view edits. Use scene undo or scene redo for scene edits.",
                     "show|hide X      sticks / spheres / lines / cartoon / ribbon / putty / surface / water_dots",
                     "show X, expr     display on a selection (e.g. chain A or ligand)",
                     "hide everything  disable the display representations",
+                    "label residues   label the active object. Use help label for targets and styles.",
                     "projection [perspective|orthographic]  camera projection",
                     "orientation RX RY RZ UX UY UZ BX BY BZ  camera axes",
                     "pan X Y          absolute viewport offset in pixels (right and down positive)",
+                    "move X Y Z       translate the selection in Å. See help mouse for 3D dragging.",
                     CAMERA_HELP[0],
                     CAMERA_HELP[1],
                     CAMERA_HELP[2],
@@ -1209,12 +1255,9 @@ impl AxmolApp {
                     "lighting [soft|classic|flat]  change viewport lighting",
                     "background [COLOR|#RRGGBB|R G B]  change viewport background",
                     "Tab in the command box completes common commands and arguments",
-                    "set NAME VALUE   stick_radius sphere_scale line_width",
-                    "                 surface_spacing (0.25–1.0 Å)",
-                    "                 surface_opacity (0.05–1.0), surface_dot_spacing (0.5–4.0 Å)",
-                    "                 ambient direct reflect power specular shininess fov",
+                    "set NAME [, VALUE [, TARGET]]   use help set NAME for scope and examples",
+                    "get NAME [, TARGET]   query a setting / unset NAME [, TARGET]   restore its default",
                     "surface_mode     vdw / sas / ses / gaussian (SAS and SES probe radius 1.4 Å)",
-                    "set gaussian_radius_scale (0.25–1.0), gaussian_isovalue (0.05–0.95)",
                     "surface_display  solid / wireframe / dots",
                     "open FILE        load a structure, FASTA, SMILES, InChI, .axmol session or OpenDX map (.dx)",
                     command::GROMACS_HELP,
@@ -1250,11 +1293,20 @@ impl AxmolApp {
 
     fn show_named_desktop_help(&mut self, args: &[&str]) {
         let command = args[0].to_ascii_lowercase();
-        let handled = if command == "scene" {
-            self.show_scene_help(args.get(1).copied());
-            true
-        } else {
-            self.run_desktop_help(&command)
+        let handled = match command.as_str() {
+            "scene" => {
+                self.show_scene_help(args.get(1).copied());
+                true
+            }
+            "set" | "get" | "unset" => {
+                self.setting_help(&command, args.get(1).copied());
+                true
+            }
+            "label" => {
+                self.label_help(args.get(1).copied());
+                true
+            }
+            _ => self.run_desktop_help(&command),
         };
         if !handled {
             self.say(format!(
@@ -1269,6 +1321,12 @@ impl AxmolApp {
             Some("group") => self.scene_group_help(),
             Some("label") => self.scene_label_help(),
             Some("atoms") => self.scene_atom_visibility_help(),
+            Some("color") => {
+                self.run_desktop_help("color");
+            }
+            Some("repr") => {
+                self.run_desktop_help("show");
+            }
             Some("delete" | "remove") => self.say("scene delete ID   delete one object and all its source records; use scene list for IDs"),
             _ => self.scene_help(),
         }
@@ -1287,6 +1345,14 @@ impl AxmolApp {
             }
             "scene" => {
                 self.scene_help();
+                return true;
+            }
+            "set" | "get" | "unset" => {
+                self.setting_help(&name, None);
+                return true;
+            }
+            "label" => {
+                self.label_help(None);
                 return true;
             }
             _ => {}
@@ -1312,6 +1378,7 @@ impl AxmolApp {
         match name {
             "help" => {
                 self.say("help [COMMAND]   show desktop command parameters and examples");
+                self.say("Try help label or help label style. COMMAND --help opens the same command help.");
                 self.say(
                     "Use help scene group for group creation, naming, and hierarchy commands.",
                 );
@@ -1355,10 +1422,12 @@ impl AxmolApp {
                     self.say(line);
                 }
             }
-            "undo" => {
-                self.say("undo   undo the most recent local view edit, including a measurement");
+            "undo" | "redo" => {
                 self.say(
-                    "scene undo   undo the most recent object-tree or named scene-measurement edit",
+                    "undo | redo   use the active object's history for view edits, measurements and atom movement",
+                );
+                self.say(
+                    "scene undo | scene redo   use the scene history for object-tree edits and scene measurements",
                 );
             }
             _ => return false,
@@ -1412,6 +1481,7 @@ impl AxmolApp {
                 "With no argument, report the current projection.",
                 "Example: projection orthographic",
             ],
+            "mouse" => mouse_mode::MouseMode::HELP,
             "view" | "center" | "centre" => &[
                 "view [front|rear|left|right|top|bottom]   orient to a standard view",
                 "center TARGET   move to visible atoms while keeping zoom and orientation. TARGET accepts all, active, sele, a scene name or #ID",
@@ -1422,6 +1492,11 @@ impl AxmolApp {
             "pan" => &[
                 "pan X Y   set the viewport offset in pixels; positive X is right and positive Y is down",
                 "Example: pan 120 -40",
+            ],
+            "move" => &[
+                "move [#ID:SLOT[,SLOT...]] X Y Z   translate atoms in Cartesian Å",
+                "Example: move 1 0 0   move the current selection 1 Å along X",
+                "Use mouse editing, then Ctrl + Shift + left drag to move atoms. Press Escape to cancel or use undo after moving.",
             ],
             "orientation" => &[
                 "orientation RX RY RZ UX UY UZ BX BY BZ   set right, up, and back camera axes",
@@ -1434,10 +1509,37 @@ impl AxmolApp {
 
     fn representation_command_help(name: &str) -> Option<&'static [&'static str]> {
         let lines: &[&str] = match name {
-            "show" | "hide" => &[
-                "show|hide REPRESENTATION [, EXPR]",
-                "Representations: sticks, spheres, lines, cartoon, ribbon, putty, surface, water_dots.",
-                "Examples, run separately: show sticks, ligand / hide surface / hide everything",
+            "show" => &[
+                "show REPRESENTATION [, TARGET|EXPR]",
+                "Representations: sticks, spheres, lines, cartoon, ribbon, putty, surface and water_dots.",
+                "Targets: active (default), all (whole scene), sele, a named selection, #ID, or an object or group name.",
+                "Use quotes for scene names with spaces. Use #ID when the same name identifies a saved selection.",
+                "An atom selection expression for a representation is evaluated in the active object.",
+                "show hydrogens|water|labels [, TARGET]   restore visibility for the target",
+                "Examples",
+                "show lines, all",
+                "show sticks, chain A",
+                "show surface, #2",
+                "show labels, pocket",
+            ],
+            "hide" => &[
+                "hide REPRESENTATION [, TARGET|EXPR]",
+                "Representations: sticks, spheres, lines, cartoon, ribbon, putty, surface and water_dots.",
+                "Targets: active (default), all (whole scene), sele, a named selection, #ID, or an object or group name.",
+                "Use quotes for scene names with spaces. Use #ID when the same name identifies a saved selection.",
+                "An atom selection expression for a representation is evaluated in the active object.",
+                "hide hydrogens|water|labels [, TARGET]   hide only the specified atoms or labels",
+                "hide everything, TARGET   hide representations and labels for the target",
+                "hide everything   turn off the active object's representations",
+                "hide   hide the active object's atoms",
+                "Use scene hide ID and scene show ID to hide and restore an entire object or group with its display settings.",
+                "Examples",
+                "hide lines, all",
+                "hide ribbon",
+                "hide everything, all",
+                "hide everything, pocket",
+                "hide labels, pocket",
+                "hide hydrogens, #2",
             ],
             "surface_mode" => &[
                 "surface_mode vdw|sas|ses|gaussian",
@@ -1450,16 +1552,17 @@ impl AxmolApp {
                 "Example: surface_display wireframe",
             ],
             "color" => &[
-                "color by element|chain | color NAME | color R G B (each in 0..1)",
+                "color PALETTE [, TARGET]   use element, chain, a named color or RGB channels in 0..1",
+                "color by element|chain   use atom element or chain colors",
+                "TARGET: active, sele, a named selection, #ID from scene list, or an object or group name.",
                 "color FIELD [MIN MAX]   fields: b_factor, occupancy, partial_charge",
-                "Examples, run separately: color cyan, sele / color by chain / color b_factor 0 50",
-            ],
-            "set" => &[
-                "set NAME VALUE   set a viewport parameter. Use Tab after set to see names",
-                "set bond_valence offset|symmetric|off   multiple-bond display",
-                "set aromatic_style dashed|solid   secondary aromatic stroke",
-                "set bond_spacing FACTOR   0.5..=3.0, default 1.0",
-                "Examples, run separately: set stick_radius 0.2 / set surface_spacing 0.5 / set surface_opacity 0.8",
+                "Examples",
+                "color cyan, #2",
+                "color cyan, pocket",
+                "color cyan, \"My complex\"",
+                "color 0.2 0.7 0.9, sele",
+                "color by chain",
+                "color b_factor 0 50",
             ],
             _ => return None,
         };
@@ -1563,22 +1666,43 @@ impl AxmolApp {
     }
 
     fn log_control(&mut self, response: &egui::Response, command: String) {
+        self.log_control_change(&response.ctx, response.id, command, None);
+    }
+
+    fn begin_control_change(&mut self, id: egui::Id) {
         if self
             .pending_control
             .as_ref()
-            .is_some_and(|(id, _)| *id != response.id)
+            .is_some_and(|pending| pending.id != id)
         {
             self.flush_control_command();
         }
-        self.pending_control = Some((response.id, command));
-        if !response.ctx.input(|input| input.pointer.any_down()) {
+    }
+
+    fn log_control_change(
+        &mut self,
+        ctx: &egui::Context,
+        id: egui::Id,
+        command: String,
+        patch: Option<object_panel::ScenePatch>,
+    ) {
+        self.begin_control_change(id);
+        if let Some(pending) = &mut self.pending_control {
+            pending.command = command;
+        } else {
+            self.pending_control = Some(PendingControl { id, command, patch });
+        }
+        if !ctx.input(|input| input.pointer.any_down()) {
             self.flush_control_command();
         }
     }
 
     fn flush_control_command(&mut self) {
-        if let Some((_, command)) = self.pending_control.take() {
-            self.echo_command(&command);
+        if let Some(pending) = self.pending_control.take() {
+            self.echo_command(&pending.command);
+            if let Some(patch) = pending.patch {
+                self.record_scene_patch(patch);
+            }
         }
     }
 
@@ -1646,6 +1770,7 @@ impl AxmolApp {
             let response = ui.add(
                 egui::DragValue::new(&mut level)
                     .speed(((f64::from(max) - f64::from(min)) / 100.0).max(f64::MIN_POSITIVE))
+                    .update_while_editing(false)
                     .prefix("Isovalue "),
             );
             let action = ui
@@ -1702,117 +1827,6 @@ impl AxmolApp {
             applied.max,
         ));
         Ok(())
-    }
-
-    fn set_setting(&mut self, args: &[&str]) {
-        let [name, value] = *args else {
-            self.say("usage: set <name> <value>");
-            return;
-        };
-        if let Some(setting) = BondDisplaySetting::parse(name, value) {
-            match setting {
-                Ok(setting) => self.submit_quiet(Command::BondDisplay(setting)),
-                Err(error) => self.say(error),
-            }
-            return;
-        }
-        let Some(v) = value.parse::<f32>().ok().filter(|v| v.is_finite()) else {
-            self.say(format!("set {name}: expected a finite number"));
-            return;
-        };
-        self.apply_setting(name, v, true);
-    }
-
-    fn apply_setting(&mut self, name: &str, v: f32, report: bool) {
-        if self.set_surface_geometry_setting(name, v, report) {
-            return;
-        }
-        if let Some(appearance) = appearance::Appearance::setting(name, v) {
-            self.submit_quiet(Command::Appearance(appearance));
-            if report {
-                self.say(format!("set {name} = {v}"));
-            }
-            return;
-        }
-        let known = match name {
-            "stick_radius" => {
-                self.style.stick_radius = v;
-                true
-            }
-            "sphere_scale" => {
-                self.style.sphere_scale = v;
-                true
-            }
-            "line_width" => {
-                self.style.line_width = v;
-                true
-            }
-            "power" => {
-                self.style.power = v;
-                true
-            }
-            "fov" => {
-                self.cam.fov_deg = v.clamp(1.0, 120.0);
-                true
-            }
-            "surface_opacity" => {
-                if !(0.05..=1.0).contains(&v) {
-                    self.say("set surface_opacity: expected 0.05..=1.0");
-                    return;
-                }
-                if v < 1.0 && self.viewport.supports_surface_transparency() == Some(false) {
-                    self.say("surface transparency is unavailable on the active GPU adapter");
-                    return;
-                }
-                self.style.surface_opacity = v;
-                true
-            }
-            _ => false,
-        };
-        if known {
-            if report {
-                self.say(format!("set {name} = {v}"));
-            }
-            if matches!(name, "stick_radius" | "sphere_scale" | "line_width") {
-                self.invalidate_geometry();
-            } else {
-                self.dirty = true;
-            }
-        } else {
-            self.say(format!("unknown setting: {name}"));
-        }
-    }
-
-    fn set_surface_geometry_setting(&mut self, name: &str, value: f32, report: bool) -> bool {
-        let (setting, range, expected) = match name {
-            "surface_spacing" => (&mut self.style.surface_spacing, 0.25..=1.0, "0.25..=1.0 Å"),
-            "surface_dot_spacing" => (
-                &mut self.style.surface_dot_spacing,
-                0.5..=4.0,
-                "0.5..=4.0 Å",
-            ),
-            "gaussian_radius_scale" => (
-                &mut self.style.gaussian_radius_scale,
-                GAUSSIAN_SCALE_RANGE,
-                "0.25..=1.0",
-            ),
-            "gaussian_isovalue" => (
-                &mut self.style.gaussian_isovalue,
-                GAUSSIAN_ISO_RANGE,
-                "0.05..=0.95",
-            ),
-            _ => return false,
-        };
-        if range.contains(&value) {
-            *setting = value;
-            if report {
-                self.say(format!("set {name} = {value}"));
-            }
-            self.invalidate_geometry();
-        } else {
-            self.say(format!("set {name}: expected {expected}"));
-        }
-        true
     }
 
     fn invalidate_geometry(&mut self) {
@@ -1901,7 +1915,7 @@ impl AxmolApp {
             ui,
             "surface_opacity",
             self.style.surface_opacity,
-            0.05..=1.0,
+            0.0..=1.0,
             "surface_opacity",
             transparency_supported.unwrap_or(true),
         );
@@ -1929,15 +1943,22 @@ impl AxmolApp {
         label: &str,
         enabled: bool,
     ) {
-        let response = ui.add_enabled(enabled, egui::Slider::new(&mut value, range).text(label));
+        let response = ui.add_enabled(
+            enabled,
+            egui::Slider::new(&mut value, range)
+                .update_while_editing(false)
+                .text(label),
+        );
         if response.changed() {
-            self.apply_setting(setting, value, false);
-            self.log_control(&response, format!("set {setting} {value}"));
+            let setting =
+                settings::Setting::find(setting).expect("slider has a registered setting");
+            self.preview_setting(&response, setting, settings::Value::Number(value));
         }
     }
 
     fn view_controls(&mut self, ui: &mut egui::Ui) {
         ui.menu_button("View", |ui| {
+            ui.menu_button("Mouse Mode", |ui| self.mouse_mode_options(ui));
             ui.menu_button("Selection", |ui| {
                 if ui.button("Select all").clicked() {
                     self.submit(Command::Select(Selection::Expression("all")));
@@ -2034,6 +2055,10 @@ impl AxmolApp {
         let bounds = capture::pixel_bounds(resp.rect, scale);
         let layout = viewport::Layout::new(bounds, scale);
         let changed = self.viewport.set_layout(layout);
+        if changed {
+            self.cancel_atom_drag();
+            self.viewport_press = None;
+        }
         if layout.size.contains(&0) {
             self.viewport_drag = None;
             self.viewport_scrolling = false;
@@ -2045,6 +2070,7 @@ impl AxmolApp {
         let [w, h] = layout.size.map(|dim| dim as f32);
         let pointer_on_viewport = resp.contains_pointer() && ui.rect_contains_pointer(visible_rect);
         self.move_viewport_camera(ui, &resp, visible_rect, pointer_on_viewport);
+        self.refresh_atom_preview(ui, h);
         if pointer_on_viewport && resp.secondary_clicked() {
             let action = if self.measure_pick.is_some() {
                 "cancel"
@@ -2063,15 +2089,37 @@ impl AxmolApp {
         if frame_changed || self.sele.needs_redraw {
             self.prepare_backbone();
             if let Some(molecule) = &self.mol {
+                let preview = self
+                    .atom_drag
+                    .as_ref()
+                    .and_then(atom_move::AtomDrag::preview);
                 let additional: Vec<_> = self
                     .other_objects
                     .iter()
                     .filter(|entry| self.object_tree.visible(entry.file.node))
                     .map(desktop_scene::ObjectWorkspace::render_object)
+                    .map(|view| {
+                        preview
+                            .and_then(|preview| preview.for_node(view.node))
+                            .map_or(view, |preview| preview.render_object(view))
+                    })
                     .collect();
-                let frame = viewport::Frame {
-                    active_node: self.loaded.as_ref().map_or(0, |file| file.node),
+                let active_node = self.loaded.as_ref().map_or(0, |file| file.node);
+                let active = viewport::RenderObject {
+                    node: active_node,
                     molecule,
+                    style: &self.style,
+                    backbone: self
+                        .backbone
+                        .as_ref()
+                        .and_then(|result| result.as_ref().ok()),
+                };
+                let active = preview
+                    .and_then(|preview| preview.for_node(active_node))
+                    .map_or(active, |preview| preview.render_object(active));
+                let frame = viewport::Frame {
+                    active_node,
+                    molecule: active.molecule,
                     active_visible,
                     camera: &self.cam,
                     style: &self.style,
@@ -2079,10 +2127,7 @@ impl AxmolApp {
                     overlay: overlay.as_ref(),
                     volume: self.volume.as_ref(),
                     additional: &additional,
-                    backbone: self
-                        .backbone
-                        .as_ref()
-                        .and_then(|result| result.as_ref().ok()),
+                    backbone: active.backbone,
                 };
                 if let Some(error) = self.viewport.render(
                     ui.ctx(),
@@ -2138,7 +2183,9 @@ impl AxmolApp {
             }
         }
 
-        if pointer_on_viewport
+        self.request_atom_pick(layout, [w, h]);
+        if self.atom_drag.is_none()
+            && pointer_on_viewport
             && resp.clicked_by(egui::PointerButton::Primary)
             && let Some(pos) = resp.interact_pointer_pos()
             && let Some(pick) = self.viewport.click(layout, pos)
@@ -2146,12 +2193,18 @@ impl AxmolApp {
             self.on_pick(pick, w, h);
         }
         while let Some(pick) = self.viewport.poll_pick(ui.ctx()) {
-            self.on_pick(pick, w, h);
+            if self.atom_drag.is_some() {
+                self.receive_atom_pick(pick, [w, h]);
+            } else {
+                self.on_pick(pick, w, h);
+            }
         }
+        self.refresh_atom_preview(ui, h);
         let visible = capture::pixel_bounds(visible_rect, scale);
         let ready = !redraw
             && !self.dirty
             && !self.sele.needs_redraw
+            && self.atom_drag.is_none()
             && !self.viewport.surface_status_pending();
         self.capture_viewport(ui.painter(), first, visible, ready);
         if self.dirty || self.sele.needs_redraw {
@@ -2204,6 +2257,7 @@ impl AxmolApp {
         visible_rect: egui::Rect,
         pointer_on_viewport: bool,
     ) {
+        self.capture_drag_button(ui, response, visible_rect);
         let (has_pointer, wheel_moved, scroll) = ui.input(|input| {
             let wheel_moved = input.events.iter().any(|event| {
                 matches!(
@@ -2221,6 +2275,11 @@ impl AxmolApp {
             )
         });
         let pointer_on_viewport = pointer_on_viewport && has_pointer;
+        if self.update_atom_drag(ui, response, visible_rect, pointer_on_viewport) {
+            self.viewport_scrolling = false;
+            self.finish_camera_gestures(false, false);
+            return;
+        }
         self.move_viewport_drag(ui, response, visible_rect, pointer_on_viewport);
 
         // egui smooths wheel input over several frames. Do not pick up a tail from the log
@@ -2229,16 +2288,54 @@ impl AxmolApp {
         let scrolling =
             self.viewport_scrolling && response.hovered() && scroll.abs() > f32::EPSILON;
         if scrolling {
-            let zoom = (self.cam.zoom * (1.0 + scroll * 0.002)).clamp(0.05, 50.0);
-            if zoom.to_bits() != self.cam.zoom.to_bits() {
-                self.cam.zoom = zoom;
-                self.pending_zoom = Some(zoom);
-                self.dirty = true;
-            }
+            self.preview_zoom(1.0 + scroll * 0.002);
         }
-        self.finish_camera_gestures(self.viewport_drag.is_some(), scrolling);
-        if self.pending_zoom.is_some() {
+        let zoom_drag = self
+            .viewport_drag
+            .as_ref()
+            .is_some_and(|drag| drag.action == DragAction::Zoom);
+        self.finish_camera_gestures(self.viewport_drag.is_some(), scrolling || zoom_drag);
+        if scrolling && self.pending_zoom.is_some() {
             ui.ctx().request_repaint();
+        }
+    }
+
+    fn capture_drag_button(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        visible: egui::Rect,
+    ) {
+        if ui.input(|input| !input.focused || input.key_pressed(egui::Key::Escape)) {
+            self.viewport_press = None;
+            return;
+        }
+        if let Some((pos, button, modifiers)) = ui.input(|input| {
+            input.events.iter().rev().find_map(|event| match event {
+                egui::Event::PointerButton {
+                    pos,
+                    button,
+                    modifiers,
+                    pressed: true,
+                } => Some((*pos, *button, *modifiers)),
+                _ => None,
+            })
+        }) {
+            self.viewport_press = visible
+                .contains(pos)
+                .then(|| self.mouse_mode.drag(button, modifiers))
+                .flatten()
+                .filter(|_| ui.ctx().layer_id_at(pos) == Some(response.layer_id))
+                .map(|action| (button, action));
+        }
+    }
+
+    fn preview_zoom(&mut self, factor: f32) {
+        let zoom = (self.cam.zoom * factor).clamp(0.05, 50.0);
+        if zoom.to_bits() != self.cam.zoom.to_bits() {
+            self.cam.zoom = zoom;
+            self.pending_zoom = Some(zoom);
+            self.dirty = true;
         }
     }
 
@@ -2249,25 +2346,28 @@ impl AxmolApp {
         visible_rect: egui::Rect,
         pointer_on_viewport: bool,
     ) {
-        use egui::PointerButton::{Primary, Secondary};
-
         let pointer = response
             .interact_pointer_pos()
             .filter(|_| pointer_on_viewport);
-        if let Some(button) = [Secondary, Primary]
-            .into_iter()
-            .find(|&button| response.drag_started_by(button))
+        if let Some((button, action)) = self
+            .viewport_press
+            .take_if(|(button, _)| response.drag_started_by(*button))
         {
             // Include movement before egui distinguished a drag from a click.
             let previous = pointer
                 .zip(response.total_drag_delta())
                 .map(|(pos, delta)| pos - delta);
-            self.viewport_drag = Some(ViewportDrag { button, previous });
+            self.viewport_drag = Some(ViewportDrag {
+                button,
+                action,
+                previous,
+            });
         }
         let Some(drag) = self.viewport_drag.as_mut() else {
             return;
         };
         let button = drag.button;
+        let action = drag.action;
         let previous = std::mem::replace(&mut drag.previous, pointer);
         if !response.dragged_by(button) {
             self.viewport_drag = None;
@@ -2282,23 +2382,30 @@ impl AxmolApp {
         }) else {
             return;
         };
-        if button == Secondary {
-            let delta = (pointer - previous) * ui.pixels_per_point();
-            let offset = [self.cam.pan[0] + delta.x, self.cam.pan[1] + delta.y];
-            if self.execute(Command::Pan(offset)).is_ok() {
-                self.pending_pan = Some(offset);
+        match action {
+            DragAction::Pan => {
+                let delta = (pointer - previous) * ui.pixels_per_point();
+                let offset = [self.cam.pan[0] + delta.x, self.cam.pan[1] + delta.y];
+                if self.execute(Command::Pan(offset)).is_ok() {
+                    self.pending_pan = Some(offset);
+                }
             }
-        } else {
-            let rect = response.rect;
-            let center = rect.center();
-            let radius = 0.45 * rect.width().min(rect.height());
-            if self.cam.orbit(
-                ((previous - center) / radius).into(),
-                ((pointer - center) / radius).into(),
-            ) {
-                self.pending_orientation = Some(self.cam.axes);
-                self.dirty = true;
+            DragAction::Zoom => {
+                self.preview_zoom(((pointer.y - previous.y) / 400.0).exp());
             }
+            DragAction::Rotate => {
+                let rect = response.rect;
+                let center = rect.center();
+                let radius = 0.45 * rect.width().min(rect.height());
+                if self.cam.orbit(
+                    ((previous - center) / radius).into(),
+                    ((pointer - center) / radius).into(),
+                ) {
+                    self.pending_orientation = Some(self.cam.axes);
+                    self.dirty = true;
+                }
+            }
+            DragAction::MoveAtoms => {}
         }
     }
 
@@ -2456,18 +2563,38 @@ impl AxmolApp {
 
 /// Normalises desktop-only slash and dot shortcuts before shared parsing.
 fn normalize_selection(expr: &str) -> String {
+    let expr = expr.trim();
     let mut out = String::with_capacity(expr.len() + 8);
     // PyMOL lets you omit the subject of a distance predicate: `within 4 of
     // chain A` means `all within 4 of chain A`. The crate's grammar requires
     // one, so supply it.
-    let lower = expr.trim_start().to_ascii_lowercase();
+    let lower = expr.to_ascii_lowercase();
     // Only `within` takes an omitted subject; the crate (like PyMOL) parses
     // `around` as a postfix operator: `chain A around 5`.
-    let implicit = lower.starts_with("within ") || lower.starts_with("not within ");
-    if implicit && !lower.starts_with("all ") {
+    let expr = if lower.starts_with("not within ") {
+        out.push_str("not all");
+        &expr[4..]
+    } else if lower.starts_with("within ") {
         out.push_str("all");
-    }
-    for tok in expr.split_whitespace() {
+        expr
+    } else {
+        expr
+    };
+    let mut quoted = false;
+    let mut escaped = false;
+    let tokens = expr.split(|ch: char| {
+        if escaped {
+            escaped = false;
+            return false;
+        }
+        match ch {
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            _ => {}
+        }
+        !quoted && ch.is_whitespace()
+    });
+    for tok in tokens.filter(|tok| !tok.is_empty()) {
         if !out.is_empty() {
             out.push(' ');
         }
@@ -2561,12 +2688,13 @@ impl eframe::App for AxmolApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.handle_edit_actions(ui.ctx());
         let native = self.has_native_menu();
         if !native {
             self.fallback_menu(ui);
         }
         self.draw_sidebar(ui);
-        self.draw_object_panel(ui);
+        self.draw_viewport_side_panels(ui);
 
         self.draw_appearance_window(ui.ctx());
         self.draw_sequence_panel(ui);
@@ -2577,7 +2705,7 @@ impl eframe::App for AxmolApp {
         }
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         if let Some(menu) = &self.native_menu {
-            menu.sync(self);
+            menu.sync(self, ui.ctx());
         }
     }
 
@@ -2604,6 +2732,7 @@ impl AxmolApp {
     fn fallback_menu(&mut self, ui: &mut egui::Ui) {
         egui::Panel::top("fallback_menu").show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
+                self.fallback_edit_menu(ui);
                 ui.menu_button("Panels", |ui| {
                     let mut open = self.object_panel.open;
                     if ui.checkbox(&mut open, "Objects").changed() {
@@ -2646,19 +2775,6 @@ impl AxmolApp {
         }
         panel.show(ui, |ui| {
             egui::Panel::bottom("console_input").show(ui, |ui| {
-                if self.imports_pending() || self.viewport.molecular_surface_pending() {
-                    ui.horizontal(|ui| {
-                        ui.label(if self.imports_pending() {
-                            "Importing…"
-                        } else {
-                            "Preparing surface…"
-                        });
-                        if ui.button("Cancel").clicked() {
-                            self.submit(Command::Jobs(true));
-                            ui.ctx().request_repaint();
-                        }
-                    });
-                }
                 if let Some(command) = self.console.show(ui, self.object_tree.nodes()) {
                     self.run_command(&command);
                     ui.ctx().request_repaint();
@@ -2669,9 +2785,7 @@ impl AxmolApp {
                 .auto_shrink([false, false])
                 .stick_to_bottom(true)
                 .show(ui, |ui| {
-                    for line in &self.log {
-                        ui.add(egui::Label::new(console::log_text(ui, line)).selectable(true));
-                    }
+                    console::show_log(ui, &self.log);
                 });
         });
         if let Some(size) = Self::resized_panel(ui, "console") {
@@ -3058,6 +3172,7 @@ mod viewport_input_tests {
                 .all(|panel| !initial.contains(panel.title()))
         );
         assert!(initial.contains("command · Tab to complete"));
+        assert!(!initial.contains("Mouse"));
         assert!(!initial.contains("AXMol"));
         assert!(!initial.contains("Secondary structure"));
         assert!(initial.iter().all(|line| !line.starts_with("5684 atoms,")));
@@ -3077,6 +3192,7 @@ mod viewport_input_tests {
         app.sidebar_panel = None;
         let fallback = draw(&mut app, false);
         assert!(fallback.contains("Panels"));
+        assert!(!fallback.contains("Mouse"));
         assert!(!fallback.contains("Secondary structure"));
     }
 
@@ -3487,7 +3603,56 @@ mod viewport_input_tests {
     }
 
     #[test]
-    fn secondary_drag_pans_the_whole_viewport_and_logs_the_final_offset() {
+    fn right_drag_zooms_and_alt_left_drag_pans() {
+        use egui::{Event, Modifiers, PointerButton};
+
+        let mut app = AxmolApp::new_empty(None, Vec::new(), None, std::sync::Arc::default());
+        let context = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 200.0));
+        let start = screen.center();
+        let end = start + egui::vec2(24.0, 17.0);
+        for (button, modifiers) in [
+            (PointerButton::Secondary, Modifiers::NONE),
+            (PointerButton::Primary, Modifiers::ALT),
+        ] {
+            let event = |pos, pressed| Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers,
+            };
+            let mut draw = |events| {
+                let input = egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                };
+                context
+                    .run_ui(input, |ui| app.draw_viewport(ui))
+                    .drop_without_applying_deltas();
+            };
+            draw(vec![Event::PointerMoved(start)]);
+            draw(vec![event(start, true)]);
+            draw(vec![Event::PointerMoved(end)]);
+            draw(vec![event(end, false)]);
+        }
+        assert!(app.cam.zoom > 1.0);
+        assert_eq!(
+            app.cam.pan.map(f32::to_bits),
+            [24.0_f32, 17.0].map(f32::to_bits)
+        );
+        let commands: Vec<_> = app
+            .log
+            .iter()
+            .filter(|line| line.starts_with("> "))
+            .collect();
+        assert_eq!(commands.len(), 2);
+        assert!(commands[0].starts_with("> zoom "));
+        assert_eq!(commands[1], "> pan 24 17");
+    }
+
+    #[test]
+    fn middle_drag_pans_the_whole_viewport_and_logs_the_final_offset() {
         use std::sync::Arc;
 
         let mut app = AxmolApp::new(None, Vec::new(), None, Arc::default());
@@ -3499,7 +3664,7 @@ mod viewport_input_tests {
         let finish = start + egui::vec2(24.0, -17.0);
         let press = |pos, pressed| egui::Event::PointerButton {
             pos,
-            button: egui::PointerButton::Secondary,
+            button: egui::PointerButton::Middle,
             pressed,
             modifiers: egui::Modifiers::NONE,
         };

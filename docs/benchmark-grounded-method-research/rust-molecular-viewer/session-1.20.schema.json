@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AXMol session payload 1.20",
+  "type": "object",
+  "properties": {
+    "schema_major": {"const":1},
+    "schema_minor": {"const":20},
+    "required_features": {
+      "enum":[
+        ["object_tree","display_controls"],
+        ["object_tree","scene_measurements","display_controls"],
+        ["object_tree","label_style","display_controls"],
+        ["object_tree","label_style","scene_measurements","display_controls"],
+        ["object_tree","label_content","display_controls"],
+        ["object_tree","label_content","scene_measurements","display_controls"],
+        ["object_tree","label_content","label_style","display_controls"],
+        ["object_tree","label_content","label_style","scene_measurements","display_controls"]
+      ]
+    },
+    "active_source": {"$ref":"session-1.6.schema.json#/$defs/node_id"},
+    "tree": {
+      "type":"array", "minItems":1, "maxItems":4096,
+      "items":{"$ref":"#/$defs/node"},
+      "contains":{"anyOf":[
+        {"required":["labels_hidden"]},
+        {"required":["representations"],"properties":{"representations":{"required":["surface"]}}}
+      ]}
+    },
+    "sources": {
+      "type":"array", "minItems":1, "maxItems":4096,
+      "items":{"$ref":"session-1.6.schema.json#/$defs/source"}
+    },
+    "scene_measurements": {
+      "type":"object", "minProperties":1, "maxProperties":1024,
+      "propertyNames":{"pattern":"^[a-zA-Z0-9_-]{1,64}$"},
+      "additionalProperties":{"$ref":"session-1.9.schema.json#/$defs/measurement"}
+    }
+  },
+  "required": ["schema_major", "schema_minor", "required_features", "active_source", "tree", "sources"],
+  "allOf":[
+    {
+      "if":{"properties":{"required_features":{"contains":{"const":"label_content"}}}},
+      "then":{"properties":{"tree":{"contains":{"required":["label_content"]}}}},
+      "else":{"properties":{"tree":{"not":{"contains":{"required":["label_content"]}}}}}
+    },
+    {
+      "if":{"properties":{"required_features":{"contains":{"const":"scene_measurements"}}}},
+      "then":{"required":["scene_measurements"]},
+      "else":{"not":{"required":["scene_measurements"]}}
+    },
+    {
+      "if":{"properties":{"required_features":{"contains":{"const":"label_style"}}}},
+      "then":{"properties":{"tree":{"contains":{"required":["label_style"]}}}},
+      "else":{"properties":{"tree":{"not":{"contains":{"required":["label_style"]}}}}}
+    }
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "node": {
+      "type":"object",
+      "properties": {
+        "id":{"$ref":"session-1.6.schema.json#/$defs/node_id"},
+        "name":{"type":"string", "minLength":1, "maxLength":240},
+        "parent":{"anyOf":[{"type":"null"},{"$ref":"session-1.6.schema.json#/$defs/node_id"}]},
+        "group":{"type":"boolean"},
+        "visible":{"type":"boolean"},
+        "label":{"type":"boolean"},
+        "labels_hidden":{"const":true},
+        "label_content":{
+          "enum":["residues","chains","atom-name","element","residue-name","residue-code","residue-id","chain-id",
+                  "b-factor","occupancy","vdw-radius","atom-id","atom-index"]
+        },
+        "label_style":{"$ref":"#/$defs/label_style"},
+        "palette":{
+          "oneOf":[
+            {"enum":["element","chain"]},
+            {
+              "type":"object",
+              "properties":{"solid":{"type":"array", "minItems":3, "maxItems":3, "items":{"type":"number", "minimum":0, "maximum":1}}},
+              "required":["solid"], "additionalProperties":false
+            }
+          ]
+        },
+        "representations":{
+          "type":"object",
+          "propertyNames":{"enum":["sticks","spheres","lines","cartoon","ribbon","surface","putty","water_dots"]},
+          "additionalProperties":{"type":"boolean"}
+        }
+      },
+      "allOf":[
+        {
+          "if":{"properties":{"group":{"const":true}}},
+          "then":{
+            "properties":{"label":{"const":false}},
+            "not":{"anyOf":[{"required":["palette"]},{"required":["representations"]},{"required":["label_style"]},{"required":["label_content"]},{"required":["labels_hidden"]}]}
+          }
+        },
+        {
+          "if":{"required":["labels_hidden"]},
+          "then":{"anyOf":[{"required":["label"],"properties":{"label":{"const":true}}},{"required":["label_content"]}]}
+        }
+      ],
+      "required":["id","name","parent","group","visible"],
+      "additionalProperties":false
+    },
+    "rgb": {
+      "type":"array", "minItems":3, "maxItems":3,
+      "items":{"type":"number","minimum":0,"maximum":1}
+    },
+    "label_style": {
+      "type":"object",
+      "properties":{
+        "font":{"enum":["sans","monospace"]},
+        "size":{"anyOf":[{"type":"null"},{"type":"number","minimum":6,"maximum":32}]},
+        "color":{"$ref":"#/$defs/rgb"},
+        "leader":{"type":"boolean"},
+        "leader_color":{"$ref":"#/$defs/rgb"},
+        "leader_width":{"type":"number","minimum":0.5,"maximum":4},
+        "offset":{
+          "type":"array", "minItems":2, "maxItems":2,
+          "items":{"type":"number","minimum":-80,"maximum":80}
+        }
+      },
+      "required":["font","size","color","leader","leader_color","leader_width","offset"],
+      "additionalProperties":false
+    }
+  }
+}

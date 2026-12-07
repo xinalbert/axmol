@@ -1,14 +1,25 @@
 //! Docked scene controls and the shared desktop scene commands.
 
-use std::collections::{HashSet, VecDeque};
+mod display;
+mod status;
+
+pub(super) use display::DisplayCommand;
+
+use std::{collections::HashSet, mem};
 
 use crate::{
     AxmolApp, Color, Command, LoadedFile, Molecule, Representation, Selection, Style,
-    labels::LabelContent,
+    command::SceneTarget,
+    edit_history::{EditHistory, HistoryAction, PatchSize},
+    labels::{LabelAction, LabelCommand, LabelContent},
+    object_panel::display::DisplayAction,
     object_tree::{LabelFont, LabelStyle, LabelStyleProperty, Node, NodeId, ObjectTree, Palette},
     representation::Backbone,
+    saved_selection::{
+        AtomLabel, AtomLabelContent, LabelPatch, SavedSelectionPatch, SelectionState,
+    },
     selection_ui::PickMode,
-    view_edit::scoped_representation_mask,
+    view_edit::{default_surface_mask, scoped_representation_mask},
 };
 
 const HELP: &[&str] = &[
@@ -17,11 +28,10 @@ const HELP: &[&str] = &[
     "scene group NAME / scene rename ID NAME / scene ungroup ID",
     "scene move ID GROUP|root / scene before ID SIBLING / scene focus ID",
     "scene show ID / scene hide ID / scene fit",
-    "scene atoms ID show|hide hydrogens|water   change atom visibility",
-    "scene color ID COLOR   named color, RGB (0..1), element or chain",
-    "scene repr ID show|hide sticks|spheres|lines|cartoon|ribbon|putty|water_dots",
-    "scene label ID ...   label objects, residues, chains or atoms (help scene label)",
-    "scene undo   undo the last scene edit",
+    "show sticks, #ID / hide hydrogens, #ID   edit an object's or group's display (help show)",
+    "color cyan, #ID   color an object or group (help color)",
+    "label residues [, TARGET]   label objects or the current selection (help label)",
+    "scene undo | scene redo   undo or redo a scene edit",
 ];
 const ACTION_WIDTH: f32 = 15.0;
 const ROW_HEIGHT: f32 = 17.0;
@@ -35,6 +45,7 @@ const LABEL_HELP: &[&str] = &[
     "        b-factor, occupancy, vdw-radius, atom-id, atom-index",
     "Residues and chains use one label per group. Atom index is one-based in the current record.",
     "scene label ID style font sans|mono | size POINTS | color COLOR",
+    "scene label ID style background none|COLOR (help label style)",
     "scene label ID style line show|hide | line-color COLOR | line-width POINTS",
     "scene label ID style offset X Y | reset",
     "Size 6–32 pt, line width 0.5–4 pt, offsets -80 to 80 pt. Positive offsets move right and down.",
@@ -45,11 +56,12 @@ const LABEL_HELP: &[&str] = &[
 ];
 
 const ATOM_VISIBILITY_HELP: &[&str] = &[
-    "scene atoms ID show|hide hydrogens|water",
-    "Change atom visibility on one object or every molecular object in a group.",
+    "show|hide hydrogens|water [, TARGET]",
+    "Targets: active (default), all, sele, a named selection, #ID, or an object or group name.",
     "Hydrogens matches atoms with atomic number 1. Water matches every atom in a recognized water residue.",
-    "Water dots follow water atom visibility. Use scene repr ID show|hide water_dots to control the water-dot representation.",
-    "Examples: scene atoms 1 hide hydrogens, scene atoms 2 show water",
+    "Water dots follow water atom visibility. Use show|hide water_dots, #ID to change the representation.",
+    "hide hydrogens, #1",
+    "show water, #2",
 ];
 
 #[derive(Clone, Copy)]
@@ -70,11 +82,12 @@ pub(super) enum SceneCommand<'a> {
     LabelBy(NodeId, LabelContent),
     LabelClear(NodeId),
     LabelStyle(NodeId, LabelStyleProperty),
-    Color(NodeId, Palette),
+    Color(SceneTarget<'a>, Palette),
     Representation(NodeId, Representation, bool),
     AtomVisibility(NodeId, AtomCategory, bool),
     Fit,
     Undo,
+    Redo,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,6 +97,16 @@ pub(super) enum AtomCategory {
 }
 
 impl AtomCategory {
+    const ALL: [(Self, &'static str); 2] = [(Self::Hydrogens, "Hydrogens"), (Self::Water, "Water")];
+
+    fn parse(name: &str) -> Option<Self> {
+        match name {
+            "hydrogen" | "hydrogens" => Some(Self::Hydrogens),
+            "water" | "waters" => Some(Self::Water),
+            _ => None,
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::Hydrogens => "hydrogens",
@@ -101,7 +124,7 @@ impl AtomCategory {
 
 impl<'a> SceneCommand<'a> {
     pub(super) fn console_text(self) -> String {
-        use crate::command::{palette_text, rgb_text, show_hide};
+        use crate::command::{palette_text, show_hide};
         let action = match self {
             Self::List => "list".into(),
             Self::Panel(show) => format!("panel {}", show_hide(show)),
@@ -120,29 +143,25 @@ impl<'a> SceneCommand<'a> {
             Self::LabelBy(id, content) => format!("label {id} by {}", content.name()),
             Self::LabelClear(id) => format!("label {id} clear"),
             Self::LabelStyle(id, property) => {
-                let property = match property {
-                    LabelStyleProperty::Reset => "reset".into(),
-                    LabelStyleProperty::Font(font) => format!("font {}", font.name()),
-                    LabelStyleProperty::Size(size) => format!("size {size}"),
-                    LabelStyleProperty::Color(rgb) => format!("color {}", rgb_text(rgb)),
-                    LabelStyleProperty::Leader(show) => format!("line {}", show_hide(show)),
-                    LabelStyleProperty::LeaderColor(rgb) => {
-                        format!("line-color {}", rgb_text(rgb))
-                    }
-                    LabelStyleProperty::LeaderWidth(width) => format!("line-width {width}"),
-                    LabelStyleProperty::Offset([x, y]) => format!("offset {x} {y}"),
-                };
-                format!("label {id} style {property}")
+                format!("label {id} style {}", property.console_text())
             }
-            Self::Color(id, palette) => format!("color {id} {}", palette_text(palette)),
+            Self::Color(target, palette) => {
+                return format!("color {}, {}", palette_text(palette), target.console_text());
+            }
             Self::Representation(id, kind, show) => {
-                format!("repr {id} {} {}", show_hide(show), kind.name())
+                return DisplayCommand::representation(SceneTarget::Node(id), kind, show)
+                    .console_text();
             }
             Self::AtomVisibility(id, category, show) => {
-                format!("atoms {id} {} {}", show_hide(show), category.name())
+                return DisplayCommand::new(
+                    SceneTarget::Node(id),
+                    DisplayAction::Atoms(category, show),
+                )
+                .console_text();
             }
             Self::Fit => "fit".into(),
             Self::Undo => "undo".into(),
+            Self::Redo => "redo".into(),
         };
         format!("scene {action}")
     }
@@ -153,6 +172,7 @@ impl<'a> SceneCommand<'a> {
             "" | "list" if rest.is_empty() => return Ok(Self::List),
             "group" => return Ok(Self::Group(unquote(rest))),
             "undo" if rest.is_empty() => return Ok(Self::Undo),
+            "redo" if rest.is_empty() => return Ok(Self::Redo),
             "fit" if rest.is_empty() => return Ok(Self::Fit),
             "panel" => {
                 let (action, value) = split_word(rest);
@@ -185,28 +205,13 @@ impl<'a> SceneCommand<'a> {
             ),
             "before" => Self::Before(id, parse_id(rest)?),
             "label" => return Self::parse_label(id, rest),
-            "color" => {
-                if rest.is_empty() {
-                    return Err("usage: scene color ID COLOR".into());
-                }
-                let palette = match Color::parse(rest)? {
-                    Color::Element => Palette::Element,
-                    Color::Chain => Palette::Chain,
-                    Color::Grey => Palette::Solid([0.75; 3]),
-                    Color::Solid { rgb, .. } => Palette::Solid(rgb),
-                    Color::Scalar(..) => {
-                        return Err("scene color supports a solid color, element or chain".into());
-                    }
-                };
-                Self::Color(id, palette)
-            }
+            "color" => Self::Color(SceneTarget::Node(id), parse_palette(Color::parse(rest)?)?),
             "repr" => {
                 let (flag, name) = split_word(rest);
-                let kind = tree_representations()
+                let kind = Representation::ALL
+                    .into_iter()
                     .find(|kind| kind.name() == name)
-                    .ok_or(
-                        "scene repr supports sticks, spheres, lines, cartoon, ribbon, putty or water_dots",
-                    )?;
+                    .ok_or("unknown scene representation; use help show")?;
                 Self::Representation(id, kind, display_flag(flag)?)
             }
             "atoms" => {
@@ -215,13 +220,8 @@ impl<'a> SceneCommand<'a> {
                 if !trailing.is_empty() {
                     return Err("usage: scene atoms ID show|hide hydrogens|water".into());
                 }
-                let category = match name {
-                    "hydrogen" | "hydrogens" => AtomCategory::Hydrogens,
-                    "water" | "waters" => AtomCategory::Water,
-                    _ => {
-                        return Err("usage: scene atoms ID show|hide hydrogens|water".into());
-                    }
-                };
+                let category = AtomCategory::parse(name)
+                    .ok_or("usage: scene atoms ID show|hide hydrogens|water")?;
                 Self::AtomVisibility(id, category, display_flag(flag)?)
             }
             "focus" if rest.is_empty() => Self::Focus(id),
@@ -251,9 +251,28 @@ impl<'a> SceneCommand<'a> {
     }
 }
 
-fn parse_label_style_property(arguments: &str) -> Result<LabelStyleProperty, String> {
+impl LabelStyleProperty {
+    pub(super) fn console_text(self) -> String {
+        use crate::command::{rgb_text, show_hide};
+
+        match self {
+            Self::Reset => "reset".into(),
+            Self::Font(font) => format!("font {}", font.name()),
+            Self::Size(size) => format!("size {size}"),
+            Self::Color(rgb) => format!("color {}", rgb_text(rgb)),
+            Self::Background(None) => "background none".into(),
+            Self::Background(Some(rgb)) => format!("background {}", rgb_text(rgb)),
+            Self::Leader(show) => format!("line {}", show_hide(show)),
+            Self::LeaderColor(rgb) => format!("line-color {}", rgb_text(rgb)),
+            Self::LeaderWidth(width) => format!("line-width {width}"),
+            Self::Offset([x, y]) => format!("offset {x} {y}"),
+        }
+    }
+}
+
+pub(super) fn parse_label_style_property(arguments: &str) -> Result<LabelStyleProperty, String> {
     let (property, value) = split_word(arguments);
-    let usage = || "invalid label style option or value; use help scene label".to_owned();
+    let usage = || "invalid label style option or value; use help label style".to_owned();
     let parse_number = |value: &str| {
         value
             .parse::<f32>()
@@ -283,12 +302,16 @@ fn parse_label_style_property(arguments: &str) -> Result<LabelStyleProperty, Str
             .ok_or_else(usage),
         "size" if split_word(value).1.is_empty() => {
             let size = parse_number(value)?;
-            (6.0..=32.0)
+            LabelStyle::SIZE_RANGE
                 .contains(&size)
                 .then_some(LabelStyleProperty::Size(size))
                 .ok_or_else(usage)
         }
         "color" if !value.is_empty() => parse_color(value).map(LabelStyleProperty::Color),
+        "background" if value.eq_ignore_ascii_case("none") => {
+            Ok(LabelStyleProperty::Background(None))
+        }
+        "background" => parse_color(value).map(|rgb| LabelStyleProperty::Background(Some(rgb))),
         "line" => display_flag(value).map(LabelStyleProperty::Leader),
         "line-color" if !value.is_empty() => {
             parse_color(value).map(LabelStyleProperty::LeaderColor)
@@ -341,10 +364,16 @@ fn display_flag(text: &str) -> Result<bool, String> {
     }
 }
 
-fn tree_representations() -> impl Iterator<Item = Representation> {
-    Representation::ALL
-        .into_iter()
-        .filter(|kind| *kind != Representation::Surface)
+pub(super) fn parse_palette(color: Color<'_>) -> Result<Palette, String> {
+    Ok(match color {
+        Color::Element => Palette::Element,
+        Color::Chain => Palette::Chain,
+        Color::Grey => Palette::Solid([0.75; 3]),
+        Color::Solid { rgb, .. } => Palette::Solid(rgb),
+        Color::Scalar(..) => {
+            return Err("use a named color, RGB, element or chain for this target".into());
+        }
+    })
 }
 
 pub(super) struct ObjectPanel {
@@ -352,6 +381,7 @@ pub(super) struct ObjectPanel {
     width: Option<u16>,
     collapsed: HashSet<NodeId>,
     name_edit: Option<NameEdit>,
+    label_style_target: Option<NodeId>,
 }
 
 impl Default for ObjectPanel {
@@ -361,27 +391,44 @@ impl Default for ObjectPanel {
             width: None,
             collapsed: HashSet::new(),
             name_edit: None,
+            label_style_target: None,
         }
     }
 }
 
 struct NameEdit {
-    id: Option<NodeId>,
+    action: NameEditAction,
     text: String,
     focus: bool,
 }
 
-#[derive(Default)]
-pub(super) struct SceneHistory {
-    patches: VecDeque<ScenePatch>,
-    bytes: usize,
+enum NameEditAction {
+    Group,
+    Rename(NodeId),
+    SaveSelection,
 }
 
+pub(super) type SceneHistory = EditHistory<ScenePatch>;
+
 #[derive(Default)]
-struct ScenePatch {
+pub(super) struct ScenePatch {
     tree: Option<ObjectTree>,
     objects: Vec<ObjectPatch>,
     measurement: Option<(String, Option<crate::measurement::SceneMeasurement>)>,
+    selection_labels: LabelPatch,
+    saved_selection: Option<SavedSelectionPatch>,
+    object_labels: Vec<(NodeId, bool)>,
+    label_styles: Vec<(NodeId, LabelStyle)>,
+    setting: Option<crate::settings::SettingPatch>,
+}
+
+impl ScenePatch {
+    pub(super) fn setting(setting: crate::settings::SettingPatch) -> Self {
+        Self {
+            setting: Some(setting),
+            ..Self::default()
+        }
+    }
 }
 
 enum ObjectPatch {
@@ -409,13 +456,204 @@ enum ObjectPatch {
     },
 }
 
+impl ObjectPatch {
+    fn target(&self) -> (NodeId, usize, bool) {
+        match self {
+            Self::Color {
+                id, record, scoped, ..
+            }
+            | Self::Representation {
+                id, record, scoped, ..
+            } => (*id, *record, *scoped),
+            Self::AtomVisibility { id, record, .. } => (*id, *record, true),
+        }
+    }
+
+    fn exchange(
+        &mut self,
+        node: &mut Node,
+        view: Option<ObjectView<'_>>,
+        document: &crate::Document,
+        gpu: bool,
+    ) {
+        let view = view.and_then(|view| view.file.active.map(|(record, _)| (view, record)));
+        match self {
+            Self::Color {
+                record,
+                palette,
+                colors,
+                explicit,
+                ..
+            } => {
+                mem::swap(&mut node.palette, palette);
+                if let Some((view, active)) = view {
+                    if *record == active {
+                        mem::swap(&mut view.molecule.color, colors);
+                        mem::swap(&mut view.molecule.explicit_color, explicit);
+                    } else {
+                        colors.clone_from(&view.molecule.color);
+                        explicit.clone_from(&view.molecule.explicit_color);
+                        if let Some(palette) = node.palette {
+                            palette.apply(view.molecule);
+                        } else {
+                            view.molecule.color_cpk();
+                            view.molecule.explicit_color.fill(false);
+                        }
+                        *record = active;
+                    }
+                }
+            }
+            Self::Representation {
+                record,
+                kind,
+                previous,
+                enabled,
+                mask,
+                ..
+            } => {
+                *previous = if let Some(show) = *previous {
+                    node.representations.insert(*kind, show)
+                } else {
+                    node.representations.remove(kind)
+                };
+                if let Some((mut view, active)) = view {
+                    let (next_show, next_mask) = if *record == active {
+                        (*enabled, mask.take())
+                    } else if let Some(&show) = node.representations.get(kind) {
+                        let mask = if *kind == Representation::Surface && show {
+                            default_surface_mask(view.molecule)
+                        } else {
+                            None
+                        };
+                        (show, mask)
+                    } else {
+                        view.default_representation(*kind, document, gpu)
+                    };
+                    *enabled = view.style.representation(*kind);
+                    *mask = mem::replace(
+                        &mut view.molecule.representation_masks[*kind as usize],
+                        next_mask,
+                    );
+                    *record = active;
+                    view.style.set_representation(*kind, next_show);
+                    if gpu
+                        && kind.is_backbone()
+                        && view.molecule.has_representation(view.style, *kind)
+                    {
+                        view.prepare_backbone(document);
+                    }
+                }
+            }
+            Self::AtomVisibility { visible, .. } => {
+                if let Some((view, _)) = view {
+                    mem::swap(&mut view.molecule.visible, visible);
+                }
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum SelectionStyle {
     Color(Palette),
     Representation(Representation, bool),
+    Atoms(AtomCategory, bool),
+    HideAll,
+    Labels(bool),
 }
 
-impl ScenePatch {
+fn atom_visibility_patch(
+    molecule: &mut Molecule,
+    id: NodeId,
+    record: usize,
+    scope: &[bool],
+    show: bool,
+) -> Option<ObjectPatch> {
+    if !scope
+        .iter()
+        .zip(&molecule.visible)
+        .any(|(&included, &visible)| included && visible != show)
+    {
+        return None;
+    }
+    let visible = molecule.visible.clone();
+    for (&included, slot) in scope.iter().zip(&mut molecule.visible) {
+        if included {
+            *slot = show;
+        }
+    }
+    Some(ObjectPatch::AtomVisibility {
+        id,
+        record,
+        visible,
+    })
+}
+
+fn residue_scope(molecule: &Molecule, scope: &[bool]) -> Vec<bool> {
+    let mut expanded = scope.to_vec();
+    crate::selection::expand_residues(molecule, &mut expanded);
+    expanded
+}
+
+fn selection_color(
+    node: &Node,
+    molecule: &mut Molecule,
+    record: usize,
+    palette: Palette,
+    scope: &[bool],
+) -> ObjectPatch {
+    let previous = ObjectPatch::Color {
+        id: node.id,
+        record,
+        scoped: true,
+        palette: node.palette,
+        colors: molecule.color.clone(),
+        explicit: molecule.explicit_color.clone(),
+    };
+    let colors = (palette == Palette::Chain).then(|| molecule.chain_colors());
+    for (slot, &included) in scope.iter().enumerate() {
+        if included {
+            molecule.color[slot] = match palette {
+                Palette::Solid(rgb) => rgb,
+                Palette::Element | Palette::Chain => colors.as_ref().map_or_else(
+                    || crate::elements::cpk_color(&molecule.atoms[slot].symbol),
+                    |colors| colors[slot],
+                ),
+            };
+            molecule.explicit_color[slot] = true;
+        }
+    }
+    previous
+}
+
+fn selection_representation(
+    node: &Node,
+    view: &mut ObjectView<'_>,
+    record: usize,
+    kind: Representation,
+    show: bool,
+    scope: &[bool],
+) -> Option<ObjectPatch> {
+    let enabled = view.style.representation(kind);
+    let mask = &mut view.molecule.representation_masks[kind as usize];
+    if !scope.iter().enumerate().any(|(slot, &included)| {
+        included && mask.as_ref().map_or(enabled, |slots| slots[slot]) != show
+    }) {
+        return None;
+    }
+    let next = scoped_representation_mask(mask.as_deref(), enabled, scope, show);
+    Some(ObjectPatch::Representation {
+        id: node.id,
+        record,
+        scoped: true,
+        kind,
+        previous: node.representations.get(&kind).copied(),
+        enabled,
+        mask: mask.replace(next),
+    })
+}
+
+impl PatchSize for ScenePatch {
     fn bytes(&self) -> usize {
         let tree = self.tree.as_ref().map_or(0, |tree| {
             tree.nodes()
@@ -428,6 +666,25 @@ impl ScenePatch {
             .as_ref()
             .map_or(0, |(name, value)| name.len() + std::mem::size_of_val(value));
         tree + measurement
+            + self
+                .setting
+                .as_ref()
+                .map_or(0, crate::settings::SettingPatch::bytes)
+            + mem::size_of_val(self.selection_labels.as_slice())
+            + self
+                .selection_labels
+                .iter()
+                .filter_map(|(_, label)| label.as_ref())
+                .map(|label| label.content.text_bytes())
+                .sum::<usize>()
+            + self.saved_selection.as_ref().map_or(0, |(name, atoms)| {
+                name.len()
+                    + atoms
+                        .as_ref()
+                        .map_or(0, |atoms| mem::size_of_val(atoms.as_slice()))
+            })
+            + self.object_labels.len() * mem::size_of::<(NodeId, bool)>()
+            + mem::size_of_val(self.label_styles.as_slice())
             + self
                 .objects
                 .iter()
@@ -482,14 +739,16 @@ impl ObjectView<'_> {
 
 impl AxmolApp {
     pub(super) fn replace_object_tree(&mut self, tree: ObjectTree) {
+        self.flush_control_command();
         self.viewport.invalidate_surfaces();
         self.object_tree = tree;
         self.scene_history = SceneHistory::default();
         self.scene_measurements.clear();
         self.object_panel.collapsed.clear();
         self.object_panel.name_edit = None;
+        self.object_panel.label_style_target = None;
         self.sele.highlight = true;
-        self.sele.labels = None;
+        self.saved_selection = SelectionState::default();
     }
 
     pub(super) fn scene_help(&mut self) {
@@ -570,14 +829,20 @@ impl AxmolApp {
                 let name = self.delete_source(id)?;
                 self.say(format!("deleted object {name}"));
             }
-            S::Fit => self.frame_target(crate::command::CameraTarget::All, false)?,
-            S::Undo => self.undo_scene()?,
-            S::Color(id, palette) => self.change_scene_objects(id, Some(palette), None)?,
+            S::Fit => self.frame_target(crate::command::SceneTarget::All, false)?,
+            S::Undo => self.apply_scene_history(HistoryAction::Undo)?,
+            S::Redo => self.apply_scene_history(HistoryAction::Redo)?,
+            S::Color(target, palette) => self.color_target(target, palette)?,
             S::Representation(id, kind, show) => {
-                self.change_scene_objects(id, None, Some((kind, show)))?;
+                self.change_scene_display(id, DisplayAction::Representation(kind, show))?;
             }
             S::AtomVisibility(id, category, show) => {
                 self.change_scene_atom_visibility(id, category, show)?;
+            }
+            S::LabelStyle(id, property) => {
+                if let Some(patch) = self.apply_label_style(id, property)? {
+                    self.record_scene_patch(patch);
+                }
             }
             edit => self.edit_scene_tree(edit)?,
         }
@@ -586,6 +851,7 @@ impl AxmolApp {
 
     fn edit_scene_tree(&mut self, command: SceneCommand<'_>) -> Result<(), String> {
         let mut next = self.object_tree.clone();
+        let mut patch = ScenePatch::default();
         match command {
             SceneCommand::Group(name) => {
                 let id = next.add(name, true)?;
@@ -599,113 +865,91 @@ impl AxmolApp {
             SceneCommand::Visibility(id, show) => next.node_mut(id)?.visible = show,
             SceneCommand::Label(id, show) => {
                 for target in next.targets(id)? {
-                    next.node_mut(target)?.label = show;
+                    let node = next.node_mut(target)?;
+                    node.label = show;
+                    if show || node.label_content.is_none() {
+                        node.labels_hidden = false;
+                    }
                 }
             }
             SceneCommand::LabelBy(id, content) => {
                 for target in next.targets(id)? {
-                    next.node_mut(target)?.label_content = Some(content);
+                    let node = next.node_mut(target)?;
+                    node.label_content = Some(content);
+                    node.labels_hidden = false;
                 }
             }
             SceneCommand::LabelClear(id) => {
-                for target in next.targets(id)? {
+                let targets = next.targets(id)?;
+                for &target in &targets {
                     let node = next.node_mut(target)?;
                     node.label = false;
                     node.label_content = None;
+                    node.labels_hidden = false;
                 }
-            }
-            SceneCommand::LabelStyle(id, property) => {
-                for target in next.targets(id)? {
-                    let label_style = &mut next.node_mut(target)?.label_style;
-                    label_style.set(property);
-                    label_style.validate()?;
-                }
+                patch.selection_labels = self.edit_labels_on_sources(&targets, |_| None);
             }
             _ => return Err("invalid scene tree edit".into()),
         }
         if next != self.object_tree {
-            let previous = std::mem::replace(&mut self.object_tree, next);
-            self.record_scene_patch(ScenePatch {
-                tree: Some(previous),
-                ..ScenePatch::default()
-            });
+            patch.tree = Some(std::mem::replace(&mut self.object_tree, next));
             if !matches!(
                 command,
-                SceneCommand::Label(..)
-                    | SceneCommand::LabelBy(..)
-                    | SceneCommand::LabelClear(..)
-                    | SceneCommand::LabelStyle(..)
+                SceneCommand::Label(..) | SceneCommand::LabelBy(..) | SceneCommand::LabelClear(..)
             ) {
                 self.invalidate_geometry();
             }
         }
+        if patch.tree.is_some() || !patch.selection_labels.is_empty() {
+            self.record_scene_patch(patch);
+        }
         Ok(())
     }
 
-    fn change_scene_objects(
-        &mut self,
-        id: NodeId,
-        palette: Option<Palette>,
-        repr: Option<(Representation, bool)>,
-    ) -> Result<(), String> {
+    fn color_target(&mut self, target: SceneTarget<'_>, palette: Palette) -> Result<(), String> {
+        if let SceneTarget::Name(name) = target
+            && let Some(scopes) = self.named_selection_masks(name)
+        {
+            if scopes.iter().all(|(_, mask)| !mask.contains(&true)) {
+                return Err(format!("selection matches no atoms: {name}"));
+            }
+            return self.style_selection(SelectionStyle::Color(palette), &scopes);
+        }
+        let id = self
+            .scene_target_node(target)?
+            .ok_or("color requires an object, group or named selection target")?;
+        self.color_scene_objects(id, palette)
+    }
+
+    fn color_scene_objects(&mut self, id: NodeId, palette: Palette) -> Result<(), String> {
         let targets = self.object_tree.targets(id)?;
         if targets.is_empty() {
             return Err("this group has no molecular objects".into());
         }
-        if repr.is_some_and(|(kind, _)| kind == Representation::Surface) {
-            return Err("use the active object's Surface controls".into());
-        }
         let mut patches = Vec::new();
-        let gpu = self.viewport.gpu_enabled();
-        for object in targets {
-            let node = self.object_tree.node_mut(object)?;
-            let previous_palette = node.palette;
-            if palette.is_some() {
-                node.palette = palette;
-            }
-            let document = &self.document;
-            let Some(mut view) = find_object_view(
+        for id in targets {
+            let node = self.object_tree.node_mut(id)?;
+            let previous_palette = node.palette.replace(palette);
+            let Some(view) = find_object_view(
                 &mut self.loaded,
                 &mut self.mol,
                 &mut self.style,
                 &mut self.backbone,
                 &mut self.other_objects,
-                object,
+                id,
             ) else {
                 continue;
             };
             let record = view.file.active.ok_or("object has no active record")?.0;
-            if let Some(palette) = palette {
-                patches.push(ObjectPatch::Color {
-                    id: object,
-                    record,
-                    scoped: false,
-                    palette: previous_palette,
-                    colors: view.molecule.color.clone(),
-                    explicit: view.molecule.explicit_color.clone(),
-                });
-                palette.apply(view.molecule);
-            }
-            if let Some((kind, show)) = repr {
-                let previous = node.representations.insert(kind, show);
-                let mask = view.molecule.representation_masks[kind as usize].take();
-                let enabled = view.style.representation(kind);
-                if previous != Some(show) || enabled != show || mask.is_some() {
-                    patches.push(ObjectPatch::Representation {
-                        id: object,
-                        record,
-                        scoped: false,
-                        kind,
-                        previous,
-                        enabled,
-                        mask,
-                    });
-                    view.style.set_representation(kind, show);
-                }
-                if show && kind.is_backbone() && gpu {
-                    view.prepare_backbone(document);
-                }
-            }
+            patches.push(ObjectPatch::Color {
+                id,
+                record,
+                scoped: false,
+                palette: previous_palette,
+                colors: view.molecule.color.clone(),
+                explicit: view.molecule.explicit_color.clone(),
+            });
+            palette.apply(view.molecule);
         }
         if !patches.is_empty() {
             self.record_scene_patch(ScenePatch {
@@ -717,24 +961,6 @@ impl AxmolApp {
         Ok(())
     }
 
-    fn atom_category_visible(&self, id: NodeId, category: AtomCategory) -> Option<bool> {
-        let targets = self.object_tree.targets(id).ok()?;
-        let mut found = false;
-        let mut visible = false;
-        for (file, view) in self.displayed_objects() {
-            if !targets.contains(&file.node) {
-                continue;
-            }
-            for (atom, &is_visible) in view.molecule.atoms.iter().zip(&view.molecule.visible) {
-                if category.matches(atom) {
-                    found = true;
-                    visible |= is_visible;
-                }
-            }
-        }
-        found.then_some(visible)
-    }
-
     fn change_scene_atom_visibility(
         &mut self,
         id: NodeId,
@@ -742,6 +968,15 @@ impl AxmolApp {
         show: bool,
     ) -> Result<(), String> {
         let targets = self.object_tree.targets(id)?;
+        self.change_atom_visibility_on_sources(&targets, category, show)
+    }
+
+    fn change_atom_visibility_on_sources(
+        &mut self,
+        targets: &[NodeId],
+        category: AtomCategory,
+        show: bool,
+    ) -> Result<(), String> {
         if targets.is_empty() {
             return Err("this group has no molecular objects".into());
         }
@@ -776,22 +1011,19 @@ impl AxmolApp {
             if view.file.active.is_none_or(|(active, _)| active != record) {
                 continue;
             }
-            let previous = view.molecule.visible.clone();
-            let mut changed = false;
-            for (atom, visible) in view.molecule.atoms.iter().zip(&mut view.molecule.visible) {
-                if category.matches(atom) && *visible != show {
-                    *visible = show;
-                    changed = true;
-                }
-            }
-            if changed {
-                // Save the pre-edit mask so scene undo restores this object's visibility.
-                patches.push(ObjectPatch::AtomVisibility {
-                    id: object,
-                    record,
-                    visible: previous,
-                });
-            }
+            let scope = view
+                .molecule
+                .atoms
+                .iter()
+                .map(|atom| category.matches(atom))
+                .collect::<Vec<_>>();
+            patches.extend(atom_visibility_patch(
+                view.molecule,
+                object,
+                record,
+                &scope,
+                show,
+            ));
         }
         if !patches.is_empty() {
             self.record_scene_patch(ScenePatch {
@@ -804,18 +1036,30 @@ impl AxmolApp {
     }
 
     pub(super) fn style_sele(&mut self, edit: SelectionStyle) -> Result<(), String> {
-        let targets: Vec<_> = self
+        let scopes: Vec<_> = self
             .displayed_objects()
             .filter(|(_, view)| view.molecule.selected.contains(&true))
-            .map(|(file, _)| file.node)
+            .map(|(file, view)| (file.node, view.molecule.selected.clone()))
             .collect();
-        if targets.is_empty() {
+        if scopes.is_empty() && !matches!(edit, SelectionStyle::Labels(_)) {
             return Err("sele is empty".into());
         }
+        self.style_selection(edit, &scopes)
+    }
 
-        let mut patches = Vec::new();
+    fn style_selection(
+        &mut self,
+        edit: SelectionStyle,
+        scopes: &[(NodeId, Vec<bool>)],
+    ) -> Result<(), String> {
+        let mut patch = ScenePatch::default();
         let gpu = self.viewport.gpu_enabled();
-        for id in targets {
+        let label_hidden = match edit {
+            SelectionStyle::HideAll => Some(true),
+            SelectionStyle::Labels(show) => Some(!show),
+            _ => None,
+        };
+        for &(id, ref scope) in scopes {
             let node = self.object_tree.node(id)?;
             let Some(mut view) = find_object_view(
                 &mut self.loaded,
@@ -828,73 +1072,69 @@ impl AxmolApp {
                 continue;
             };
             let record = view.file.active.ok_or("object has no active record")?.0;
+            if let Some(hidden) = label_hidden {
+                patch.selection_labels.extend(
+                    self.saved_selection
+                        .label_visibility_edits(view.file, record, scope, hidden),
+                );
+            }
             let mol = &mut *view.molecule;
             match edit {
                 SelectionStyle::Color(palette) => {
-                    patches.push(ObjectPatch::Color {
-                        id,
-                        record,
-                        scoped: true,
-                        palette: node.palette,
-                        colors: mol.color.clone(),
-                        explicit: mol.explicit_color.clone(),
-                    });
-                    match palette {
-                        Palette::Solid(rgb) => mol.color_selected(rgb),
-                        Palette::Element | Palette::Chain => {
-                            let colors = match palette {
-                                Palette::Chain => mol.chain_colors(),
-                                _ => mol
-                                    .atoms
-                                    .iter()
-                                    .map(|atom| crate::elements::cpk_color(&atom.symbol))
-                                    .collect(),
-                            };
-                            for (slot, rgb) in colors.into_iter().enumerate() {
-                                if mol.selected[slot] {
-                                    mol.color[slot] = rgb;
-                                    mol.explicit_color[slot] = true;
-                                }
-                            }
-                        }
-                    }
+                    patch
+                        .objects
+                        .push(selection_color(node, mol, record, palette, scope));
                 }
                 SelectionStyle::Representation(kind, show) => {
-                    let enabled = view.style.representation(kind);
-                    let mut scope = mol.selected.clone();
-                    if kind.is_backbone() {
-                        crate::selection::expand_residues(mol, &mut scope);
-                    }
-                    let mask = &mut mol.representation_masks[kind as usize];
-                    let next = scoped_representation_mask(mask.as_deref(), enabled, &scope, show);
-                    if mask.as_ref() == Some(&next) {
-                        continue;
-                    }
-                    patches.push(ObjectPatch::Representation {
-                        id,
+                    let expanded = kind.is_backbone().then(|| residue_scope(mol, scope));
+                    patch.objects.extend(selection_representation(
+                        node,
+                        &mut view,
                         record,
-                        scoped: true,
                         kind,
-                        previous: node.representations.get(&kind).copied(),
-                        enabled,
-                        mask: mask.replace(next),
-                    });
+                        show,
+                        expanded.as_deref().unwrap_or(scope),
+                    ));
                     if show && kind.is_backbone() && gpu {
                         view.prepare_backbone(&self.document);
                     }
                 }
+                SelectionStyle::Atoms(category, show) => {
+                    let scope = mol
+                        .atoms
+                        .iter()
+                        .zip(scope)
+                        .map(|(atom, selected)| *selected && category.matches(atom))
+                        .collect::<Vec<_>>();
+                    patch
+                        .objects
+                        .extend(atom_visibility_patch(mol, id, record, &scope, show));
+                }
+                SelectionStyle::HideAll => {
+                    let expanded = residue_scope(mol, scope);
+                    patch
+                        .objects
+                        .extend(Representation::ALL.into_iter().filter_map(|kind| {
+                            let scope = if kind.is_backbone() { &expanded } else { scope };
+                            selection_representation(node, &mut view, record, kind, false, scope)
+                        }));
+                }
+                SelectionStyle::Labels(_) => {}
             }
         }
-        if !patches.is_empty() {
-            self.record_scene_patch(ScenePatch {
-                objects: patches,
-                ..ScenePatch::default()
-            });
-            self.invalidate_geometry();
+        for (atom, label) in &mut patch.selection_labels {
+            *label = self.saved_selection.exchange_label(*atom, label.take());
+        }
+        if !patch.objects.is_empty() || !patch.selection_labels.is_empty() {
+            let geometry_changed = !patch.objects.is_empty();
+            self.record_scene_patch(patch);
+            if geometry_changed {
+                self.invalidate_geometry();
+            }
             if !gpu
-                && matches!(edit, SelectionStyle::Representation(kind, true) if kind.is_backbone())
+                && matches!(edit, SelectionStyle::Representation(kind, true) if kind.is_backbone() || kind == Representation::Surface)
             {
-                self.say("cartoon, ribbon and putty need the wgpu viewport");
+                self.say("this representation needs the wgpu viewport");
             }
         }
         Ok(())
@@ -936,157 +1176,221 @@ impl AxmolApp {
         Ok(())
     }
 
-    fn record_scene_patch(&mut self, patch: ScenePatch) {
-        const BUDGET: usize = 32 * 1024 * 1024;
-        let bytes = patch.bytes();
-        let history = &mut self.scene_history;
-        if bytes > BUDGET {
-            *history = SceneHistory::default();
-            self.say("scene edit exceeded the undo budget; scene history was cleared");
-            return;
+    pub(super) fn record_scene_patch(&mut self, patch: ScenePatch) {
+        let order = self.record_edit_order();
+        if !self.scene_history.record(order, patch) {
+            self.say("scene edit exceeded the undo budget and cleared earlier scene history");
         }
-        while history.patches.len() >= 32 || history.bytes + bytes > BUDGET {
-            if let Some(old) = history.patches.pop_front() {
-                history.bytes -= old.bytes();
-            }
-        }
-        history.bytes += bytes;
-        history.patches.push_back(patch);
     }
 
-    fn restore_scene_measurement(
+    pub(super) fn set_selection_labels(&mut self, content: Option<LabelContent>) {
+        self.set_atom_labels(self.selected_atoms(), content);
+    }
+
+    pub(super) fn set_atom_labels(
         &mut self,
-        name: String,
-        previous: Option<crate::measurement::SceneMeasurement>,
+        atoms: Vec<crate::measurement::SceneEndpoint>,
+        content: Option<LabelContent>,
     ) {
-        if let Some(previous) = previous {
-            self.scene_measurements.insert(name, previous);
-        } else {
-            self.scene_measurements.remove(&name);
-        }
-        self.dirty = true;
+        self.edit_atom_labels(atoms.into_iter().map(|atom| {
+            (
+                atom,
+                content.map(|content| AtomLabel {
+                    content: AtomLabelContent::Field(content),
+                    hidden: false,
+                }),
+            )
+        }));
     }
 
-    fn undo_scene(&mut self) -> Result<(), String> {
-        let patch = self
-            .scene_history
-            .patches
-            .pop_back()
-            .ok_or("nothing to undo in the scene")?;
-        self.scene_history.bytes -= patch.bytes();
-        if let Some((name, previous)) = patch.measurement {
-            self.restore_scene_measurement(name, previous);
-            self.say("undid last scene edit");
-            return Ok(());
+    pub(super) fn edit_atom_labels(
+        &mut self,
+        edits: impl IntoIterator<Item = (crate::measurement::SceneEndpoint, Option<AtomLabel>)>,
+    ) {
+        let selection_labels = edits
+            .into_iter()
+            .filter_map(|(atom, next)| {
+                (next.as_ref() != self.saved_selection.label(atom))
+                    .then(|| (atom, self.saved_selection.exchange_label(atom, next)))
+            })
+            .collect::<LabelPatch>();
+        if !selection_labels.is_empty() {
+            self.record_scene_patch(ScenePatch {
+                selection_labels,
+                ..ScenePatch::default()
+            });
         }
-        if let Some(mut previous) = patch.tree {
-            // New imports are independent of tree edits and remain in the scene.
-            previous.keep_new_sources(&self.object_tree);
-            self.object_tree = previous;
-        }
-        self.undo_scene_objects(patch.objects)?;
-        self.invalidate_geometry();
-        self.say("undid last scene edit");
+    }
+
+    fn edit_labels_on_sources(
+        &mut self,
+        sources: &[NodeId],
+        change: impl Fn(&AtomLabel) -> Option<AtomLabel>,
+    ) -> LabelPatch {
+        let edits: Vec<_> = self
+            .saved_selection
+            .labels
+            .iter()
+            .filter(|((source, _), _)| sources.contains(source))
+            .flat_map(|(&(source, record), labels)| {
+                labels.iter().map(move |(&atom, label)| {
+                    (
+                        crate::measurement::SceneEndpoint {
+                            source,
+                            record,
+                            atom,
+                        },
+                        label,
+                    )
+                })
+            })
+            .filter_map(|(atom, label)| {
+                let next = change(label);
+                (next.as_ref() != Some(label)).then_some((atom, next))
+            })
+            .collect();
+        edits
+            .into_iter()
+            .map(|(atom, next)| (atom, self.saved_selection.exchange_label(atom, next)))
+            .collect()
+    }
+
+    pub(super) fn edit_saved_selection(&mut self, name: &str, save: bool) -> Result<(), String> {
+        axmol_app::commands::validate_selection_name(name).map_err(|error| error.to_string())?;
+        let next = if save {
+            let atoms = self.selected_atoms();
+            if atoms.is_empty() {
+                return Err("sele is empty".into());
+            }
+            Some(atoms)
+        } else if self
+            .saved_selection
+            .saved
+            .contains_key(&name.to_ascii_lowercase())
+        {
+            None
+        } else {
+            return Err(format!("unknown saved selection {name:?}"));
+        };
+        self.update_saved_selection(name, next);
         Ok(())
     }
 
-    fn undo_scene_objects(&mut self, patches: Vec<ObjectPatch>) -> Result<(), String> {
-        for patch in patches {
-            let (id, edited, scoped) = match &patch {
-                ObjectPatch::Color {
-                    id, record, scoped, ..
-                }
-                | ObjectPatch::Representation {
-                    id, record, scoped, ..
-                } => (*id, *record, *scoped),
-                ObjectPatch::AtomVisibility { id, record, .. } => (*id, *record, true),
+    pub(super) fn update_saved_selection(
+        &mut self,
+        name: &str,
+        mut next: Option<Vec<crate::measurement::SceneEndpoint>>,
+    ) {
+        let name = name.to_ascii_lowercase();
+        if let Some(atoms) = &mut next {
+            atoms.sort_unstable();
+        }
+        let count = next.as_ref().map(Vec::len);
+        if next.as_ref() == self.saved_selection.saved.get(&name) {
+            return;
+        }
+        let previous = self.saved_selection.exchange_saved(&name, next);
+        self.say(if let Some(count) = count {
+            format!("saved selection {name}: {count} atoms")
+        } else {
+            format!("deleted selection {name}")
+        });
+        self.record_scene_patch(ScenePatch {
+            saved_selection: Some((name, previous)),
+            ..ScenePatch::default()
+        });
+    }
+
+    fn apply_scene_history(&mut self, action: HistoryAction) -> Result<(), String> {
+        let mut entry = self
+            .scene_history
+            .pop(action)
+            .ok_or_else(|| format!("nothing to {} in the scene", action.command()))?;
+        if let Err(error) = self.exchange_scene_patch(&mut entry.patch) {
+            self.scene_history.push(action, entry);
+            return Err(error);
+        }
+        if entry.patch.tree.is_some()
+            || entry.patch.measurement.is_some()
+            || !entry.patch.selection_labels.is_empty()
+            || entry.patch.saved_selection.is_some()
+            || !entry.patch.object_labels.is_empty()
+            || !entry.patch.label_styles.is_empty()
+            || !entry.patch.objects.is_empty()
+            || entry.patch.setting.is_some()
+        {
+            entry.order = self.next_edit_order();
+            self.scene_history.push(action.opposite(), entry);
+        }
+        let verb = match action {
+            HistoryAction::Undo => "undid",
+            HistoryAction::Redo => "redid",
+        };
+        self.say(format!("{verb} last scene edit"));
+        Ok(())
+    }
+
+    fn exchange_scene_patch(&mut self, patch: &mut ScenePatch) -> Result<(), String> {
+        if let Some(setting) = &mut patch.setting {
+            return setting.exchange(self);
+        }
+        if !patch.label_styles.is_empty() {
+            return self.exchange_label_styles(&mut patch.label_styles);
+        }
+        for (atom, previous) in &mut patch.selection_labels {
+            *previous = self.saved_selection.exchange_label(*atom, previous.take());
+        }
+        if let Some((name, previous)) = &mut patch.saved_selection {
+            *previous = self.saved_selection.exchange_saved(name, previous.take());
+        }
+        if let Some((name, previous)) = &mut patch.measurement {
+            *previous = if let Some(value) = *previous {
+                self.scene_measurements.insert(name.clone(), value)
+            } else {
+                self.scene_measurements.remove(name)
             };
-            if scoped {
-                let current = self
-                    .displayed_objects()
-                    .find_map(|(file, _)| (file.node == id).then_some(file.active).flatten());
-                if current.is_none_or(|(record, _)| record != edited) {
-                    continue;
-                }
-            }
+            self.dirty = true;
+            return Ok(());
+        }
+        patch.objects.retain(|object| {
+            let (id, edited, scoped) = object.target();
+            !scoped
+                || self.displayed_objects().any(|(file, _)| {
+                    file.node == id && file.active.is_some_and(|(record, _)| record == edited)
+                })
+        });
+        for object in &patch.objects {
+            self.object_tree.node(object.target().0)?;
+        }
+        for (id, hidden) in &mut patch.object_labels {
+            let node = self.object_tree.node_mut(*id)?;
+            mem::swap(&mut node.labels_hidden, hidden);
+        }
+        if let Some(previous) = &mut patch.tree {
+            previous.keep_new_sources(&self.object_tree);
+            mem::swap(&mut self.object_tree, previous);
+        }
+        let gpu = self.viewport.gpu_enabled();
+        for object in &mut patch.objects {
+            let id = object.target().0;
             let node = self.object_tree.node_mut(id)?;
-            match &patch {
-                ObjectPatch::Color { palette, .. } => node.palette = *palette,
-                ObjectPatch::Representation { kind, previous, .. } => {
-                    if let Some(show) = previous {
-                        node.representations.insert(*kind, *show);
-                    } else {
-                        node.representations.remove(kind);
-                    }
-                }
-                ObjectPatch::AtomVisibility { .. } => {}
-            }
-            let document = &self.document;
-            let gpu = self.viewport.gpu_enabled();
-            let Some(mut view) = find_object_view(
+            let view = find_object_view(
                 &mut self.loaded,
                 &mut self.mol,
                 &mut self.style,
                 &mut self.backbone,
                 &mut self.other_objects,
                 id,
-            ) else {
-                continue;
-            };
-            let record = view.file.active.ok_or("object has no active record")?.0;
-            match patch {
-                ObjectPatch::Color {
-                    palette,
-                    colors,
-                    explicit,
-                    ..
-                } => {
-                    if record == edited {
-                        view.molecule.color = colors;
-                        view.molecule.explicit_color = explicit;
-                    } else if let Some(palette) = palette {
-                        palette.apply(view.molecule);
-                    } else {
-                        view.molecule.color_cpk();
-                        view.molecule.explicit_color.fill(false);
-                    }
-                }
-                ObjectPatch::Representation {
-                    kind,
-                    previous,
-                    enabled,
-                    mask,
-                    ..
-                } => {
-                    let (enabled, mask) = if record == edited {
-                        (enabled, mask)
-                    } else {
-                        previous.map_or_else(
-                            || view.default_representation(kind, document, gpu),
-                            |show| (show, None),
-                        )
-                    };
-                    view.style.set_representation(kind, enabled);
-                    view.molecule.representation_masks[kind as usize] = mask;
-                    if gpu
-                        && kind.is_backbone()
-                        && view.molecule.has_representation(view.style, kind)
-                    {
-                        view.prepare_backbone(document);
-                    }
-                }
-                ObjectPatch::AtomVisibility { visible, .. } => {
-                    if record == edited {
-                        view.molecule.visible = visible;
-                    }
-                }
-            }
+            );
+            object.exchange(node, view, &self.document, gpu);
         }
+        self.invalidate_geometry();
         Ok(())
     }
 
-    pub(super) fn draw_object_panel(&mut self, ui: &mut egui::Ui) {
-        if self.object_panel.open && ui.available_width() >= 456.0 {
+    pub(super) fn draw_object_panel(&mut self, ui: &mut egui::Ui) -> bool {
+        let visible = self.object_panel.open && ui.available_width() >= 456.0;
+        if visible {
             let max = (ui.available_width() - 272.0).min(420.0);
             let mut panel = egui::Panel::right("objects")
                 .resizable(true)
@@ -1098,6 +1402,7 @@ impl AxmolApp {
             }
             panel.show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
+                self.draw_viewport_status(ui);
                 self.show_object_tree(ui);
             });
             if let Some(size) = Self::resized_panel(ui, "objects") {
@@ -1105,6 +1410,8 @@ impl AxmolApp {
             }
         }
         self.draw_object_name(ui.ctx());
+        self.draw_label_style(ui.ctx());
+        visible
     }
 
     fn show_object_tree(&mut self, ui: &mut egui::Ui) {
@@ -1113,7 +1420,7 @@ impl AxmolApp {
             ui.strong("Objects");
             if ui.small_button("+ Group").clicked() {
                 self.object_panel.name_edit = Some(NameEdit {
-                    id: None,
+                    action: NameEditAction::Group,
                     text: String::new(),
                     focus: true,
                 });
@@ -1125,7 +1432,7 @@ impl AxmolApp {
                 }
                 if ui
                     .add_enabled(
-                        !self.scene_history.patches.is_empty(),
+                        !self.scene_history.is_empty(),
                         egui::Button::new("Undo scene edit"),
                     )
                     .clicked()
@@ -1159,6 +1466,15 @@ impl AxmolApp {
                     ui.weak("Open or append a structure.");
                 }
                 self.selection_row(ui);
+                let saved: Vec<_> = self
+                    .saved_selection
+                    .saved
+                    .iter()
+                    .map(|(name, atoms)| (name.clone(), atoms.len()))
+                    .collect();
+                for (name, count) in saved {
+                    self.saved_selection_row(ui, &name, count);
+                }
                 for (depth, node) in &rows {
                     self.object_row(ui, *depth, node);
                 }
@@ -1280,6 +1596,16 @@ impl AxmolApp {
                 }
                 row_actions(ui, None, |ui, letter| match letter {
                     "A" => {
+                        self.camera_actions(ui, SceneTarget::Selected, true);
+                        ui.separator();
+                        if ui.button("Save selection as…").clicked() {
+                            self.object_panel.name_edit = Some(NameEdit {
+                                action: NameEditAction::SaveSelection,
+                                text: String::new(),
+                                focus: true,
+                            });
+                            ui.close();
+                        }
                         if ui.button("Clear selection").clicked() {
                             self.submit(Command::Select(Selection::Clear));
                             ui.close();
@@ -1295,26 +1621,8 @@ impl AxmolApp {
                             }
                         }
                     }
-                    "S" | "H" => {
-                        for kind in tree_representations() {
-                            if ui.button(kind.name()).clicked() {
-                                self.submit(Command::Select(Selection::Display(
-                                    kind,
-                                    letter == "S",
-                                )));
-                                ui.close();
-                            }
-                        }
-                    }
-                    "L" => {
-                        if ui.button("Clear labels").clicked() {
-                            self.submit(Command::Select(Selection::Labels(false)));
-                            ui.close();
-                        }
-                        label_content_menu(ui, self.sele.labels, |content| {
-                            self.submit(Command::Select(Selection::LabelBy(content)));
-                        });
-                    }
+                    "S" | "H" => self.display_menu(ui, SceneTarget::Selected, None, letter == "S"),
+                    "L" => self.selection_label_menu(ui, SceneTarget::Selected),
                     "C" => color_menu(ui, |palette| {
                         self.submit(Command::Select(Selection::Color(palette)));
                     }),
@@ -1324,123 +1632,259 @@ impl AxmolApp {
         });
     }
 
+    fn saved_selection_row(&mut self, ui: &mut egui::Ui, name: &str, count: usize) {
+        ui.push_id(("saved_selection", name), |ui| {
+            ui.horizontal(|ui| {
+                if ui
+                    .add_sized(
+                        [row_name_width(ui), ROW_HEIGHT],
+                        egui::Button::new((name, egui::Atom::grow()))
+                            .small()
+                            .truncate(),
+                    )
+                    .on_hover_text(format!("Restore selection · {count} atoms"))
+                    .clicked()
+                {
+                    self.submit(Command::Select(Selection::Expression(name)));
+                }
+                if ui
+                    .small_button("×")
+                    .on_hover_text("Delete selection")
+                    .clicked()
+                {
+                    self.submit(Command::Select(Selection::DeleteSaved(name)));
+                }
+            });
+        });
+    }
+
     fn object_row_actions(&mut self, ui: &mut egui::Ui, node: &Node) {
         row_actions(ui, node.palette, |ui, letter| match letter {
             "A" => self.object_menu(ui, node),
-            "S" => self.object_display_menu(ui, node, true),
-            "H" => self.object_display_menu(ui, node, false),
+            "S" | "H" => {
+                self.display_menu(ui, SceneTarget::Node(node.id), Some(node), letter == "S");
+            }
             "L" => self.object_label_menu(ui, node),
             "C" => color_menu(ui, |palette| {
-                self.submit(Command::Scene(SceneCommand::Color(node.id, palette)));
+                self.submit(Command::Scene(SceneCommand::Color(
+                    SceneTarget::Node(node.id),
+                    palette,
+                )));
             }),
             _ => unreachable!(),
         });
     }
 
-    fn object_label_menu(&mut self, ui: &mut egui::Ui, node: &Node) {
+    fn selection_label_menu(&mut self, ui: &mut egui::Ui, target: SceneTarget<'_>) {
         if ui.button("Clear labels").clicked() {
-            self.submit(Command::Scene(SceneCommand::LabelClear(node.id)));
+            self.submit_label(target, LabelAction::Clear);
             ui.close();
         }
-        label_content_menu(ui, node.label_content, |content| {
-            self.submit(Command::Scene(SceneCommand::LabelBy(node.id, content)));
-        });
-        ui.separator();
-        label_menu(ui, "names", |show| {
-            self.submit(Command::Scene(SceneCommand::Label(node.id, show)));
-        });
-        ui.separator();
-        if node.group {
-            ui.label("Affects all objects in this group");
-        }
-        let label_style = if node.group {
-            let Ok(targets) = self.object_tree.targets(node.id) else {
-                return;
-            };
-            let Some(first) = targets
-                .first()
-                .and_then(|&id| self.object_tree.node(id).ok())
-            else {
-                return;
-            };
-            first.label_style
-        } else {
-            node.label_style
-        };
-        label_controls(ui, label_style, |property| {
-            self.submit(Command::Scene(SceneCommand::LabelStyle(node.id, property)));
+        label_content_menu(ui, None, |content| {
+            self.submit_label(target, LabelAction::Content(content));
         });
     }
 
-    fn object_display_menu(&mut self, ui: &mut egui::Ui, node: &Node, show: bool) {
-        let verb = if show { "Show" } else { "Hide" };
-        let kind = if node.group { "group" } else { "object" };
-        if ui.button(format!("{verb} {kind}")).clicked() {
-            self.submit(Command::Scene(SceneCommand::Visibility(node.id, show)));
+    fn object_label_menu(&mut self, ui: &mut egui::Ui, node: &Node) {
+        let target = SceneTarget::Node(node.id);
+        if ui.button("Clear labels").clicked() {
+            self.submit_label(target, LabelAction::Clear);
             ui.close();
         }
+        if ui.selectable_label(node.label, "Object name").clicked() {
+            self.submit_label(target, LabelAction::Name(!node.label));
+            ui.close();
+        }
+        label_content_menu(ui, node.label_content, |content| {
+            self.submit_label(target, LabelAction::Content(content));
+        });
         ui.separator();
-        for kind in tree_representations() {
-            if ui.button(kind.name()).clicked() {
-                self.submit(Command::Scene(SceneCommand::Representation(
-                    node.id, kind, show,
-                )));
+        let can_style = self
+            .object_tree
+            .targets(node.id)
+            .is_ok_and(|targets| !targets.is_empty());
+        if ui
+            .add_enabled(can_style, egui::Button::new("Label style…"))
+            .clicked()
+        {
+            self.object_panel.label_style_target = Some(node.id);
+            ui.close();
+        }
+    }
+
+    fn draw_label_style(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.object_panel.label_style_target.take() else {
+            return;
+        };
+        let Ok(targets) = self.object_tree.targets(id) else {
+            return;
+        };
+        let Some(source) = targets
+            .first()
+            .and_then(|&id| self.object_tree.node(id).ok())
+        else {
+            return;
+        };
+        let style = source.label_style;
+        let Ok(node) = self.object_tree.node(id) else {
+            return;
+        };
+        let title = format!("Label style · {}", node.name);
+        let mut open = true;
+        egui::Window::new(title)
+            .id(egui::Id::new("scene_label_style"))
+            .collapsible(false)
+            .default_width(320.0)
+            .vscroll(true)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.push_id(id, |ui| {
+                    label_controls(ui, style, |property, control| {
+                        if let Some(control) = control {
+                            self.preview_label_style(ctx, control, id, property);
+                        } else {
+                            self.submit_label(SceneTarget::Node(id), LabelAction::Style(property));
+                        }
+                    });
+                });
+            });
+        if open {
+            self.object_panel.label_style_target = Some(id);
+        }
+    }
+
+    fn submit_label(&mut self, target: SceneTarget<'_>, action: LabelAction) {
+        self.submit(Command::Label(LabelCommand::Preset { action, target }));
+    }
+
+    fn exchange_label_styles(&mut self, styles: &mut [(NodeId, LabelStyle)]) -> Result<(), String> {
+        for &(id, _) in styles.iter() {
+            self.object_tree.node(id)?;
+        }
+        for (id, style) in styles {
+            mem::swap(&mut self.object_tree.node_mut(*id)?.label_style, style);
+        }
+        Ok(())
+    }
+
+    fn apply_label_style(
+        &mut self,
+        id: NodeId,
+        property: LabelStyleProperty,
+    ) -> Result<Option<ScenePatch>, String> {
+        let mut styles = Vec::new();
+        let mut changed = false;
+        for target in self.object_tree.targets(id)? {
+            let current = self.object_tree.node(target)?.label_style;
+            let mut next = current;
+            next.set(property);
+            next.validate()?;
+            changed |= next != current;
+            // Keep every target's starting style, including targets whose
+            // value matches the first preview of a group edit.
+            styles.push((target, next));
+        }
+        if !changed {
+            return Ok(None);
+        }
+        self.exchange_label_styles(&mut styles)?;
+        Ok(Some(ScenePatch {
+            label_styles: styles,
+            ..ScenePatch::default()
+        }))
+    }
+
+    fn preview_label_style(
+        &mut self,
+        ctx: &egui::Context,
+        control: egui::Id,
+        id: NodeId,
+        property: LabelStyleProperty,
+    ) {
+        self.begin_control_change(control);
+        match self.apply_label_style(id, property) {
+            Ok(Some(patch)) => {
+                let command = LabelCommand::Preset {
+                    action: LabelAction::Style(property),
+                    target: SceneTarget::Node(id),
+                };
+                self.log_control_change(ctx, control, command.console_text(), Some(patch));
+            }
+            Ok(None) => {}
+            Err(error) => self.say(error),
+        }
+    }
+
+    fn display_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        target: SceneTarget<'_>,
+        node: Option<&Node>,
+        show: bool,
+    ) {
+        let verb = if show { "Show" } else { "Hide" };
+        let mut item = |ui: &mut egui::Ui, label: &str, action: DisplayAction| {
+            if ui.button(label).clicked() {
+                self.submit(Command::Display(DisplayCommand::new(target, action)));
+                ui.close();
+            }
+        };
+        if !show {
+            item(ui, "Everything", DisplayAction::HideAll);
+            ui.separator();
+        }
+        for (kind, label) in [
+            (Representation::Lines, "Lines"),
+            (Representation::Sticks, "Sticks"),
+            (Representation::Spheres, "Spheres"),
+            (Representation::Cartoon, "Cartoon"),
+            (Representation::Ribbon, "Ribbon"),
+            (Representation::Putty, "Putty"),
+            (Representation::Surface, "Surface"),
+            (Representation::WaterDots, "Water dots"),
+        ] {
+            item(ui, label, DisplayAction::Representation(kind, show));
+        }
+        ui.separator();
+        item(ui, "Labels", DisplayAction::Labels(show));
+        ui.separator();
+        for (category, label) in AtomCategory::ALL {
+            item(ui, label, DisplayAction::Atoms(category, show));
+        }
+        if let Some(node) = node {
+            ui.separator();
+            let kind = if node.group { "group" } else { "object" };
+            if ui.button(format!("{verb} {kind}")).clicked() {
+                self.submit(Command::Scene(SceneCommand::Visibility(node.id, show)));
+                ui.close();
+            }
+        }
+    }
+
+    fn camera_actions(&mut self, ui: &mut egui::Ui, target: SceneTarget<'_>, enabled: bool) {
+        for (label, command) in [
+            ("Zoom to", Command::Frame(target, false)),
+            ("Orient", Command::Frame(target, true)),
+            ("Center on", Command::Center(target)),
+        ] {
+            if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                self.submit(command);
                 ui.close();
             }
         }
     }
 
     fn object_menu(&mut self, ui: &mut egui::Ui, node: &Node) {
-        let id = node.id;
+        let target = SceneTarget::Node(node.id);
         let can_target = self
             .object_tree
-            .targets(id)
+            .targets(node.id)
             .is_ok_and(|targets| !targets.is_empty());
-        if ui
-            .add_enabled(can_target, egui::Button::new("Zoom to"))
-            .clicked()
-        {
-            self.submit(Command::Frame(
-                crate::command::CameraTarget::Node(id),
-                false,
-            ));
-            ui.close();
-        }
-        if ui
-            .add_enabled(can_target, egui::Button::new("Orient"))
-            .clicked()
-        {
-            self.submit(Command::Frame(crate::command::CameraTarget::Node(id), true));
-            ui.close();
-        }
-        if ui
-            .add_enabled(can_target, egui::Button::new("Center on"))
-            .clicked()
-        {
-            self.submit(Command::Center(crate::command::CameraTarget::Node(id)));
-            ui.close();
-        }
-        ui.separator();
-        for (category, label) in [
-            (AtomCategory::Hydrogens, "hydrogens"),
-            (AtomCategory::Water, "water atoms"),
-        ] {
-            if let Some(any_visible) = self.atom_category_visible(id, category) {
-                let action = if any_visible { "Hide" } else { "Show" };
-                if ui.button(format!("{action} {label}")).clicked() {
-                    self.submit(Command::Scene(SceneCommand::AtomVisibility(
-                        id,
-                        category,
-                        !any_visible,
-                    )));
-                    ui.close();
-                }
-            }
-        }
+        self.camera_actions(ui, target, can_target);
         ui.separator();
         if ui.button("Rename…").clicked() {
             self.object_panel.name_edit = Some(NameEdit {
-                id: Some(node.id),
+                action: NameEditAction::Rename(node.id),
                 text: node.name.clone(),
                 focus: true,
             });
@@ -1486,10 +1930,10 @@ impl AxmolApp {
         };
         let mut accepted = false;
         let mut open = true;
-        egui::Window::new(if edit.id.is_some() {
-            "Rename"
-        } else {
-            "New group"
+        egui::Window::new(match edit.action {
+            NameEditAction::Rename(_) => "Rename",
+            NameEditAction::Group => "New group",
+            NameEditAction::SaveSelection => "Save selection",
         })
         .id(egui::Id::new("scene_name"))
         .collapsible(false)
@@ -1504,10 +1948,13 @@ impl AxmolApp {
             accepted = (ui.button("Apply").clicked() || enter) && !edit.text.trim().is_empty();
         });
         if accepted {
-            let command = edit.id.map_or(SceneCommand::Group(&edit.text), |id| {
-                SceneCommand::Rename(id, &edit.text)
-            });
-            self.submit(Command::Scene(command));
+            let name = edit.text.trim();
+            let command = match edit.action {
+                NameEditAction::Rename(id) => Command::Scene(SceneCommand::Rename(id, name)),
+                NameEditAction::Group => Command::Scene(SceneCommand::Group(name)),
+                NameEditAction::SaveSelection => Command::Select(Selection::Save(name)),
+            };
+            self.submit(command);
         } else if open && !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.object_panel.name_edit = Some(edit);
         }
@@ -1547,7 +1994,9 @@ pub(super) fn paint_label(
             );
         }
     }
-    painter.rect_filled(bounds, 2.0, egui::Color32::from_black_alpha(200));
+    if let Some(rgb) = style.background {
+        painter.rect_filled(bounds, 2.0, label_color(rgb));
+    }
     painter.galley(position, galley, color);
 }
 
@@ -1574,22 +2023,7 @@ fn row_actions(
         let button = ui
             .add_sized([ACTION_WIDTH, ROW_HEIGHT], egui::Button::new(text).small())
             .on_hover_text(title);
-        let popup = egui::Popup::menu(&button);
-        let popup = if letter == "L" {
-            popup.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        } else {
-            popup
-        };
-        popup.show(|ui| menu(ui, letter));
-    }
-}
-
-fn label_menu(ui: &mut egui::Ui, subject: &str, mut action: impl FnMut(bool)) {
-    for (label, show) in [("Show", true), ("Hide", false)] {
-        if ui.button(format!("{label} {subject}")).clicked() {
-            action(show);
-            ui.close();
-        }
+        egui::Popup::menu(&button).show(|ui| menu(ui, letter));
     }
 }
 
@@ -1607,16 +2041,17 @@ fn label_content_menu(
             ui.close_kind(egui::UiKind::Menu);
         }
     };
+    let common = |content: LabelContent| content.grouped() || content == LabelContent::AtomName;
     for option in LabelContent::OPTIONS
         .iter()
-        .filter(|option| option.0.grouped())
+        .filter(|option| common(option.0))
     {
         item(ui, option);
     }
     ui.menu_button("Atom properties", |ui| {
         for option in LabelContent::OPTIONS
             .iter()
-            .filter(|option| !option.0.grouped())
+            .filter(|option| !common(option.0))
         {
             item(ui, option);
         }
@@ -1626,10 +2061,8 @@ fn label_content_menu(
 fn label_controls(
     ui: &mut egui::Ui,
     current: LabelStyle,
-    mut style: impl FnMut(LabelStyleProperty),
+    mut style: impl FnMut(LabelStyleProperty, Option<egui::Id>),
 ) {
-    ui.label("Label style");
-
     ui.horizontal(|ui| {
         ui.label("Font");
         for (font, name) in [
@@ -1637,71 +2070,86 @@ fn label_controls(
             (LabelFont::Monospace, "Monospace"),
         ] {
             if ui.selectable_label(current.font == font, name).clicked() {
-                style(LabelStyleProperty::Font(font));
+                style(LabelStyleProperty::Font(font), None);
             }
         }
     });
 
     let mut size = current.size.unwrap_or(12.0);
-    if ui
-        .add(egui::Slider::new(&mut size, 6.0..=32.0).text("Size"))
-        .changed()
-    {
-        style(LabelStyleProperty::Size(size));
+    let response = ui.add(
+        egui::Slider::new(&mut size, LabelStyle::SIZE_RANGE)
+            .update_while_editing(false)
+            .text("Size"),
+    );
+    if response.changed() {
+        style(LabelStyleProperty::Size(size), Some(response.id));
     }
 
-    if let Some(color) = label_color_picker(ui, "Text color", current.color) {
-        style(LabelStyleProperty::Color(color));
+    if let Some((control, color)) = label_color_picker(ui, "Text color", current.color) {
+        style(LabelStyleProperty::Color(color), Some(control));
+    }
+
+    let mut show_background = current.background.is_some();
+    if ui
+        .checkbox(&mut show_background, "Label background")
+        .changed()
+    {
+        style(
+            LabelStyleProperty::Background(show_background.then_some([0.0; 3])),
+            None,
+        );
+    } else if let Some(background) = current.background
+        && let Some((control, color)) = label_color_picker(ui, "Background color", background)
+    {
+        style(LabelStyleProperty::Background(Some(color)), Some(control));
     }
 
     let mut leader = current.leader;
     if ui.checkbox(&mut leader, "Connector line").changed() {
-        style(LabelStyleProperty::Leader(leader));
+        style(LabelStyleProperty::Leader(leader), None);
     }
     if leader {
-        if let Some(color) = label_color_picker(ui, "Line color", current.leader_color) {
-            style(LabelStyleProperty::LeaderColor(color));
+        if let Some((control, color)) = label_color_picker(ui, "Line color", current.leader_color) {
+            style(LabelStyleProperty::LeaderColor(color), Some(control));
         }
 
         let mut width = current.leader_width;
-        if ui
-            .add(egui::Slider::new(&mut width, 0.5..=4.0).text("Line width"))
-            .changed()
-        {
-            style(LabelStyleProperty::LeaderWidth(width));
+        let response = ui.add(
+            egui::Slider::new(&mut width, 0.5..=4.0)
+                .update_while_editing(false)
+                .text("Line width"),
+        );
+        if response.changed() {
+            style(LabelStyleProperty::LeaderWidth(width), Some(response.id));
         }
     }
 
     let mut offset = current.offset;
-    let mut changed = false;
     ui.horizontal(|ui| {
         ui.label("Offset");
-        changed |= ui
-            .add(
-                egui::DragValue::new(&mut offset[0])
+        for (axis, prefix) in ["X ", "Y "].into_iter().enumerate() {
+            let response = ui.add(
+                egui::DragValue::new(&mut offset[axis])
                     .speed(1.0)
                     .range(-80.0..=80.0)
-                    .prefix("X "),
-            )
-            .changed();
-        changed |= ui
-            .add(
-                egui::DragValue::new(&mut offset[1])
-                    .speed(1.0)
-                    .range(-80.0..=80.0)
-                    .prefix("Y "),
-            )
-            .changed();
+                    .update_while_editing(false)
+                    .prefix(prefix),
+            );
+            if response.changed() {
+                style(LabelStyleProperty::Offset(offset), Some(response.id));
+            }
+        }
     });
-    if changed {
-        style(LabelStyleProperty::Offset(offset));
-    }
     if ui.button("Reset style").clicked() {
-        style(LabelStyleProperty::Reset);
+        style(LabelStyleProperty::Reset, None);
     }
 }
 
-fn label_color_picker(ui: &mut egui::Ui, title: &str, rgb: [f32; 3]) -> Option<[f32; 3]> {
+fn label_color_picker(
+    ui: &mut egui::Ui,
+    title: &str,
+    rgb: [f32; 3],
+) -> Option<(egui::Id, [f32; 3])> {
     let mut color = label_color(rgb);
     let changed = egui::CollapsingHeader::new(title)
         .show(ui, |ui| {
@@ -1715,7 +2163,10 @@ fn label_color_picker(ui: &mut egui::Ui, title: &str, rgb: [f32; 3]) -> Option<[
         .unwrap_or(false);
     changed.then(|| {
         let linear = egui::Rgba::from(color);
-        [linear.r(), linear.g(), linear.b()]
+        (
+            ui.make_persistent_id(title),
+            [linear.r(), linear.g(), linear.b()],
+        )
     })
 }
 
@@ -1727,17 +2178,22 @@ fn color_menu(ui: &mut egui::Ui, mut action: impl FnMut(Palette)) {
     for (name, palette) in [
         ("By element", Palette::Element),
         ("By chain", Palette::Chain),
-    ]
-    .into_iter()
-    .chain(
-        [
-            "red", "orange", "yellow", "green", "cyan", "blue", "magenta", "white", "gray",
-        ]
-        .into_iter()
-        .filter_map(|name| crate::named_color(name).map(|rgb| (name, Palette::Solid(rgb)))),
-    ) {
+    ] {
         if ui.button(name).clicked() {
             action(palette);
+            ui.close();
+        }
+    }
+    ui.separator();
+    for name in [
+        "red", "orange", "yellow", "green", "cyan", "blue", "magenta", "white", "grey",
+    ] {
+        if let Some(rgb) = crate::named_color(name)
+            && ui
+                .button((egui::RichText::new("●").color(label_color(rgb)), name))
+                .clicked()
+        {
+            action(Palette::Solid(rgb));
             ui.close();
         }
     }
@@ -1790,6 +2246,9 @@ mod tests {
             "font mono",
             "size 17.625",
             "color 0.25 0.5 0.75",
+            "background yellow",
+            "background 0.25 0.5 0.75",
+            "background none",
             "line show",
             "line-color yellow",
             "line-width 1.75",
@@ -1814,6 +2273,9 @@ mod tests {
             "color chain",
             "color 0.25 1.5 0.75",
             "color red green",
+            "background",
+            "background 0.25 1.5 0.75",
+            "background none red",
             "line-width 0.25",
             "offset 5 81",
             "offset 5 2 extra",
@@ -1843,7 +2305,7 @@ mod tests {
             SceneCommand::parse("atoms 3 hide hydrogens")
                 .unwrap()
                 .console_text(),
-            "scene atoms 3 hide hydrogens"
+            "hide hydrogens, #3"
         );
         app.run_command("scene atoms 3 hide hydrogens");
         assert!(
@@ -1863,7 +2325,7 @@ mod tests {
             }
         }
 
-        app.run_command("scene atoms 3 hide water");
+        app.run_command("hide water, \"Both\"");
         for (file, view) in app.displayed_objects() {
             if file.node == 1 || file.node == 2 {
                 assert_eq!(view.molecule.visible, [true, true, false, false]);
@@ -1875,6 +2337,9 @@ mod tests {
                 assert!(view.molecule.visible.iter().all(|&visible| visible));
             }
         }
+        app.run_command("hide hydrogens, #2");
+        app.run_command("show hydrogens, active");
+        assert!(app.mol.as_ref().unwrap().visible[1]);
     }
 
     #[test]
@@ -1922,7 +2387,11 @@ mod tests {
         shapes.iter().find_map(|shape| match &shape.shape {
             egui::Shape::Text(text) if text.galley.text() == name => {
                 let bounds = text.visual_bounding_rect();
-                assert!(shape.clip_rect.contains_rect(bounds), "clipped {name}");
+                assert!(
+                    shape.clip_rect.contains_rect(bounds),
+                    "clipped {name}: {bounds:?} outside {:?}",
+                    shape.clip_rect
+                );
                 Some(bounds)
             }
             _ => None,
@@ -1930,9 +2399,109 @@ mod tests {
     }
 
     #[test]
-    fn label_menu_keeps_style_controls_open_during_edits() {
+    fn docked_status_shows_bindings_and_replays_picking_and_frame_controls() {
+        let mut app = AxmolApp::new_empty(None, Vec::new(), None, std::sync::Arc::default());
+        app.load_text(
+            include_str!("../../axmol-io/tests/fixtures/water-topology.gro"),
+            ImportFormat::Gro,
+            "water.gro",
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("water.xtc");
+        std::fs::write(
+            &path,
+            include_bytes!("../../axmol-io/tests/fixtures/water-trajectory.xtc"),
+        )
+        .unwrap();
+        app.attach_trajectory(&path).unwrap();
+
+        let context = egui::Context::default();
+        context.all_styles_mut(|style| style.animation_time = 0.0);
+        let draw_at_width = |app: &mut AxmolApp, events, width| {
+            let mut output = context.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 480.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    app.draw_sidebar(ui);
+                    app.draw_viewport_side_panels(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output.shapes
+        };
+        let draw = |app: &mut AxmolApp, events| draw_at_width(app, events, 1000.0);
+        draw(&mut app, Vec::new());
+        let shapes = draw(&mut app, Vec::new());
+        let job = label_bounds(&shapes, "Importing…").unwrap();
+        assert!(job.left() > 790.0 && job.bottom() > 400.0);
+        draw_at_width(&mut app, Vec::new(), 720.0);
+        let compact = draw_at_width(&mut app, Vec::new(), 720.0);
+        let compact_job = label_bounds(&compact, "Importing…").unwrap();
+        assert!(compact_job.left() > 330.0 && compact_job.bottom() > 400.0);
+        assert!(label_bounds(&compact, "Mouse").is_none());
+        app.wait_for_imports();
+        app.run_command("scene panel width 184");
+        draw(&mut app, Vec::new());
+
+        let click = |app: &mut AxmolApp, text| {
+            let shapes = draw(app, Vec::new());
+            let pos = label_bounds(&shapes, text)
+                .unwrap_or_else(|| panic!("missing {text}"))
+                .center();
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+            };
+            draw(app, vec![egui::Event::PointerMoved(pos), button(true)]);
+            draw(app, vec![button(false)]);
+        };
+
+        let shapes = draw(&mut app, Vec::new());
+        let mouse = label_bounds(&shapes, "Mouse").unwrap();
+        let frame = label_bounds(&shapes, "Frame 1 / 3").unwrap();
+        assert!(mouse.left() > 810.0 && mouse.top() > 290.0);
+        assert!(frame.top() > mouse.bottom());
+        assert!(
+            label_bounds(&shapes, "command · Tab to complete")
+                .unwrap()
+                .right()
+                < mouse.left()
+        );
+        click(&mut app, "Viewing");
+        click(&mut app, "Editing");
+        click(&mut app, "Pick residues");
+        click(&mut app, "Pick atoms");
+        click(&mut app, "›");
+        let shapes = draw(&mut app, Vec::new());
+        for label in ["Editing", "Pick atoms", "Frame 2 / 3"] {
+            assert!(label_bounds(&shapes, label).is_some(), "missing {label}");
+        }
+        assert!(label_bounds(&shapes, "Ctrl+Shift+left").is_some());
+        assert!(label_bounds(&shapes, "Move atoms").is_some());
+        click(&mut app, "\u{25b6}");
+        assert!(app.playback.is_playing());
+        click(&mut app, "\u{23f8}");
+        assert!(!app.playback.is_playing());
+        assert!(app.log.iter().any(|line| line == "> mouse editing"));
+        assert!(app.log.iter().any(|line| line == "> sele mode atom"));
+        assert!(app.log.iter().any(|line| line == "> frame 2"));
+        assert!(app.log.iter().any(|line| line == "> play 10"));
+        assert!(app.log.iter().any(|line| line == "> pause 2"));
+    }
+
+    #[test]
+    fn label_menu_opens_style_controls_and_keeps_them_open_during_edits() {
         let mut app = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
         let context = egui::Context::default();
+        context.all_styles_mut(|style| style.animation_time = 0.0);
         let draw = |app: &mut AxmolApp, events| {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -1942,15 +2511,26 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let mut output = context.run_ui(input, |ui| app.draw_object_panel(ui));
+            let mut output = context.run_ui(input, |ui| {
+                app.draw_object_panel(ui);
+            });
             output.textures_delta.clear();
             output.shapes
         };
         draw(&mut app, Vec::new());
         let mut shapes = draw(&mut app, Vec::new());
-        for label in ["L", "Monospace", "Connector line", "Text color"] {
+        for label in [
+            "L",
+            "Label style…",
+            "Monospace",
+            "Connector line",
+            "Label background",
+            "Text color",
+        ] {
             let previous_shapes = shapes.len();
-            let pos = label_bounds(&shapes, label).unwrap().center();
+            let pos = label_bounds(&shapes, label)
+                .unwrap_or_else(|| panic!("missing menu item: {label}"))
+                .center();
             let button = |pressed| egui::Event::PointerButton {
                 pos,
                 button: egui::PointerButton::Primary,
@@ -1964,15 +2544,109 @@ mod tests {
                 assert!(shapes.len() > previous_shapes, "color picker did not open");
             }
         }
-        assert!(label_bounds(&shapes, "Line width").is_some());
         let style = app.object_tree.node(1).unwrap().label_style;
         assert_eq!(style.font, LabelFont::Monospace);
         assert!(style.leader);
+        assert_eq!(style.background, Some([0.0; 3]));
         assert!(
             app.log
                 .iter()
-                .any(|line| line == "> scene label 1 style font mono")
+                .any(|line| line == "> label style background 0 0 0, #1")
         );
+        assert!(
+            app.log
+                .iter()
+                .any(|line| line == "> label style font mono, #1")
+        );
+        assert!(
+            app.log
+                .iter()
+                .any(|line| line == "> label style line show, #1")
+        );
+    }
+
+    #[test]
+    fn label_slider_previews_a_group_and_commits_one_replayable_edit() {
+        let sample = "1\nprobe\nC 0 0 0\n";
+        let mut app = AxmolApp::new_empty(None, Vec::new(), None, std::sync::Arc::default());
+        app.load_text(sample, ImportFormat::Xyz, "first.xyz");
+        app.append_result(
+            import_text(ImportFormat::Xyz, sample).unwrap(),
+            "second.xyz".into(),
+        )
+        .unwrap();
+        for command in [
+            "scene group Pair",
+            "scene move 1 3",
+            "scene move 2 3",
+            "label style size 18, #2",
+        ] {
+            app.run_command(command);
+        }
+        app.object_panel.label_style_target = Some(3);
+        app.log.clear();
+        let context = egui::Context::default();
+        let draw = |app: &mut AxmolApp, events| {
+            let mut output = context.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000.0, 680.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    app.draw_label_style(ui.ctx());
+                    if !ui.input(|input| input.pointer.any_down()) {
+                        app.flush_control_command();
+                    }
+                },
+            );
+            output.textures_delta.clear();
+            output.shapes
+        };
+        draw(&mut app, Vec::new());
+        let shapes = draw(&mut app, Vec::new());
+        let window = context
+            .memory(|memory| memory.area_rect(egui::Id::new("scene_label_style")))
+            .unwrap();
+        let y = label_bounds(&shapes, "Size").unwrap().center().y;
+        let start = egui::pos2(window.left() + 24.0, y);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let sizes =
+            |app: &AxmolApp| [1, 2].map(|id| app.object_tree.node(id).unwrap().label_style.size);
+        draw(
+            &mut app,
+            vec![egui::Event::PointerMoved(start), button(start, true)],
+        );
+        let mut previous = sizes(&app);
+        let mut finish = start;
+        for dx in [15.0, 37.0, 63.0, 48.0] {
+            finish = start + egui::vec2(dx, 0.0);
+            draw(&mut app, vec![egui::Event::PointerMoved(finish)]);
+            let current = sizes(&app);
+            assert_ne!(current, previous);
+            assert_eq!(current[0], current[1]);
+            assert!(app.log.is_empty());
+            previous = current;
+        }
+        draw(&mut app, vec![button(finish, false)]);
+        let committed = sizes(&app);
+        let command = format!("> label style size {}, #3", committed[0].unwrap());
+        assert_eq!(app.log, std::slice::from_ref(&command));
+        app.run_command("undo");
+        assert_eq!(sizes(&app), [None, Some(18.0)]);
+        app.run_command("redo");
+        assert_eq!(sizes(&app), committed);
+        app.run_command("undo");
+        app.run_command(&command);
+        assert_eq!(sizes(&app), committed);
     }
 
     #[test]
@@ -1995,11 +2669,7 @@ mod tests {
             app.object_tree.node(1).unwrap().label_content,
             Some(LabelContent::Residues)
         );
-        assert!(
-            app.log
-                .iter()
-                .any(|line| line == "> scene label 1 by residues")
-        );
+        assert!(app.log.iter().any(|line| line == "> label residues, #1"));
 
         app.run_command("select sele, name CA");
         let shapes = draw_tree(&context, &mut app, Vec::new());
@@ -2013,8 +2683,54 @@ mod tests {
             &mut app,
             label_bounds(&shapes, "Chains").unwrap().center(),
         );
-        assert_eq!(app.sele.labels, Some(LabelContent::Chains));
-        assert!(app.log.iter().any(|line| line == "> sele label by chains"));
+        assert!(
+            app.selected_atoms().into_iter().all(|atom| app
+                .saved_selection
+                .label(atom)
+                .unwrap()
+                .content
+                == AtomLabelContent::Field(LabelContent::Chains))
+        );
+        assert!(app.log.iter().any(|line| line == "> label chains, sele"));
+    }
+
+    #[test]
+    fn action_menu_saves_and_recalls_a_named_selection_after_unselect() {
+        let mut app = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
+        app.run_command("select sele, name CA");
+        let expected = app.selection_count();
+        let context = egui::Context::default();
+        draw_tree(&context, &mut app, Vec::new());
+        let shapes = draw_tree(&context, &mut app, Vec::new());
+        let shapes = click_tree(
+            &context,
+            &mut app,
+            label_bounds(&shapes, "A").unwrap().center(),
+        );
+        click_tree(
+            &context,
+            &mut app,
+            label_bounds(&shapes, "Save selection as…")
+                .unwrap()
+                .center(),
+        );
+        let shapes = draw_tree(&context, &mut app, vec![egui::Event::Text("trace".into())]);
+        click_tree(
+            &context,
+            &mut app,
+            label_bounds(&shapes, "Apply").unwrap().center(),
+        );
+        assert!(app.log.iter().any(|line| line == "> sele save trace"));
+        assert_eq!(app.saved_selection.saved["trace"].len(), expected);
+        app.run_command("unselect");
+        assert_eq!(app.selection_count(), 0);
+        let shapes = draw_tree(&context, &mut app, Vec::new());
+        click_tree(
+            &context,
+            &mut app,
+            label_bounds(&shapes, "trace").unwrap().center(),
+        );
+        assert_eq!(app.selection_count(), expected);
     }
 
     #[test]
@@ -2040,7 +2756,7 @@ mod tests {
         for (letter, item) in [
             ("H", "Hide object"),
             ("S", "Show object"),
-            ("L", "Show names"),
+            ("L", "Object name"),
         ] {
             shapes = click(&mut app, locate(&shapes, letter).unwrap().center());
             shapes = click(&mut app, locate(&shapes, item).unwrap().center());
@@ -2081,22 +2797,29 @@ mod tests {
     }
 
     #[test]
-    fn object_menu_dispatches_camera_and_atom_visibility_commands() {
+    fn object_menus_dispatch_camera_display_and_color_commands() {
         let mut app = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
         app.load_text(ATOM_CATEGORIES, ImportFormat::Pdb, "atoms.pdb");
         app.run_command("scene panel width 184");
         let context = egui::Context::default();
         draw_tree(&context, &mut app, Vec::new());
         let mut shapes = draw_tree(&context, &mut app, Vec::new());
-        for (label, command) in [
-            ("Zoom to", "zoom #1"),
-            ("Orient", "orient #1"),
-            ("Center on", "center #1"),
-            ("Hide hydrogens", "scene atoms 1 hide hydrogens"),
-            ("Hide water atoms", "scene atoms 1 hide water"),
+        for (menu, label, command) in [
+            ("A", "Zoom to", "zoom #1"),
+            ("A", "Orient", "orient #1"),
+            ("A", "Center on", "center #1"),
+            ("H", "Hydrogens", "hide hydrogens, #1"),
+            ("H", "Water", "hide water, #1"),
+            ("S", "Spheres", "show spheres, #1"),
+            ("C", "cyan", "color cyan, #1"),
+            ("H", "Everything", "hide everything, #1"),
         ] {
-            let action = label_bounds(&shapes, "A").unwrap().center();
+            let action = label_bounds(&shapes, menu).unwrap().center();
             shapes = click_tree(&context, &mut app, action);
+            if menu == "A" {
+                assert!(label_bounds(&shapes, "Hydrogens").is_none());
+                assert!(label_bounds(&shapes, "Water").is_none());
+            }
             let item = label_bounds(&shapes, label).unwrap().center();
             shapes = click_tree(&context, &mut app, item);
             assert_eq!(app.log.last().unwrap(), &format!("> {command}"));
@@ -2105,11 +2828,265 @@ mod tests {
             app.mol.as_ref().unwrap().visible,
             [true, false, false, false]
         );
+        assert!(app.object_tree.visible(1));
+        assert!(!app.style.spheres);
+        app.run_command("scene undo");
+        assert!(app.style.spheres);
+        app.run_command("scene undo");
+        app.run_command("scene undo");
         app.run_command("scene undo");
         assert_eq!(
             app.mol.as_ref().unwrap().visible,
             [true, false, true, false]
         );
+    }
+
+    #[test]
+    fn hide_everything_is_scoped_and_undo_restores_the_same_representations() {
+        let mut app = AxmolApp::new_empty(None, Vec::new(), None, std::sync::Arc::default());
+        app.load_text(ATOM_CATEGORIES, ImportFormat::Pdb, "atoms.pdb");
+        app.append_result(
+            import_text(ImportFormat::Pdb, ATOM_CATEGORIES).unwrap(),
+            "second.pdb".into(),
+        )
+        .unwrap();
+        for command in [
+            "show lines, #1",
+            "show spheres, #2",
+            "label residues, #1",
+            "color cyan, #2",
+        ] {
+            app.run_command(command);
+        }
+        let first = &app.other_objects[0];
+        let before = Representation::ALL.map(|kind| first.style.representation(kind));
+        app.run_command("hide everything, #1");
+        assert!(app.object_tree.visible(1));
+        assert!(app.object_tree.node(1).unwrap().labels_hidden);
+        assert!(
+            Representation::ALL
+                .into_iter()
+                .all(|kind| !app.other_objects[0].style.representation(kind))
+        );
+        assert!(app.style.spheres);
+        app.run_command("scene undo");
+        assert_eq!(
+            Representation::ALL.map(|kind| app.other_objects[0].style.representation(kind)),
+            before
+        );
+        assert!(!app.object_tree.node(1).unwrap().labels_hidden);
+        app.run_command("scene redo");
+        app.run_command("show labels, #1");
+        assert_eq!(
+            app.object_tree.node(1).unwrap().label_content,
+            Some(LabelContent::Residues)
+        );
+        assert!(!app.object_tree.node(1).unwrap().labels_hidden);
+
+        app.run_command("select name H1 and resn LIG");
+        app.run_command("hide hydrogens, sele");
+        assert_eq!(app.mol.as_ref().unwrap().visible, [true, false, true, true]);
+        app.run_command("scene undo");
+        app.run_command("label atom-name, sele");
+        app.run_command("hide everything, sele");
+        let molecule = app.mol.as_ref().unwrap();
+        assert!(!molecule.representation_at(&app.style, Representation::Spheres, 1));
+        assert!(molecule.representation_at(&app.style, Representation::Spheres, 0));
+        let atom = app.selected_atoms()[0];
+        assert!(app.saved_selection.label(atom).unwrap().hidden);
+        app.run_command("scene undo");
+        assert!(!app.saved_selection.label(atom).unwrap().hidden);
+        assert!(app.mol.as_ref().unwrap().representation_at(
+            &app.style,
+            Representation::Spheres,
+            1
+        ));
+
+        app.run_command("show lines, #1");
+        app.run_command("scene group Comparison");
+        app.run_command("scene move 1 3");
+        app.run_command("scene move 2 3");
+        app.run_command("hide everything, Comparison");
+        assert!(app.object_tree.visible(3));
+        assert!(!app.style.spheres);
+        assert!(!app.other_objects[0].style.lines);
+        app.run_command("scene undo");
+        assert!(app.style.spheres);
+        assert!(app.other_objects[0].style.lines);
+    }
+
+    #[test]
+    fn display_all_changes_both_objects_and_undo_restores_labels_and_representations() {
+        let mut app = AxmolApp::new_empty(None, Vec::new(), None, std::sync::Arc::default());
+        app.load_text(ATOM_CATEGORIES, ImportFormat::Pdb, "first.pdb");
+        app.append_result(
+            import_text(ImportFormat::Pdb, ATOM_CATEGORIES).unwrap(),
+            "second.pdb".into(),
+        )
+        .unwrap();
+        app.run_command("show lines, all");
+        app.run_command("hide lines");
+        assert!(!app.style.lines);
+        assert!(app.other_objects[0].style.lines);
+        app.run_command("show lines, all");
+        app.run_command("label residues, #1");
+        app.run_command("label residues, #2");
+        app.run_command("hide lines, all");
+        assert!(!app.style.lines);
+        assert!(!app.other_objects[0].style.lines);
+        app.run_command("show lines, all");
+        app.run_command("hide labels, all");
+        assert!(app.object_tree.node(1).unwrap().labels_hidden);
+        assert!(app.object_tree.node(2).unwrap().labels_hidden);
+        app.run_command("show labels, all");
+        app.run_command("hide hydrogens, all");
+        for (_, object) in app.displayed_objects() {
+            assert_eq!(object.molecule.visible, [true, false, true, false]);
+        }
+        app.run_command("hide everything, all");
+        for (file, object) in app.displayed_objects() {
+            assert!(app.object_tree.visible(file.node));
+            assert!(!object.style.lines);
+            assert!(app.object_tree.node(file.node).unwrap().labels_hidden);
+        }
+        app.run_command("scene undo");
+        for (file, object) in app.displayed_objects() {
+            assert!(object.style.lines);
+            assert!(!app.object_tree.node(file.node).unwrap().labels_hidden);
+        }
+    }
+
+    #[test]
+    fn display_named_selections_use_saved_atoms_without_replacing_the_current_selection() {
+        let mut app = AxmolApp::new_empty(None, Vec::new(), None, std::sync::Arc::default());
+        app.load_text(ATOM_CATEGORIES, ImportFormat::Pdb, "first.pdb");
+        app.append_result(
+            import_text(ImportFormat::Pdb, ATOM_CATEGORIES).unwrap(),
+            "second.pdb".into(),
+        )
+        .unwrap();
+        for command in [
+            "show lines, all",
+            "select sele, all",
+            "label atom-name, sele",
+            "select sele, name H1 and resn LIG",
+            "sele save pocket",
+            "select local, object second.pdb and name H1 and resn LIG",
+            "select sele, not name H1",
+        ] {
+            app.run_command(command);
+        }
+        let picked = app.selected_atoms();
+        let pocket = app.saved_selection.saved["pocket"].clone();
+        assert_eq!(pocket.len(), 2);
+
+        app.run_command("hide lines, local");
+        for (file, view) in app.displayed_objects() {
+            assert_eq!(
+                view.molecule
+                    .representation_at(view.style, Representation::Lines, 1),
+                file.node == 1,
+            );
+        }
+        app.run_command("scene undo");
+        app.run_command("hide lines, pocket");
+        for (_, view) in app.displayed_objects() {
+            assert!(
+                !view
+                    .molecule
+                    .representation_at(view.style, Representation::Lines, 1)
+            );
+        }
+        app.run_command("scene undo");
+        app.run_command("hide labels, local");
+        for &atom in &pocket {
+            assert_eq!(
+                app.saved_selection.label(atom).unwrap().hidden,
+                atom.source == 2
+            );
+        }
+        app.run_command("show labels, local");
+        app.run_command("hide labels, \"POCKET\"");
+        assert!(
+            pocket
+                .iter()
+                .all(|&atom| app.saved_selection.label(atom).unwrap().hidden)
+        );
+        app.run_command("show labels, pocket");
+        app.run_command("hide everything, pocket");
+        for (_, view) in app.displayed_objects() {
+            assert!(
+                view.molecule
+                    .representation_at(view.style, Representation::Lines, 0)
+            );
+            assert!(
+                !view
+                    .molecule
+                    .representation_at(view.style, Representation::Lines, 1)
+            );
+        }
+        assert!(
+            pocket
+                .iter()
+                .all(|&atom| app.saved_selection.label(atom).unwrap().hidden)
+        );
+        assert!(
+            picked
+                .iter()
+                .all(|&atom| !app.saved_selection.label(atom).unwrap().hidden)
+        );
+        app.run_command("scene undo");
+        for (_, view) in app.displayed_objects() {
+            assert!(
+                view.molecule
+                    .representation_at(view.style, Representation::Lines, 1)
+            );
+        }
+        assert!(
+            pocket
+                .iter()
+                .all(|&atom| !app.saved_selection.label(atom).unwrap().hidden)
+        );
+        app.run_command("scene redo");
+        assert!(
+            pocket
+                .iter()
+                .all(|&atom| app.saved_selection.label(atom).unwrap().hidden)
+        );
+        assert_eq!(app.selected_atoms(), picked);
+    }
+
+    #[test]
+    fn named_selection_from_expression_appears_in_objects_and_colors_exact_members() {
+        let mut app = AxmolApp::new_empty(None, Vec::new(), None, std::sync::Arc::default());
+        app.load_text(ATOM_CATEGORIES, ImportFormat::Pdb, "first.pdb");
+        app.append_result(
+            import_text(ImportFormat::Pdb, ATOM_CATEGORIES).unwrap(),
+            "second.pdb".into(),
+        )
+        .unwrap();
+        app.run_command("select pocket, name H1 and resn LIG");
+        app.run_command("select (name O)");
+        let picked = app.selected_atoms();
+        let context = egui::Context::default();
+        draw_tree(&context, &mut app, Vec::new());
+        let shapes = draw_tree(&context, &mut app, Vec::new());
+        assert!(label_bounds(&shapes, "pocket").is_some());
+        app.run_command("color cyan, pocket");
+        let cyan = crate::named_color("cyan").unwrap().map(f32::to_bits);
+        for (_, view) in app.displayed_objects() {
+            assert_eq!(view.molecule.color[1].map(f32::to_bits), cyan);
+            assert_ne!(view.molecule.color[0].map(f32::to_bits), cyan);
+        }
+        assert_eq!(app.selected_atoms(), picked);
+        app.run_command("scene undo");
+        for (_, view) in app.displayed_objects() {
+            assert_ne!(view.molecule.color[1].map(f32::to_bits), cyan);
+        }
+        app.run_command("scene undo");
+        assert!(!app.saved_selection.saved.contains_key("pocket"));
+        app.run_command("scene redo");
+        assert_eq!(app.saved_selection.saved["pocket"].len(), 2);
     }
 
     fn draw_tree(
@@ -2125,7 +3102,9 @@ mod tests {
             events,
             ..Default::default()
         };
-        let mut output = context.run_ui(input, |ui| app.draw_object_panel(ui));
+        let mut output = context.run_ui(input, |ui| {
+            app.draw_object_panel(ui);
+        });
         output.textures_delta.clear();
         output.shapes
     }
@@ -2165,7 +3144,9 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let mut output = context.run_ui(input, |ui| app.draw_object_panel(ui));
+            let mut output = context.run_ui(input, |ui| {
+                app.draw_object_panel(ui);
+            });
             output.textures_delta.clear();
             output.shapes
         };

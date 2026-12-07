@@ -260,7 +260,7 @@ impl AxmolApp {
         args: &[&str],
     ) -> Result<(), String> {
         match (command.to_ascii_lowercase().as_str(), args) {
-            ("undo", []) => self.edit_view(ViewEdit::Undo),
+            ("undo", []) => self.apply_view_history(crate::edit_history::HistoryAction::Undo),
             ("undo", _) => Err("usage: undo".into()),
             ("measure", ["list"] | []) => {
                 let mut lines = self

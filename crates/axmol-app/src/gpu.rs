@@ -136,7 +136,7 @@ struct SurfaceDraw {
 
 impl SurfaceDraw {
     fn transparent(&self) -> bool {
-        self.opacity < 1.0 && self.material.is_some()
+        self.opacity > 0.0 && self.opacity < 1.0 && self.material.is_some()
     }
 }
 
@@ -1223,6 +1223,9 @@ fn encode_surface(
     draw: &SurfaceDraw,
     [solid, wireframe, dots]: [&wgpu::RenderPipeline; 3],
 ) {
+    if draw.opacity <= 0.0 {
+        return;
+    }
     let Some((_, material)) = &draw.material else {
         return;
     };

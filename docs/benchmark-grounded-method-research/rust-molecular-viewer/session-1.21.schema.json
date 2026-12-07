@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AXMol session payload 1.21",
+  "type": "object",
+  "properties": {
+    "schema_major": {"const":1},
+    "schema_minor": {"const":21},
+    "required_features": {
+      "enum":[
+        ["object_tree","label_style","label_background"],
+        ["object_tree","label_style","display_controls","label_background"],
+        ["object_tree","label_style","scene_measurements","label_background"],
+        ["object_tree","label_style","scene_measurements","display_controls","label_background"],
+        ["object_tree","label_content","label_style","label_background"],
+        ["object_tree","label_content","label_style","display_controls","label_background"],
+        ["object_tree","label_content","label_style","scene_measurements","label_background"],
+        ["object_tree","label_content","label_style","scene_measurements","display_controls","label_background"]
+      ]
+    },
+    "active_source": {"$ref":"session-1.20.schema.json#/properties/active_source"},
+    "tree": {
+      "type":"array", "minItems":1, "maxItems":4096,
+      "items":{"$ref":"#/$defs/node"},
+      "contains":{
+        "required":["label_style"],
+        "properties":{"label_style":{"required":["background"]}}
+      }
+    },
+    "sources": {"$ref":"session-1.20.schema.json#/properties/sources"},
+    "scene_measurements": {"$ref":"session-1.20.schema.json#/properties/scene_measurements"}
+  },
+  "required":["schema_major","schema_minor","required_features","active_source","tree","sources"],
+  "allOf":[
+    {"$ref":"session-1.20.schema.json#/allOf/0"},
+    {"$ref":"session-1.20.schema.json#/allOf/1"},
+    {
+      "if":{"properties":{"required_features":{"contains":{"const":"display_controls"}}}},
+      "then":{"properties":{"tree":{"contains":{"$ref":"#/$defs/display_control"}}}},
+      "else":{"properties":{"tree":{"not":{"contains":{"$ref":"#/$defs/display_control"}}}}}
+    }
+  ],
+  "additionalProperties":false,
+  "$defs": {
+    "display_control": {
+      "anyOf":[
+        {"required":["labels_hidden"]},
+        {"required":["representations"],"properties":{"representations":{"required":["surface"]}}}
+      ]
+    },
+    "node": {
+      "type":"object",
+      "properties":{
+        "id":{"$ref":"session-1.20.schema.json#/$defs/node/properties/id"},
+        "name":{"$ref":"session-1.20.schema.json#/$defs/node/properties/name"},
+        "parent":{"$ref":"session-1.20.schema.json#/$defs/node/properties/parent"},
+        "group":{"type":"boolean"},
+        "visible":{"type":"boolean"},
+        "label":{"type":"boolean"},
+        "labels_hidden":{"const":true},
+        "label_content":{"$ref":"session-1.20.schema.json#/$defs/node/properties/label_content"},
+        "label_style":{"$ref":"#/$defs/label_style"},
+        "palette":{"$ref":"session-1.20.schema.json#/$defs/node/properties/palette"},
+        "representations":{"$ref":"session-1.20.schema.json#/$defs/node/properties/representations"}
+      },
+      "allOf":[
+        {"$ref":"session-1.20.schema.json#/$defs/node/allOf/0"},
+        {"$ref":"session-1.20.schema.json#/$defs/node/allOf/1"}
+      ],
+      "required":["id","name","parent","group","visible"],
+      "additionalProperties":false
+    },
+    "label_style": {
+      "type":"object",
+      "properties":{
+        "font":{"$ref":"session-1.20.schema.json#/$defs/label_style/properties/font"},
+        "size":{"$ref":"session-1.20.schema.json#/$defs/label_style/properties/size"},
+        "color":{"$ref":"session-1.20.schema.json#/$defs/rgb"},
+        "background":{"$ref":"session-1.20.schema.json#/$defs/rgb"},
+        "leader":{"type":"boolean"},
+        "leader_color":{"$ref":"session-1.20.schema.json#/$defs/rgb"},
+        "leader_width":{"$ref":"session-1.20.schema.json#/$defs/label_style/properties/leader_width"},
+        "offset":{"$ref":"session-1.20.schema.json#/$defs/label_style/properties/offset"}
+      },
+      "required":["font","size","color","leader","leader_color","leader_width","offset"],
+      "additionalProperties":false
+    }
+  }
+}

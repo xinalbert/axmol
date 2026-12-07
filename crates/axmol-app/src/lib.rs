@@ -616,57 +616,118 @@ impl Document {
         distance_mode: DistanceMode,
         resolving: &mut HashSet<String>,
     ) -> Result<SceneAtomSet, DocumentError> {
+        self.evaluate_operations(
+            expression,
+            distance_mode,
+            &|| self.all_atoms(),
+            &mut |leaf| match leaf {
+                SelectionExpr::Object(name) => {
+                    Ok(self.filter_instances(|object, _| object.name == *name))
+                }
+                SelectionExpr::Instance(raw) => {
+                    Ok(self.filter_instances(|_, instance| instance.key.get() == *raw))
+                }
+                SelectionExpr::Named(name)
+                    if name.eq_ignore_ascii_case("ca") && !self.named.contains_key(name) =>
+                {
+                    self.evaluate_static(leaf)
+                }
+                SelectionExpr::Named(name) => self.resolve_named(name, distance_mode, resolving),
+                _ => self.evaluate_static(leaf),
+            },
+        )
+    }
+
+    /// Evaluates a desktop selection over specified instances using their displayed frames.
+    ///
+    /// The caller resolves leaf predicates to masks in topology order. Boolean and
+    /// spatial operations use the specified instances as their universe, including
+    /// neighbors in other instances at or below the Cartesian cutoff in angstroms.
+    ///
+    /// # Errors
+    ///
+    /// Rejects unknown instances and masks incompatible with their topology.
+    #[doc(hidden)]
+    pub fn evaluate_in_instances(
+        &self,
+        expression: &SelectionExpr,
+        instances: &[InstanceKey],
+        mut leaf_mask: impl FnMut(InstanceKey, &SelectionExpr) -> Option<Vec<bool>>,
+    ) -> Result<SceneAtomSet, DocumentError> {
+        let scope = instances
+            .iter()
+            .map(|&key| {
+                let object = self.object(self.instance(key)?.object)?;
+                Ok((key, object.topology()))
+            })
+            .collect::<Result<Vec<_>, DocumentError>>()?;
+        let universe = || SceneAtomSet {
+            scene_revision: self.revision,
+            entries: scope
+                .iter()
+                .map(|&(instance, topology)| ScopedAtomSet {
+                    instance,
+                    atoms: AtomSet::all(topology),
+                })
+                .collect(),
+        };
+        self.evaluate_operations(
+            expression,
+            DistanceMode::Cartesian,
+            &universe,
+            &mut |leaf| {
+                let mut entries = Vec::with_capacity(scope.len());
+                for &(instance, topology) in &scope {
+                    let mask = leaf_mask(instance, leaf).ok_or(DocumentError::StaticSelection(
+                        StaticSelectionError::RequiresSceneContext,
+                    ))?;
+                    if mask.len() != topology.atom_count() {
+                        return Err(DocumentError::FrameTopologyMismatch);
+                    }
+                    let atoms = AtomSet::evaluate_predicate(topology, |_, slot| mask[slot]);
+                    entries.push(ScopedAtomSet { instance, atoms });
+                }
+                Ok(SceneAtomSet {
+                    scene_revision: self.revision,
+                    entries,
+                })
+            },
+        )
+    }
+
+    fn evaluate_operations(
+        &self,
+        expression: &SelectionExpr,
+        distance_mode: DistanceMode,
+        universe: &impl Fn() -> SceneAtomSet,
+        resolve: &mut impl FnMut(&SelectionExpr) -> Result<SceneAtomSet, DocumentError>,
+    ) -> Result<SceneAtomSet, DocumentError> {
+        let mut operand =
+            |expr: &SelectionExpr| self.evaluate_operations(expr, distance_mode, universe, resolve);
         match expression {
-            SelectionExpr::Object(name) => {
-                Ok(self.filter_instances(|object, _| object.name == *name))
-            }
-            SelectionExpr::Instance(raw) => {
-                Ok(self.filter_instances(|_, instance| instance.key.get() == *raw))
-            }
-            SelectionExpr::Named(name)
-                if name.eq_ignore_ascii_case("ca") && !self.named.contains_key(name) =>
-            {
-                self.evaluate_static(expression)
-            }
-            SelectionExpr::Named(name) => self.resolve_named(name, distance_mode, resolving),
             SelectionExpr::Within {
                 subject,
                 distance_angstrom,
                 target,
             } => {
-                let subject = self.evaluate_inner(subject, distance_mode, resolving)?;
-                let target = self.evaluate_inner(target, distance_mode, resolving)?;
+                let subject = operand(subject)?;
+                let target = operand(target)?;
                 self.within(&subject, &target, *distance_angstrom, distance_mode)
             }
             SelectionExpr::Around {
                 source,
                 distance_angstrom,
             } => {
-                let source = self.evaluate_inner(source, distance_mode, resolving)?;
-                let nearby = self.within(
-                    &self.all_atoms(),
-                    &source,
-                    *distance_angstrom,
-                    distance_mode,
-                )?;
+                let source = operand(source)?;
+                let nearby =
+                    self.within(&universe(), &source, *distance_angstrom, distance_mode)?;
                 self.difference(&nearby, &source)
             }
-            SelectionExpr::ByResidue(inner) => {
-                self.by_residue(&self.evaluate_inner(inner, distance_mode, resolving)?)
-            }
-            SelectionExpr::Not(inner) => self.difference(
-                &self.all_atoms(),
-                &self.evaluate_inner(inner, distance_mode, resolving)?,
-            ),
-            SelectionExpr::And(left, right) => self.intersection(
-                &self.evaluate_inner(left, distance_mode, resolving)?,
-                &self.evaluate_inner(right, distance_mode, resolving)?,
-            ),
-            SelectionExpr::Or(left, right) => self.union(
-                &self.evaluate_inner(left, distance_mode, resolving)?,
-                &self.evaluate_inner(right, distance_mode, resolving)?,
-            ),
-            _ => self.evaluate_static(expression),
+            SelectionExpr::ByResidue(inner) => self.by_residue(&operand(inner)?),
+            SelectionExpr::Not(inner) => self.difference(&universe(), &operand(inner)?),
+            SelectionExpr::And(left, right) => self.intersection(&operand(left)?, &operand(right)?),
+            SelectionExpr::Or(left, right) => self.union(&operand(left)?, &operand(right)?),
+            _ => resolve(expression),
         }
     }
 
@@ -814,25 +875,27 @@ impl Document {
         self.ensure_selection_revision(right)?;
         let mut entries = Vec::new();
         for instance in &self.instances {
-            let object = self.object(instance.object)?;
             let left_atoms = left
                 .entries
                 .iter()
                 .find(|entry| entry.instance == instance.key)
-                .map(|entry| &entry.atoms)
-                .cloned()
-                .unwrap_or_else(|| AtomSet::empty(object.topology()));
+                .map(|entry| &entry.atoms);
             let right_atoms = right
                 .entries
                 .iter()
                 .find(|entry| entry.instance == instance.key)
-                .map(|entry| &entry.atoms)
-                .cloned()
-                .unwrap_or_else(|| AtomSet::empty(object.topology()));
+                .map(|entry| &entry.atoms);
+            if left_atoms.is_none() && right_atoms.is_none() {
+                continue;
+            }
+            let object = self.object(instance.object)?;
+            let empty = AtomSet::empty(object.topology());
+            let left_atoms = left_atoms.unwrap_or(&empty);
+            let right_atoms = right_atoms.unwrap_or(&empty);
             let atoms = match operation {
-                SetOperation::Union => left_atoms.union(&right_atoms),
-                SetOperation::Intersection => left_atoms.intersection(&right_atoms),
-                SetOperation::Difference => left_atoms.difference(&right_atoms),
+                SetOperation::Union => left_atoms.union(right_atoms),
+                SetOperation::Intersection => left_atoms.intersection(right_atoms),
+                SetOperation::Difference => left_atoms.difference(right_atoms),
             }
             .map_err(DocumentError::AtomSet)?;
             entries.push(ScopedAtomSet {

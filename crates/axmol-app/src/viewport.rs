@@ -141,11 +141,10 @@ impl GpuViewport {
         if upload_geometry || self.surface_work_ready() || self.surface_has_retry() {
             self.upload_surfaces(&device, &queue, frame)?;
         }
-        self.renderer.update_surface_opacity(
-            &queue,
-            frame.active_node,
-            frame.style.surface_opacity,
-        );
+        for view in frame.objects() {
+            self.renderer
+                .update_surface_opacity(&queue, view.node, view.style.surface_opacity);
+        }
         if upload_geometry || selection_changed {
             self.renderer
                 .upload_selection(&device, &frame.draw_data().selection_slots())?;
@@ -254,7 +253,7 @@ impl GpuViewport {
                         opacity: view.style.surface_opacity,
                         pick_base,
                     },
-                    &render_data::surface_materials(view.molecule),
+                    &render_data::object_surface_materials(view.molecule, view.style),
                 )?;
             }
         }
@@ -756,6 +755,10 @@ impl Viewport {
 
     pub(super) fn cancel_picks(&mut self) {
         self.picks.invalidate();
+    }
+
+    pub(super) fn has_pending_picks(&self) -> bool {
+        !self.picks.requests.is_empty()
     }
 
     pub fn poll_pick(&mut self, ctx: &egui::Context) -> Option<Pick> {

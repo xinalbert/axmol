@@ -6,7 +6,7 @@ use axmol_app::{Document, InstanceKey, ObjectKey, SceneAtomRef, commands::regist
 use axmol_io::ImportResult;
 
 use crate::{
-    AxmolApp, LoadedFile, Measure, Measurement, Molecule, Style, command::CameraTarget,
+    AxmolApp, LoadedFile, Measure, Measurement, Molecule, Style, command::SceneTarget,
     object_tree::NodeId, representation::Backbone, scene::fit_atoms, selection::SelStore,
     view_edit::History, viewport::RenderObject,
 };
@@ -164,6 +164,7 @@ impl AxmolApp {
         mut file: LoadedFile,
         molecule: Molecule,
     ) {
+        self.flush_control_command();
         file.active = Some((0, 0));
         let mut style = Style::default();
         crate::appearance::copy_appearance(&self.style, &mut style);
@@ -221,6 +222,7 @@ impl AxmolApp {
         }
         self.scene_measurements
             .retain(|_, measurement| measurement.slots().iter().all(|point| point.source != node));
+        self.saved_selection.forget_source(node);
         self.measure_pick = None;
         self.scene_history = crate::object_panel::SceneHistory::default();
         self.viewport.forget_surface(node);
@@ -355,14 +357,15 @@ impl AxmolApp {
         }
     }
 
-    fn camera_target_nodes(&self, target: CameraTarget<'_>) -> Result<Option<Vec<NodeId>>, String> {
+    pub(super) fn scene_target_node(
+        &self,
+        target: SceneTarget<'_>,
+    ) -> Result<Option<NodeId>, String> {
         match target {
-            CameraTarget::All | CameraTarget::Selected => Ok(None),
-            CameraTarget::Active => Ok(Some(vec![
-                self.loaded.as_ref().ok_or("no active object")?.node,
-            ])),
-            CameraTarget::Node(id) => self.object_tree.targets(id).map(Some),
-            CameraTarget::Name(name) => {
+            SceneTarget::All | SceneTarget::Selected => Ok(None),
+            SceneTarget::Active => Ok(Some(self.loaded.as_ref().ok_or("no active object")?.node)),
+            SceneTarget::Node(id) => self.object_tree.node(id).map(|node| Some(node.id)),
+            SceneTarget::Name(name) => {
                 let mut matches = self
                     .object_tree
                     .nodes()
@@ -376,16 +379,19 @@ impl AxmolApp {
                         "ambiguous scene name {name:?}; use #ID from scene list"
                     ));
                 }
-                self.object_tree.targets(node.id).map(Some)
+                Ok(Some(node.id))
             }
         }
     }
 
     fn camera_target_atoms(
         &self,
-        target: CameraTarget<'_>,
+        target: SceneTarget<'_>,
     ) -> Result<Vec<&crate::scene::AtomView>, String> {
-        let nodes = self.camera_target_nodes(target)?;
+        let nodes = self
+            .scene_target_node(target)?
+            .map(|node| self.object_tree.targets(node))
+            .transpose()?;
         Ok(self
             .visible_objects()
             .filter(|(file, _)| nodes.as_ref().is_none_or(|ids| ids.contains(&file.node)))
@@ -397,13 +403,13 @@ impl AxmolApp {
                     .zip(&view.molecule.selected)
             })
             .filter(|&((atom, visible), selected)| {
-                atom.present && *visible && (!matches!(target, CameraTarget::Selected) || *selected)
+                atom.present && *visible && (!matches!(target, SceneTarget::Selected) || *selected)
             })
             .map(|((atom, _), _)| atom)
             .collect())
     }
 
-    pub(super) fn center_target(&mut self, target: CameraTarget<'_>) -> Result<(), String> {
+    pub(super) fn center_target(&mut self, target: SceneTarget<'_>) -> Result<(), String> {
         let atoms = self.camera_target_atoms(target)?;
         let camera = fit_atoms(
             &self.cam,
@@ -420,7 +426,7 @@ impl AxmolApp {
 
     pub(super) fn frame_target(
         &mut self,
-        target: CameraTarget<'_>,
+        target: SceneTarget<'_>,
         orient: bool,
     ) -> Result<(), String> {
         let atoms = self.camera_target_atoms(target)?;

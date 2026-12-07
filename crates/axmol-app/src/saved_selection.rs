@@ -1,0 +1,265 @@
+//! Atom annotations and named snapshots of the desktop scene selection.
+
+use std::collections::{BTreeMap, HashMap};
+
+use axmol_core::{AtomKey, Topology};
+use serde::{Deserialize, Serialize};
+
+use crate::{AxmolApp, labels::LabelContent, measurement::SceneEndpoint, object_tree::NodeId};
+
+pub(super) const MAX_LABEL_TEXT_CHARS: usize = 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub(super) enum AtomLabelContent {
+    Field(LabelContent),
+    Text { text: Box<str> },
+}
+
+impl AtomLabelContent {
+    pub fn text_bytes(&self) -> usize {
+        match self {
+            Self::Field(_) => 0,
+            Self::Text { text } => text.len(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct AtomLabel {
+    pub content: AtomLabelContent,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+}
+
+pub(super) type LabelPatch = Vec<(SceneEndpoint, Option<AtomLabel>)>;
+pub(super) type SavedSelectionPatch = (String, Option<Vec<SceneEndpoint>>);
+
+#[derive(Default)]
+pub(super) struct SelectionState {
+    pub labels: BTreeMap<(NodeId, usize), BTreeMap<AtomKey, AtomLabel>>,
+    pub saved: BTreeMap<String, Vec<SceneEndpoint>>,
+}
+
+impl SelectionState {
+    pub fn is_empty(&self) -> bool {
+        self.labels.is_empty() && self.saved.is_empty()
+    }
+
+    pub fn label(&self, atom: SceneEndpoint) -> Option<&AtomLabel> {
+        self.labels
+            .get(&(atom.source, atom.record))?
+            .get(&atom.atom)
+    }
+
+    pub fn label_visibility_edits(
+        &self,
+        file: &crate::LoadedFile,
+        record: usize,
+        scope: &[bool],
+        hidden: bool,
+    ) -> impl Iterator<Item = (SceneEndpoint, Option<AtomLabel>)> {
+        let source = file.node;
+        let topology = file
+            .result
+            .structures()
+            .get(record)
+            .map(axmol_io::ImportedStructure::topology);
+        self.labels
+            .get(&(source, record))
+            .into_iter()
+            .flatten()
+            .filter_map(move |(&atom, label)| {
+                let slot = topology?.atom_index(atom)?.get();
+                (scope.get(slot) == Some(&true) && label.hidden != hidden).then(|| {
+                    (
+                        SceneEndpoint {
+                            source,
+                            record,
+                            atom,
+                        },
+                        Some(AtomLabel {
+                            hidden,
+                            ..label.clone()
+                        }),
+                    )
+                })
+            })
+    }
+
+    pub fn exchange_label(
+        &mut self,
+        atom: SceneEndpoint,
+        next: Option<AtomLabel>,
+    ) -> Option<AtomLabel> {
+        let record = (atom.source, atom.record);
+        if let Some(label) = next {
+            return self
+                .labels
+                .entry(record)
+                .or_default()
+                .insert(atom.atom, label);
+        }
+        let labels = self.labels.get_mut(&record)?;
+        let previous = labels.remove(&atom.atom);
+        if labels.is_empty() {
+            self.labels.remove(&record);
+        }
+        previous
+    }
+
+    pub fn exchange_saved(
+        &mut self,
+        name: &str,
+        next: Option<Vec<SceneEndpoint>>,
+    ) -> Option<Vec<SceneEndpoint>> {
+        if let Some(atoms) = next {
+            self.saved.insert(name.to_owned(), atoms)
+        } else {
+            self.saved.remove(name)
+        }
+    }
+
+    pub fn forget_source(&mut self, node: NodeId) {
+        self.labels.retain(|&(source, _), _| source != node);
+        self.saved.retain(|_, atoms| {
+            atoms.retain(|atom| atom.source != node);
+            !atoms.is_empty()
+        });
+    }
+
+    pub fn remap_record(
+        &mut self,
+        node: NodeId,
+        record: usize,
+        before: &Topology,
+        after: &Topology,
+        previous_slots: &[Option<usize>],
+    ) {
+        let matches = |atom: &SceneEndpoint| (atom.source, atom.record) == (node, record);
+        let labels = self.labels.remove(&(node, record)).unwrap_or_default();
+        if labels.is_empty() && !self.saved.values().flatten().any(matches) {
+            return;
+        }
+        let keys: HashMap<_, _> = after
+            .atoms()
+            .iter()
+            .zip(previous_slots)
+            .filter_map(|(atom, old)| Some((before.atoms()[(*old)?].key(), atom.key())))
+            .collect();
+        let labels: BTreeMap<_, _> = labels
+            .into_iter()
+            .filter_map(|(atom, label)| Some((*keys.get(&atom)?, label)))
+            .collect();
+        if !labels.is_empty() {
+            self.labels.insert((node, record), labels);
+        }
+        self.saved.retain(|_, atoms| {
+            atoms.retain_mut(|atom| {
+                if !matches(atom) {
+                    return true;
+                }
+                if let Some(&key) = keys.get(&atom.atom) {
+                    atom.atom = key;
+                    true
+                } else {
+                    false
+                }
+            });
+            !atoms.is_empty()
+        });
+    }
+}
+
+impl AxmolApp {
+    pub(super) fn named_selection_masks(&self, name: &str) -> Option<Vec<(NodeId, Vec<bool>)>> {
+        if let Some(atoms) = self.saved_selection.saved.get(&name.to_ascii_lowercase()) {
+            return Some(
+                self.displayed_objects()
+                    .map(|(file, view)| {
+                        (
+                            file.node,
+                            saved_mask(file, view.molecule.atoms.len(), atoms),
+                        )
+                    })
+                    .filter(|(_, mask)| mask.contains(&true))
+                    .collect(),
+            );
+        }
+        let node = self.loaded.as_ref()?.node;
+        let mask = self.sel_store.get(name)?;
+        (mask.len() == self.mol.as_ref()?.atoms.len()).then(|| vec![(node, mask.clone())])
+    }
+
+    pub(super) fn selected_atoms(&self) -> Vec<SceneEndpoint> {
+        self.atoms_in_masks(|_, molecule| Some(&molecule.selected))
+    }
+
+    pub(super) fn atoms_in_masks<'a>(
+        &'a self,
+        mask: impl Fn(&crate::LoadedFile, &'a crate::Molecule) -> Option<&'a [bool]>,
+    ) -> Vec<SceneEndpoint> {
+        self.displayed_objects()
+            .filter_map(|(file, view)| {
+                let (record, _) = file.active?;
+                let atoms = file.result.structures().get(record)?.topology().atoms();
+                Some(
+                    atoms
+                        .iter()
+                        .zip(mask(file, view.molecule)?)
+                        .filter(|&(_, selected)| *selected)
+                        .map(move |(atom, _)| SceneEndpoint {
+                            source: file.node,
+                            record,
+                            atom: atom.key(),
+                        }),
+                )
+            })
+            .flatten()
+            .collect()
+    }
+
+    pub(super) fn recall_saved_selection(&mut self, name: &str) -> bool {
+        let Some(atoms) = self
+            .saved_selection
+            .saved
+            .get(&name.trim().to_ascii_lowercase())
+        else {
+            return false;
+        };
+        if let Some((file, molecule)) = self.loaded.as_ref().zip(self.mol.as_mut()) {
+            crate::selection_ui::remember_selection(molecule, &mut self.sel_store);
+            molecule.set_selection(saved_mask(file, molecule.atoms.len(), atoms));
+        }
+        for entry in &mut self.other_objects {
+            crate::selection_ui::remember_selection(&entry.molecule, &mut entry.selections);
+            entry.molecule.set_selection(saved_mask(
+                &entry.file,
+                entry.molecule.atoms.len(),
+                atoms,
+            ));
+        }
+        self.sele.needs_redraw = true;
+        self.report_sele();
+        true
+    }
+}
+
+pub(super) fn saved_mask(
+    file: &crate::LoadedFile,
+    count: usize,
+    atoms: &[SceneEndpoint],
+) -> Vec<bool> {
+    let mut selected = vec![false; count];
+    if let Some((record, _)) = file.active {
+        for atom in atoms {
+            if (atom.source, atom.record) == (file.node, record)
+                && let Ok(slot) = atom.slot(file)
+            {
+                selected[slot] = true;
+            }
+        }
+    }
+    selected
+}

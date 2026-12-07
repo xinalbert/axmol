@@ -1,6 +1,7 @@
 //! Versioned desktop session persistence.
 
 mod container;
+mod selections;
 #[cfg(test)]
 mod tests;
 mod trajectory;
@@ -23,6 +24,7 @@ use crate::{
     jobs::Cancellation,
     measurement::{MEASUREMENT_LIMIT, Measurement, SceneEndpoint, SceneMeasurement, valid_name},
     object_tree::{NodeId, ObjectTree},
+    saved_selection::SelectionState,
     scene::{BondDisplay, Camera, Molecule, ProjectionMode, Representation, Style},
     selection::SelStore,
     surface::{SurfaceDrawMode, SurfaceKind},
@@ -43,9 +45,19 @@ const OBJECT_TREE_MINOR: u16 = 6;
 const SCENE_MEASUREMENTS_MINOR: u16 = 9;
 const LABEL_STYLE_MINOR: u16 = 16;
 const LABEL_CONTENT_MINOR: u16 = 17;
+const DISPLAY_CONTROLS_MINOR: u16 = 20;
+const LABEL_BACKGROUND_MINOR: u16 = 21;
+const SELECTION_STATE_MINOR: u16 = 22;
+const LABEL_TEXT_MINOR: u16 = 23;
+const SURFACE_COLORS_MINOR: u16 = 24;
 const SCENE_MEASUREMENTS: &str = "scene_measurements";
 const LABEL_STYLE: &str = "label_style";
 const LABEL_CONTENT: &str = "label_content";
+const DISPLAY_CONTROLS: &str = "display_controls";
+const LABEL_BACKGROUND: &str = "label_background";
+const SELECTION_STATE: &str = "selection_state";
+const LABEL_TEXT: &str = "label_text";
+const SURFACE_COLORS: &str = "surface_colors";
 const OBJECT_TREE: &str = "object_tree";
 const NAMED_MEASUREMENTS: &str = "named_measurements";
 const GRO_RECORDS: &str = "gro_records";
@@ -85,7 +97,27 @@ struct Version {
 }
 
 impl Version {
-    fn for_scene(tree: &ObjectTree, has_measurements: bool) -> Self {
+    fn validate_scene(&self, scene: &SceneSession) -> Result<(), String> {
+        let expected = Self::for_scene(
+            &scene.tree,
+            !scene.scene_measurements.is_empty(),
+            &scene.selection_state,
+            !scene.surface_colors.is_empty(),
+        );
+        if self.schema_minor != expected.schema_minor
+            || self.required_features != expected.required_features
+        {
+            return Err("unsupported object tree session version or required features".into());
+        }
+        Ok(())
+    }
+
+    fn for_scene(
+        tree: &ObjectTree,
+        has_measurements: bool,
+        selection_state: &selections::SelectionRows,
+        has_surface_colors: bool,
+    ) -> Self {
         let mut required_features = vec![OBJECT_TREE.into()];
         let mut schema_minor = OBJECT_TREE_MINOR;
         for (enabled, feature, minor) in [
@@ -96,6 +128,27 @@ impl Version {
                 SCENE_MEASUREMENTS,
                 SCENE_MEASUREMENTS_MINOR,
             ),
+            (
+                tree.has_display_controls(),
+                DISPLAY_CONTROLS,
+                DISPLAY_CONTROLS_MINOR,
+            ),
+            (
+                tree.has_label_backgrounds(),
+                LABEL_BACKGROUND,
+                LABEL_BACKGROUND_MINOR,
+            ),
+            (
+                !selection_state.is_empty(),
+                SELECTION_STATE,
+                SELECTION_STATE_MINOR,
+            ),
+            (
+                selection_state.has_label_text(),
+                LABEL_TEXT,
+                LABEL_TEXT_MINOR,
+            ),
+            (has_surface_colors, SURFACE_COLORS, SURFACE_COLORS_MINOR),
         ] {
             if enabled {
                 required_features.push(feature.into());
@@ -333,6 +386,10 @@ struct SceneSession {
     sources: Vec<SceneSource>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     scene_measurements: BTreeMap<String, Measurement<SceneEndpointRow>>,
+    #[serde(flatten)]
+    selection_state: selections::SelectionRows,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    surface_colors: BTreeMap<NodeId, [f32; 3]>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -421,6 +478,7 @@ pub(super) struct RestoredSession {
     active: RestoredSource,
     others: Vec<ObjectWorkspace>,
     measurements: BTreeMap<String, SceneMeasurement>,
+    selection_state: SelectionState,
     message: String,
 }
 
@@ -497,6 +555,8 @@ struct StyleRow {
     gaussian_radius_scale: f32,
     gaussian_isovalue: f32,
     surface_opacity: f32,
+    #[serde(skip)]
+    surface_color: Option<[f32; 3]>,
     #[serde(skip)]
     bond_display: BondDisplay,
     stick_radius: f32,
@@ -630,6 +690,7 @@ fn validate_style(style: &Style) -> Result<(), String> {
         .all(|value| value.is_finite() && value > 0.0)
         || !values.into_iter().all(f32::is_finite)
         || !(0.0..=1.0).contains(&style.surface_opacity)
+        || style.surface_color.is_some_and(|rgb| !valid_color(rgb))
         || !valid_color(style.background)
         || !valid_color(style.selection_color)
     {
@@ -872,7 +933,9 @@ impl AxmolApp {
             measurements: &self.named_measurements,
         };
         if self.other_objects.is_empty()
+            && self.style.surface_color.is_none()
             && self.scene_measurements.is_empty()
+            && self.saved_selection.is_empty()
             && self.object_tree.is_plain_source(file.node, &file.name)
         {
             let data = capture_source(&active, &self.cam, path, link_xtc)?;
@@ -928,12 +991,25 @@ impl AxmolApp {
                     Ok::<_, String>((name.clone(), value))
                 })
                 .collect::<Result<BTreeMap<_, _>, _>>()?;
+            let selection_state =
+                selections::SelectionRows::capture(&self.saved_selection, &files, &states)?;
+            let surface_colors: BTreeMap<_, _> = self
+                .displayed_objects()
+                .filter_map(|(file, view)| view.style.surface_color.map(|color| (file.node, color)))
+                .collect();
             let data = SceneSession {
-                version: Version::for_scene(&self.object_tree, !scene_measurements.is_empty()),
+                version: Version::for_scene(
+                    &self.object_tree,
+                    !scene_measurements.is_empty(),
+                    &selection_state,
+                    !surface_colors.is_empty(),
+                ),
                 active_source: file.node,
                 tree: self.object_tree.clone(),
                 sources,
                 scene_measurements,
+                selection_state,
+                surface_colors,
             };
             container::write(path, &data)?;
         }
@@ -946,6 +1022,10 @@ impl AxmolApp {
         Ok(self.commit_session(restored))
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "validates and restores each session form before publishing the document"
+    )]
     pub(super) fn prepare_session(
         path: &Path,
         cancel: &Cancellation,
@@ -956,19 +1036,14 @@ impl AxmolApp {
         let version: Version = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
         version.validate_major()?;
         let mut document = axmol_app::Document::default();
-        let (tree, active, others, measurements) = if version
+        let (tree, active, others, measurements, selection_state) = if version
             .required_features
             .iter()
             .any(|name| name == OBJECT_TREE)
         {
             let scene: SceneSession =
                 serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-            let expected = Version::for_scene(&scene.tree, !scene.scene_measurements.is_empty());
-            if version.schema_minor != expected.schema_minor
-                || version.required_features != expected.required_features
-            {
-                return Err("unsupported object tree session version or required features".into());
-            }
+            version.validate_scene(&scene)?;
             if scene.scene_measurements.len() > MEASUREMENT_LIMIT {
                 return Err("too many scene measurements".into());
             }
@@ -978,6 +1053,15 @@ impl AxmolApp {
                 return Err("duplicate source or missing active source in scene session".into());
             }
             scene.tree.validate(&ids)?;
+            if scene
+                .surface_colors
+                .iter()
+                .any(|(id, rgb)| !ids.contains(id) || !valid_color(*rgb))
+            {
+                return Err(
+                    "session surface colors contain an unknown source or invalid RGB".into(),
+                );
+            }
             let mut active = None;
             let mut others = Vec::new();
             for source in scene.sources {
@@ -988,8 +1072,9 @@ impl AxmolApp {
                 {
                     return Err("unsupported nested source session version".into());
                 }
-                let restored =
+                let mut restored =
                     restore_source(path, &mut document, source.id, source.state, cancel)?;
+                restored.object.style.surface_color = scene.surface_colors.get(&source.id).copied();
                 if source.id == scene.active_source {
                     active = Some(restored);
                 } else {
@@ -999,7 +1084,10 @@ impl AxmolApp {
             let active = active.ok_or("missing active scene source")?;
             let measurements =
                 restore_scene_measurements(scene.scene_measurements, &active.object, &others)?;
-            (scene.tree, active, others, measurements)
+            let selection_state = scene
+                .selection_state
+                .restore(&active.object, &others, cancel)?;
+            (scene.tree, active, others, measurements, selection_state)
         } else {
             if matches!(
                 version.schema_minor,
@@ -1007,6 +1095,11 @@ impl AxmolApp {
                     | SCENE_MEASUREMENTS_MINOR
                     | LABEL_STYLE_MINOR
                     | LABEL_CONTENT_MINOR
+                    | DISPLAY_CONTROLS_MINOR
+                    | LABEL_BACKGROUND_MINOR
+                    | SELECTION_STATE_MINOR
+                    | LABEL_TEXT_MINOR
+                    | SURFACE_COLORS_MINOR
             ) {
                 return Err(format!(
                     "session schema 1.{} requires the object_tree feature",
@@ -1019,7 +1112,13 @@ impl AxmolApp {
             let mut tree = ObjectTree::default();
             let id = tree.add_source(&state.source_name)?;
             let active = restore_source(path, &mut document, id, state, cancel)?;
-            (tree, active, Vec::new(), BTreeMap::new())
+            (
+                tree,
+                active,
+                Vec::new(),
+                BTreeMap::new(),
+                SelectionState::default(),
+            )
         };
         let message = format!(
             "opened {}session {}: record {}/{}, frame {}/{}",
@@ -1037,6 +1136,7 @@ impl AxmolApp {
             active,
             others,
             measurements,
+            selection_state,
             message,
         })
     }
@@ -1048,6 +1148,7 @@ impl AxmolApp {
             active,
             mut others,
             measurements,
+            selection_state,
             message,
         } = restored;
         if self.viewport.gpu_enabled() {
@@ -1058,6 +1159,7 @@ impl AxmolApp {
         self.playback.pause();
         self.document = document;
         self.replace_object_tree(tree);
+        self.saved_selection = selection_state;
         self.other_objects = others;
         self.loaded = Some(active.object.file);
         self.mol = Some(active.object.molecule);

@@ -337,6 +337,7 @@ impl AxmolApp {
                 !playing,
                 egui::DragValue::new(&mut self.playback.fps)
                     .range(1..=MAX_FPS)
+                    .update_while_editing(false)
                     .suffix(" FPS"),
             );
             if response.changed() {

@@ -7,16 +7,20 @@ use axmol_io::{GraphFormat, ImportFormat};
 use crate::{
     AxmolApp, CAMERA_PRESETS, DEMO_PDB, SidebarPanel,
     appearance::Appearance,
-    dssp_job, elements,
+    dssp_job,
+    edit_history::HistoryAction,
+    elements,
     graph_view::GraphCommand,
-    labels::LabelContent,
+    labels::{LabelCommand, LabelContent},
+    mouse_mode::MouseMode,
     named_color,
-    object_panel::SelectionStyle,
+    object_panel::{DisplayCommand, SelectionStyle},
     object_tree::{NodeId, Palette},
     scalar_color::ScalarField,
-    scene::{AromaticStyle, BondDisplay, BondValence, ProjectionMode, Representation},
+    scene::{ProjectionMode, Representation},
     selection_ui::{PickMode, is_sele},
     sequence_panel::SequenceCommand,
+    settings::SettingCommand,
 };
 
 pub(super) const GROMACS_HELP: &str =
@@ -44,70 +48,26 @@ pub(super) enum Command<'a> {
     Graph(GraphCommand),
     Color(Color<'a>),
     Projection(ProjectionMode),
+    Mouse(Option<MouseMode>),
     Appearance(Appearance),
-    BondDisplay(BondDisplaySetting),
+    Setting(SettingCommand<'a>),
     Scene(crate::object_panel::SceneCommand<'a>),
+    Label(LabelCommand<'a>),
+    Display(DisplayCommand<'a>),
     Dssp(dssp_job::Action),
     Jobs(bool),
     Orientation([[f32; 3]; 3]),
     Pan([f32; 2]),
+    Move(crate::atom_move::MoveCommand<'a>),
+    History(HistoryAction),
     Zoom(f32),
-    Center(CameraTarget<'a>),
-    Frame(CameraTarget<'a>, bool),
+    Center(SceneTarget<'a>),
+    Frame(SceneTarget<'a>, bool),
     Panel(Option<SidebarPanel>),
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum BondDisplaySetting {
-    Valence(BondValence),
-    Aromatic(AromaticStyle),
-    Spacing(f32),
-}
-
-impl BondDisplaySetting {
-    pub(super) fn parse(name: &str, value: &str) -> Option<Result<Self, &'static str>> {
-        Some(match (name, value) {
-            ("bond_valence", "offset") => Ok(Self::Valence(BondValence::Offset)),
-            ("bond_valence", "symmetric") => Ok(Self::Valence(BondValence::Symmetric)),
-            ("bond_valence", "off") => Ok(Self::Valence(BondValence::Off)),
-            ("bond_valence", _) => Err("set bond_valence: expected offset, symmetric, or off"),
-            ("aromatic_style", "dashed") => Ok(Self::Aromatic(AromaticStyle::Dashed)),
-            ("aromatic_style", "solid") => Ok(Self::Aromatic(AromaticStyle::Solid)),
-            ("aromatic_style", _) => Err("set aromatic_style: expected dashed or solid"),
-            ("bond_spacing", _) => value
-                .parse::<f32>()
-                .map(Self::Spacing)
-                .map_err(|_| "set bond_spacing: expected a multiplier from 0.5 to 3.0"),
-            _ => return None,
-        })
-    }
-
-    fn words(self) -> (&'static str, String) {
-        match self {
-            Self::Valence(mode) => (
-                "bond_valence",
-                match mode {
-                    BondValence::Offset => "offset",
-                    BondValence::Symmetric => "symmetric",
-                    BondValence::Off => "off",
-                }
-                .into(),
-            ),
-            Self::Aromatic(mode) => (
-                "aromatic_style",
-                match mode {
-                    AromaticStyle::Dashed => "dashed",
-                    AromaticStyle::Solid => "solid",
-                }
-                .into(),
-            ),
-            Self::Spacing(value) => ("bond_spacing", value.to_string()),
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum CameraTarget<'a> {
+pub(super) enum SceneTarget<'a> {
     All,
     Active,
     Selected,
@@ -115,10 +75,19 @@ pub(super) enum CameraTarget<'a> {
     Name(&'a str),
 }
 
-impl<'a> CameraTarget<'a> {
+impl<'a> SceneTarget<'a> {
     pub(super) const KEYWORDS: [&'static str; 3] = ["all", "active", "sele"];
 
-    fn parse(argument: &'a str) -> Result<Self, String> {
+    pub(super) fn is_explicit_object(argument: &str) -> bool {
+        argument.starts_with('#')
+            || argument.eq_ignore_ascii_case("active")
+            || argument
+                .strip_prefix('"')
+                .and_then(|value| value.strip_suffix('"'))
+                .is_some_and(|name| !name.contains('"'))
+    }
+
+    pub(super) fn parse(argument: &'a str) -> Result<Self, String> {
         if let Some(quoted) = argument.strip_prefix('"') {
             return quoted
                 .strip_suffix('"')
@@ -156,6 +125,8 @@ pub(super) enum Selection<'a> {
     Expression(&'a str),
     SceneExpression(&'a str),
     Named(&'a str, &'a str),
+    Save(&'a str),
+    DeleteSaved(&'a str),
     Toggle(axmol_app::SceneAtomRef),
     ToggleAt(NodeId, usize),
     Count,
@@ -188,6 +159,9 @@ impl<'a> Command<'a> {
     }
 
     pub(super) fn parse(name: &str, arguments: &'a str) -> Option<Result<Self, String>> {
+        if matches!(name, "show" | "hide") {
+            return DisplayCommand::parse(name, arguments).map(|result| result.map(Self::Display));
+        }
         Some(match name {
             "open" | "load" | "append" => {
                 let path = arguments
@@ -221,38 +195,21 @@ impl<'a> Command<'a> {
             "sequence" => SequenceCommand::parse(arguments).map(Self::Sequence),
             "unselect" => Ok(Self::Select(Selection::Clear)),
             "invert" => Ok(Self::Select(Selection::Invert)),
-            "color" => {
-                if let Some((color, scope)) = arguments.rsplit_once(',')
-                    && is_sele(scope)
-                {
-                    Color::parse(color).and_then(|color| {
-                        let palette = match color {
-                            Color::Element => Palette::Element,
-                            Color::Chain => Palette::Chain,
-                            Color::Grey => Palette::Solid([0.75; 3]),
-                            Color::Solid { rgb, .. } => Palette::Solid(rgb),
-                            Color::Scalar(..) => {
-                                return Err(
-                                    "use an element, chain, named or RGB color for sele".into()
-                                );
-                            }
-                        };
-                        Ok(Self::Select(Selection::Color(palette)))
-                    })
-                } else {
-                    Color::parse(arguments).map(Self::Color)
-                }
-            }
+            "color" => parse_color_command(arguments),
             "scene" => crate::object_panel::SceneCommand::parse(arguments).map(Self::Scene),
+            "label" => LabelCommand::parse(arguments).map(Self::Label),
             "orientation" => parse_orientation(arguments).map(Self::Orientation),
             "pan" => parse_pan(arguments).map(Self::Pan),
+            "move" => crate::atom_move::MoveCommand::parse(arguments).map(Self::Move),
+            "undo" => parse_history(arguments, HistoryAction::Undo),
+            "redo" => parse_history(arguments, HistoryAction::Redo),
             "zoom" | "orient" => match arguments.parse::<f32>() {
                 Ok(value) if name == "zoom" && !value.is_finite() => {
                     Err("zoom scale must be finite".into())
                 }
                 // Integer scene IDs use an explicit prefix to keep `zoom N` replayable.
                 Ok(value) if name == "zoom" => Ok(Self::Zoom(value.max(0.05))),
-                _ => CameraTarget::parse(arguments)
+                _ => SceneTarget::parse(arguments)
                     .map(|target| Self::Frame(target, name == "orient")),
             },
             "center" | "centre"
@@ -261,7 +218,7 @@ impl<'a> Command<'a> {
                         .iter()
                         .any(|(direction, _, _)| direction.eq_ignore_ascii_case(arguments)) =>
             {
-                CameraTarget::parse(arguments).map(Self::Center)
+                SceneTarget::parse(arguments).map(Self::Center)
             }
             "panel" => {
                 if arguments == "hide" {
@@ -276,13 +233,48 @@ impl<'a> Command<'a> {
                         })
                 }
             }
+            "set" | "get" | "unset" => SettingCommand::parse(name, arguments).map(Self::Setting),
             "appearance" => Appearance::window(arguments).map(Self::Appearance),
             "lighting" => Appearance::lighting(arguments).map(Self::Appearance),
             "background" | "bg_color" => Appearance::background(arguments).map(Self::Appearance),
             "dssp" => dssp_job::Action::parse(arguments).map(Self::Dssp),
+            "mouse" => MouseMode::parse(arguments).map(Self::Mouse),
             _ => return None,
         })
     }
+}
+
+fn parse_color_command(arguments: &str) -> Result<Command<'_>, String> {
+    use crate::object_panel::{SceneCommand, parse_palette};
+
+    if let Some((color, scope)) = arguments.split_once(',') {
+        let scope = scope.trim();
+        if scope.is_empty() {
+            return Err("specify a color target after the comma".into());
+        }
+        if is_sele(scope) {
+            return Ok(Command::Select(Selection::Color(parse_palette(
+                Color::parse(color)?,
+            )?)));
+        }
+        // Existing RGB inputs can separate the three channels with commas.
+        let values = || {
+            arguments
+                .split(|c: char| c == ',' || c.is_whitespace())
+                .filter(|value| !value.is_empty())
+        };
+        if color.trim().parse::<f32>().is_ok()
+            && values().count() == 3
+            && values().all(|value| value.parse::<f32>().is_ok())
+        {
+            return Color::parse(arguments).map(Command::Color);
+        }
+        return Ok(Command::Scene(SceneCommand::Color(
+            SceneTarget::parse(scope)?,
+            parse_palette(Color::parse(color)?)?,
+        )));
+    }
+    Color::parse(arguments).map(Command::Color)
 }
 
 fn parse_graph(format: GraphFormat, arguments: &str) -> Result<Command<'_>, String> {
@@ -340,6 +332,8 @@ impl<'a> Selection<'a> {
             }
         } else if is_sele(arguments) {
             Ok(Self::Count)
+        } else if arguments.starts_with('(') {
+            Ok(Self::SceneExpression(arguments))
         } else {
             Ok(Self::Expression(arguments))
         }
@@ -357,10 +351,12 @@ impl<'a> Selection<'a> {
         Ok(Self::Named(name, expression))
     }
 
-    fn parse_control(arguments: &str) -> Result<Self, String> {
+    fn parse_control(arguments: &'a str) -> Result<Self, String> {
         match arguments.split_whitespace().collect::<Vec<_>>().as_slice() {
             [] | ["count"] => Ok(Self::Count),
             ["clear"] => Ok(Self::Clear),
+            ["save", name] => Ok(Self::Save(name)),
+            ["delete", name] => Ok(Self::DeleteSaved(name)),
             ["mode", "atom"] => Ok(Self::Mode(PickMode::Atom)),
             ["mode", "residue"] => Ok(Self::Mode(PickMode::Residue)),
             ["toggle", node, atom] => Ok(Self::ToggleAt(
@@ -375,7 +371,10 @@ impl<'a> Selection<'a> {
             ["label", "by", field] => LabelContent::parse(field)
                 .map(Self::LabelBy)
                 .ok_or_else(|| format!("unknown label field {field}; use help scene label")),
-            _ => Err("usage: sele [count|clear|mode|toggle|highlight|label]; see help sele".into()),
+            _ => Err(
+                "usage: sele [count|clear|save|delete|mode|toggle|highlight|label]; see help sele"
+                    .into(),
+            ),
         }
     }
 }
@@ -407,6 +406,13 @@ fn pan_usage() -> String {
     "usage: pan <finite X offset> <finite Y offset> in viewport pixels".into()
 }
 
+fn parse_history(arguments: &str, action: HistoryAction) -> Result<Command<'_>, String> {
+    arguments
+        .is_empty()
+        .then_some(Command::History(action))
+        .ok_or_else(|| format!("usage: {}", action.command()))
+}
+
 pub(super) fn show_hide(show: bool) -> &'static str {
     if show { "show" } else { "hide" }
 }
@@ -419,7 +425,10 @@ pub(super) fn palette_text(palette: Palette) -> String {
     match palette {
         Palette::Element => "element".into(),
         Palette::Chain => "chain".into(),
-        Palette::Solid(rgb) => rgb_text(rgb),
+        Palette::Solid(rgb) => elements::NAMED_COLORS
+            .iter()
+            .find(|(_, named_rgb)| named_rgb.map(f32::to_bits) == rgb.map(f32::to_bits))
+            .map_or_else(|| rgb_text(rgb), |(name, _)| (*name).into()),
     }
 }
 
@@ -458,12 +467,14 @@ impl Command<'_> {
             Self::Sequence(sequence) => sequence.console_text(),
             Self::Color(color) => format!("color {}", color.console_text()),
             Self::Projection(mode) => format!("projection {}", mode.name()),
-            Self::Appearance(appearance) => appearance.console_text(),
-            Self::BondDisplay(setting) => {
-                let (name, value) = setting.words();
-                format!("set {name} {value}")
+            Self::Mouse(mode) => {
+                mode.map_or_else(|| "mouse".into(), |mode| format!("mouse {}", mode.name()))
             }
+            Self::Appearance(appearance) => appearance.console_text(),
+            Self::Setting(setting) => setting.console_text(),
             Self::Scene(scene) => scene.console_text(),
+            Self::Label(label) => label.console_text(),
+            Self::Display(display) => display.console_text(),
             Self::Dssp(action) => format!("dssp {}", action.name()),
             Self::Jobs(cancel) => if cancel { "jobs cancel" } else { "jobs" }.into(),
             Self::Orientation(axes) => {
@@ -471,6 +482,8 @@ impl Command<'_> {
                 format!("orientation {right} {up} {back}")
             }
             Self::Pan([x, y]) => format!("pan {x} {y}"),
+            Self::Move(command) => command.console_text(),
+            Self::History(action) => action.command().into(),
             Self::Zoom(value) => format!("zoom {value}"),
             Self::Center(target) => format!("center {}", target.console_text()),
             Self::Frame(target, orient) => {
@@ -491,6 +504,8 @@ impl Selection<'_> {
             Self::Expression(expression) => format!("select {expression}"),
             Self::SceneExpression(expression) => format!("select sele, {expression}"),
             Self::Named(name, expression) => format!("select {name}, {expression}"),
+            Self::Save(name) => format!("sele save {name}"),
+            Self::DeleteSaved(name) => format!("sele delete {name}"),
             Self::Toggle(atom) => app
                 .displayed_objects()
                 .find(|(file, _)| file.identity() == Some((atom.object(), atom.instance())))
@@ -644,10 +659,12 @@ impl AxmolApp {
             Command::Graph(command) => self.execute_graph(command),
             Command::Sequence(command) => self.execute_sequence(command),
             Command::Projection(mode) => {
-                if self.cam.projection != mode {
-                    self.cam.projection = mode;
-                    self.dirty = true;
-                }
+                self.dirty |= self.cam.projection != mode;
+                self.cam.projection = mode;
+                Ok(())
+            }
+            Command::Mouse(mode) => {
+                self.mouse_mode_command(mode);
                 Ok(())
             }
             Command::Color(color) => self.apply_color(color),
@@ -655,27 +672,11 @@ impl AxmolApp {
                 self.execute_appearance(appearance);
                 Ok(())
             }
-            Command::BondDisplay(setting) => {
-                let display = &mut self.style.bond_display;
-                match setting {
-                    BondDisplaySetting::Valence(mode) => display.valence = mode,
-                    BondDisplaySetting::Aromatic(mode) => display.aromatic = mode,
-                    BondDisplaySetting::Spacing(value) => {
-                        if !BondDisplay::SPACING.contains(&value) {
-                            return Err(
-                                "set bond_spacing: expected a multiplier from 0.5 to 3.0".into()
-                            );
-                        }
-                        display.spacing = value;
-                    }
-                }
-                self.invalidate_geometry();
-                let (name, value) = setting.words();
-                self.say(format!("set {name} = {value}"));
-                Ok(())
-            }
+            Command::Setting(setting) => setting.execute(self),
             Command::Dssp(action) => self.set_dssp(action),
             Command::Scene(command) => self.execute_scene(command),
+            Command::Label(label) => label.execute(self),
+            Command::Display(display) => display.execute(self),
             Command::Orientation(axes) => {
                 self.cam.set_orientation(axes)?;
                 self.dirty = true;
@@ -689,6 +690,11 @@ impl AxmolApp {
                 self.dirty = true;
                 Ok(())
             }
+            Command::Move(command) => self.move_atoms(command),
+            Command::History(action) => match self.history_command(action) {
+                Some(Command::Scene(scene)) => self.execute_scene(scene),
+                _ => self.apply_view_history(action),
+            },
             Command::Zoom(value) => {
                 self.cam.zoom = value;
                 self.dirty = true;
@@ -712,6 +718,7 @@ impl AxmolApp {
     }
 
     pub(super) fn record_command(&mut self, line: &str) {
+        self.cancel_atom_drag();
         self.finish_camera_gestures(false, false);
         self.flush_control_command();
         self.echo_command(line);
@@ -732,6 +739,8 @@ impl AxmolApp {
             Selection::Expression(expression) => return self.select_expr(expression),
             Selection::SceneExpression(expression) => return self.select_scene(expression),
             Selection::Named(name, expression) => return self.define_selection(name, expression),
+            Selection::Save(name) => return self.edit_saved_selection(name, true),
+            Selection::DeleteSaved(name) => return self.edit_saved_selection(name, false),
             Selection::Toggle(atom) => return self.toggle_selected(atom),
             Selection::ToggleAt(node, slot) => {
                 let (object, instance) = self
@@ -771,8 +780,10 @@ impl AxmolApp {
             }
             Selection::Mode(mode) => self.sele.mode = mode,
             Selection::Highlight(show) => self.highlight_sele(show),
-            Selection::Labels(show) => self.sele.labels = show.then_some(LabelContent::AtomName),
-            Selection::LabelBy(content) => self.sele.labels = Some(content),
+            Selection::Labels(show) => {
+                self.set_selection_labels(show.then_some(LabelContent::AtomName));
+            }
+            Selection::LabelBy(content) => self.set_selection_labels(Some(content)),
             Selection::Display(kind, show) => return self.display_sele(kind, show),
             Selection::Color(palette) => return self.style_sele(SelectionStyle::Color(palette)),
         }
@@ -816,11 +827,11 @@ mod tests {
     fn center_targets_and_standard_views_keep_distinct_command_paths() {
         assert!(matches!(
             Command::parse("center", "#3"),
-            Some(Ok(Command::Center(CameraTarget::Node(3))))
+            Some(Ok(Command::Center(SceneTarget::Node(3))))
         ));
         assert!(matches!(
             Command::parse("centre", "all"),
-            Some(Ok(Command::Center(CameraTarget::All)))
+            Some(Ok(Command::Center(SceneTarget::All)))
         ));
         for direction in ["front", "rear", "left", "right", "top", "bottom"] {
             assert!(Command::parse("center", direction).is_none());
@@ -867,7 +878,10 @@ mod tests {
         app.run_command(&format!("select {query}"));
         let active_mask = app.mol.as_ref().unwrap().selected.clone();
         app.run_command(&format!("create trace, {query}"));
-        assert_eq!(app.sel_store.get("trace"), Some(&active_mask));
+        assert_eq!(
+            app.named_selection_masks("trace").unwrap()[0].1,
+            active_mask
+        );
         app.run_command("select sele, trace");
         app.run_command("color cyan, sele");
 
@@ -989,14 +1003,23 @@ mod tests {
         app.run_command("select sele, c. A & i. 1+2 & !(n. CA | r. ALA)");
         assert_eq!(app.mol.as_ref().unwrap().selected, [false, true]);
         app.run_command("create nitrogen, e. N & resn GLY+ALA");
-        assert_eq!(app.sel_store.get("nitrogen").unwrap(), &[false, true]);
+        assert_eq!(
+            app.named_selection_masks("nitrogen").unwrap()[0].1,
+            [false, true]
+        );
         app.run_command("select trace, name CA");
-        assert_eq!(app.sel_store.get("trace").unwrap(), &[true, false]);
+        assert_eq!(
+            app.named_selection_masks("trace").unwrap()[0].1,
+            [true, false]
+        );
         assert_eq!(app.mol.as_ref().unwrap().selected, [false, true]);
         app.run_command("select trace");
         assert_eq!(app.mol.as_ref().unwrap().selected, [true, false]);
         app.run_command("select trace, elem N");
-        assert_eq!(app.sel_store.get("trace").unwrap(), &[false, true]);
+        assert_eq!(
+            app.named_selection_masks("trace").unwrap()[0].1,
+            [false, true]
+        );
         app.run_command("select trace");
         assert_eq!(app.mol.as_ref().unwrap().selected, [false, true]);
         app.run_command("show spheres, r. GLY & n. N");
@@ -1013,12 +1036,18 @@ mod tests {
         ] {
             app.run_command(command);
             assert_eq!(app.mol.as_ref().unwrap().selected, [false, true]);
-            assert_eq!(app.sel_store.get("nitrogen").unwrap(), &[false, true]);
-            assert_eq!(app.sel_store.get("trace").unwrap(), &[false, true]);
+            assert_eq!(
+                app.named_selection_masks("nitrogen").unwrap()[0].1,
+                [false, true]
+            );
+            assert_eq!(
+                app.named_selection_masks("trace").unwrap()[0].1,
+                [false, true]
+            );
             assert!(app.log.last().unwrap().contains("at byte"));
         }
         app.run_command("select all, none");
-        assert!(app.sel_store.get("all").is_none());
+        assert!(app.named_selection_masks("all").is_none());
         assert!(app.log.last().unwrap().contains("selection name"));
     }
 }
