@@ -1,5 +1,6 @@
 use super::*;
 use crate::measurement::Measurement;
+use crate::scene::{Molecule, Representation};
 
 const GRO: &str = include_str!("../../../axmol-io/tests/fixtures/water-topology.gro");
 const XTC: &[u8] = include_bytes!("../../../axmol-io/tests/fixtures/water-trajectory.xtc");
@@ -31,6 +32,12 @@ fn plays_every_frame_in_order_and_holds_the_last_frame() {
     let (mut app, _dir, requests) = attached();
     let ctx = egui::Context::default();
     let identity = app.loaded.as_ref().unwrap().identity().unwrap();
+    let mol = app.mol.as_mut().unwrap();
+    assert!(mol.bonds.iter().any(|bond| (bond.a, bond.b) == (0, 1)));
+    mol.selected[1] = true;
+    mol.visible[1] = false;
+    mol.color_selected([0.0, 1.0, 1.0]);
+    mol.representation_masks[Representation::Lines as usize] = Some(mol.selected.clone());
     app.run_command("play 20");
     app.tick_playback(&ctx);
     let request = requests.try_recv().unwrap();
@@ -57,6 +64,27 @@ fn plays_every_frame_in_order_and_holds_the_last_frame() {
         .measurement_value(Measurement::Distance([0, 1]))
         .unwrap();
     assert!((distance - 2.0).abs() < 1e-6);
+    let mol = app.mol.as_ref().unwrap();
+    let current = app.active_frame().unwrap();
+    let structure = app.active_structure().unwrap();
+    let reference = Molecule::from_frame(structure, Some(current), "frame two");
+    // The moved hydrogen is beyond the inference cutoff in frame two.
+    assert!(
+        !reference
+            .bonds
+            .iter()
+            .any(|bond| (bond.a, bond.b) == (0, 1))
+    );
+    assert!(mol.bonds.iter().any(|bond| (bond.a, bond.b) == (0, 1)));
+    assert_eq!(mol.atoms[1].pos, reference.atoms[1].pos);
+    assert!(mol.selected[1]);
+    assert!(!mol.visible[1]);
+    assert_eq!(mol.color[1], [0.0, 1.0, 1.0]);
+    assert!(
+        mol.representation_masks[Representation::Lines as usize]
+            .as_ref()
+            .unwrap()[1]
+    );
     let request = requests.try_recv().unwrap();
     assert_eq!(request.frame, 2);
     request.run();
@@ -69,6 +97,51 @@ fn plays_every_frame_in_order_and_holds_the_last_frame() {
     app.run_command("play");
     app.tick_playback(&ctx);
     assert_eq!(requests.try_recv().unwrap().frame, 0);
+}
+
+#[test]
+fn reopening_a_gro_trajectory_uses_first_frame_connectivity() {
+    let (mut app, dir, _requests) = attached();
+    app.activate_record(0, 2).unwrap();
+    let molecule = app.mol.as_ref().unwrap();
+    let position = molecule.atoms[1].pos;
+    assert!(molecule.bonds.iter().any(|bond| (bond.a, bond.b) == (0, 1)));
+    for linked in [false, true] {
+        let path = dir.path().join(format!("session-{linked}.axmol"));
+        let option = if linked { "--external-xtc " } else { "" };
+        app.run_command(&format!("save_session {option}\"{}\"", path.display()));
+        assert!(path.is_file(), "{:?}", app.log);
+        let mut reopened = AxmolApp::new(None, Vec::new(), None, Arc::default());
+        reopened.run_command(&format!("open_session \"{}\"", path.display()));
+        reopened.wait_for_imports();
+        assert!(reopened.loaded.is_some(), "{:?}", reopened.log);
+        assert_eq!(frame(&reopened), 2);
+        let restored = reopened.mol.unwrap();
+        assert_eq!(restored.atoms[1].pos, position);
+        assert!(restored.bonds.iter().any(|bond| (bond.a, bond.b) == (0, 1)));
+    }
+}
+
+#[test]
+fn a_late_frame_keeps_the_next_scheduled_deadline() {
+    let (mut app, _dir, requests) = attached();
+    let ctx = egui::Context::default();
+    let (object, _) = app.loaded.as_ref().unwrap().identity().unwrap();
+    app.run_command("play 20");
+    app.tick_playback(&ctx);
+    requests.try_recv().unwrap().run();
+    let scheduled = app.playback.playing.as_ref().unwrap().due;
+    let slightly_late = scheduled + Duration::from_millis(5);
+    assert!(
+        app.playback
+            .poll(&ctx, slightly_late, Some((object, 0)))
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(
+        app.playback.playing.as_ref().unwrap().due,
+        scheduled + Duration::from_millis(50)
+    );
 }
 
 #[test]

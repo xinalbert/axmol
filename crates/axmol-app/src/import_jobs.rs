@@ -477,7 +477,7 @@ impl AxmolApp {
             .trajectory_source()
             .map_or_else(Vec::new, |source| source.notes().to_vec());
         self.playback.pause();
-        self.apply_record_frame(record, 0, first, true)?;
+        self.apply_record_frame(record, 0, &first, crate::FrameChange::AttachTrajectory)?;
         self.say(format!(
             "attached {format} {} by source atom order ({count} frames)",
             path.display()

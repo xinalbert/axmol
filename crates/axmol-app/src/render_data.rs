@@ -211,10 +211,14 @@ pub fn primitives(mol: &Molecule, style: &Style, residue_slots: usize) -> Vec<Pr
         append_bond_lines(&mut out, mol, style, mol.atoms.len() + residue_slots);
     }
     if mol.has_representation(style, Representation::Sticks) {
-        let adjacency = if style.bond_display.valence == BondValence::Off {
-            Vec::new()
-        } else {
+        let adjacency = if style.bond_display.valence != BondValence::Off
+            && mol.bonds.iter().any(|bond| {
+                bond.kind == BondKind::Covalent
+                    && !matches!(bond.order, BondOrder::Single | BondOrder::Unknown)
+            }) {
             bond_adjacency(mol)
+        } else {
+            Vec::new()
         };
         for bond in &mol.bonds {
             bonded_residues.insert(mol.atoms[bond.a].residue_key);

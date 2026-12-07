@@ -9,7 +9,9 @@ use std::collections::{HashMap, HashSet};
 
 use crate::commands::Color;
 
-use axmol_core::{Atom, BondKind, BondOrder, BondSource, ResidueKey};
+use axmol_core::{
+    Atom, BondKind, BondOrder, BondSource, CoordinateFrame, PositionAngstrom, ResidueKey,
+};
 use axmol_io::{ImportFormat, ImportedStructure};
 
 use crate::{
@@ -161,12 +163,65 @@ impl Molecule {
     /// Projects a topology + one frame into renderable form.
     #[must_use]
     pub fn from_structure(structure: &ImportedStructure, frame: usize, name: &str) -> Self {
+        if structure.provenance().format() == ImportFormat::Gro
+            && frame != 0
+            && let Some(data) = structure.frames().get(frame)
+        {
+            let mut molecule = Self::from_frame(structure, structure.frames().first(), name);
+            molecule.update_frame_positions(data);
+            return molecule;
+        }
         Self::from_frame(structure, structure.frames().get(frame), name)
+    }
+
+    /// Projects an inline or indexed frame, using frame one to infer fixed GRO bonds.
+    ///
+    /// # Errors
+    ///
+    /// Returns a read error if the indexed reference frame is unavailable.
+    pub fn from_record_frame(
+        structure: &ImportedStructure,
+        frame: usize,
+        data: &CoordinateFrame,
+        name: &str,
+    ) -> std::io::Result<Self> {
+        if frame != 0
+            && structure.provenance().format() == ImportFormat::Gro
+            && structure.infers_missing_bonds()
+        {
+            let reference = structure.load_frame(0)?;
+            let mut molecule = Self::from_frame(structure, Some(&reference), name);
+            molecule.update_frame_positions(data);
+            return Ok(molecule);
+        }
+        Ok(Self::from_frame(structure, Some(data), name))
+    }
+
+    /// Whether subsequent frames can use the same display connectivity.
+    pub fn reuses_frame_bonds(structure: &ImportedStructure) -> bool {
+        structure.provenance().format() == ImportFormat::Gro || !structure.infers_missing_bonds()
+    }
+
+    /// Updates coordinates and presence from a frame in the same atom-slot order.
+    pub fn update_frame_positions(&mut self, frame: &CoordinateFrame) {
+        if frame.present().count_present() != self.atoms.len() {
+            for atom in &mut self.atoms {
+                atom.present = false;
+                atom.pos = [0.0; 3];
+            }
+        }
+        for (index, position) in frame.present_positions() {
+            let atom = &mut self.atoms[index.get()];
+            let position = viewport_position(position);
+            atom.present = position.is_some();
+            atom.pos = position.unwrap_or_default();
+        }
+        self.refresh_bounds();
     }
 
     pub fn from_frame(
         structure: &ImportedStructure,
-        frame: Option<&axmol_core::CoordinateFrame>,
+        frame: Option<&CoordinateFrame>,
         name: &str,
     ) -> Self {
         let topo = structure.topology();
@@ -251,6 +306,8 @@ impl Molecule {
 
     fn refresh_bounds(&mut self) {
         if !self.atoms.iter().any(|atom| atom.present) {
+            self.center = [0.0; 3];
+            self.radius = 10.0;
             return;
         }
         let mut mn = [f32::MAX; 3];
@@ -414,26 +471,28 @@ fn draw_unbonded_atoms(format: ImportFormat) -> bool {
     )
 }
 
-fn viewport_positions(
-    frame: Option<&axmol_core::CoordinateFrame>,
-    atom_count: usize,
-) -> Vec<Option<[f32; 3]>> {
+fn viewport_positions(frame: Option<&CoordinateFrame>, atom_count: usize) -> Vec<Option<[f32; 3]>> {
     let mut positions = vec![None; atom_count];
     if let Some(frame) = frame {
         for (index, position) in frame.present_positions() {
             if let Some(slot) = positions.get_mut(index.get()) {
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    reason = "the viewport uses f32 and excludes non-finite results"
-                )]
-                let position = position.map(|coordinate| coordinate as f32);
-                if position.iter().all(|value| value.is_finite()) {
-                    *slot = Some(position);
-                }
+                *slot = viewport_position(position);
             }
         }
     }
     positions
+}
+
+fn viewport_position(position: PositionAngstrom) -> Option<[f32; 3]> {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the viewport uses f32 and excludes non-finite results"
+    )]
+    let position = position.map(|coordinate| coordinate as f32);
+    position
+        .iter()
+        .all(|value| value.is_finite())
+        .then_some(position)
 }
 
 /// Distance-based bonding, using the target's own rule.

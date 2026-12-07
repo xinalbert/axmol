@@ -173,7 +173,12 @@ impl Playback {
                     coordinates: result?,
                 });
                 playing.next += 1;
-                playing.due = now + playing.interval;
+                // Keep the requested cadence across ordinary event-loop delays.
+                // Reset after a full missed interval without skipping a frame.
+                playing.due += playing.interval;
+                if playing.due <= now {
+                    playing.due = now + playing.interval;
+                }
                 if playing.next == playing.source.frame_count() {
                     self.playing = None;
                 }
@@ -275,7 +280,12 @@ impl AxmolApp {
             .poll(ctx, Instant::now(), active)
             .and_then(|ready| {
                 let Some(ready) = ready else { return Ok(()) };
-                self.apply_record_frame(ready.record, ready.index, ready.coordinates, false)?;
+                self.apply_record_frame(
+                    ready.record,
+                    ready.index,
+                    &ready.coordinates,
+                    crate::FrameChange::Silent,
+                )?;
                 if let Some(format) = format.filter(|_| !self.playback.is_playing()) {
                     self.say(format!(
                         "{format} playback finished at frame {}",

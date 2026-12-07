@@ -403,7 +403,8 @@ impl AxmolApp {
             .load_frame(frame)
             .map_err(|error| error.to_string())?;
         let mut molecule =
-            Molecule::from_frame(&edited.structure, Some(&data), &view.molecule.name);
+            Molecule::from_record_frame(&edited.structure, frame, &data, &view.molecule.name)
+                .map_err(|error| error.to_string())?;
         molecule.highlight_selection = self.sele.highlight;
         if let Some(palette) = self.object_tree.node(node)?.palette {
             palette.apply(&mut molecule);
@@ -496,7 +497,7 @@ impl AxmolApp {
         let (active, _) = file.identity().ok_or("source has no active record")?;
         self.focus_object(Some(&active.get().to_string()))?;
         self.playback.pause();
-        self.apply_record_frame(record, index, frame, false)?;
+        self.apply_record_frame(record, index, &frame, crate::FrameChange::Silent)?;
         Ok(Outcome::Frame(number))
     }
 

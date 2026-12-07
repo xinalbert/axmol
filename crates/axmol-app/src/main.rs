@@ -103,6 +103,13 @@ struct ViewportDrag {
     previous: Option<egui::Pos2>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FrameChange {
+    Silent,
+    Announce,
+    AttachTrajectory,
+}
+
 struct LoadedFile {
     node: object_tree::NodeId,
     name: String,
@@ -340,11 +347,33 @@ impl AxmolApp {
     }
 
     fn activate_record(&mut self, record: usize, frame: usize) -> Result<(), String> {
+        self.activate_record_with_report(record, frame, true)
+    }
+
+    fn activate_record_with_report(
+        &mut self,
+        record: usize,
+        frame: usize,
+        announce: bool,
+    ) -> Result<(), String> {
         self.playback.pause();
         if self.loaded.as_ref().and_then(|file| file.active) == Some((record, frame)) {
             return Ok(());
         }
-        self.refresh_record(record, frame)
+        let file = self.loaded.as_ref().ok_or("load a molecule first")?;
+        let structures = file.result.structures();
+        let structure = structures
+            .get(record)
+            .ok_or_else(|| format!("record must be 1–{}", structures.len()))?;
+        let data = structure
+            .load_frame(frame)
+            .map_err(|error| error.to_string())?;
+        let change = if announce {
+            FrameChange::Announce
+        } else {
+            FrameChange::Silent
+        };
+        self.apply_record_frame(record, frame, &data, change)
     }
 
     fn attach_trajectory(&mut self, path: &std::path::Path) -> Result<(), String> {
@@ -409,24 +438,12 @@ impl AxmolApp {
         }
     }
 
-    fn refresh_record(&mut self, record: usize, frame: usize) -> Result<(), String> {
-        let file = self.loaded.as_ref().ok_or("load a molecule first")?;
-        let structures = file.result.structures();
-        let structure = structures
-            .get(record)
-            .ok_or_else(|| format!("record must be 1–{}", structures.len()))?;
-        let data = structure
-            .load_frame(frame)
-            .map_err(|error| error.to_string())?;
-        self.apply_record_frame(record, frame, data, true)
-    }
-
     fn apply_record_frame(
         &mut self,
         record: usize,
         frame: usize,
-        data: Arc<axmol_core::CoordinateFrame>,
-        announce: bool,
+        data: &Arc<axmol_core::CoordinateFrame>,
+        change: FrameChange,
     ) -> Result<(), String> {
         let file = self.loaded.as_mut().ok_or("load a molecule first")?;
         let structures = file.result.structures();
@@ -434,29 +451,42 @@ impl AxmolApp {
         let frames = structure.frame_count();
         let (object, _) = file.identities[record].ok_or("record has no coordinate frame")?;
         let name = LoadedFile::molecule_name(structure, &file.name);
-        let mut molecule = Molecule::from_frame(structure, Some(&data), name);
-        molecule.highlight_selection = self.sele.highlight;
+        let same_record = file.active.is_some_and(|(previous, _)| previous == record);
+        let reuse = same_record
+            && change != FrameChange::AttachTrajectory
+            && self.mol.is_some()
+            && Molecule::reuses_frame_bonds(structure);
+        let replacement = (!reuse)
+            .then(|| Molecule::from_record_frame(structure, frame, data, name))
+            .transpose()
+            .map_err(|error| error.to_string())?;
         self.document
-            .set_object_frame(object, data)
+            .set_object_frame(object, Arc::clone(data))
             .map_err(|error| error.to_string())?;
         self.measure_pick = None;
-        let same_record = file.active.is_some_and(|(previous, _)| previous == record);
-        if same_record && let Some(previous) = self.mol.take() {
-            molecule.color = previous.color;
-            molecule.explicit_color = previous.explicit_color;
-            molecule.visible = previous.visible;
-            molecule.selected = previous.selected;
-            molecule.representation_masks = previous.representation_masks;
-        } else {
-            if self.other_objects.is_empty() {
-                self.cam.fit(molecule.radius);
+        if let Some(mut molecule) = replacement {
+            if same_record && let Some(previous) = self.mol.take() {
+                molecule.color = previous.color;
+                molecule.explicit_color = previous.explicit_color;
+                molecule.visible = previous.visible;
+                molecule.selected = previous.selected;
+                molecule.representation_masks = previous.representation_masks;
+            } else {
+                if self.other_objects.is_empty() {
+                    self.cam.fit(molecule.radius);
+                }
+                self.sel_store = selection::SelStore::default();
+                self.measure = Measure::default();
+                self.named_measurements.clear();
+                self.history = History::default();
             }
-            self.sel_store = selection::SelStore::default();
-            self.measure = Measure::default();
-            self.named_measurements.clear();
-            self.history = History::default();
+            self.mol = Some(molecule);
+        } else if let Some(molecule) = &mut self.mol {
+            molecule.update_frame_positions(data);
         }
-        let message = announce.then(|| {
+        let molecule = self.mol.as_mut().ok_or("missing viewport molecule")?;
+        molecule.highlight_selection = self.sele.highlight;
+        let message = (change != FrameChange::Silent).then(|| {
             format!(
                 "loaded {name}: record {}/{}, frame {}/{frames} | {}",
                 record + 1,
@@ -466,7 +496,6 @@ impl AxmolApp {
             )
         });
         file.active = Some((record, frame));
-        self.mol = Some(molecule);
         self.backbone = None;
         if !same_record {
             let node = self.object_tree.node(file.node)?;

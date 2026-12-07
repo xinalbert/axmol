@@ -1263,7 +1263,10 @@ fn restore_source(
         .map_err(|error| error.to_string())?;
     let name = LoadedFile::molecule_name(structure, &data.source_name);
     let mut molecule = match data.display_bond_policy {
-        DisplayBondPolicy::AxmolV1 => Molecule::from_frame(structure, Some(&frame_data), name),
+        DisplayBondPolicy::AxmolV1 => {
+            Molecule::from_record_frame(structure, frame, &frame_data, name)
+                .map_err(|error| error.to_string())?
+        }
     };
     let mut view =
         data.view

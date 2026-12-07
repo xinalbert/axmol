@@ -110,8 +110,13 @@ impl Session {
                 .sources
                 .get(&object.key())
                 .ok_or("missing render state for object")?;
-            let mut molecule =
-                Molecule::from_frame(&source.structure, Some(object.frame()), object.name());
+            let mut molecule = Molecule::from_record_frame(
+                &source.structure,
+                source.frame_index,
+                object.frame(),
+                object.name(),
+            )
+            .map_err(|error| error.to_string())?;
             molecule.color.clone_from(&source.colors);
             for representation in super::ScriptRepresentation::ALL {
                 molecule.representation_masks[representation.render_kind() as usize] =
