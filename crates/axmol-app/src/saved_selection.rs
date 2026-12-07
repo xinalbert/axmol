@@ -36,7 +36,7 @@ pub(super) struct AtomLabel {
 pub(super) type LabelPatch = Vec<(SceneEndpoint, Option<AtomLabel>)>;
 pub(super) type SavedSelectionPatch = (String, Option<Vec<SceneEndpoint>>);
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct SelectionState {
     pub labels: BTreeMap<(NodeId, usize), BTreeMap<AtomKey, AtomLabel>>,
     pub saved: BTreeMap<String, Vec<SceneEndpoint>>,

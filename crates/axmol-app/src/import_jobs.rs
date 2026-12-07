@@ -293,7 +293,7 @@ impl AxmolApp {
     }
 
     pub(super) fn imports_pending(&self) -> bool {
-        self.imports.count() != 0
+        self.imports.count() != 0 || self.smooth_job.is_some()
     }
 
     pub(super) fn imports_busy(&self) -> bool {
@@ -308,6 +308,9 @@ impl AxmolApp {
             "idle"
         };
         self.say(format!("import jobs: {imports} | surface: {surface}"));
+        if let Some((done, total)) = self.smooth_progress() {
+            self.say(format!("smooth: {done}/{total} frame writes"));
+        }
     }
 
     pub(super) fn cancel_imports(&mut self) {
@@ -319,6 +322,7 @@ impl AxmolApp {
 
     pub(super) fn cancel_jobs(&mut self) {
         self.cancel_imports();
+        self.cancel_smoothing();
         if self.viewport.cancel_surfaces() {
             self.say("cancelled surface preparation; hide and show the surface to rebuild it");
             self.dirty = true;
@@ -539,6 +543,7 @@ impl AxmolApp {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while self.imports_busy() {
             self.update_imports().unwrap();
+            self.update_smoothing();
             assert!(
                 std::time::Instant::now() < deadline,
                 "import worker did not finish"

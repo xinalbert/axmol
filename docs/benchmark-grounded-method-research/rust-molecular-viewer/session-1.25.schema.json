@@ -1,0 +1,825 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AXMol session source payload 1.25 (retained trajectory atoms)",
+  "type": "object",
+  "properties": {
+    "schema_major": {
+      "const": 1
+    },
+    "schema_minor": {
+      "const": 25
+    },
+    "required_features": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "named_measurements",
+          "gro_records",
+          "external_xtc",
+          "orthographic_camera",
+          "xyz_records",
+          "surface_color_overrides",
+          "water_dots",
+          "gro_topology_records",
+          "pdb_variant_records",
+          "crystal_cif_records",
+          "md_topology_records",
+          "tpr_records",
+          "cml_records",
+          "maestro_records",
+          "bond_inference_edits",
+          "bond_display",
+          "trajectory_atom_projection"
+        ]
+      },
+      "contains": {
+        "const": "trajectory_atom_projection"
+      },
+      "uniqueItems": true
+    },
+    "source_name": {
+      "type": "string"
+    },
+    "display_bond_policy": {
+      "const": "axmol_v1"
+    },
+    "records": {
+      "type": "array",
+      "items": {
+        "$ref": "session-1.18.schema.json#/$defs/record"
+      },
+      "minItems": 1
+    },
+    "external_xtc": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/external_xtc"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "active_record": {
+      "type": "string",
+      "minLength": 1
+    },
+    "active_frame": {
+      "type": "string",
+      "minLength": 1
+    },
+    "view": {
+      "type": "object"
+    },
+    "bond_display": {
+      "type": "object",
+      "properties": {
+        "valence": {
+          "enum": [
+            "offset",
+            "symmetric",
+            "off"
+          ]
+        },
+        "aromatic": {
+          "enum": [
+            "dashed",
+            "solid"
+          ]
+        },
+        "spacing": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 3.0
+        }
+      },
+      "required": [
+        "valence",
+        "aromatic",
+        "spacing"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema_major",
+    "schema_minor",
+    "required_features",
+    "source_name",
+    "display_bond_policy",
+    "records",
+    "active_record",
+    "active_frame",
+    "view"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "required_features": {
+            "contains": {
+              "const": "bond_inference_edits"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "records": {
+            "contains": {
+              "anyOf": [
+                {
+                  "required": [
+                    "bond_inference_override"
+                  ]
+                },
+                {
+                  "required": [
+                    "suppressed_bonds"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "records": {
+            "items": {
+              "properties": {
+                "bond_inference_override": false,
+                "suppressed_bonds": false
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "required_features": {
+            "contains": {
+              "const": "maestro_records"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "records": {
+            "contains": {
+              "properties": {
+                "format": {
+                  "const": "maestro"
+                }
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "records": {
+            "items": {
+              "properties": {
+                "format": {
+                  "not": {
+                    "const": "maestro"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "required_features": {
+            "contains": {
+              "const": "cml_records"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "records": {
+            "contains": {
+              "properties": {
+                "format": {
+                  "const": "cml"
+                }
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "records": {
+            "items": {
+              "properties": {
+                "format": {
+                  "not": {
+                    "const": "cml"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "required_features": {
+            "contains": {
+              "const": "tpr_records"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "records": {
+            "contains": {
+              "properties": {
+                "format": {
+                  "const": "tpr"
+                }
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "records": {
+            "items": {
+              "properties": {
+                "format": {
+                  "not": {
+                    "const": "tpr"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "required_features": {
+            "contains": {
+              "const": "md_topology_records"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "records": {
+            "contains": {
+              "properties": {
+                "format": {
+                  "enum": [
+                    "amber_topology",
+                    "charmm_topology"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "records": {
+            "items": {
+              "properties": {
+                "format": {
+                  "not": {
+                    "enum": [
+                      "amber_topology",
+                      "charmm_topology"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "required_features": {
+            "contains": {
+              "const": "crystal_cif_records"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "records": {
+            "contains": {
+              "properties": {
+                "format": {
+                  "const": "crystal_cif"
+                }
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "records": {
+            "items": {
+              "properties": {
+                "format": {
+                  "not": {
+                    "const": "crystal_cif"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "required_features": {
+            "contains": {
+              "const": "pdb_variant_records"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "records": {
+            "contains": {
+              "properties": {
+                "format": {
+                  "enum": [
+                    "pdbqt",
+                    "pqr"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "records": {
+            "items": {
+              "properties": {
+                "format": {
+                  "not": {
+                    "enum": [
+                      "pdbqt",
+                      "pqr"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "required_features": {
+            "contains": {
+              "const": "water_dots"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "view": {
+            "$ref": "session-1.7.schema.json#/$defs/view"
+          }
+        }
+      },
+      "else": {
+        "if": {
+          "properties": {
+            "required_features": {
+              "contains": {
+                "const": "surface_color_overrides"
+              }
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "view": {
+              "$ref": "session-1.5.schema.json#/$defs/view"
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "view": {
+              "$ref": "session-1.4.schema.json#/$defs/view"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "required_features": {
+            "contains": {
+              "const": "external_xtc"
+            }
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "external_xtc"
+        ]
+      },
+      "else": {
+        "properties": {
+          "external_xtc": false
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "required_features": {
+            "contains": {
+              "const": "named_measurements"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "view": {
+            "required": [
+              "named_measurements"
+            ]
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "view": {
+            "properties": {
+              "named_measurements": false
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "required_features": {
+            "contains": {
+              "const": "gro_records"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "records": {
+            "contains": {
+              "properties": {
+                "format": {
+                  "const": "gro"
+                }
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "records": {
+            "items": {
+              "properties": {
+                "format": {
+                  "not": {
+                    "const": "gro"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "required_features": {
+            "contains": {
+              "const": "xyz_records"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "records": {
+            "contains": {
+              "properties": {
+                "format": {
+                  "const": "xyz"
+                }
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "records": {
+            "items": {
+              "properties": {
+                "format": {
+                  "not": {
+                    "const": "xyz"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "required_features": {
+            "contains": {
+              "const": "gro_topology_records"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "records": {
+            "contains": {
+              "properties": {
+                "format": {
+                  "const": "gro_topology"
+                }
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "records": {
+            "items": {
+              "properties": {
+                "format": {
+                  "not": {
+                    "const": "gro_topology"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "required_features": {
+            "contains": {
+              "const": "orthographic_camera"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "view": {
+            "properties": {
+              "camera": {
+                "required": [
+                  "projection"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "view": {
+            "properties": {
+              "camera": {
+                "properties": {
+                  "projection": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "required_features": {
+            "contains": {
+              "const": "surface_color_overrides"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "view": {
+            "properties": {
+              "atoms": {
+                "contains": {
+                  "required": [
+                    "explicit_color"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "view": {
+            "properties": {
+              "atoms": {
+                "items": {
+                  "properties": {
+                    "explicit_color": false
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "required_features": {
+          "contains": {
+            "const": "external_xtc"
+          }
+        }
+      },
+      "required": [
+        "external_xtc"
+      ]
+    },
+    {
+      "if": {
+        "properties": {
+          "required_features": {
+            "contains": {
+              "const": "bond_display"
+            }
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "bond_display"
+        ]
+      },
+      "else": {
+        "properties": {
+          "bond_display": false
+        }
+      }
+    },
+    {
+      "properties": {
+        "external_xtc": {
+          "contains": {
+            "properties": {
+              "atom_order": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "atom_order"
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "external_xtc": {
+      "type": "object",
+      "properties": {
+        "record": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^(?!.*(?:^|/)\\.(?:/|$))(?!.*(?:^|/)\\.\\.$)[^/\\\\:\\u0000]+(?:/[^/\\\\:\\u0000]+)*$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "frame_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "atom_order": {
+          "oneOf": [
+            {
+              "const": "source_atom_order_v1"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "retained_source_slots_v1": {
+                  "type": "object",
+                  "properties": {
+                    "seed": {
+                      "allOf": [
+                        {
+                          "$ref": "session-1.18.schema.json#/$defs/record"
+                        },
+                        {
+                          "properties": {
+                            "frames": {
+                              "maxItems": 1
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    "slots": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "minItems": 1,
+                      "uniqueItems": true
+                    }
+                  },
+                  "required": [
+                    "seed",
+                    "slots"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "retained_source_slots_v1"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "record",
+        "path",
+        "sha256",
+        "frame_count",
+        "atom_order"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

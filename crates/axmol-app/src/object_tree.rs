@@ -170,6 +170,10 @@ pub(super) struct Node {
 pub(super) struct ObjectTree(Vec<Node>, #[serde(skip)] NodeId);
 
 impl ObjectTree {
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+
     const LIMIT: usize = 4096;
 
     pub fn nodes(&self) -> &[Node] {
@@ -280,8 +284,16 @@ impl ObjectTree {
     }
 
     pub fn keep_new_sources(&mut self, current: &Self) {
+        self.keep_new_sources_except(current, &[]);
+    }
+
+    pub fn keep_new_sources_except(&mut self, current: &Self, excluded: &[NodeId]) {
         self.1 = self.1.max(current.1);
-        for node in current.nodes().iter().filter(|node| !node.group) {
+        for node in current
+            .nodes()
+            .iter()
+            .filter(|node| !node.group && !excluded.contains(&node.id))
+        {
             if self.node(node.id).is_err() {
                 let mut node = node.clone();
                 node.parent = None;
@@ -300,6 +312,20 @@ impl ObjectTree {
             .filter(|node| !node.group && self.ancestors(node.id).any(|parent| parent.id == id))
             .map(|node| node.id)
             .collect())
+    }
+
+    pub fn remove_node(&mut self, id: NodeId) -> Result<(), String> {
+        self.node(id)?;
+        let mut targets = self.targets(id)?;
+        targets.extend(
+            self.0
+                .iter()
+                .filter(|node| self.ancestors(node.id).any(|parent| parent.id == id))
+                .map(|node| node.id),
+        );
+        targets.push(id);
+        self.0.retain(|node| !targets.contains(&node.id));
+        Ok(())
     }
 
     pub fn remove_source(&mut self, id: NodeId) -> Result<(), String> {

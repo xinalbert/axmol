@@ -22,6 +22,7 @@ mod color_input;
 mod command;
 mod command_console;
 mod console;
+mod deletion;
 mod desktop_scene;
 mod dssp_job;
 mod edit_history;
@@ -45,6 +46,7 @@ mod sequence_panel;
 mod session;
 mod settings;
 mod sheet;
+mod trajectory_smooth;
 mod view_edit;
 mod viewport;
 mod volume;
@@ -197,6 +199,7 @@ struct AxmolApp {
     playback: playback::Playback,
     dssp_job: Option<dssp_job::Job>,
     imports: import_jobs::ImportJobs,
+    smooth_job: Option<trajectory_smooth::SmoothJob>,
     startup_failure: Option<mpsc::Sender<String>>,
     viewport: viewport::Viewport,
     viewport_drag: Option<ViewportDrag>,
@@ -292,6 +295,7 @@ impl AxmolApp {
             playback: playback::Playback::default(),
             dssp_job: None,
             imports: import_jobs::ImportJobs::default(),
+            smooth_job: None,
             startup_failure: None,
             viewport: viewport::Viewport::default(),
             viewport_drag: None,
@@ -1167,25 +1171,6 @@ impl AxmolApp {
                 self.say(message);
             }
             "clear" => self.log.clear(),
-            "delete" | "remove" => {
-                if args.is_empty() {
-                    self.cancel_imports();
-                    self.playback.pause();
-                    self.mol = None;
-                    self.loaded = None;
-                    self.document = Document::default();
-                    self.other_objects.clear();
-                    self.style.surface_color = None;
-                    self.replace_object_tree(object_tree::ObjectTree::default());
-                    self.backbone = None;
-                    self.sel_store = selection::SelStore::default();
-                    self.measure = Measure::default();
-                    self.clear_measurement_workspace();
-                    self.invalidate_geometry();
-                } else {
-                    self.say("usage: delete to clear the scene, or scene delete ID to remove one object");
-                }
-            }
             "values" => {
                 // Prints what mechanics.json says next to what this compiled
                 // program uses. The sheet is read by the app itself (sheet.rs),
@@ -1255,6 +1240,7 @@ impl AxmolApp {
                     "attach_netcdf PATH   bind an AMBER .nc to the current GRO/PDB by source atom order",
                     "attach_mdcrd [--box none|lengths|lengths-angles] PATH",
                     "play [FPS] | pause [FRAME]   play the trajectory or stop on a frame",
+                    "smooth [selection, passes, window]   average coordinate states; help smooth for parameters",
                     appearance::WINDOW_HELP,
                     sequence_panel::HELP,
                     graph_view::SMILES_HELP,
@@ -1596,6 +1582,15 @@ impl AxmolApp {
                 "record N   activate record N. frame N selects a frame in the active record",
                 "N starts at 1. Use the record and frame controls when a structure has multiple entries.",
                 "Example: record 2, then frame 12",
+            ],
+            "delete" | "remove" => crate::deletion::HELP,
+            "smooth" => &[
+                crate::trajectory_smooth::USAGE,
+                "Defaults: selection=all, passes=1, window=5, first=1, last=0 (final frame), ends=0, quiet=1, cutoff=-1 Å, pbc=1.",
+                "Window averaging changes coordinates. ends: 0 keeps endpoints, 1 averages endpoints, 2 keeps half-window ends, 3 cyclic.",
+                "Positive cutoff limits jumps. PBC unwraps and wraps whole bonded molecules. Use undo to restore coordinates.",
+                "Large indexed trajectories use background disk storage. jobs shows progress; jobs cancel retains current coordinates.",
+                "Example: smooth all, 2, 5, pbc=0; then play 12.",
             ],
             "play" | "pause" => &[
                 "play [FPS]   play the active trajectory at FPS (default: current playback rate)",
@@ -2699,6 +2694,7 @@ impl eframe::App for AxmolApp {
             self.tick_playback(ctx);
         }
         self.update_dssp();
+        self.update_smoothing();
         self.run_script_commands(ctx);
         if self.dssp_job.is_some() || self.imports_busy() {
             ctx.request_repaint_after(std::time::Duration::from_millis(20));
@@ -2707,7 +2703,9 @@ impl eframe::App for AxmolApp {
             || (!self.dssp_pending()
                 && !self.imports_pending()
                 && (!self.viewport_exports.is_empty()
-                    || (self.shot.is_some() && !self.playback.is_playing())))
+                    || (self.shot.is_some()
+                        && self.commands.is_empty()
+                        && !self.playback.is_playing())))
         {
             self.start_capture_deadline();
             ctx.request_repaint_after(std::time::Duration::from_millis(30));

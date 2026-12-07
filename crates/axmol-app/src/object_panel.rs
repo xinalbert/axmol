@@ -409,9 +409,25 @@ pub(super) struct ScenePatch {
     object_labels: Vec<(NodeId, bool)>,
     label_styles: Vec<(NodeId, LabelStyle)>,
     setting: Option<crate::settings::SettingPatch>,
+    smoothing: Vec<crate::trajectory_smooth::SmoothPatch>,
+    deletion: Option<Box<crate::deletion::DeletePatch>>,
 }
 
 impl ScenePatch {
+    pub(super) fn deletion(patch: crate::deletion::DeletePatch) -> Self {
+        Self {
+            deletion: Some(Box::new(patch)),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn smoothing(smoothing: Vec<crate::trajectory_smooth::SmoothPatch>) -> Self {
+        Self {
+            smoothing,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn setting(setting: crate::settings::SettingPatch) -> Self {
         Self {
             setting: Some(setting),
@@ -655,6 +671,12 @@ impl PatchSize for ScenePatch {
             .as_ref()
             .map_or(0, |(name, value)| name.len() + std::mem::size_of_val(value));
         tree + measurement
+            + self.deletion.as_ref().map_or(0, |patch| patch.bytes())
+            + self
+                .smoothing
+                .iter()
+                .map(crate::trajectory_smooth::SmoothPatch::bytes)
+                .sum::<usize>()
             + self
                 .setting
                 .as_ref()
@@ -815,8 +837,9 @@ impl AxmolApp {
                 self.focus_object(Some(&key.get().to_string()))?;
             }
             S::Delete(id) => {
-                let name = self.delete_source(id)?;
-                self.say(format!("deleted object {name}"));
+                self.execute_delete(crate::deletion::DeleteCommand::Objects(SceneTarget::Node(
+                    id,
+                )))?;
             }
             S::Fit => self.frame_target(crate::command::SceneTarget::All, false)?,
             S::Undo => self.apply_scene_history(HistoryAction::Undo)?,
@@ -1325,6 +1348,8 @@ impl AxmolApp {
             || !entry.patch.label_styles.is_empty()
             || !entry.patch.objects.is_empty()
             || entry.patch.setting.is_some()
+            || entry.patch.deletion.is_some()
+            || !entry.patch.smoothing.is_empty()
         {
             entry.order = self.next_edit_order();
             self.scene_history.push(action.opposite(), entry);
@@ -1338,6 +1363,12 @@ impl AxmolApp {
     }
 
     fn exchange_scene_patch(&mut self, patch: &mut ScenePatch) -> Result<(), String> {
+        if let Some(deletion) = &mut patch.deletion {
+            return self.exchange_deletion(deletion);
+        }
+        if !patch.smoothing.is_empty() {
+            return self.exchange_smoothing(&mut patch.smoothing);
+        }
         if let Some(setting) = &mut patch.setting {
             return setting.exchange(self);
         }
@@ -1486,6 +1517,9 @@ impl AxmolApp {
                 for (depth, node) in &rows {
                     self.object_row(ui, *depth, node);
                 }
+                if !rows.is_empty() {
+                    self.all_objects_row(ui);
+                }
                 if egui::DragAndDrop::has_payload_of_type::<SceneDrag>(ui.ctx()) {
                     let root = ui.add(egui::Label::new("Move to root").sense(egui::Sense::hover()));
                     if let Some(drag) = root.dnd_release_payload::<SceneDrag>() {
@@ -1493,6 +1527,40 @@ impl AxmolApp {
                     }
                 }
             });
+    }
+
+    fn all_objects_row(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.add_sized([row_name_width(ui), ROW_HEIGHT], egui::Label::new("all"));
+            row_actions(ui, None, |ui, letter| match letter {
+                "A" => {
+                    self.camera_actions(ui, SceneTarget::All, true);
+                    self.remove_menu(ui, SceneTarget::All);
+                    ui.separator();
+                    for (label, command) in [
+                        (
+                            "Delete selections",
+                            crate::deletion::DeleteCommand::Selections(None),
+                        ),
+                        (
+                            "Delete everything",
+                            crate::deletion::DeleteCommand::Objects(SceneTarget::All),
+                        ),
+                    ] {
+                        if ui.button(label).clicked() {
+                            self.submit(Command::Delete(command));
+                            ui.close();
+                        }
+                    }
+                }
+                "S" | "H" => {
+                    self.display_menu(ui, SceneTarget::All, None, letter == "S");
+                }
+                "L" => self.selection_label_menu(ui, SceneTarget::All),
+                "C" => self.atom_color_menu(ui, SceneTarget::All),
+                _ => unreachable!(),
+            });
+        });
     }
 
     fn object_row(&mut self, ui: &mut egui::Ui, depth: usize, node: &Node) {
@@ -1614,6 +1682,13 @@ impl AxmolApp {
                             });
                             ui.close();
                         }
+                        if ui.button("Remove selected atoms").clicked() {
+                            self.submit(Command::Delete(crate::deletion::DeleteCommand::Atoms {
+                                expression: "sele",
+                                target: SceneTarget::All,
+                            }));
+                            ui.close();
+                        }
                         if ui.button("Clear selection").clicked() {
                             self.submit(Command::Select(Selection::Clear));
                             ui.close();
@@ -1664,8 +1739,17 @@ impl AxmolApp {
                             self.submit(select);
                             ui.close();
                         }
+                        if ui.button("Remove selected atoms").clicked() {
+                            self.submit(Command::Delete(crate::deletion::DeleteCommand::Atoms {
+                                expression: name,
+                                target: SceneTarget::All,
+                            }));
+                            ui.close();
+                        }
                         if ui.button("Delete selection").clicked() {
-                            self.submit(Command::Select(Selection::DeleteSaved(name)));
+                            self.submit(Command::Delete(
+                                crate::deletion::DeleteCommand::Selections(Some(name)),
+                            ));
                             ui.close();
                         }
                     }
@@ -1889,6 +1973,19 @@ impl AxmolApp {
         }
     }
 
+    fn remove_menu(&mut self, ui: &mut egui::Ui, target: SceneTarget<'_>) {
+        ui.separator();
+        for (label, expression) in [("Remove waters", "solvent"), ("Remove hydrogens", "hydro")] {
+            if ui.button(label).clicked() {
+                self.submit(Command::Delete(crate::deletion::DeleteCommand::Atoms {
+                    expression,
+                    target,
+                }));
+                ui.close();
+            }
+        }
+    }
+
     fn object_menu(&mut self, ui: &mut egui::Ui, node: &Node) {
         let target = SceneTarget::Node(node.id);
         let can_target = self
@@ -1896,7 +1993,21 @@ impl AxmolApp {
             .targets(node.id)
             .is_ok_and(|targets| !targets.is_empty());
         self.camera_actions(ui, target, can_target);
+        self.remove_menu(ui, target);
         ui.separator();
+        if ui
+            .button(if node.group {
+                "Delete group and objects"
+            } else {
+                "Delete object"
+            })
+            .clicked()
+        {
+            self.submit(Command::Delete(crate::deletion::DeleteCommand::Objects(
+                target,
+            )));
+            ui.close();
+        }
         if ui.button("Rename…").clicked() {
             self.object_panel.name_edit = Some(NameEdit {
                 action: NameEditAction::Rename(node.id),
@@ -3309,6 +3420,50 @@ mod tests {
         assert!(!app.saved_selection.saved.contains_key("pocket"));
         app.run_command("scene redo");
         assert_eq!(app.saved_selection.saved["pocket"].len(), 2);
+    }
+
+    #[test]
+    fn action_menu_removes_atoms_and_deletes_definitions_or_everything_with_echo_and_undo() {
+        let mut app = AxmolApp::new_empty(None, Vec::new(), None, std::sync::Arc::default());
+        app.load_text(ATOM_CATEGORIES, ImportFormat::Pdb, "atoms.pdb");
+        let context = egui::Context::default();
+        context.all_styles_mut(|style| style.animation_time = 0.0);
+        let invoke = |app: &mut AxmolApp, row, action| {
+            draw_tree(&context, app, Vec::new());
+            let shapes = draw_tree(&context, app, Vec::new());
+            let position = row_action_center(&shapes, row, "A");
+            let shapes = click_tree(&context, app, position);
+            let position = label_bounds(&shapes, action).unwrap().center();
+            click_tree(&context, app, position);
+        };
+        for (action, expression) in [("Remove waters", "solvent"), ("Remove hydrogens", "hydro")] {
+            invoke(&mut app, "atoms.pdb", action);
+            assert_eq!(app.mol.as_ref().unwrap().atoms.len(), 2, "{:?}", app.log);
+            assert!(app.log.contains(&format!("> remove {expression}, #1")));
+            app.run_command("undo");
+            assert_eq!(app.mol.as_ref().unwrap().atoms.len(), 4);
+        }
+        app.run_command("select pocket, resn LIG");
+        invoke(&mut app, "pocket", "Delete selection");
+        assert!(!app.saved_selection.saved.contains_key("pocket"));
+        assert_eq!(app.mol.as_ref().unwrap().atoms.len(), 4);
+        app.run_command("undo");
+        app.run_command("select sele, all");
+        invoke(&mut app, "all", "Delete selections");
+        assert!(app.saved_selection.saved.is_empty());
+        assert_eq!(app.selection_count(), 0);
+        assert!(app.log.contains(&"> delete selections".into()));
+        app.run_command("undo");
+        assert_eq!(app.selection_count(), 4);
+        invoke(&mut app, "all", "Delete everything");
+        assert!(app.document.objects().is_empty());
+        assert!(app.log.contains(&"> delete all".into()));
+        app.run_command("undo");
+        assert_eq!(app.mol.as_ref().unwrap().atoms.len(), 4);
+        invoke(&mut app, "pocket", "Remove selected atoms");
+        assert_eq!(app.mol.as_ref().unwrap().atoms.len(), 2);
+        app.run_command("undo");
+        assert_eq!(app.mol.as_ref().unwrap().atoms.len(), 4);
     }
 
     pub(super) fn draw_tree(

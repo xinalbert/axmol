@@ -207,3 +207,78 @@ fn changing_objects_and_read_failures_hold_the_displayed_frame() {
     assert!(!app.playback.is_playing());
     assert!(app.log.last().unwrap().contains("changed since indexing"));
 }
+
+#[test]
+fn smoothing_an_indexed_trajectory_plays_and_saves_edited_frames_and_undo_restores_the_source() {
+    let (mut app, dir, requests) = attached();
+    let original = app.active_structure().unwrap().load_frame(1).unwrap();
+    let source = dir.path().join("source.xtc");
+    let bytes = std::fs::read(&source).unwrap();
+    app.run_command("smooth all, 1, 3, ends=1, pbc=0");
+    assert!(
+        app.active_structure()
+            .unwrap()
+            .trajectory_source()
+            .is_none(),
+        "{:?}",
+        app.log
+    );
+    let edited = app.active_structure().unwrap().load_frame(1).unwrap();
+    let expected = edited.present_positions().collect::<Vec<_>>();
+    assert_ne!(expected, original.present_positions().collect::<Vec<_>>());
+    app.run_command("play 20");
+    let ctx = egui::Context::default();
+    app.tick_playback(&ctx);
+    requests.try_recv().unwrap().run();
+    due(&mut app, &ctx);
+    assert_eq!(
+        app.active_frame()
+            .unwrap()
+            .present_positions()
+            .collect::<Vec<_>>(),
+        expected
+    );
+    app.run_command("pause");
+    let session = dir.path().join("smoothed.axmol");
+    app.run_command(&format!("save \"{}\"", session.display()));
+    let mut reopened = AxmolApp::new(None, Vec::new(), None, Arc::default());
+    reopened.run_command(&format!("open_session \"{}\"", session.display()));
+    reopened.wait_for_imports();
+    assert_eq!(
+        reopened
+            .active_structure()
+            .unwrap()
+            .load_frame(1)
+            .unwrap()
+            .present_positions()
+            .collect::<Vec<_>>(),
+        expected,
+        "{:?}",
+        reopened.log
+    );
+    app.run_command("undo");
+    assert!(
+        app.active_structure()
+            .unwrap()
+            .trajectory_source()
+            .is_some(),
+        "{:?}",
+        app.log
+    );
+    assert_eq!(
+        app.active_frame()
+            .unwrap()
+            .present_positions()
+            .collect::<Vec<_>>(),
+        original.present_positions().collect::<Vec<_>>()
+    );
+    app.run_command("redo");
+    assert_eq!(
+        app.active_frame()
+            .unwrap()
+            .present_positions()
+            .collect::<Vec<_>>(),
+        expected
+    );
+    assert_eq!(std::fs::read(source).unwrap(), bytes);
+}

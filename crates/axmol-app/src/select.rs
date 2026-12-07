@@ -19,6 +19,10 @@ pub struct AtomSet {
 }
 
 impl AtomSet {
+    pub(crate) fn storage_bytes(&self) -> usize {
+        self.words.len() * std::mem::size_of::<u64>()
+    }
+
     /// Creates an empty set compatible only with `topology`.
     #[must_use]
     pub fn empty(topology: &Topology) -> Self {
@@ -696,6 +700,9 @@ impl Parser {
         match predicate.value.to_ascii_lowercase().as_str() {
             "all" => Ok(SelectionExpr::All),
             "none" => Ok(SelectionExpr::None),
+            "hydro" | "hydrogens" => Ok(SelectionExpr::Element(
+                Element::from_symbol("H").expect("known element"),
+            )),
             "chain" | "c." => self.parse_names("a chain identifier", SelectionExpr::AuthorChain),
             "resi" | "resid" | "i." => self.parse_residue(false),
             "label_resi" => self.parse_residue(true),

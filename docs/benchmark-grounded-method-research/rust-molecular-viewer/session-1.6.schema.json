@@ -69,7 +69,9 @@
           {"$ref":"session-1.14.schema.json"},
           {"$ref":"session-1.15.schema.json"},
           {"$ref":"session-1.18.schema.json"},
-          {"$ref":"session-1.19.schema.json"}
+          {"$ref":"session-1.19.schema.json"},
+          {"$ref":"session-1.25.schema.json"},
+          {"$ref":"session-1.26.schema.json"}
         ]}
       },
       "required":["id","state"],

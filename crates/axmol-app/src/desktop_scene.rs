@@ -182,55 +182,6 @@ impl AxmolApp {
         self.invalidate_geometry();
     }
 
-    pub(super) fn delete_source(&mut self, node: NodeId) -> Result<String, String> {
-        let name = self.object_tree.node(node)?.name.clone();
-        let mut tree = self.object_tree.clone();
-        tree.remove_source(node)?;
-        let active = self.loaded.as_ref().filter(|file| file.node == node);
-        let other = self
-            .other_objects
-            .iter()
-            .position(|entry| entry.file.node == node);
-        let file = active
-            .or_else(|| other.map(|index| &self.other_objects[index].file))
-            .ok_or("object has no desktop source")?;
-        let mut document = self.document.clone();
-        for (object, _) in file.identities.iter().flatten() {
-            document
-                .remove_object(*object)
-                .map_err(|error| error.to_string())?;
-        }
-        self.document = document;
-        self.object_tree = tree;
-        if let Some(index) = other {
-            self.other_objects.remove(index);
-        } else {
-            self.take_object();
-            if let Some((key, _)) = self
-                .other_objects
-                .last()
-                .and_then(|entry| entry.file.identity())
-            {
-                self.focus_object(Some(&key.get().to_string()))?;
-            } else {
-                self.backbone = None;
-                self.sel_store = crate::selection::SelStore::default();
-                self.measure = crate::Measure::default();
-                self.graph_view.visible = false;
-                self.clear_measurement_workspace();
-            }
-        }
-        self.scene_measurements
-            .retain(|_, measurement| measurement.slots().iter().all(|point| point.source != node));
-        self.saved_selection.forget_source(node);
-        self.measure_pick = None;
-        self.scene_history = crate::object_panel::SceneHistory::default();
-        self.viewport.forget_surface(node);
-        self.sele.needs_redraw = true;
-        self.invalidate_geometry();
-        Ok(name)
-    }
-
     pub(super) fn take_object(&mut self) -> Option<ObjectWorkspace> {
         let file = self.loaded.take()?;
         let molecule = self.mol.take()?;

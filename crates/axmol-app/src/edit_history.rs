@@ -51,6 +51,10 @@ impl<P> Default for EditHistory<P> {
 }
 
 impl<P: PatchSize> EditHistory<P> {
+    pub(super) fn retained_bytes(&self) -> usize {
+        self.bytes
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.undo.is_empty()
     }

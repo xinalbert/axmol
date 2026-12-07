@@ -389,7 +389,7 @@ impl AxmolApp {
         commands::edit_object(&self.document, name).map_err(|error| error.to_string())
     }
 
-    fn edit_selection_document(
+    pub(super) fn edit_selection_document(
         &self,
         file: &crate::LoadedFile,
         instance: axmol_app::InstanceKey,

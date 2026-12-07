@@ -5,8 +5,12 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+mod coordinates;
+use coordinates::ExternalCoordinates;
+
 use axmol_io::{
-    ImportResult, ImportedStructure, MdcrdBox, TrajectoryFormat, session::StructureIds,
+    ImportResult, ImportedStructure, MdcrdBox, TrajectoryFormat,
+    session::{StructureIds, StructureSnapshot, restore_records},
 };
 use serde::{Deserialize, Serialize};
 
@@ -14,6 +18,10 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 enum AtomOrder {
     SourceAtomOrderV1,
+    RetainedSourceSlotsV1 {
+        seed: Box<StructureSnapshot>,
+        slots: Vec<usize>,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -23,9 +31,19 @@ pub(super) struct ExternalXtc {
     sha256: String,
     frame_count: usize,
     atom_order: AtomOrder,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    coordinates: Option<ExternalCoordinates>,
 }
 
 impl ExternalXtc {
+    pub(super) fn has_coordinates(&self) -> bool {
+        self.coordinates.is_some()
+    }
+
+    pub(super) fn has_projection(&self) -> bool {
+        matches!(self.atom_order, AtomOrder::RetainedSourceSlotsV1 { .. })
+    }
+
     pub(super) fn capture(
         session: &Path,
         structure: &ImportedStructure,
@@ -47,16 +65,31 @@ impl ExternalXtc {
             .indexed_sha256(&file)
             .map_err(|error| format!("XTC {}: {error}", file.display()))?;
         Ok(Self {
+            coordinates: ExternalCoordinates::capture(session, structure, ids.record())?,
             record: ids.record().to_owned(),
             path,
             sha256,
             frame_count: structure.frame_count(),
-            atom_order: AtomOrder::SourceAtomOrderV1,
+            atom_order: if let Some((seed, slots)) = source.atom_projection() {
+                AtomOrder::RetainedSourceSlotsV1 {
+                    seed: Box::new(
+                        StructureSnapshot::capture_seed(seed, &StructureIds::new(0, seed))
+                            .map_err(|error| error.to_string())?,
+                    ),
+                    slots: slots
+                        .iter()
+                        .copied()
+                        .collect::<Option<Vec<_>>>()
+                        .ok_or("missing retained atom slot")?,
+                }
+            } else {
+                AtomOrder::SourceAtomOrderV1
+            },
         })
     }
 
     pub(super) fn restore(
-        &self,
+        self,
         session: &Path,
         result: &mut ImportResult,
         ids: &[StructureIds],
@@ -85,13 +118,30 @@ impl ExternalXtc {
             ));
         }
         let path = session_directory(session).join(self.path.split('/').collect::<PathBuf>());
-        let prepared = result
-            .trajectory_binding(record, &path, TrajectoryFormat::Xtc, MdcrdBox::Auto)
-            .and_then(|binding| binding.prepare(&|| cancel.is_cancelled()))
-            .map_err(|error| error.to_string())?;
-        result
-            .install_trajectory(record, prepared)
-            .map_err(|error| error.to_string())?;
+        match self.atom_order {
+            AtomOrder::SourceAtomOrderV1 => {
+                let prepared = result
+                    .trajectory_binding(record, &path, TrajectoryFormat::Xtc, MdcrdBox::Auto)
+                    .and_then(|binding| binding.prepare(&|| cancel.is_cancelled()))
+                    .map_err(|error| error.to_string())?;
+                result
+                    .install_trajectory(record, prepared)
+                    .map_err(|error| error.to_string())?;
+            }
+            AtomOrder::RetainedSourceSlotsV1 { seed, slots } => {
+                let (original, _) = restore_records(vec![*seed])?;
+                let prepared = original
+                    .trajectory_binding(0, &path, TrajectoryFormat::Xtc, MdcrdBox::Auto)
+                    .and_then(|binding| binding.prepare(&|| cancel.is_cancelled()))
+                    .map_err(|error| error.to_string())?;
+                result.install_projected_trajectory(
+                    record,
+                    prepared,
+                    &original.structures()[0],
+                    &slots,
+                )?;
+            }
+        }
         let structure = &result.structures()[record];
         let source = structure
             .xtc_source()
@@ -110,6 +160,12 @@ impl ExternalXtc {
                 "XTC {}: SHA-256 differs from session",
                 path.display()
             ));
+        }
+        if let Some(coordinates) = self.coordinates {
+            let restored = coordinates.restore(session, &result.structures()[record], cancel)?;
+            result
+                .replace_record(record, restored)
+                .ok_or("missing edited coordinate record")?;
         }
         Ok(())
     }

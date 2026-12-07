@@ -10,7 +10,7 @@ use axmol_app::select::SelectionExpr;
 use crate::scene::Molecule;
 
 /// Legacy named masks and aliases for recent selection state.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct SelStore {
     pub(super) named: HashMap<String, Vec<bool>>,
 }

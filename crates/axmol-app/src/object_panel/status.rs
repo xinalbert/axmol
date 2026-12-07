@@ -95,7 +95,9 @@ impl AxmolApp {
     }
 
     fn pending_job_caption(&self) -> Option<&'static str> {
-        if self.imports_pending() {
+        if self.smooth_job.is_some() {
+            Some("Smoothing trajectory…")
+        } else if self.imports_pending() {
             Some("Importing…")
         } else if self.viewport.molecular_surface_pending() {
             Some("Preparing surface…")

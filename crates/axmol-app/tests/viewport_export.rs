@@ -170,6 +170,80 @@ fn desktop_shared_surface_and_label_colors_match_hex_rgb_and_session_restore() {
     }
 }
 
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_atom_removal_keeps_trajectory_exports_undo_and_linked_restore_consistent() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("water.pdb"),
+        include_str!("../../axmol-io/tests/fixtures/water-topology.pdb"),
+    )
+    .unwrap();
+    let xtc = include_bytes!("../../axmol-io/tests/fixtures/water-trajectory.xtc");
+    std::fs::write(dir.path().join("water.xtc"), xtc).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command
+        .current_dir(dir.path())
+        .args(["--open", "water.pdb"]);
+    for line in [
+        "attach_xtc water.xtc",
+        "frame 2",
+        "zoom all",
+        "hide sticks",
+        "show spheres",
+        "save original.png",
+        "remove resi 1",
+        "save reduced.png",
+        "undo",
+        "save undo.png",
+        "redo",
+        "save redo.png",
+        "save reduced.pdb",
+        "save reduced.cif",
+        "save_session --external-xtc linked.axmol",
+        "frame 1",
+        "open linked.axmol",
+        "save restored.png",
+        "frame 1",
+        "play 12",
+        "frame 2",
+        "save replayed.png",
+    ] {
+        command.args(["--run", line]);
+    }
+    command.args(["--screenshot", "window.png"]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    assert!(log.contains("frame 2/3"), "{log}");
+    assert!(log.contains("XTC playback finished at frame 3"), "{log}");
+    assert!(log.contains("frame 2/3 | 9 atoms"), "{log}");
+    let reduced = Image::read(&dir.path().join("reduced.png"));
+    let original = Image::read(&dir.path().join("original.png"));
+    assert!(reduced.rgba != original.rgba, "{log}");
+    assert!(
+        original
+            .rgba
+            .iter()
+            .eq(&Image::read(&dir.path().join("undo.png")).rgba)
+    );
+    for name in ["redo.png", "restored.png", "replayed.png"] {
+        let image = Image::read(&dir.path().join(name));
+        assert_eq!([image.width, image.height], [reduced.width, reduced.height]);
+        assert!(
+            image.rgba.iter().eq(&reduced.rgba),
+            "pixel mismatch in {name}"
+        );
+    }
+    for name in ["reduced.pdb", "reduced.cif"] {
+        let result = axmol_io::import_file(dir.path().join(name)).unwrap();
+        assert_eq!(result.structures()[0].topology().atom_count(), 9);
+        assert_eq!(result.structures()[0].frame_count(), 1);
+    }
+    assert_eq!(std::fs::read(dir.path().join("water.xtc")).unwrap(), xtc);
+}
+
 impl Image {
     fn read(path: &Path) -> Self {
         let mut reader = png::Decoder::new(File::open(path).unwrap())

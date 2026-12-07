@@ -124,6 +124,7 @@ mod tests {
             ("Both", "#3"),
             ("pocket", "\"pocket\""),
             ("(sele)", "sele"),
+            ("all", "all"),
         ] {
             let mut app = scene();
             let selected = app.selected_atoms();

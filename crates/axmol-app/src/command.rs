@@ -58,6 +58,8 @@ pub(super) enum Command<'a> {
     Orientation([[f32; 3]; 3]),
     Pan([f32; 2]),
     Move(crate::atom_move::MoveCommand<'a>),
+    Smooth(crate::trajectory_smooth::SmoothCommand<'a>),
+    Delete(crate::deletion::DeleteCommand<'a>),
     History(HistoryAction),
     Zoom(f32),
     Center(SceneTarget<'a>),
@@ -200,6 +202,10 @@ impl<'a> Command<'a> {
             "orientation" => parse_orientation(arguments).map(Self::Orientation),
             "pan" => parse_pan(arguments).map(Self::Pan),
             "move" => crate::atom_move::MoveCommand::parse(arguments).map(Self::Move),
+            "delete" | "remove" => {
+                crate::deletion::DeleteCommand::parse(name, arguments).map(Self::Delete)
+            }
+            "smooth" => crate::trajectory_smooth::SmoothCommand::parse(arguments).map(Self::Smooth),
             "undo" => parse_history(arguments, HistoryAction::Undo),
             "redo" => parse_history(arguments, HistoryAction::Redo),
             "zoom" | "orient" => match arguments.parse::<f32>() {
@@ -493,6 +499,8 @@ impl Command<'_> {
             }
             Self::Pan([x, y]) => format!("pan {x} {y}"),
             Self::Move(command) => command.console_text(),
+            Self::Delete(command) => command.console_text(),
+            Self::Smooth(command) => command.console_text(),
             Self::History(action) => action.command().into(),
             Self::Zoom(value) => format!("zoom {value}"),
             Self::Center(target) => format!("center {}", target.console_text()),
@@ -699,6 +707,8 @@ impl AxmolApp {
                 Ok(())
             }
             Command::Move(command) => self.move_atoms(command),
+            Command::Delete(command) => self.execute_delete(command),
+            Command::Smooth(command) => self.smooth_coordinates(command),
             Command::History(action) => match self.history_command(action) {
                 Some(Command::Scene(scene)) => self.execute_scene(scene),
                 _ => self.apply_view_history(action),
@@ -748,7 +758,9 @@ impl AxmolApp {
             Selection::SceneExpression(expression) => return self.select_scene(expression),
             Selection::Named(name, expression) => return self.define_selection(name, expression),
             Selection::Save(name) => return self.edit_saved_selection(name, true),
-            Selection::DeleteSaved(name) => return self.edit_saved_selection(name, false),
+            Selection::DeleteSaved(name) => {
+                return self.execute_delete(crate::deletion::DeleteCommand::Selections(Some(name)));
+            }
             Selection::Toggle(atom) => return self.toggle_selected(atom),
             Selection::ToggleAt(node, slot) => {
                 let (object, instance) = self

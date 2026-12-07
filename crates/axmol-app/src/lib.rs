@@ -394,6 +394,95 @@ impl Document {
         Ok(())
     }
 
+    /// Restore selected object identities and named selections from an undo snapshot.
+    /// Unrelated objects keep their current coordinates; allocation counters never rewind.
+    ///
+    /// # Errors
+    /// Reports scene revision exhaustion before changing state.
+    pub fn restore_object_subset(
+        &mut self,
+        snapshot: &Self,
+        objects: &[ObjectKey],
+    ) -> Result<(), DocumentError> {
+        self.bump_revision()?;
+        self.objects.retain(|object| !objects.contains(&object.key));
+        self.objects.extend(
+            snapshot
+                .objects
+                .iter()
+                .filter(|object| objects.contains(&object.key))
+                .cloned(),
+        );
+        self.objects.sort_by_key(|object| object.key);
+        self.instances
+            .retain(|instance| !objects.contains(&instance.object));
+        self.instances.extend(
+            snapshot
+                .instances
+                .iter()
+                .filter(|instance| objects.contains(&instance.object))
+                .copied(),
+        );
+        self.instances.sort_by_key(|instance| instance.key);
+        self.next_object = self.next_object.max(snapshot.next_object);
+        self.next_instance = self.next_instance.max(snapshot.next_instance);
+        self.named.clone_from(&snapshot.named);
+        Ok(())
+    }
+
+    /// Delete named selection definitions without removing atoms.
+    pub fn delete_named_selections(&mut self, name: Option<&str>) {
+        if let Some(name) = name {
+            self.named.remove(name);
+        } else {
+            self.named.clear();
+        }
+    }
+
+    /// Retain only the requested object data in a snapshot, preserving selection definitions.
+    #[must_use]
+    pub fn snapshot_object_subset(&self, objects: &[ObjectKey]) -> Self {
+        Self {
+            objects: self
+                .objects
+                .iter()
+                .filter(|object| objects.contains(&object.key))
+                .cloned()
+                .collect(),
+            instances: self
+                .instances
+                .iter()
+                .filter(|instance| objects.contains(&instance.object))
+                .copied()
+                .collect(),
+            named: self.named.clone(),
+            revision: self.revision,
+            next_object: self.next_object,
+            next_instance: self.next_instance,
+        }
+    }
+
+    /// Estimate retained heap storage for named definitions in undo snapshots.
+    #[must_use]
+    pub fn named_selection_bytes(&self) -> usize {
+        self.named
+            .iter()
+            .map(|(name, selection)| {
+                name.len()
+                    + match selection {
+                        NamedSelection::Frozen(set) => set
+                            .entries
+                            .iter()
+                            .map(|entry| {
+                                std::mem::size_of::<ScopedAtomSet>() + entry.atoms.storage_bytes()
+                            })
+                            .sum::<usize>(),
+                        NamedSelection::Live(expr) => format!("{expr:?}").len().saturating_mul(2),
+                    }
+            })
+            .sum()
+    }
+
     /// Installs an edited record while retaining the scene object and its instances.
     ///
     /// # Errors

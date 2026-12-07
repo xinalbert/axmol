@@ -951,7 +951,7 @@ fn bad_references_and_versions_do_not_change_the_view() {
         assert_eq!(file.active, Some((1, 0)));
     }
     let mut future = good;
-    future["schema_minor"] = json!(SURFACE_COLORS_MINOR + 1);
+    future["schema_minor"] = json!(SOURCE_SCHEMA_MINOR + 1);
     future["notes"] = json!({"nested": ["unknown optional data"]});
     container::write(&path, &future).unwrap();
     let original = fs::read(&path).unwrap();
@@ -1311,6 +1311,129 @@ fn explicit_empty_gromacs_bonds_stay_empty_after_reopening() {
     let mut reopened = app();
     reopened.open_session(&session).unwrap();
     assert!(reopened.mol.as_ref().unwrap().bonds.is_empty());
+}
+
+fn assert_inline_disk_coordinates(viewer: &AxmolApp, path: &Path) {
+    viewer.save_session(path, false).unwrap();
+    assert!(
+        !payload(path)["required_features"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(COORDINATE_STORE))
+    );
+    let mut reopened = app();
+    reopened.open_session(path).unwrap();
+    let positions = |viewer: &AxmolApp| {
+        viewer
+            .active_structure()
+            .unwrap()
+            .load_frame(1)
+            .unwrap()
+            .present_positions()
+            .map(|(_, p)| p)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(positions(viewer), positions(&reopened));
+}
+
+#[test]
+fn disk_smoothed_linked_sessions_preserve_edits_projection_and_validate_sidecars() {
+    let dir = tempfile::tempdir().unwrap();
+    let directory = dir.path().join("original");
+    fs::create_dir(&directory).unwrap();
+    let source = directory.join("water.xtc");
+    let path = directory.join("edited.axmol");
+    fs::write(&source, WATER_XTC).unwrap();
+    let mut viewer = app();
+    viewer.load_text(WATER_GRO, ImportFormat::Gro, "water.gro");
+    viewer.attach_trajectory(&source).unwrap();
+    viewer.wait_for_imports();
+    let structure = viewer.active_structure().unwrap();
+    let atoms = structure
+        .topology()
+        .atoms()
+        .iter()
+        .filter_map(|atom| structure.topology().atom_index(atom.key()))
+        .collect::<Vec<_>>();
+    let edited = axmol_app::smooth::smooth_structure_streaming(
+        structure,
+        &atoms,
+        axmol_app::smooth::SmoothOptions {
+            window: 3,
+            pbc: false,
+            ..Default::default()
+        },
+        &|| false,
+        &|_, _| {},
+    )
+    .unwrap()
+    .unwrap();
+    viewer
+        .loaded
+        .as_mut()
+        .unwrap()
+        .result
+        .replace_record(0, edited)
+        .unwrap();
+    viewer.activate_record(0, 1).unwrap();
+    viewer.run_command("remove resi 1");
+    let before = viewer.active_structure().unwrap().load_frame(1).unwrap();
+    let positions = |frame: &axmol_core::CoordinateFrame| {
+        frame
+            .present_positions()
+            .map(|(_, p)| p)
+            .collect::<Vec<_>>()
+    };
+    viewer.save_session(&path, true).unwrap();
+    let data = payload(&path);
+    assert_eq!(data["schema_minor"], 26);
+    assert!(
+        data["required_features"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(COORDINATE_STORE))
+    );
+    assert!(
+        data["required_features"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(TRAJECTORY_PROJECTION))
+    );
+    let sidecar = data["external_xtc"][0]["coordinates"]["path"]
+        .as_str()
+        .unwrap();
+    assert!(directory.join(sidecar).exists());
+    assert_eq!(fs::read(&source).unwrap(), WATER_XTC);
+
+    let moved = dir.path().join("moved");
+    fs::rename(&directory, &moved).unwrap();
+    let path = moved.join("edited.axmol");
+    let mut reopened = app();
+    reopened.open_session(&path).unwrap();
+    let structure = reopened.active_structure().unwrap();
+    assert_eq!(structure.topology().atom_count(), 9);
+    assert_eq!(structure.frame_count(), 3);
+    assert_eq!(
+        positions(&structure.load_frame(1).unwrap()),
+        positions(&before)
+    );
+    assert_eq!(structure.load_frame(1).unwrap().time_ps(), before.time_ps());
+
+    assert_inline_disk_coordinates(&reopened, &moved.join("inline.axmol"));
+
+    fs::write(moved.join(sidecar), b"broken coordinates").unwrap();
+    let revision = reopened.document.scene_revision();
+    assert!(
+        reopened
+            .open_session(&path)
+            .unwrap_err()
+            .contains("SHA-256 differs")
+    );
+    assert_eq!(reopened.document.scene_revision(), revision);
+    assert_eq!(
+        positions(&reopened.active_structure().unwrap().load_frame(1).unwrap()),
+        positions(&before)
+    );
 }
 
 #[test]
@@ -1990,4 +2113,84 @@ fn desktop_settings_restore_independent_surface_and_label_styles() {
         }),
         Some([32, 64, 96])
     );
+}
+
+#[test]
+fn linked_atom_projection_validates_mapping_features_and_original_source_before_commit() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("water.xtc");
+    let path = dir.path().join("reduced.axmol");
+    fs::write(&source, WATER_XTC).unwrap();
+    let mut viewer = app();
+    viewer.load_text(WATER_GRO, ImportFormat::Gro, "water.gro");
+    viewer.attach_trajectory(&source).unwrap();
+    viewer.wait_for_imports();
+    viewer.run_command("remove resi 1");
+    viewer.save_session(&path, true).unwrap();
+    let data = payload(&path);
+    assert_eq!(data["schema_minor"], 25);
+    assert!(
+        data["required_features"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(TRAJECTORY_PROJECTION))
+    );
+    assert_eq!(
+        data["external_xtc"][0]["atom_order"]["retained_source_slots_v1"]["slots"],
+        json!([3, 4, 5, 6, 7, 8, 9, 10, 11])
+    );
+    let before = viewer.document.scene_revision();
+    let before_topology = viewer.active_structure().unwrap().topology().identity();
+    let prefix = "/external_xtc/0/atom_order/retained_source_slots_v1";
+    let mut missing_projection = data["required_features"].as_array().unwrap().clone();
+    missing_projection.retain(|feature| feature != TRAJECTORY_PROJECTION);
+    for (pointer, value, message) in [
+        (
+            format!("{prefix}/slots/0"),
+            json!(99),
+            "retained atom order",
+        ),
+        (format!("{prefix}/slots/1"), json!(3), "retained atom order"),
+        (
+            format!("{prefix}/slots"),
+            json!([3, 4]),
+            "retained atom order",
+        ),
+        (
+            format!("{prefix}/seed/atoms/3/name"),
+            json!("WRONG"),
+            "retained atom order",
+        ),
+        (
+            "/schema_minor".into(),
+            json!(19),
+            "unsupported required session features",
+        ),
+        (
+            "/required_features".into(),
+            json!(missing_projection),
+            "projections do not match",
+        ),
+    ] {
+        let mut invalid = data.clone();
+        *invalid.pointer_mut(&pointer).unwrap() = value;
+        container::write(&path, &invalid).unwrap();
+        let error = viewer.open_session(&path).unwrap_err();
+        assert!(error.contains(message), "{pointer}: {error}");
+        assert_eq!(viewer.document.scene_revision(), before);
+        assert_eq!(
+            viewer.active_structure().unwrap().topology().identity(),
+            before_topology
+        );
+        assert_eq!(viewer.mol.as_ref().unwrap().atoms.len(), 9);
+    }
+    container::write(&path, &data).unwrap();
+    fs::remove_file(&source).unwrap();
+    assert!(
+        viewer
+            .open_session(&path)
+            .unwrap_err()
+            .contains("water.xtc")
+    );
+    assert_eq!(viewer.document.scene_revision(), before);
 }

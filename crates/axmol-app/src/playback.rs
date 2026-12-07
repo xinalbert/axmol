@@ -5,8 +5,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use axmol_app::ObjectKey;
-use axmol_core::{CoordinateFrame, Topology};
-use axmol_io::{TrajectoryFormat, TrajectorySource};
+use axmol_core::CoordinateFrame;
+use axmol_io::ImportedStructure;
 
 use crate::AxmolApp;
 
@@ -21,8 +21,7 @@ pub(super) enum PlaybackCommand {
 type FrameResult = Result<Arc<CoordinateFrame>, String>;
 
 struct ReadRequest {
-    source: Arc<TrajectorySource>,
-    topology: Arc<Topology>,
+    source: Arc<ImportedStructure>,
     frame: usize,
     reply: mpsc::Sender<FrameResult>,
     repaint: egui::Context,
@@ -32,9 +31,8 @@ impl ReadRequest {
     fn run(self) {
         let result = self
             .source
-            .load_indexed_frame(self.frame, &self.topology)
-            .ok_or_else(|| "no indexed trajectory attached".to_string())
-            .and_then(|frame| frame.map_err(|error| error.to_string()));
+            .load_frame(self.frame)
+            .map_err(|error| error.to_string());
         let _ = self.reply.send(result);
         self.repaint.request_repaint();
     }
@@ -51,8 +49,8 @@ struct Playing {
     next: usize,
     due: Instant,
     interval: Duration,
-    source: Arc<TrajectorySource>,
-    topology: Arc<Topology>,
+    label: String,
+    source: Arc<ImportedStructure>,
 }
 
 struct ReadyFrame {
@@ -84,11 +82,11 @@ impl Playback {
         self.playing.is_some()
     }
 
-    pub(super) fn pause(&mut self) -> Option<TrajectoryFormat> {
+    pub(super) fn pause(&mut self) -> Option<String> {
         if let Some(pending) = &mut self.pending {
             pending.obsolete = true;
         }
-        self.playing.take().map(|playing| playing.source.format())
+        self.playing.take().map(|playing| playing.label)
     }
 
     fn worker(&mut self) -> Result<&mpsc::SyncSender<ReadRequest>, String> {
@@ -116,7 +114,6 @@ impl Playback {
         let (reply, receiver) = mpsc::channel();
         let request = ReadRequest {
             source: Arc::clone(&playing.source),
-            topology: Arc::clone(&playing.topology),
             frame: playing.next,
             reply,
             repaint: ctx.clone(),
@@ -209,15 +206,14 @@ impl AxmolApp {
         let file = self.loaded.as_ref().ok_or("attach a trajectory first")?;
         let (record, frame) = file.active.ok_or("attach a trajectory first")?;
         let (object, _) = file.identity().ok_or("no active topology")?;
-        let source = file.result.structures()[record]
-            .trajectory_source()
-            .filter(|source| source.is_indexed() && source.frame_count() > 1)
-            .ok_or("playback requires an attached trajectory with at least two frames")?;
-        let topology = self
-            .document
-            .object(object)
-            .map_err(|error| error.to_string())?;
-        let format = source.format();
+        let source = &file.result.structures()[record];
+        if source.frame_count() < 2 {
+            return Err("playback requires at least two coordinate frames".into());
+        }
+        let format = source.trajectory_source().map_or_else(
+            || "coordinate".to_string(),
+            |source| source.format().to_string(),
+        );
         let next = (frame + 1) % source.frame_count();
         let interval = Duration::from_secs_f64(1.0 / f64::from(fps));
         self.playback.pause();
@@ -228,8 +224,8 @@ impl AxmolApp {
             next,
             due: Instant::now() + interval,
             interval,
+            label: format.clone(),
             source: Arc::new(source.clone()),
-            topology: topology.shared_topology(),
         });
         self.say(format!("{format} playback at {fps} FPS"));
         Ok(())
@@ -270,7 +266,7 @@ impl AxmolApp {
             .playback
             .playing
             .as_ref()
-            .map(|playing| playing.source.format());
+            .map(|playing| playing.label.clone());
         let active = self
             .loaded
             .as_ref()
@@ -286,7 +282,7 @@ impl AxmolApp {
                     &ready.coordinates,
                     crate::FrameChange::Silent,
                 )?;
-                if let Some(format) = format.filter(|_| !self.playback.is_playing()) {
+                if let Some(format) = format.as_ref().filter(|_| !self.playback.is_playing()) {
                     self.say(format!(
                         "{format} playback finished at frame {}",
                         ready.index + 1
@@ -297,16 +293,15 @@ impl AxmolApp {
         if let Err(error) = result {
             self.playback.pause();
             ctx.request_repaint();
-            let label = format.map_or_else(|| "trajectory".into(), |format| format.to_string());
+            let label = format.unwrap_or_else(|| "trajectory".into());
             self.say(format!("{label} playback stopped: {error}"));
         }
     }
 
     pub(super) fn playback_controls(&mut self, ui: &mut egui::Ui) {
-        if !self
+        if self
             .active_structure()
-            .and_then(axmol_io::ImportedStructure::trajectory_source)
-            .is_some_and(|source| source.is_indexed() && source.frame_count() > 1)
+            .is_none_or(|structure| structure.frame_count() <= 1)
         {
             return;
         }

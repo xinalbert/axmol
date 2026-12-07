@@ -40,7 +40,9 @@ const CML_MINOR: u16 = 14;
 const MAESTRO_MINOR: u16 = 15;
 const BOND_INFERENCE_EDITS_MINOR: u16 = 18;
 const BOND_DISPLAY_MINOR: u16 = 19;
-const SOURCE_SCHEMA_MINOR: u16 = BOND_DISPLAY_MINOR;
+const SOURCE_SCHEMA_MINOR: u16 = 26;
+const COORDINATE_STORE: &str = "external_coordinate_edits";
+const TRAJECTORY_PROJECTION: &str = "trajectory_atom_projection";
 const OBJECT_TREE_MINOR: u16 = 6;
 const SCENE_MEASUREMENTS_MINOR: u16 = 9;
 const LABEL_STYLE_MINOR: u16 = 16;
@@ -164,6 +166,15 @@ impl Version {
 
     fn for_view(view: &View, structures: &[ImportedStructure], has_external: bool) -> Self {
         let features = [
+            (
+                has_external
+                    && structures.iter().any(|s| {
+                        s.coordinate_store().is_some()
+                            && s.xtc_source().is_some_and(axmol_io::XtcSource::is_indexed)
+                    }),
+                26,
+                COORDINATE_STORE,
+            ),
             (!view.named_measurements.is_empty(), 1, NAMED_MEASUREMENTS),
             (
                 contains_format(structures, ImportFormat::Gro),
@@ -171,6 +182,15 @@ impl Version {
                 GRO_RECORDS,
             ),
             (has_external, 3, EXTERNAL_XTC),
+            (
+                has_external
+                    && structures.iter().any(|s| {
+                        s.trajectory_source()
+                            .is_some_and(|source| source.atom_projection().is_some())
+                    }),
+                25,
+                TRAJECTORY_PROJECTION,
+            ),
             (view.camera.projection.is_some(), 4, ORTHOGRAPHIC_CAMERA),
             (
                 contains_format(structures, ImportFormat::Xyz),
@@ -266,6 +286,8 @@ impl Version {
                 NAMED_MEASUREMENTS => 1,
                 GRO_RECORDS => 2,
                 EXTERNAL_XTC => 3,
+                TRAJECTORY_PROJECTION => 25,
+                COORDINATE_STORE => 26,
                 ORTHOGRAPHIC_CAMERA | XYZ_RECORDS => 4,
                 SURFACE_COLOR_OVERRIDES => 5,
                 WATER_DOTS => 7,
@@ -942,7 +964,7 @@ impl AxmolApp {
             if link_xtc && data.external_xtc.is_empty() {
                 return Err("attach an indexed XTC before saving a linked session".into());
             }
-            container::write(path, &data)?;
+            container::write_session(path, &data, link_xtc)?;
         } else {
             let mut sources = Vec::with_capacity(self.other_objects.len() + 1);
             sources.push(SceneSource {
@@ -1011,7 +1033,7 @@ impl AxmolApp {
                 selection_state,
                 surface_colors,
             };
-            container::write(path, &data)?;
+            container::write_session(path, &data, link_xtc)?;
         }
         Ok(format!("saved session {}", path.display()))
     }
@@ -1350,7 +1372,19 @@ fn restore_source(
             "session external XTC references do not match the schema and required features".into(),
         );
     }
-    for external in &data.external_xtc {
+    if features.contains(TRAJECTORY_PROJECTION)
+        != data.external_xtc.iter().any(ExternalXtc::has_projection)
+        || (version.schema_minor == 25 && !features.contains(TRAJECTORY_PROJECTION))
+    {
+        return Err("session trajectory atom projections do not match required features".into());
+    }
+    if features.contains(COORDINATE_STORE)
+        != data.external_xtc.iter().any(ExternalXtc::has_coordinates)
+        || (version.schema_minor == 26 && !features.contains(COORDINATE_STORE))
+    {
+        return Err("session coordinate edits do not match required features".into());
+    }
+    for external in data.external_xtc {
         external.restore(path, &mut result, &ids, cancel)?;
     }
     let record = ids
@@ -1405,12 +1439,12 @@ fn restore_source(
 }
 
 fn check_inline_trajectory_size(structure: &ImportedStructure) -> Result<(), String> {
-    let Some(source) = structure
+    let source = structure
         .trajectory_source()
-        .filter(|source| source.is_indexed())
-    else {
+        .filter(|source| source.is_indexed());
+    if source.is_none() && structure.coordinate_store().is_none() {
         return Ok(());
-    };
+    }
     // Each atom needs one coordinate triplet and two null scalar entries.
     let minimum_bytes = structure
         .frame_count()
@@ -1420,11 +1454,12 @@ fn check_inline_trajectory_size(structure: &ImportedStructure) -> Result<(), Str
         return Ok(());
     }
     let limit = "frames exceed the 128 MiB session payload limit.";
-    Err(match source.format() {
-        axmol_io::TrajectoryFormat::Xtc => {
+    Err(match source.map(axmol_io::TrajectorySource::format) {
+        Some(axmol_io::TrajectoryFormat::Xtc) => {
             format!("XTC {limit} Use Save linked session or save_session --external-xtc.")
         }
-        format => format!("{format} {limit}"),
+        Some(format) => format!("{format} {limit}"),
+        None => format!("Coordinate {limit}"),
     })
 }
 

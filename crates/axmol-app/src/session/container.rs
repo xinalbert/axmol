@@ -16,6 +16,7 @@ use crate::jobs::Cancellation;
 
 const PREFIX: &[u8; 12] = b"AXMOL\0\r\n\x01\0\x01\0";
 pub(super) const LIMIT: u64 = 128 * 1024 * 1024;
+const LINKED_LIMIT: u64 = 512 * 1024 * 1024;
 
 pub(super) fn read(path: &Path, cancel: &Cancellation) -> Result<Vec<u8>, String> {
     let bytes = read_payload(path, cancel)?;
@@ -27,7 +28,7 @@ pub(super) fn read(path: &Path, cancel: &Cancellation) -> Result<Vec<u8>, String
 
 fn read_payload(path: &Path, cancel: &Cancellation) -> Result<Vec<u8>, String> {
     let file = File::open(path).map_err(message)?;
-    if file.metadata().map_err(message)?.len() > LIMIT + 1024 * 1024 {
+    if file.metadata().map_err(message)?.len() > LINKED_LIMIT + 1024 * 1024 {
         return Err("compressed session exceeds the file size limit".into());
     }
     let mut reader = BufReader::new(file);
@@ -46,9 +47,9 @@ fn read_payload(path: &Path, cancel: &Cancellation) -> Result<Vec<u8>, String> {
     let mut length = [0; 8];
     reader.read_exact(&mut length).map_err(message)?;
     let length = u64::from_le_bytes(length);
-    if !(1..=LIMIT).contains(&length) {
+    if !(1..=LINKED_LIMIT).contains(&length) {
         return Err(format!(
-            "declared session payload must be between 1 and {LIMIT} bytes"
+            "declared session payload must be between 1 and {LINKED_LIMIT} bytes"
         ));
     }
     let mut decoder = GzDecoder::new(reader);
@@ -75,22 +76,40 @@ fn read_payload(path: &Path, cancel: &Cancellation) -> Result<Vec<u8>, String> {
 }
 
 pub(super) fn write(path: &Path, value: &impl Serialize) -> Result<(), String> {
+    write_with_limit(path, value, LIMIT)
+}
+
+/// Linked trajectories retain only topology/view metadata and one seed frame.
+pub(super) fn write_session(
+    path: &Path,
+    value: &impl Serialize,
+    linked: bool,
+) -> Result<(), String> {
+    if linked {
+        write_with_limit(path, value, LINKED_LIMIT)
+    } else {
+        write(path, value)
+    }
+}
+
+fn write_with_limit(path: &Path, value: &impl Serialize, limit: u64) -> Result<(), String> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(message)?;
-    write_payload(temp.as_file_mut(), value)?;
+    write_payload(temp.as_file_mut(), value, limit)?;
     temp.persist(path).map_err(message)?;
     Ok(())
 }
 
-fn write_payload(mut file: &mut File, value: &impl Serialize) -> Result<(), String> {
+fn write_payload(mut file: &mut File, value: &impl Serialize, limit: u64) -> Result<(), String> {
     file.write_all(PREFIX).map_err(message)?;
     file.write_all(&[0; 8]).map_err(message)?;
     let mut payload = Bounded {
         writer: GzEncoder::new(&mut file, Compression::default()),
         size: 0,
+        limit,
     };
     // Buffer the JSON writer's small field writes before compression.
     {
@@ -101,6 +120,7 @@ fn write_payload(mut file: &mut File, value: &impl Serialize) -> Result<(), Stri
     let Bounded {
         writer,
         size: length,
+        ..
     } = payload;
     let file = writer.finish().map_err(message)?;
     file.seek(SeekFrom::Start(PREFIX.len() as u64))
@@ -117,13 +137,15 @@ fn message(error: impl fmt::Display) -> String {
 struct Bounded<W> {
     writer: W,
     size: u64,
+    limit: u64,
 }
 
 impl<W: Write> Write for Bounded<W> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        if buf.len() as u64 > LIMIT - self.size {
+        if buf.len() as u64 > self.limit - self.size {
             return Err(std::io::Error::other(format!(
-                "session payload exceeds {LIMIT} bytes"
+                "session payload exceeds {} bytes",
+                self.limit
             )));
         }
         let written = self.writer.write(buf)?;
@@ -215,7 +237,7 @@ mod tests {
         let mut length = good.clone();
         length[12] += 1;
         let mut oversized = good.clone();
-        oversized[12..20].copy_from_slice(&(LIMIT + 1).to_le_bytes());
+        oversized[12..20].copy_from_slice(&(LINKED_LIMIT + 1).to_le_bytes());
         let mut trailing = good.clone();
         trailing.push(0);
         let mut repeated_member = good.clone();
