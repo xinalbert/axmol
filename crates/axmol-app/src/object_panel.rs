@@ -459,6 +459,11 @@ enum ObjectPatch {
         record: usize,
         visible: Vec<bool>,
     },
+    CartoonMode {
+        id: NodeId,
+        record: usize,
+        mask: Option<Vec<bool>>,
+    },
 }
 
 impl ObjectPatch {
@@ -470,7 +475,9 @@ impl ObjectPatch {
             | Self::Representation {
                 id, record, scoped, ..
             } => (*id, *record, *scoped),
-            Self::AtomVisibility { id, record, .. } => (*id, *record, true),
+            Self::AtomVisibility { id, record, .. } | Self::CartoonMode { id, record, .. } => {
+                (*id, *record, true)
+            }
         }
     }
 
@@ -552,6 +559,11 @@ impl ObjectPatch {
             Self::AtomVisibility { visible, .. } => {
                 if let Some((view, _)) = view {
                     mem::swap(&mut view.molecule.visible, visible);
+                }
+            }
+            Self::CartoonMode { mask, .. } => {
+                if let Some((view, _)) = view {
+                    mem::swap(&mut view.molecule.cartoon_dash, mask);
                 }
             }
         }
@@ -703,7 +715,8 @@ impl PatchSize for ScenePatch {
                     ObjectPatch::Color {
                         colors, explicit, ..
                     } => colors.len() * std::mem::size_of::<[f32; 3]>() + explicit.len(),
-                    ObjectPatch::Representation { mask, .. } => mask.as_ref().map_or(0, Vec::len),
+                    ObjectPatch::Representation { mask, .. }
+                    | ObjectPatch::CartoonMode { mask, .. } => mask.as_ref().map_or(0, Vec::len),
                     ObjectPatch::AtomVisibility { visible, .. } => visible.len(),
                 })
                 .sum::<usize>()
@@ -1062,6 +1075,70 @@ impl AxmolApp {
                 objects: patches,
                 ..ScenePatch::default()
             });
+            self.invalidate_geometry();
+        }
+        Ok(())
+    }
+
+    pub(super) fn edit_cartoon_mode(
+        &mut self,
+        dashed: bool,
+        selection: Option<&str>,
+    ) -> Result<(), String> {
+        use crate::selection_ui::is_sele;
+        let mut scopes: Vec<_> = if selection.is_some_and(is_sele) {
+            self.displayed_objects()
+                .map(|(file, view)| (file.node, view.molecule.selected.clone()))
+                .collect()
+        } else {
+            self.selection_scopes(selection.unwrap_or("all"), selection.is_some())?
+                .into_iter()
+                .collect()
+        };
+        scopes.sort_unstable_by_key(|(id, _)| *id);
+        let mut patch = ScenePatch::default();
+        let mut matched = false;
+        for (id, scope) in scopes {
+            let Some(view) = find_object_view(
+                &mut self.loaded,
+                &mut self.mol,
+                &mut self.style,
+                &mut self.backbone,
+                &mut self.other_objects,
+                id,
+            ) else {
+                continue;
+            };
+            let Some((record, _)) = view.file.active else {
+                continue;
+            };
+            let mut scope = residue_scope(view.molecule, &scope);
+            for (atom, selected) in view.molecule.atoms.iter().zip(&mut scope) {
+                *selected &= crate::selection::is_protein_residue(&atom.residue_name);
+            }
+            if !scope.contains(&true) {
+                continue;
+            }
+            matched = true;
+            let old = &mut view.molecule.cartoon_dash;
+            if old.is_none() && !dashed {
+                continue;
+            }
+            let next = scoped_representation_mask(old.as_deref(), false, &scope, dashed);
+            let next = next.contains(&true).then_some(next);
+            if *old != next {
+                patch.objects.push(ObjectPatch::CartoonMode {
+                    id,
+                    record,
+                    mask: mem::replace(old, next),
+                });
+            }
+        }
+        if !matched {
+            return Err("cartoon style selection matches no protein residues".into());
+        }
+        if !patch.objects.is_empty() {
+            self.record_scene_patch(patch);
             self.invalidate_geometry();
         }
         Ok(())

@@ -50,6 +50,10 @@ pub(super) enum Command<'a> {
     Mouse(Option<MouseMode>),
     Appearance(Appearance),
     Setting(SettingCommand<'a>),
+    CartoonMode {
+        dashed: bool,
+        selection: Option<&'a str>,
+    },
     Scene(crate::object_panel::SceneCommand<'a>),
     Label(LabelCommand<'a>),
     Display(DisplayCommand<'a>),
@@ -197,6 +201,7 @@ impl<'a> Command<'a> {
             "unselect" => Ok(Self::Select(Selection::Clear)),
             "invert" => Ok(Self::Select(Selection::Invert)),
             "color" => parse_color_command(arguments),
+            "cartoon" => parse_cartoon_mode(arguments),
             "scene" => crate::object_panel::SceneCommand::parse(arguments).map(Self::Scene),
             "label" => LabelCommand::parse(arguments).map(Self::Label),
             "orientation" => parse_orientation(arguments).map(Self::Orientation),
@@ -247,6 +252,23 @@ impl<'a> Command<'a> {
             _ => return None,
         })
     }
+}
+
+fn parse_cartoon_mode(arguments: &str) -> Result<Command<'_>, String> {
+    let (mode, selection) = arguments
+        .split_once(',')
+        .map_or((arguments, None), |(mode, selection)| {
+            (mode, Some(selection.trim()))
+        });
+    let dashed = match mode.trim().to_ascii_lowercase().as_str() {
+        "dash" => true,
+        "automatic" => false,
+        _ => return Err("usage: cartoon dash|automatic [, SELECTION]".into()),
+    };
+    if selection == Some("") {
+        return Err("specify a selection after the comma".into());
+    }
+    Ok(Command::CartoonMode { dashed, selection })
 }
 
 fn parse_color_command(arguments: &str) -> Result<Command<'_>, String> {
@@ -488,6 +510,13 @@ impl Command<'_> {
             }
             Self::Appearance(appearance) => appearance.console_text(),
             Self::Setting(setting) => setting.console_text(),
+            Self::CartoonMode { dashed, selection } => {
+                let mode = if dashed { "dash" } else { "automatic" };
+                selection.map_or_else(
+                    || format!("cartoon {mode}"),
+                    |selection| format!("cartoon {mode}, {selection}"),
+                )
+            }
             Self::Scene(scene) => scene.console_text(),
             Self::Label(label) => label.console_text(),
             Self::Display(display) => display.console_text(),
@@ -689,6 +718,7 @@ impl AxmolApp {
                 Ok(())
             }
             Command::Setting(setting) => setting.execute(self),
+            Command::CartoonMode { dashed, selection } => self.edit_cartoon_mode(dashed, selection),
             Command::Dssp(action) => self.set_dssp(action),
             Command::Scene(command) => self.execute_scene(command),
             Command::Label(label) => label.execute(self),

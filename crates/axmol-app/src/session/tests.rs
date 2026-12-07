@@ -2382,3 +2382,183 @@ fn helix_cylinder_commands_round_trip_per_object() {
     viewer.open_session(&scene).unwrap();
     assert_eq!(cylinder(&viewer.other_objects[0].style), expected);
 }
+
+#[test]
+fn helix_profiles_round_trip_with_legacy_and_cylindrical_objects() {
+    use crate::scene::{HelixMode, HelixProfile};
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("profiles.axmol");
+    let mut viewer = app();
+    viewer.load_text(MODELS, ImportFormat::Pdb, "models.pdb");
+    let profile = |style: &Style| style.representation_styles.cartoon.helix_profile;
+    viewer.run_command("set cartoon_helix_profile, rounded");
+    viewer.run_command("set cartoon_helix_profile, dumbbell");
+    viewer.run_command("undo");
+    assert_eq!(profile(&viewer.style), HelixProfile::Rounded);
+    viewer.run_command("redo");
+    viewer.run_command("set cartoon_helix_profile, unknown");
+    viewer.run_command("set cartoon_cylindrical_helices, 2");
+    viewer.save_session(&path, false).unwrap();
+    let mut single = payload(&path);
+    assert_eq!(single["schema_minor"], HELIX_PROFILE_MINOR);
+    viewer.open_session(&path).unwrap();
+    assert_eq!(profile(&viewer.style), HelixProfile::Dumbbell);
+    assert_eq!(
+        viewer
+            .style
+            .representation_styles
+            .cartoon
+            .helix_cylinder
+            .mode,
+        HelixMode::Straight
+    );
+    single["schema_minor"] = json!(HELIX_CYLINDER_MINOR);
+    container::write(&path, &single).unwrap();
+    assert!(viewer.open_session(&path).is_err());
+
+    let imported = axmol_io::import_text(ImportFormat::Xyz, "1\nprobe\nC 0 0 0\n").unwrap();
+    viewer.append_result(imported, "probe".into()).unwrap();
+    viewer.save_session(&path, false).unwrap();
+    assert_eq!(payload(&path)["schema_minor"], HELIX_PROFILE_MINOR);
+    viewer.open_session(&path).unwrap();
+    assert_eq!(profile(&viewer.style), HelixProfile::Oval);
+    assert_eq!(
+        profile(&viewer.other_objects[0].style),
+        HelixProfile::Dumbbell
+    );
+}
+
+#[test]
+fn cartoon_arrow_settings_round_trip_without_changing_legacy_objects() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("arrows.axmol");
+    let mut viewer = app();
+    viewer.load_text(MODELS, ImportFormat::Pdb, "models.pdb");
+    let arrows = |style: &Style| style.representation_styles.cartoon.arrowheads;
+    viewer.run_command("set cartoon_helix_arrows, on");
+    viewer.run_command("set cartoon_arrow_width, 1.5");
+    viewer.run_command("set cartoon_arrow_length, 1.25");
+    viewer.run_command("set cartoon_arrow_length, 2");
+    let expected = CartoonArrows {
+        helices: true,
+        width: 1.5,
+        length: 1.25,
+    };
+    assert_eq!(arrows(&viewer.style), expected);
+    viewer.run_command("undo");
+    assert_eq!(arrows(&viewer.style).length.to_bits(), 1.0_f32.to_bits());
+    viewer.run_command("redo");
+    viewer.save_session(&path, false).unwrap();
+    let mut source = payload(&path);
+    assert_eq!(source["schema_minor"], CARTOON_ARROWS_MINOR);
+    viewer.run_command("unset cartoon_helix_arrows");
+    viewer.open_session(&path).unwrap();
+    assert_eq!(arrows(&viewer.style), expected);
+    source["view"]["style"]["representation_styles"]["cartoon"]["arrowheads"]["length"] =
+        json!(0.0);
+    container::write(&path, &source).unwrap();
+    assert!(viewer.open_session(&path).is_err());
+
+    let imported = axmol_io::import_text(ImportFormat::Xyz, "1\nprobe\nC 0 0 0\n").unwrap();
+    viewer.append_result(imported, "probe".into()).unwrap();
+    viewer.run_command("set cartoon_helix_profile, rectangle");
+    viewer.save_session(&path, false).unwrap();
+    assert_eq!(payload(&path)["schema_minor"], CARTOON_ARROWS_MINOR);
+    viewer.open_session(&path).unwrap();
+    assert_eq!(arrows(&viewer.style), CartoonArrows::default());
+    assert_eq!(arrows(&viewer.other_objects[0].style), expected);
+}
+
+#[test]
+fn dashed_cartoon_is_residue_scoped_undoable_and_persistent() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("dashed.axmol");
+    let mut viewer = app();
+    viewer.load_text(
+        include_str!("../../../axmol-io/tests/fixtures/rcsb/1crn.pdb"),
+        ImportFormat::Pdb,
+        "crambin",
+    );
+    viewer.run_command("show cartoon");
+    viewer.run_command("create region, name CA and resi 7-8");
+    viewer.run_command("cartoon dash, region");
+    let molecule = viewer.mol.as_ref().unwrap();
+    let mask = molecule.cartoon_dash.clone().unwrap();
+    for (atom, &dashed) in molecule.atoms.iter().zip(&mask) {
+        assert_eq!(dashed, matches!(atom.residue_key.get(), 7 | 8));
+    }
+    viewer.run_command("cartoon automatic, resi 7");
+    let molecule = viewer.mol.as_ref().unwrap();
+    assert!(
+        molecule
+            .atoms
+            .iter()
+            .zip(molecule.cartoon_dash.as_ref().unwrap())
+            .all(|(atom, &dashed)| dashed == (atom.residue_key.get() == 8))
+    );
+    viewer.run_command("undo");
+    assert_eq!(
+        viewer.mol.as_ref().unwrap().cartoon_dash.as_ref(),
+        Some(&mask)
+    );
+    assert!(viewer.style.cartoon);
+    viewer.save_session(&path, false).unwrap();
+    let mut saved = payload(&path);
+    assert_eq!(saved["schema_minor"], CARTOON_DASH_MINOR);
+    viewer.run_command("cartoon automatic");
+    assert!(viewer.mol.as_ref().unwrap().cartoon_dash.is_none());
+    viewer.open_session(&path).unwrap();
+    assert_eq!(
+        viewer.mol.as_ref().unwrap().cartoon_dash.as_ref(),
+        Some(&mask)
+    );
+    saved["sources"][0]["state"]["view"]["cartoon_dash"][0] = json!("missing-atom");
+    container::write(&path, &saved).unwrap();
+    assert!(viewer.open_session(&path).is_err());
+    assert_eq!(
+        viewer.mol.as_ref().unwrap().cartoon_dash.as_ref(),
+        Some(&mask)
+    );
+}
+
+#[test]
+fn putty_mapping_settings_restore_atomically_without_changing_other_objects() {
+    use crate::{scalar_color::ScalarField, scene::PuttyStyle};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("putty.axmol");
+    let mut viewer = app();
+    viewer.load_text(MODELS, ImportFormat::Pdb, "models.pdb");
+    let putty = |style: &Style| style.representation_styles.cartoon.putty;
+    viewer.run_command("set cartoon_putty_attribute, occupancy");
+    viewer.run_command("set cartoon_putty_radius_range, 0.8:1.2");
+    viewer.run_command("set cartoon_putty_radius_range, 1.2:0.8");
+    viewer.run_command("set cartoon_putty_power, 2");
+    let expected = PuttyStyle {
+        attribute: ScalarField::Occupancy,
+        radius_range: [0.8, 1.2],
+        power: 2.0,
+    };
+    assert_eq!(putty(&viewer.style), expected);
+    viewer.run_command("undo");
+    viewer.run_command("undo");
+    assert_eq!(
+        putty(&viewer.style).radius_range.map(f32::to_bits),
+        PuttyStyle::DEFAULT_RANGE.map(f32::to_bits)
+    );
+    viewer.run_command("redo");
+    viewer.run_command("redo");
+    viewer.save_session(&path, false).unwrap();
+    let saved = payload(&path);
+    assert_eq!(saved["schema_minor"], PUTTY_MAPPING_MINOR);
+    viewer.run_command("unset cartoon_putty_radius_range");
+    viewer.open_session(&path).unwrap();
+    assert_eq!(putty(&viewer.style), expected);
+    let probe = axmol_io::import_text(ImportFormat::Xyz, "1\nprobe\nC 0 0 0\n").unwrap();
+    viewer.append_result(probe, "probe.xyz".into()).unwrap();
+    viewer.save_session(&path, false).unwrap();
+    viewer.open_session(&path).unwrap();
+    assert_eq!(putty(&viewer.style), PuttyStyle::default());
+    assert_eq!(putty(&viewer.other_objects[0].style), expected);
+}

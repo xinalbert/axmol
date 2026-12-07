@@ -339,6 +339,7 @@ impl AxmolApp {
             &mut molecule.representation_masks,
             &mut previous.representation_masks,
         );
+        mem::swap(&mut molecule.cartoon_dash, &mut previous.cartoon_dash);
         *previous = molecule;
         *backbone = None;
         self.cam.target.get_or_insert(center);

@@ -10,10 +10,11 @@ use crate::{
     appearance::{Appearance, Light, Lighting},
     command::{Command, SceneTarget, rgb_text},
     object_tree::{LabelStyle, NodeId},
+    scalar_color::ScalarField,
     scene::RepresentationStyles,
     scene::{
-        AromaticStyle, BondAppearance, BondDisplay, BondValence, Camera, HelixMode,
-        LineValenceMode, ProjectionMode, Style,
+        AromaticStyle, BondAppearance, BondDisplay, BondValence, Camera, CartoonArrows, HelixMode,
+        HelixProfile, LineValenceMode, ProjectionMode, PuttyStyle, Style,
     },
     surface::{GAUSSIAN_ISO_RANGE, GAUSSIAN_SCALE_RANGE},
 };
@@ -43,6 +44,9 @@ enum Property {
     BondValence,
     LineValenceMode,
     HelixMode,
+    HelixProfile,
+    PuttyAttribute,
+    PuttyRadiusRange,
     Aromatic,
 }
 
@@ -240,8 +244,14 @@ pub(super) static SETTINGS: &[Setting] = &[
     Setting {
         name: "cartoon_cylindrical_helices",
         property: Property::HelixMode,
-        description: "Helix geometry. 0 uses an oval ribbon, 1 a curved cylinder, and 2 a straight cylinder.",
+        description: "Helix geometry. 0 uses a ribbon, 1 a curved cylinder, and 2 a straight cylinder.",
         example: "set cartoon_cylindrical_helices, 1",
+    },
+    Setting {
+        name: "cartoon_helix_profile",
+        property: Property::HelixProfile,
+        description: "Ribbon helix cross-section: oval, rectangle, rounded, or dumbbell.",
+        example: "set cartoon_helix_profile, dumbbell",
     },
     number!(
         "cartoon_helix_radius",
@@ -273,6 +283,45 @@ pub(super) static SETTINGS: &[Setting] = &[
         cartoon.fancy_sheets,
         "Draw arrowheads at strand ends.",
         "set cartoon_fancy_sheets, on"
+    ),
+    toggle!(
+        "cartoon_helix_arrows",
+        cartoon.arrowheads.helices,
+        "Draw arrowheads at ribbon helix ends.",
+        "set cartoon_helix_arrows, on"
+    ),
+    number!(
+        "cartoon_arrow_width",
+        representation_styles.cartoon.arrowheads.width,
+        CartoonArrows::WIDTH,
+        "Width multiplier of the arrowhead shoulder for strands and ribbon helices.",
+        "set cartoon_arrow_width, 1.4"
+    ),
+    number!(
+        "cartoon_arrow_length",
+        representation_styles.cartoon.arrowheads.length,
+        CartoonArrows::LENGTH,
+        "Length multiplier of the arrowhead taper for strands and ribbon helices.",
+        "set cartoon_arrow_length, 1.5"
+    ),
+    Setting {
+        name: "cartoon_putty_attribute",
+        property: Property::PuttyAttribute,
+        description: "Cα property used for Putty radius: b_factor, occupancy, or partial_charge.",
+        example: "set cartoon_putty_attribute, occupancy",
+    },
+    Setting {
+        name: "cartoon_putty_radius_range",
+        property: Property::PuttyRadiusRange,
+        description: "Minimum and maximum Putty radii in Å, as MIN:MAX. Each is 0.01 to 5 Å.",
+        example: "set cartoon_putty_radius_range, 0.25:0.9",
+    },
+    number!(
+        "cartoon_putty_power",
+        representation_styles.cartoon.putty.power,
+        PuttyStyle::POWER,
+        "Exponent applied to the normalized Putty property. 1 is linear.",
+        "set cartoon_putty_power, 2"
     ),
     material_color!(
         "stick_color",
@@ -412,6 +461,9 @@ pub(super) enum Value {
     Valence(BondValence),
     LineValenceMode(LineValenceMode),
     HelixMode(HelixMode),
+    HelixProfile(HelixProfile),
+    PuttyAttribute(ScalarField),
+    PuttyRadiusRange([f32; 2]),
     Aromatic(AromaticStyle),
 }
 
@@ -437,12 +489,43 @@ impl fmt::Display for Value {
                 HelixMode::Curved => "1",
                 HelixMode::Straight => "2",
             }),
+            Self::HelixProfile(profile) => f.write_str(match profile {
+                HelixProfile::Oval => "oval",
+                HelixProfile::Rectangle => "rectangle",
+                HelixProfile::Rounded => "rounded",
+                HelixProfile::Dumbbell => "dumbbell",
+            }),
+            Self::PuttyAttribute(attribute) => f.write_str(attribute.name()),
+            Self::PuttyRadiusRange([min, max]) => write!(f, "{min}:{max}"),
             Self::Aromatic(mode) => f.write_str(match mode {
                 AromaticStyle::Dashed => "dashed",
                 AromaticStyle::Solid => "solid",
             }),
         }
     }
+}
+
+fn putty_attribute(input: &str) -> Result<ScalarField, String> {
+    let input = if input.eq_ignore_ascii_case("bfactor") {
+        "b_factor"
+    } else {
+        input
+    };
+    ScalarField::ALL
+        .into_iter()
+        .find(|field| field.name().eq_ignore_ascii_case(input))
+        .ok_or_else(|| "expected b_factor, occupancy, or partial_charge".into())
+}
+
+fn putty_radius_range(input: &str) -> Result<[f32; 2], String> {
+    let parse = || {
+        let (min, max) = input.split_once(':')?;
+        let min = min.trim().parse::<f32>().ok()?;
+        let max = max.trim().parse::<f32>().ok()?;
+        (PuttyStyle::RADIUS.contains(&min) && PuttyStyle::RADIUS.contains(&max) && min <= max)
+            .then_some([min, max])
+    };
+    parse().ok_or_else(|| "expected MIN:MAX with 0.01 Å <= MIN <= MAX <= 5 Å".into())
 }
 
 impl Setting {
@@ -464,6 +547,8 @@ impl Setting {
             Property::BondValence => &["offset", "symmetric", "off", "0", "1"],
             Property::LineValenceMode => &["auto", "0", "1"],
             Property::HelixMode => &["0", "1", "2"],
+            Property::HelixProfile => &["oval", "rectangle", "rounded", "dumbbell"],
+            Property::PuttyAttribute => &["b_factor", "occupancy", "partial_charge"],
             Property::Aromatic => &["dashed", "solid"],
             Property::SurfaceColor | Property::MaterialColor { .. } | Property::LabelSize => {
                 &["auto"]
@@ -589,6 +674,17 @@ impl Setting {
                     _ => return Err("expected 0 (ribbon), 1 (curved), or 2 (straight)".into()),
                 },
             )),
+            Property::HelixProfile => Ok(Value::HelixProfile(
+                match input.to_ascii_lowercase().as_str() {
+                    "oval" => HelixProfile::Oval,
+                    "rectangle" => HelixProfile::Rectangle,
+                    "rounded" => HelixProfile::Rounded,
+                    "dumbbell" | "barbell" => HelixProfile::Dumbbell,
+                    _ => return Err("expected oval, rectangle, rounded, or dumbbell".into()),
+                },
+            )),
+            Property::PuttyAttribute => putty_attribute(input).map(Value::PuttyAttribute),
+            Property::PuttyRadiusRange => putty_radius_range(input).map(Value::PuttyRadiusRange),
             Property::Aromatic => Ok(Value::Aromatic(match input.to_ascii_lowercase().as_str() {
                 "dashed" => AromaticStyle::Dashed,
                 "solid" => AromaticStyle::Solid,
@@ -623,6 +719,15 @@ impl Setting {
             Property::HelixMode => {
                 Value::HelixMode(style.representation_styles.cartoon.helix_cylinder.mode)
             }
+            Property::HelixProfile => {
+                Value::HelixProfile(style.representation_styles.cartoon.helix_profile)
+            }
+            Property::PuttyAttribute => {
+                Value::PuttyAttribute(style.representation_styles.cartoon.putty.attribute)
+            }
+            Property::PuttyRadiusRange => {
+                Value::PuttyRadiusRange(style.representation_styles.cartoon.putty.radius_range)
+            }
             Property::Aromatic => Value::Aromatic(style.bond_display.aromatic),
         }
     }
@@ -656,6 +761,15 @@ impl Setting {
             }
             (Property::HelixMode, Value::HelixMode(mode)) => {
                 style.representation_styles.cartoon.helix_cylinder.mode = mode;
+            }
+            (Property::HelixProfile, Value::HelixProfile(profile)) => {
+                style.representation_styles.cartoon.helix_profile = profile;
+            }
+            (Property::PuttyAttribute, Value::PuttyAttribute(attribute)) => {
+                style.representation_styles.cartoon.putty.attribute = attribute;
+            }
+            (Property::PuttyRadiusRange, Value::PuttyRadiusRange(range)) => {
+                style.representation_styles.cartoon.putty.radius_range = range;
             }
             (Property::Aromatic, Value::Aromatic(mode)) => style.bond_display.aromatic = mode,
             _ => unreachable!("a parsed setting value has the type declared by its setting"),

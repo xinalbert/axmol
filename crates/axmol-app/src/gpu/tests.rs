@@ -673,7 +673,10 @@ fn swept_triangles_and_atom_solids_share_depth_and_pick_ids() {
 #[test]
 #[ignore = "requires a native wgpu adapter"]
 fn crambin_cartoon_ids_cover_helix_strand_and_loop() {
-    use crate::{representation::Backbone, scene::HelixMode};
+    use crate::{
+        representation::Backbone,
+        scene::{HelixMode, HelixProfile},
+    };
 
     let (adapter, device, queue) = device();
     let mut renderer = Renderer::new(&adapter, &device).unwrap();
@@ -689,10 +692,26 @@ fn crambin_cartoon_ids_cover_helix_strand_and_loop() {
     let mut cam = Camera::default();
     cam.fit(mol.radius);
     let mut previous_ids = Vec::new();
-    for mode in [HelixMode::Ribbon, HelixMode::Curved, HelixMode::Straight] {
+    for (mode, profile, helix_arrow, width, length) in [
+        (HelixMode::Ribbon, HelixProfile::Oval, false, 1.0, 1.0),
+        (HelixMode::Ribbon, HelixProfile::Rectangle, false, 1.0, 1.0),
+        (HelixMode::Ribbon, HelixProfile::Rounded, false, 1.0, 1.0),
+        (HelixMode::Ribbon, HelixProfile::Dumbbell, false, 1.0, 1.0),
+        (HelixMode::Curved, HelixProfile::Dumbbell, true, 1.0, 1.0),
+        (HelixMode::Straight, HelixProfile::Dumbbell, true, 1.0, 1.0),
+        (HelixMode::Ribbon, HelixProfile::Dumbbell, true, 1.0, 1.0),
+        (HelixMode::Ribbon, HelixProfile::Dumbbell, true, 1.6, 1.0),
+        (HelixMode::Ribbon, HelixProfile::Dumbbell, true, 1.6, 1.5),
+    ] {
         let cartoon = &mut style.representation_styles.cartoon;
         cartoon.helix_cylinder.mode = mode;
         cartoon.helix_cylinder.radius = 1.45;
+        cartoon.helix_profile = profile;
+        cartoon.arrowheads = crate::scene::CartoonArrows {
+            helices: helix_arrow,
+            width,
+            length,
+        };
         let backbone = Backbone::build_styled_frame(
             structure,
             0,
@@ -717,8 +736,8 @@ fn crambin_cartoon_ids_cover_helix_strand_and_loop() {
         queue.submit([encoder.finish()]);
         let ids = pixels(&device, &queue, &targets.id, targets.size);
         assert!(
-            ids != previous_ids,
-            "{mode:?} must change the pick attachment"
+            !previous_ids.contains(&ids),
+            "{mode:?} {profile:?} arrows ({helix_arrow}, {width}, {length}) must have distinct coverage"
         );
         for residue in [3, 10, 20, 25, 34] {
             let id = u32::try_from(mol.atoms.len()).unwrap() + residue;
@@ -740,25 +759,180 @@ fn crambin_cartoon_ids_cover_helix_strand_and_loop() {
                 "CA"
             );
         }
-        previous_ids = ids;
+        previous_ids.push(ids);
     }
 }
 
 #[test]
 #[ignore = "requires a native wgpu adapter"]
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the checked screen coordinates are floored to their pixel"
+)]
+fn cartoon_dashes_draw_and_pick_separately() {
+    use crate::{
+        representation::{Backbone, Ring, Span},
+        scene::ProjectionMode,
+    };
+    let (adapter, device, queue) = device();
+    let mut renderer = Renderer::new(&adapter, &device).unwrap();
+    let mut targets = Targets::new(&device, [256, 256]).unwrap();
+    let mut camera = Camera {
+        projection: ProjectionMode::Orthographic,
+        distance: 18.0,
+        ..Camera::default()
+    };
+    camera.set_angles(0.0, 0.0);
+    let import = axmol_io::import_text(axmol_io::ImportFormat::Pdb, CRAMBIN).unwrap();
+    let structure = &import.structures()[0];
+    let mut mol = Molecule::from_structure(structure, 0, "1CRN");
+    let mut backbone = Backbone::build(structure, 0, &mol).unwrap();
+    let [first, second] = &structure.topology().residues()[..2] else {
+        unreachable!()
+    };
+    let owners = [first.key(), second.key()];
+    backbone.rings = (0..=8u16)
+        .map(|step| Ring {
+            center: [0.5 * f32::from(step) - 2.0, 0.0, 0.0],
+            right: [0.0, 1.0, 0.0],
+            up: [0.0, 0.0, 1.0],
+            radii: [0.3; 2],
+            ..Ring::default()
+        })
+        .collect();
+    backbone.spans = (0..8)
+        .map(|i| Span {
+            first_ring: i,
+            owner: owners[i / 4],
+            trace_only: false,
+            nucleic: false,
+        })
+        .collect();
+    let style = Style {
+        sticks: false,
+        cartoon: true,
+        ..Style::default()
+    };
+    let first_pick = mol.atoms.len();
+    for dashed in [owners.as_slice(), &owners[1..]] {
+        mol.cartoon_dash = Some(
+            mol.atoms
+                .iter()
+                .map(|atom| dashed.contains(&atom.residue_key))
+                .collect(),
+        );
+        renderer
+            .upload_sweeps(
+                &device,
+                &queue,
+                &render_data::sweeps(&backbone, &mol, &style).unwrap(),
+            )
+            .unwrap();
+        renderer
+            .prepare_frame(&queue, &targets, &camera, [0.0; 3], &style, None)
+            .unwrap();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer.encode(&device, &mut encoder, &mut targets, &style, None);
+        queue.submit([encoder.finish()]);
+        let pick_at = |x| {
+            let point = camera
+                .project([x, 0.0, 0.0], [0.0; 3], 256.0, 256.0)
+                .unwrap();
+            assert!(
+                [point.x, point.y]
+                    .into_iter()
+                    .all(|n| (0.0..256.0).contains(&n))
+            );
+            let pick = targets.request_pick(&device, &queue, [point.x as u32, point.y as u32]);
+            wait(&device);
+            pick.try_get().unwrap().unwrap()
+        };
+        assert_eq!(pick_at(-1.0), Some(first_pick));
+        assert_eq!(pick_at(1.0), Some(first_pick + 1));
+        assert_eq!(pick_at(-0.2), (dashed.len() == 1).then_some(first_pick));
+        assert_eq!(pick_at(0.2), None);
+    }
+}
+
+#[test]
+#[ignore = "requires a native wgpu adapter"]
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the checked screen coordinates are floored to their pixel"
+)]
+fn dumbbell_end_cap_keeps_the_waist_clear() {
+    use crate::{representation::Ring, scene::ProjectionMode};
+
+    let (adapter, device, queue) = device();
+    let mut renderer = Renderer::new(&adapter, &device).unwrap();
+    let mut targets = Targets::new(&device, [256, 256]).unwrap();
+    let mut camera = Camera {
+        projection: ProjectionMode::Orthographic,
+        distance: 15.0,
+        ..Camera::default()
+    };
+    camera.set_angles(0.0, 0.0);
+    let style = Style::default();
+    let ring = |z| Ring {
+        center: [0.0, 0.0, z],
+        right: [1.0, 0.0, 0.0],
+        up: [0.0, 1.0, 0.0],
+        radii: [1.0, 1.0],
+        helix_profile: -1.0,
+        ..Ring::default()
+    };
+    renderer
+        .upload_sweeps(
+            &device,
+            &queue,
+            &[Sweep {
+                rings: [ring(-1.0), ring(1.0)],
+                color: [0.8, 0.3, 0.2],
+                opacity: 1.0,
+                id: 7,
+                caps: 2,
+            }],
+        )
+        .unwrap();
+    renderer
+        .prepare_frame(&queue, &targets, &camera, [0.0; 3], &style, None)
+        .unwrap();
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    renderer.encode(&device, &mut encoder, &mut targets, &style, None);
+    queue.submit([encoder.finish()]);
+    let id_at = |x, y| {
+        let point = camera.project([x, y, 1.0], [0.0; 3], 256.0, 256.0).unwrap();
+        assert!(
+            [point.x, point.y]
+                .into_iter()
+                .all(|n| (0.0..256.0).contains(&n))
+        );
+        let pick = targets.request_pick(&device, &queue, [point.x as u32, point.y as u32]);
+        wait(&device);
+        pick.try_get().unwrap().unwrap()
+    };
+    for (x, y) in [(0.0, 0.2), (-0.8, 0.75), (0.8, 0.75)] {
+        assert_eq!(id_at(x, y), Some(6));
+    }
+    assert_eq!(id_at(0.0, 0.6), None);
+}
+
+#[test]
+#[ignore = "requires a native wgpu adapter"]
 fn putty_taper_changes_pixel_width_and_preserves_residue_picks() {
-    use crate::representation::Backbone;
+    use crate::{representation::Backbone, scalar_color::ScalarField};
 
     let input = concat!(
-        "ATOM      1  CA  ALA A   1      -1.900   0.000   0.000  1.00 10.00           C\n",
-        "ATOM      2  CA  ALA A   2       1.900   0.000   0.000  1.00 50.00           C\n",
+        "ATOM      1  CA  ALA A   1      -1.900   0.000   0.000  0.90 10.00           C\n",
+        "ATOM      2  CA  ALA A   2       1.900   0.000   0.000  0.10 50.00           C\n",
         "END\n",
     );
     let imported = axmol_io::import_text(axmol_io::ImportFormat::Pdb, input).unwrap();
     let structure = &imported.structures()[0];
     let mol = Molecule::from_structure(structure, 0, "putty");
-    let backbone = Backbone::build(structure, 0, &mol).unwrap();
-    let style = Style {
+    let mut style = Style {
         sticks: false,
         putty: true,
         ..Style::default()
@@ -767,53 +941,71 @@ fn putty_taper_changes_pixel_width_and_preserves_residue_picks() {
     let (adapter, device, queue) = device();
     let mut renderer = Renderer::new(&adapter, &device).unwrap();
     let mut targets = Targets::new(&device, [256, 192]).unwrap();
-    renderer
-        .upload_sweeps(
-            &device,
-            &queue,
-            &render_data::sweeps(&backbone, &mol, &style).unwrap(),
-        )
-        .unwrap();
     let mut camera = Camera {
         distance: 8.0,
         ..Camera::default()
     };
     camera.set_angles(0.0, 0.0);
-    renderer
-        .prepare_frame(&queue, &targets, &camera, mol.center, &style, None)
+    for attribute in [ScalarField::BFactor, ScalarField::Occupancy] {
+        let cartoon = &mut style.representation_styles.cartoon;
+        cartoon.putty.attribute = attribute;
+        let backbone = Backbone::build_styled_frame(
+            structure,
+            0,
+            &structure.frames()[0],
+            &mol,
+            None,
+            *cartoon,
+        )
         .unwrap();
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    renderer.encode(&device, &mut encoder, &mut targets, &style, None);
-    queue.submit([encoder.finish()]);
-
-    let ids = pixels(&device, &queue, &targets.id, targets.size);
-    let widths = [3_u32, 4_u32].map(|id| {
-        let mut rows = [false; 192];
-        for (i, pixel) in ids.as_chunks::<4>().0.iter().enumerate() {
-            if *pixel == id.to_le_bytes() {
-                rows[i / 256] = true;
-            }
-        }
-        rows.into_iter().filter(|&covered| covered).count()
-    });
-    assert!(widths[0] > 0 && widths[1] > widths[0], "{widths:?}");
-    for expected in [3_u32, 4_u32] {
-        let pixel = ids
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .position(|&p| p == expected.to_le_bytes())
+        renderer
+            .upload_sweeps(
+                &device,
+                &queue,
+                &render_data::sweeps(&backbone, &mol, &style).unwrap(),
+            )
             .unwrap();
-        let pixel = [
-            u32::try_from(pixel % 256).unwrap(),
-            u32::try_from(pixel / 256).unwrap(),
-        ];
-        let pick = targets.request_pick(&device, &queue, pixel);
-        wait(&device);
-        assert_eq!(
-            pick.try_get().unwrap().unwrap(),
-            Some(expected as usize - 1)
-        );
+        renderer
+            .prepare_frame(&queue, &targets, &camera, mol.center, &style, None)
+            .unwrap();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer.encode(&device, &mut encoder, &mut targets, &style, None);
+        queue.submit([encoder.finish()]);
+
+        let ids = pixels(&device, &queue, &targets.id, targets.size);
+        let widths = [3_u32, 4_u32].map(|id| {
+            let mut rows = [false; 192];
+            for (i, pixel) in ids.as_chunks::<4>().0.iter().enumerate() {
+                if *pixel == id.to_le_bytes() {
+                    rows[i / 256] = true;
+                }
+            }
+            rows.into_iter().filter(|&covered| covered).count()
+        });
+        assert!(widths.into_iter().all(|width| width > 0));
+        if attribute == ScalarField::BFactor {
+            assert!(widths[1] > widths[0], "{widths:?}");
+        } else {
+            assert!(widths[0] > widths[1], "{widths:?}");
+        }
+        for expected in [3_u32, 4_u32] {
+            let pixel = ids
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .position(|&p| p == expected.to_le_bytes())
+                .unwrap();
+            let pixel = [
+                u32::try_from(pixel % 256).unwrap(),
+                u32::try_from(pixel / 256).unwrap(),
+            ];
+            let pick = targets.request_pick(&device, &queue, pixel);
+            wait(&device);
+            assert_eq!(
+                pick.try_get().unwrap().unwrap(),
+                Some(expected as usize - 1)
+            );
+        }
     }
 }
 

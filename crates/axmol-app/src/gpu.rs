@@ -427,6 +427,7 @@ pub struct Renderer {
     volume_material: Option<wgpu::BindGroup>,
     sweeps: Option<wgpu::Buffer>,
     sweep_count: u32,
+    detailed_sweeps: bool,
     opaque_sweep_count: u32,
     uniforms: wgpu::Buffer,
     view_group: wgpu::BindGroup,
@@ -573,6 +574,7 @@ impl Renderer {
             volume_material: None,
             sweeps: None,
             sweep_count: 0,
+            detailed_sweeps: false,
             opaque_sweep_count: 0,
             uniforms,
             view_group,
@@ -672,6 +674,9 @@ impl Renderer {
             queue.write_buffer(buffer, 0, bytemuck::cast_slice(&instances));
         }
         self.sweep_count = count;
+        self.detailed_sweeps = sweeps
+            .iter()
+            .any(|sweep| sweep.rings.iter().any(|ring| ring.helix_profile != 0.0));
         self.opaque_sweep_count = opaque;
         Ok(())
     }
@@ -1029,7 +1034,7 @@ impl Renderer {
             } else {
                 self.sweep_count
             };
-            pass.draw(0..SweepInstance::VERTICES, 0..count);
+            pass.draw(SweepInstance::vertices(self.detailed_sweeps), 0..count);
         }
         if let Some(materials) = self.volume_material.as_ref()
             && let Some((vertices, control)) = self
@@ -1267,7 +1272,7 @@ impl Renderer {
             pass.set_pipeline(&pipelines[1]);
             pass.set_vertex_buffer(0, buffer.slice(..));
             pass.draw(
-                0..SweepInstance::VERTICES,
+                SweepInstance::vertices(self.detailed_sweeps),
                 self.opaque_sweep_count..self.sweep_count,
             );
         }
@@ -1763,8 +1768,10 @@ impl SweepInstance {
         6 => Float32x4, 7 => Uint32x4
     ];
 
-    // Eight quads and two optional eight-triangle caps.
-    const VERTICES: u32 = 8 * (6 + 3 + 3);
+    fn vertices(detailed: bool) -> std::ops::Range<u32> {
+        // The detailed path uses 16 quads and tiled caps for concave profiles.
+        if detailed { 96..288 } else { 0..96 }
+    }
 
     fn new(sweep: &Sweep) -> Self {
         let [a, b] = sweep.rings.map(|ring| {
@@ -1778,7 +1785,12 @@ impl SweepInstance {
             a,
             b,
             color: vec4(sweep.color, sweep.opacity),
-            ids: [sweep.id, sweep.caps, 0, 0],
+            ids: [
+                sweep.id,
+                sweep.caps,
+                sweep.rings[0].helix_profile.to_bits(),
+                sweep.rings[1].helix_profile.to_bits(),
+            ],
         }
     }
 }

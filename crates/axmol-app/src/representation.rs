@@ -13,7 +13,8 @@ use axmol_io::{ImportedStructure, SecondaryStructureKind};
 use crate::{
     render_data::Point,
     residue_class::is_protein_residue,
-    scene::{CartoonStyle, HelixMode, Molecule},
+    scalar_color::normalized_fraction,
+    scene::{CartoonStyle, HelixMode, HelixProfile, Molecule, PuttyStyle},
 };
 
 const SAMPLES: u16 = 8;
@@ -27,6 +28,8 @@ pub struct Ring {
     pub radii: [f32; 2],
     pub putty_radius: f32,
     pub rectangularity: f32,
+    // Positive blends toward rounded corners, negative toward raised edges.
+    pub helix_profile: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -114,6 +117,9 @@ impl Backbone {
         dssp: Option<&dssp::Assignment>,
         style: CartoonStyle,
     ) -> Result<Self, String> {
+        if !style.putty.valid() {
+            return Err("invalid Putty radius range or power".into());
+        }
         let topology = structure.topology();
         let mut backbone = Self {
             anchors: vec![None; topology.residues().len()],
@@ -163,7 +169,11 @@ impl Backbone {
                 backbone.anchors[slot] = guides[slot].map(|guide| guide.ca);
             }
         }
-        let putty = putty_anchor_radii(&backbone.anchors, topology, frame_data);
+        let putty = putty_anchor_radii(&backbone.anchors, structure, frame_data, style.putty);
+        let style = CartoonStyle {
+            putty: PuttyStyle::default(),
+            ..style
+        };
         for residues in chains.values_mut() {
             let label = sort_chain(residues);
             let mut run = Vec::new();
@@ -297,21 +307,14 @@ fn sample_run(
             None
         }
     };
-    let strand_end = |i: usize| {
-        style.fancy_sheets
-            && i > 0
-            && shape(i).is_some_and(|annotation| {
-                annotation.last
-                    && annotation.kind == SecondaryStructureKind::Strand
-                    && shape(i - 1).is_some_and(|previous| previous.segment == annotation.segment)
-            })
+    let arrow_at = |i| {
+        if i > 0 && same_segment(i - 1, i) {
+            Arrowhead::for_end(shape(i), i == edges, style)
+        } else {
+            None
+        }
     };
-    let rectangularity = |i| {
-        f32::from(u8::from(
-            style.rectangular_sheets
-                && shape(i).is_some_and(|a| a.kind == SecondaryStructureKind::Strand),
-        ))
-    };
+    let section = |i| section_weights(shape(i), style);
     let mut previous_frame = None;
     for i in 0..edges {
         let start = position(i);
@@ -322,10 +325,18 @@ fn sample_run(
         let next = (i + 2 < run.len()).then(|| position(i + 2));
         let tangents = segment_tangents([start, end], [previous, next], [axis(i), axis(i + 1)]);
         let helix_directions = [helix_axis(i), helix_axis(i + 1)];
-        let [rect_start, rect_end] = [rectangularity(i), rectangularity(i + 1)];
+        let [rect_start, profile_start] = section(i);
+        let [rect_end, profile_end] = section(i + 1);
+        let arrows = [arrow_at(i), arrow_at(i + 1)];
+        let shoulder_sample = arrows
+            .into_iter()
+            .zip([0.0, 1.0])
+            .find_map(|(arrow, offset)| arrow?.shoulder_sample(offset));
         let last_step = if i + 1 == edges { SAMPLES } else { SAMPLES - 1 };
         for step in 0..=last_step {
-            let t = f32::from(step) / f32::from(SAMPLES);
+            let t = shoulder_sample
+                .filter(|&(sample, _)| sample == step)
+                .map_or_else(|| sample_parameter(step), |(_, exact)| exact);
             let (center, tangent) = sample([start, end], tangents, t);
             let owner = i + usize::from(step >= SAMPLES / 2);
             let hint = run[owner].1.orientation(mol);
@@ -333,13 +344,7 @@ fn sample_run(
             let right = round_helix_right(helix_directions, t, tangent, transported);
             let up = unit(cross(tangent, right)).unwrap_or_else(|| perpendicular(tangent));
             previous_frame = Some((tangent, right));
-            let radii = profile(
-                [shape(i), shape(i + 1)],
-                [strand_end(i), strand_end(i + 1)],
-                i + 1 == edges,
-                t,
-                style,
-            );
+            let radii = profile([shape(i), shape(i + 1)], arrows, t, style);
             rings.push(Ring {
                 center,
                 right,
@@ -347,8 +352,25 @@ fn sample_run(
                 radii,
                 putty_radius: (putty_end - putty_start).mul_add(t, putty_start),
                 rectangularity: (rect_end - rect_start).mul_add(t, rect_start),
+                helix_profile: (profile_end - profile_start).mul_add(t, profile_start),
             });
         }
+    }
+}
+
+/// Interpolated rectangularity and signed weight of the detailed helix template.
+fn section_weights(annotation: Option<Annotation>, style: CartoonStyle) -> [f32; 2] {
+    match annotation.map(|annotation| annotation.kind) {
+        Some(SecondaryStructureKind::Helix) if style.helix_cylinder.mode == HelixMode::Ribbon => {
+            match style.helix_profile {
+                HelixProfile::Oval => [0.0, 0.0],
+                HelixProfile::Rectangle => [1.0, 0.0],
+                HelixProfile::Rounded => [0.0, 1.0],
+                HelixProfile::Dumbbell => [0.0, -1.0],
+            }
+        }
+        Some(SecondaryStructureKind::Strand) if style.rectangular_sheets => [1.0, 0.0],
+        _ => [0.0, 0.0],
     }
 }
 
@@ -517,20 +539,20 @@ fn round_helix_right(
 
 #[expect(
     clippy::cast_possible_truncation,
-    reason = "only radii within 0.2 to 0.6 angstroms are converted to f32"
+    reason = "validated radii are finite and bounded before conversion to f32"
 )]
 fn putty_anchor_radii(
     anchors: &[Option<usize>],
-    topology: &Topology,
+    structure: &ImportedStructure,
     frame: &CoordinateFrame,
+    style: PuttyStyle,
 ) -> Vec<f32> {
+    let topology = structure.topology();
     let values: Vec<_> = anchors
         .iter()
         .map(|slot| {
             slot.and_then(|slot| topology.atom_index(topology.atoms()[slot].key()))
-                .and_then(|atom| frame.b_factor(atom))
-                .filter(|value| value.is_finite())
-                .map(f64::from)
+                .and_then(|atom| style.attribute.value(structure, frame, atom))
         })
         .collect();
     let (min, max) = values
@@ -539,11 +561,31 @@ fn putty_anchor_radii(
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(min, max), &value| {
             (min.min(value), max.max(value))
         });
+    let [radius_min, radius_max] = style.radius_range;
+    let linear = style.power.to_bits() == 1.0_f32.to_bits();
+    let (start, width) =
+        if style.radius_range.map(f32::to_bits) == PuttyStyle::DEFAULT_RANGE.map(f32::to_bits) {
+            // Keep the original default calculation's decimal constants.
+            (0.2, 0.4)
+        } else {
+            (
+                f64::from(radius_min),
+                f64::from(radius_max) - f64::from(radius_min),
+            )
+        };
     values
         .into_iter()
         .map(|value| match value {
-            Some(value) if max > min => (0.2 + 0.4 * (value - min) / (max - min)) as f32,
-            _ => 0.4,
+            Some(value) if max > min => {
+                let t = normalized_fraction(value, min, max);
+                let t = if linear {
+                    t
+                } else {
+                    t.powf(f64::from(style.power))
+                };
+                (start + width * t) as f32
+            }
+            _ => f32::midpoint(radius_min, radius_max),
         })
         .collect()
 }
@@ -695,10 +737,86 @@ fn continuous(
     }
 }
 
+#[derive(Clone, Copy)]
+struct Arrowhead {
+    tip_at: f32,
+    taper: f32,
+    shoulder_width: f32,
+    tip_width: f32,
+}
+
+impl Arrowhead {
+    fn for_end(
+        annotation: Option<Annotation>,
+        terminal: bool,
+        style: CartoonStyle,
+    ) -> Option<Self> {
+        let annotation = annotation.filter(|annotation| annotation.last)?;
+        let width = match annotation.kind {
+            SecondaryStructureKind::Strand if style.fancy_sheets => style.rect_length,
+            SecondaryStructureKind::Helix
+                if style.arrowheads.helices && style.helix_cylinder.mode == HelixMode::Ribbon =>
+            {
+                style.oval_length
+            }
+            _ => return None,
+        };
+        let scale = width / CartoonStyle::default().rect_length;
+        let (tip_at, original_taper) = if terminal { (0.0, 0.375) } else { (0.5, 0.875) };
+        Some(Self {
+            tip_at,
+            taper: original_taper * style.arrowheads.length,
+            shoulder_width: 1.28 * scale * style.arrowheads.width,
+            tip_width: 0.06 * scale,
+        })
+    }
+
+    /// Place one interior sample at the widest point without moving the ownership boundary.
+    fn shoulder_sample(self, offset: f32) -> Option<(u16, f32)> {
+        let t = self.tip_at - self.taper + offset;
+        let middle = SAMPLES / 2;
+        let interior = if 0.0 < t && t < 0.5 {
+            1..middle
+        } else if 0.5 < t && t < 1.0 {
+            (middle + 1)..SAMPLES
+        } else {
+            return None;
+        };
+        let closest = interior.min_by(|&a, &b| {
+            (sample_parameter(a) - t)
+                .abs()
+                .total_cmp(&(sample_parameter(b) - t).abs())
+        })?;
+        Some((closest, t))
+    }
+
+    /// Positions are measured in anchor intervals relative to the final residue.
+    fn width(self, t: f32, base: f32, recovered: f32) -> Option<f32> {
+        let shoulder = self.tip_at - self.taper;
+        let start = shoulder - 0.125;
+        let tip = self.tip_at;
+        if t < start || t >= tip + 0.25 {
+            None
+        } else if t < shoulder {
+            Some((self.shoulder_width - base).mul_add((t - start) * 8.0, base))
+        } else if t <= tip {
+            Some(
+                (self.tip_width - self.shoulder_width)
+                    .mul_add((t - shoulder) / self.taper, self.shoulder_width),
+            )
+        } else {
+            Some((recovered - self.tip_width).mul_add((t - tip) * 4.0, self.tip_width))
+        }
+    }
+}
+
+fn sample_parameter(step: u16) -> f32 {
+    f32::from(step) / f32::from(SAMPLES)
+}
+
 fn profile(
     [a, b]: [Option<Annotation>; 2],
-    [arrow_a, arrow_b]: [bool; 2],
-    terminal_b: bool,
+    [arrow_a, arrow_b]: [Option<Arrowhead>; 2],
     t: f32,
     style: CartoonStyle,
 ) -> [f32; 2] {
@@ -715,23 +833,11 @@ fn profile(
     let [wa, ha] = size(a);
     let [wb, hb] = size(b);
     let base = |t| (wb - wa).mul_add(t, wa);
-    let lerp = |a: f32, b: f32, t| (b - a).mul_add(t, a);
-    let arrow_scale = style.rect_length / CartoonStyle::default().rect_length;
-    let shoulder = 1.28 * arrow_scale;
-    let tip = 0.06 * arrow_scale;
-    // The arrow occupies the final strand residue's midpoint-to-midpoint interval.
-    let width = if arrow_a && t <= 0.5 {
-        lerp(shoulder, tip, (t + 0.375) / 0.875)
-    } else if arrow_a && t <= 0.75 {
-        lerp(tip, base(0.75), (t - 0.5) * 4.0)
-    } else if arrow_b && (0.5..=0.625).contains(&t) {
-        lerp(base(0.5), shoulder, (t - 0.5) * 8.0)
-    } else if arrow_b && t > 0.625 {
-        let taper = if terminal_b { 0.375 } else { 0.875 };
-        lerp(shoulder, tip, (t - 0.625) / taper)
-    } else {
-        base(t)
-    };
+    let width = base(t);
+    let width = arrow_a
+        .and_then(|arrow| arrow.width(t, width, base(0.75)))
+        .or_else(|| arrow_b.and_then(|arrow| arrow.width(t - 1.0, width, base(0.75))))
+        .unwrap_or(width);
     [width, (hb - ha).mul_add(t, ha)]
 }
 

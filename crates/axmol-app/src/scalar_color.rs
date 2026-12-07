@@ -4,11 +4,25 @@ use axmol_io::ImportedStructure;
 
 use crate::scene::Molecule;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "desktop", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "desktop", serde(rename_all = "snake_case"))]
 pub enum ScalarField {
     BFactor,
     Occupancy,
     PartialCharge,
+}
+
+pub(crate) fn normalized_fraction(value: f64, min: f64, max: f64) -> f64 {
+    let width = max - min;
+    let value = value.clamp(min, max);
+    if width == 0.0 {
+        0.5
+    } else if width.is_finite() {
+        (value - min) / width
+    } else {
+        (value * 0.5 - min * 0.5) / (max * 0.5 - min * 0.5)
+    }
 }
 
 impl ScalarField {
@@ -119,15 +133,7 @@ pub struct AppliedColor {
     reason = "the normalized palette coordinate is finite and in 0..=1"
 )]
 fn ramp_color(value: f64, min: f64, max: f64) -> [f32; 3] {
-    let width = max - min;
-    let value = value.clamp(min, max);
-    let t = if width == 0.0 {
-        0.5
-    } else if width.is_finite() {
-        (value - min) / width
-    } else {
-        (value * 0.5 - min * 0.5) / (max * 0.5 - min * 0.5)
-    } as f32;
+    let t = normalized_fraction(value, min, max) as f32;
     let middle = [0.90_f32; 3];
     let (from, to, fraction) = if t <= 0.5 {
         ([0.15, 0.35, 0.85], middle, t * 2.0)

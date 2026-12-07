@@ -114,6 +114,8 @@ pub struct Molecule {
     pub highlight_selection: bool,
     pub visible: Vec<bool>,
     pub representation_masks: [Option<Vec<bool>>; Representation::ALL.len()],
+    /// Residue-wide dashed Cartoon overrides in the active record's atom order.
+    pub cartoon_dash: Option<Vec<bool>>,
     pub color: Vec<[f32; 3]>,
     pub explicit_color: Vec<bool>,
     pub center: [f32; 3],
@@ -121,6 +123,29 @@ pub struct Molecule {
 }
 
 impl Molecule {
+    #[cfg(feature = "desktop")]
+    pub fn remap_cartoon_dash(&mut self, previous: &Self, previous_slots: &[Option<usize>]) {
+        use std::collections::HashSet;
+
+        self.cartoon_dash = previous.cartoon_dash.as_ref().and_then(|old| {
+            let residues: HashSet<_> = self
+                .atoms
+                .iter()
+                .zip(previous_slots)
+                .filter_map(|(atom, slot)| {
+                    slot.is_some_and(|slot| old[slot])
+                        .then_some(atom.residue_key)
+                })
+                .collect();
+            (!residues.is_empty()).then(|| {
+                self.atoms
+                    .iter()
+                    .map(|atom| residues.contains(&atom.residue_key))
+                    .collect()
+            })
+        });
+    }
+
     pub fn default_representation(
         &self,
         kind: Representation,
@@ -300,6 +325,7 @@ impl Molecule {
             highlight_selection: true,
             visible: vec![true; n],
             representation_masks: Default::default(),
+            cartoon_dash: None,
             color: Vec::new(),
             explicit_color: vec![false; n],
             center: [0.0; 3],
@@ -784,6 +810,24 @@ pub enum HelixMode {
     Straight,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "desktop", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "desktop", serde(rename_all = "snake_case"))]
+pub enum HelixProfile {
+    #[default]
+    Oval,
+    Rectangle,
+    Rounded,
+    Dumbbell,
+}
+
+impl HelixProfile {
+    #[cfg(feature = "desktop")]
+    pub fn is_default(&self) -> bool {
+        *self == Self::Oval
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "desktop", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "desktop", serde(deny_unknown_fields))]
@@ -810,6 +854,75 @@ impl HelixCylinder {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "desktop", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "desktop", serde(deny_unknown_fields))]
+pub struct CartoonArrows {
+    pub helices: bool,
+    pub width: f32,
+    pub length: f32,
+}
+
+impl CartoonArrows {
+    #[cfg(feature = "desktop")]
+    pub const WIDTH: std::ops::RangeInclusive<f32> = 0.75..=2.5;
+    #[cfg(feature = "desktop")]
+    pub const LENGTH: std::ops::RangeInclusive<f32> = 0.5..=1.5;
+
+    #[cfg(feature = "desktop")]
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl Default for CartoonArrows {
+    fn default() -> Self {
+        Self {
+            helices: false,
+            width: 1.0,
+            length: 1.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "desktop", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "desktop", serde(deny_unknown_fields))]
+pub struct PuttyStyle {
+    pub attribute: crate::scalar_color::ScalarField,
+    pub radius_range: [f32; 2],
+    pub power: f32,
+}
+
+impl PuttyStyle {
+    pub const RADIUS: std::ops::RangeInclusive<f32> = 0.01..=5.0;
+    pub const POWER: std::ops::RangeInclusive<f32> = 0.1..=5.0;
+    pub const DEFAULT_RANGE: [f32; 2] = [0.2, 0.6];
+
+    pub fn valid(&self) -> bool {
+        let [min, max] = self.radius_range;
+        Self::RADIUS.contains(&min)
+            && Self::RADIUS.contains(&max)
+            && min <= max
+            && Self::POWER.contains(&self.power)
+    }
+
+    #[cfg(feature = "desktop")]
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl Default for PuttyStyle {
+    fn default() -> Self {
+        Self {
+            attribute: crate::scalar_color::ScalarField::BFactor,
+            radius_range: Self::DEFAULT_RANGE,
+            power: 1.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "desktop", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "desktop", serde(default, deny_unknown_fields))]
 #[expect(
     clippy::struct_excessive_bools,
@@ -818,6 +931,11 @@ impl HelixCylinder {
 pub struct CartoonStyle {
     pub oval_length: f32,
     pub oval_width: f32,
+    #[cfg_attr(
+        feature = "desktop",
+        serde(skip_serializing_if = "HelixProfile::is_default")
+    )]
+    pub helix_profile: HelixProfile,
     #[cfg_attr(
         feature = "desktop",
         serde(skip_serializing_if = "HelixCylinder::is_default")
@@ -830,6 +948,16 @@ pub struct CartoonStyle {
     pub flat_sheets: bool,
     pub rectangular_sheets: bool,
     pub fancy_sheets: bool,
+    #[cfg_attr(
+        feature = "desktop",
+        serde(skip_serializing_if = "CartoonArrows::is_default")
+    )]
+    pub arrowheads: CartoonArrows,
+    #[cfg_attr(
+        feature = "desktop",
+        serde(skip_serializing_if = "PuttyStyle::is_default")
+    )]
+    pub putty: PuttyStyle,
 }
 
 impl Default for CartoonStyle {
@@ -837,6 +965,7 @@ impl Default for CartoonStyle {
         Self {
             oval_length: 0.83,
             oval_width: 0.24,
+            helix_profile: HelixProfile::Oval,
             helix_cylinder: HelixCylinder::default(),
             rect_length: 0.79,
             rect_width: 0.15,
@@ -845,6 +974,8 @@ impl Default for CartoonStyle {
             flat_sheets: false,
             rectangular_sheets: false,
             fancy_sheets: true,
+            arrowheads: CartoonArrows::default(),
+            putty: PuttyStyle::default(),
         }
     }
 }

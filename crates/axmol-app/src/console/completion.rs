@@ -27,6 +27,7 @@ pub(super) const COMMANDS: &[&str] = &[
     "ax",
     "background",
     "bg_color",
+    "cartoon",
     "center",
     "centre",
     "clear",
@@ -185,6 +186,7 @@ fn candidates(before: &str) -> Vec<&'static str> {
             .chain(["hydrogens", "water", "labels"])
             .chain((*command == "hide").then_some("everything"))
             .collect(),
+        ("cartoon", []) => vec!["automatic", "dash"],
         ("delete", []) => vec!["all", "everything", "selections", "sele", "active"],
         ("remove", _) if before.contains(',') => vec!["all", "active"],
         ("remove" | "select", _) => SELECTION.to_vec(),
@@ -192,7 +194,7 @@ fn candidates(before: &str) -> Vec<&'static str> {
         ("show" | "hide", _) if before.contains(',') => std::iter::once("active")
             .chain(SELECTION.iter().copied())
             .collect(),
-        ("create", _) if before.contains(',') => SELECTION.to_vec(),
+        ("create" | "cartoon", _) if before.contains(',') => SELECTION.to_vec(),
         ("scene", _) => scene_candidates(args),
         ("graph", []) => vec!["clear", "hide", "record", "show"],
         ("sequence", []) => vec![

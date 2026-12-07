@@ -77,9 +77,9 @@ use crate::{
     representation::Backbone,
     scalar_color::ScalarField,
     scene::{
-        AromaticStyle, BondAppearance, BondDisplay, BondValence, Camera, HelixMode,
-        LineValenceMode, Molecule, ProjectionMode, Representation, RepresentationMaterial,
-        RepresentationStyles, Style,
+        AromaticStyle, BondAppearance, BondDisplay, BondValence, Camera, CartoonArrows,
+        CartoonStyle, HelixMode, HelixProfile, LineValenceMode, Molecule, ProjectionMode,
+        PuttyStyle, Representation, RepresentationMaterial, RepresentationStyles, Style,
     },
     surface::{GAUSSIAN_ISO_RANGE, GAUSSIAN_SCALE_RANGE, SurfaceDrawMode, SurfaceKind},
     view_edit::{History, ViewEdit},
@@ -498,6 +498,7 @@ impl AxmolApp {
                 molecule.visible = previous.visible;
                 molecule.selected = previous.selected;
                 molecule.representation_masks = previous.representation_masks;
+                molecule.cartoon_dash = previous.cartoon_dash;
             } else {
                 if self.other_objects.is_empty() {
                     self.cam.fit(molecule.radius);
@@ -1513,6 +1514,12 @@ impl AxmolApp {
 
     fn representation_command_help(name: &str) -> Option<&'static [&'static str]> {
         let lines: &[&str] = match name {
+            "cartoon" => &[
+                "cartoon dash|automatic [, SELECTION]   change the Cartoon style at protein residues",
+                "Without a selection, apply to the active record. Explicit selections can match multiple objects.",
+                "Use show cartoon to display Cartoon. Dashed traces keep its color and transparency.",
+                "Examples: cartoon dash, chain A and resi 7-19; cartoon automatic, sele",
+            ],
             "show" => &[
                 "show REPRESENTATION [, TARGET|EXPR]",
                 "Representations: sticks, spheres, lines, cartoon, ribbon, putty, surface and water_dots.",
@@ -2050,6 +2057,7 @@ impl AxmolApp {
         let object = self.loaded.is_some();
         ui.add_enabled_ui(object, |ui| {
             ui.collapsing("Cartoon", |ui| self.cartoon_controls(ui, styles));
+            ui.collapsing("Putty", |ui| self.putty_controls(ui, styles.cartoon.putty));
             ui.collapsing("Bond order", |ui| self.bond_order_controls(ui));
             ui.collapsing("Sticks", |ui| {
                 self.setting_slider(
@@ -2207,22 +2215,93 @@ impl AxmolApp {
             });
     }
 
+    fn cartoon_trace_control(&mut self, ui: &mut egui::Ui) {
+        ui.menu_button("Trace style", |ui| {
+            for (label, selection) in [("Active object", None), ("Current selection", Some("sele"))]
+            {
+                ui.menu_button(label, |ui| {
+                    for (label, dashed) in [("Automatic", false), ("Dashed", true)] {
+                        if ui.button(label).clicked() {
+                            self.submit(Command::CartoonMode { dashed, selection });
+                            ui.close();
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    fn putty_controls(&mut self, ui: &mut egui::Ui, style: PuttyStyle) {
+        use settings::Value;
+        self.setting_choices(
+            ui,
+            "cartoon_putty_attribute",
+            "Radius by",
+            Value::PuttyAttribute(style.attribute),
+            &ScalarField::ALL.map(|field| (field.label(), Value::PuttyAttribute(field))),
+        );
+        let mut range = style.radius_range;
+        let setting =
+            settings::Setting::find("cartoon_putty_radius_range").expect("registered Putty range");
+        for (i, label) in ["Minimum radius (Å)", "Maximum radius (Å)"]
+            .into_iter()
+            .enumerate()
+        {
+            let bounds = if i == 0 {
+                *PuttyStyle::RADIUS.start()..=range[1]
+            } else {
+                range[0]..=*PuttyStyle::RADIUS.end()
+            };
+            let response = ui.add(
+                egui::Slider::new(&mut range[i], bounds)
+                    .update_while_editing(false)
+                    .text(label),
+            );
+            if response.changed() {
+                self.preview_setting(&response, setting, Value::PuttyRadiusRange(range));
+            }
+        }
+        self.setting_slider(
+            ui,
+            "cartoon_putty_power",
+            style.power,
+            PuttyStyle::POWER,
+            "Mapping exponent",
+            true,
+        );
+    }
+
     fn cartoon_controls(&mut self, ui: &mut egui::Ui, styles: RepresentationStyles) {
         use settings::Value;
 
         let cartoon = styles.cartoon;
+        self.cartoon_trace_control(ui);
         self.setting_choices(
             ui,
             "cartoon_cylindrical_helices",
             "Helix style",
             Value::HelixMode(cartoon.helix_cylinder.mode),
             &[
-                ("Oval ribbon", Value::HelixMode(HelixMode::Ribbon)),
+                ("Ribbon", Value::HelixMode(HelixMode::Ribbon)),
                 ("Curved cylinder", Value::HelixMode(HelixMode::Curved)),
                 ("Straight cylinder", Value::HelixMode(HelixMode::Straight)),
             ],
         );
         let ribbon = cartoon.helix_cylinder.mode == HelixMode::Ribbon;
+        ui.add_enabled_ui(ribbon, |ui| {
+            self.setting_choices(
+                ui,
+                "cartoon_helix_profile",
+                "Ribbon cross-section",
+                Value::HelixProfile(cartoon.helix_profile),
+                &[
+                    ("Oval", Value::HelixProfile(HelixProfile::Oval)),
+                    ("Rectangle", Value::HelixProfile(HelixProfile::Rectangle)),
+                    ("Rounded", Value::HelixProfile(HelixProfile::Rounded)),
+                    ("Dumbbell", Value::HelixProfile(HelixProfile::Dumbbell)),
+                ],
+            );
+        });
         self.setting_slider(
             ui,
             "cartoon_helix_radius",
@@ -2279,21 +2358,51 @@ impl AxmolApp {
                 "Rectangular sheets",
                 cartoon.rectangular_sheets,
             ),
-            (
-                "cartoon_fancy_sheets",
-                "Strand arrowheads",
-                cartoon.fancy_sheets,
-            ),
         ] {
             ui.add_enabled_ui(ribbon || name != "cartoon_round_helices", |ui| {
                 self.setting_checkbox(ui, name, label, value);
             });
         }
+        self.cartoon_arrow_controls(ui, cartoon, ribbon);
         self.representation_material_controls(
             ui,
             styles.cartoon_material,
             "cartoon_color",
             "cartoon_transparency",
+        );
+    }
+
+    fn cartoon_arrow_controls(&mut self, ui: &mut egui::Ui, cartoon: CartoonStyle, ribbon: bool) {
+        self.setting_checkbox(
+            ui,
+            "cartoon_fancy_sheets",
+            "Strand arrowheads",
+            cartoon.fancy_sheets,
+        );
+        ui.add_enabled_ui(ribbon, |ui| {
+            self.setting_checkbox(
+                ui,
+                "cartoon_helix_arrows",
+                "Helix arrowheads",
+                cartoon.arrowheads.helices,
+            );
+        });
+        let enabled = cartoon.fancy_sheets || (ribbon && cartoon.arrowheads.helices);
+        self.setting_slider(
+            ui,
+            "cartoon_arrow_width",
+            cartoon.arrowheads.width,
+            CartoonArrows::WIDTH,
+            "Arrow width multiplier",
+            enabled,
+        );
+        self.setting_slider(
+            ui,
+            "cartoon_arrow_length",
+            cartoon.arrowheads.length,
+            CartoonArrows::LENGTH,
+            "Arrow length multiplier",
+            enabled,
         );
     }
 
@@ -3502,7 +3611,7 @@ mod viewport_input_tests {
     }
 
     #[test]
-    fn cartoon_panel_commits_the_selected_helix_mode() {
+    fn cartoon_panel_commits_the_selected_helix_profile_and_mode() {
         use egui::{Event, FullOutput, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
 
         let mut app = AxmolApp::new_empty(None, Vec::new(), None, std::sync::Arc::default());
@@ -3513,6 +3622,7 @@ mod viewport_input_tests {
         );
         app.run_command("panel representation");
         let context = egui::Context::default();
+        context.all_styles_mut(|style| style.animation_time = 0.0);
         let draw = |app: &mut AxmolApp, events| {
             let input = RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 780.0))),
@@ -3548,7 +3658,28 @@ mod viewport_input_tests {
         click(&mut app, label(&output, "Cartoon").unwrap());
         let output = draw(&mut app, Vec::new());
         assert!(label(&output, "Helix style").is_some());
-        click(&mut app, label(&output, "Oval ribbon").unwrap());
+        click(&mut app, label(&output, "Helix arrowheads").unwrap());
+        assert!(app.style.representation_styles.cartoon.arrowheads.helices);
+        assert!(
+            app.log
+                .iter()
+                .any(|line| line == "> set cartoon_helix_arrows 1")
+        );
+        let output = draw(&mut app, Vec::new());
+        click(&mut app, label(&output, "Oval").unwrap());
+        let output = draw(&mut app, Vec::new());
+        click(&mut app, label(&output, "Dumbbell").unwrap());
+        assert_eq!(
+            app.style.representation_styles.cartoon.helix_profile,
+            crate::scene::HelixProfile::Dumbbell
+        );
+        assert!(
+            app.log
+                .iter()
+                .any(|line| line == "> set cartoon_helix_profile dumbbell")
+        );
+        let output = draw(&mut app, Vec::new());
+        click(&mut app, label(&output, "Ribbon").unwrap());
         let output = draw(&mut app, Vec::new());
         assert!(label(&output, "Curved cylinder").is_some());
         click(&mut app, label(&output, "Straight cylinder").unwrap());

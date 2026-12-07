@@ -432,8 +432,12 @@ help set surface_color
 
 | 表示 | 参数 |
 | --- | --- |
-| Cartoon · α 螺旋 | **Helix style** 可选 **Oval ribbon**、**Curved cylinder** 或 **Straight cylinder**，分别对应 `cartoon_cylindrical_helices` 的 `0`、`1`、`2`。默认使用椭圆带。选择圆柱后可调 **Cylinder radius (Å)**，即 `cartoon_helix_radius`，默认 2.25 Å，范围 0.01–5 Å。椭圆带的 `cartoon_oval_length` 和 `cartoon_oval_width` 分别控制截面半宽和半厚度，单位为 Å。`cartoon_round_helices` 让带状截面绕局部螺旋轴转动。 |
+| Cartoon · α 螺旋路径 | **Helix style** 可选 **Ribbon**、**Curved cylinder** 或 **Straight cylinder**，分别对应 `cartoon_cylindrical_helices` 的 `0`、`1`、`2`。选择圆柱后可调 **Cylinder radius (Å)**，即 `cartoon_helix_radius`，默认 2.25 Å，范围 0.01–5 Å。 |
+| Cartoon · α 螺旋截面 | **Ribbon cross-section** 对应 `cartoon_helix_profile`，可选 `oval`（默认）、`rectangle`、`rounded` 或 `dumbbell`。哑铃截面两侧加厚，中央厚度为两侧最大厚度的 35%。四种带状截面共用 `cartoon_oval_length` 和 `cartoon_oval_width` 作为半宽和最大半厚度，单位为 Å。`cartoon_round_helices` 让带状截面绕局部螺旋轴转动。切到圆柱时保留带状截面设置，切回 **Ribbon** 后恢复使用。 |
 | Cartoon · β 链与 loop | `cartoon_rect_length` 和 `cartoon_rect_width` 分别控制 β 链截面的半宽和半厚度。`cartoon_flat_sheets` 平滑 β 链中心线。AXMol 的 `cartoon_rectangular_sheets` 切换矩形截面，`cartoon_fancy_sheets` 切换末端箭头。`cartoon_loop_radius` 控制蛋白 loop 的半径。尺寸范围为 0.01–5 Å。 |
+| Cartoon · 末端箭头 | **Strand arrowheads** 默认开启，**Helix arrowheads** 默认关闭。用 `set cartoon_helix_arrows, on` 为带状 α 螺旋标出 C 端方向。`cartoon_arrow_width`（0.75–2.5）独立缩放箭头最宽处，`cartoon_arrow_length`（0.5–1.5）沿主链移动箭肩以改变渐缩长度。两项默认均为 1，为无量纲倍数，并同时应用于已开启的 β 链和带状 α 螺旋箭头。 |
+| Cartoon · 分段主链 | **Trace style** 可对活动对象当前记录或当前点选应用 **Dashed** 或 **Automatic**。`cartoon dash, SELECTION` 将命中的蛋白残基显示为沿 Cα 路径分隔的短管，`cartoon automatic, SELECTION` 恢复这些残基按二级结构决定的样式。半径沿用 `cartoon_loop_radius`。显示仍由 `show cartoon` 和 `hide cartoon` 控制。 |
+| Putty | **Radius by** 可选 Cα 的 B-factor、占有率或部分电荷。`cartoon_putty_attribute` 可设为 `b_factor`、`occupancy`、`partial_charge`。`cartoon_putty_radius_range` 接受 `最小值:最大值`，单位为 Å（各端点 0.01–5）。`cartoon_putty_power`（0.1–5）控制归一化后的幂指数，默认 1。 |
 | Sticks | `stick_radius` 控制棒半径，单位为 Å。`stick_ball` 启用可调原子球，`stick_ball_ratio` 为球半径与棒半径之比，范围为 0.05–10。`stick_valence_scale` 同时缩放多重键的棒半径和间距，范围为 0.25–3，默认 1。 |
 | Lines | `line_width` 控制屏幕线宽，`line_color` 可指定颜色或用 `auto` 恢复底层配色。`valence_mode` 选择多重键线的位置，`valence_size` 控制分子空间偏移。 |
 | Spheres | `sphere_scale` 为相对于原子半径的倍率。 |
@@ -441,6 +445,10 @@ help set surface_color
 
 ```text
 show cartoon
+set cartoon_helix_profile, dumbbell
+set cartoon_helix_arrows, on
+set cartoon_arrow_width, 1.4
+set cartoon_arrow_length, 1.25
 set cartoon_round_helices, on
 set cartoon_flat_sheets, on
 set cartoon_rectangular_sheets, on
@@ -450,6 +458,17 @@ set stick_ball, on, ligand
 set stick_ball_ratio, 1.6, ligand
 set sphere_color, cyan, ligand
 set sphere_transparency, 0.35, ligand
+```
+
+省略分段样式命令的选区时作用于活动对象的当前记录。显式选区可匹配多个对象，支持 `sele`、保存的选区名及 `chain A and resi 7-19` 等表达式。选中一个原子会将样式应用到整个残基。分段样式随当前记录切帧，支持撤销和会话保存。
+
+用 `show putty` 启用可变半径表示，在 **Representation → Show Representation Settings → Putty** 中调整映射。默认把当前帧有效 Cα B-factor 从对象内最小值到最大值线性映射为 0.2–0.6 Å。占有率同样取自当前帧，部分电荷取自导入记录并保留正负号。属性缺失或全对象的有效值相同时使用半径区间中点。显隐和选区不改变归一化范围。
+
+```text
+show putty
+set cartoon_putty_attribute, occupancy
+set cartoon_putty_radius_range, 0.25:0.9
+set cartoon_putty_power, 2
 ```
 
 以下命令将活动对象的 α 螺旋显示为弯曲圆柱，半径为 1.8 Å。

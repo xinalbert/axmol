@@ -347,6 +347,7 @@ fn preserve_display(next: &mut Molecule, old: &Molecule, slots: &[Option<usize>]
                 .collect()
         });
     }
+    next.remap_cartoon_dash(old, slots);
 }
 
 fn remap_measurements(

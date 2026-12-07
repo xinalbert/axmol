@@ -499,6 +499,7 @@ impl AxmolApp {
                         .collect()
                 });
         }
+        molecule.remap_cartoon_dash(previous, &edited.previous_slots);
         let outcome = Outcome::Edited {
             atoms: molecule.atoms.len(),
             residues: edited.structure.topology().residues().len(),

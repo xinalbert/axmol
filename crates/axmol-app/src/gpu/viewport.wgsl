@@ -272,7 +272,7 @@ struct Sweep {
     @location(4) right_b: vec4f,
     @location(5) up_b: vec4f,
     @location(6) color: vec4f,
-    // Pick ID and bit flags for start/end caps.
+    // Pick ID, start/end cap flags, and bitcast profile weights for both rings.
     @location(7) ids: vec4u,
 }
 
@@ -302,25 +302,76 @@ fn triangle_vertex(world: vec3f, normal: vec3f, color: vec3f, id: u32) -> Triang
     return TriangleFragment(clip, view_normal, color, id, vec3f(0.0), 0u, p.z, 1.0);
 }
 
+const SWEEP_OCTAGON = array(
+    vec2f(1.0, 0.0), vec2f(0.70710678, 0.70710678),
+    vec2f(0.0, 1.0), vec2f(-0.70710678, 0.70710678),
+    vec2f(-1.0, 0.0), vec2f(-0.70710678, -0.70710678),
+    vec2f(0.0, -1.0), vec2f(0.70710678, -0.70710678),
+);
+
+fn box_profile(uv: vec2f) -> vec2f {
+    return uv / max(abs(uv.x), abs(uv.y));
+}
+
+fn detailed_profile(index: u32, rectangularity: f32, detail: f32) -> vec2f {
+    let a = SWEEP_OCTAGON[index / 2u];
+    let b = SWEEP_OCTAGON[(index / 2u + 1u) % 8u];
+    let t = 0.5 * f32(index % 2u);
+    let ellipse = mix(a, b, t);
+    let rectangle = mix(box_profile(a), box_profile(b), t);
+    // Mirror the upper-right quadrant about the two section axes.
+    let rounded = array(
+        vec2f(1.0, 0.0), vec2f(0.98, 0.56), vec2f(0.88, 0.88),
+        vec2f(0.56, 0.98), vec2f(0.0, 1.0),
+    );
+    let dumbbell = array(
+        vec2f(1.0, 0.0), vec2f(0.95, 0.65), vec2f(0.80, 1.0),
+        vec2f(0.62, 0.35), vec2f(0.0, 0.35),
+    );
+    let quadrant = index / 4u;
+    let offset = index % 4u;
+    let k = select(offset, 4u - offset, quadrant % 2u != 0u);
+    let signs = vec2f(
+        select(1.0, -1.0, quadrant == 1u || quadrant == 2u),
+        select(1.0, -1.0, quadrant >= 2u),
+    );
+    let custom = signs * select(dumbbell[k], rounded[k], detail > 0.0);
+    return ellipse + rectangularity * (rectangle - ellipse) + abs(detail) * (custom - ellipse);
+}
+
+fn sweep_cap_index(triangle_vertex: u32) -> u32 {
+    // Join corresponding vertices on either side of the horizontal axis.
+    // A fan around the center would overlap at the dumbbell's waist.
+    let strip = triangle_vertex / 6u;
+    let corner = triangle_vertex % 6u;
+    let offsets = array(0u, 1u, 1u, 0u, 1u, 0u);
+    let index = strip + offsets[corner];
+    let bottom = corner == 2u || corner >= 4u;
+    return select(index, (16u - index) % 16u, bottom);
+}
+
 @vertex
 fn vs_sweep(sweep: Sweep, @builtin(vertex_index) vertex: u32) -> TriangleFragment {
-    // Two triangles per side, followed by triangle fans for the caps.
-    let octagon = array(
-        vec2f(1.0, 0.0), vec2f(0.70710678, 0.70710678),
-        vec2f(0.0, 1.0), vec2f(-0.70710678, 0.70710678),
-        vec2f(-1.0, 0.0), vec2f(-0.70710678, -0.70710678),
-        vec2f(0.0, -1.0), vec2f(0.70710678, -0.70710678),
-    );
-    let cap = vertex >= 48u;
-    var side = vertex / 6u;
-    var corner = vertex % 6u;
+    let detailed = vertex >= 96u;
+    let local = vertex - select(0u, 96u, detailed);
+    let sides = select(8u, 16u, detailed);
+    let cap_start = sides * 6u;
+    let cap_size = select(24u, 48u, detailed);
+    let cap = local >= cap_start;
+    var side = local / 6u;
+    var corner = local % 6u;
     var end = corner == 1u || corner >= 4u;
     var next = corner == 2u || corner == 3u || corner == 5u;
     if cap {
-        end = vertex >= 72u;
-        side = (vertex - 48u) / 3u % 8u;
-        corner = vertex % 3u;
+        end = local >= cap_start + cap_size;
+        let cap_vertex = (local - cap_start) % cap_size;
+        side = cap_vertex / 3u;
+        corner = cap_vertex % 3u;
         next = corner == 2u;
+        if detailed {
+            side = sweep_cap_index(cap_vertex);
+            next = false;
+        }
         if (sweep.ids.y & select(1u, 2u, end)) == 0u {
             return TriangleFragment(
                 vec4f(2.0, 2.0, 0.0, 1.0),
@@ -337,15 +388,35 @@ fn vs_sweep(sweep: Sweep, @builtin(vertex_index) vertex: u32) -> TriangleFragmen
     let c = select(sweep.center_a, sweep.center_b, end);
     let r = select(sweep.right_a, sweep.right_b, end);
     let u = select(sweep.up_a, sweep.up_b, end);
-    let uv = octagon[(side + u32(next)) % 8u];
-    let profile = mix(uv, uv / max(abs(uv.x), abs(uv.y)), u.w);
-    let radial = r.xyz * (profile.x * c.w) + u.xyz * (profile.y * r.w);
-    let face_uv = octagon[side % 8u] + octagon[(side + 1u) % 8u];
+    let index = (side + u32(next)) % sides;
+    let legacy_side = side / select(1u, 2u, detailed);
+    let legacy_index = index / select(1u, 2u, detailed);
+    let uv = SWEEP_OCTAGON[legacy_index];
+    var profile = mix(uv, box_profile(uv), u.w);
+    let face_uv = SWEEP_OCTAGON[legacy_side] + SWEEP_OCTAGON[(legacy_side + 1u) % 8u];
     let face = select(vec2f(0.0, sign(face_uv.y)), vec2f(sign(face_uv.x), 0.0),
         abs(face_uv.x) > abs(face_uv.y));
+    let inverse_radii = vec2f(1.0 / c.w, 1.0 / r.w);
     let ellipse_normal = normalize(r.xyz * (uv.x / c.w) + u.xyz * (uv.y / r.w));
-    let side_normal = mix(ellipse_normal, r.xyz * face.x + u.xyz * face.y, u.w);
-    let position = c.xyz + select(radial, vec3f(0.0), cap && corner == 0u);
+    let face_normal = r.xyz * face.x + u.xyz * face.y;
+    var side_normal = mix(ellipse_normal, face_normal, u.w);
+    if detailed {
+        let detail = bitcast<f32>(select(sweep.ids.z, sweep.ids.w, end));
+        profile = detailed_profile(index, u.w, detail);
+        if index % 2u != 0u {
+            let next_uv = SWEEP_OCTAGON[(legacy_index + 1u) % 8u];
+            let next_normal = normalize(r.xyz * (next_uv.x / c.w) + u.xyz * (next_uv.y / r.w));
+            side_normal = mix(mix(ellipse_normal, next_normal, 0.5), face_normal, u.w);
+        }
+        if detail != 0.0 && !cap {
+            let delta = detailed_profile((index + 1u) % 16u, u.w, detail)
+                - detailed_profile((index + 15u) % 16u, u.w, detail);
+            let custom_normal = normalize(vec2f(delta.y, -delta.x) * inverse_radii);
+            side_normal = mix(side_normal, r.xyz * custom_normal.x + u.xyz * custom_normal.y, abs(detail));
+        }
+    }
+    let radial = r.xyz * (profile.x * c.w) + u.xyz * (profile.y * r.w);
+    let position = c.xyz + select(radial, vec3f(0.0), cap && !detailed && corner == 0u);
     let normal = select(
         side_normal,
         cross(r.xyz, u.xyz) * select(-1.0, 1.0, end),

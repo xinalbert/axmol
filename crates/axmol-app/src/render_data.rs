@@ -142,33 +142,20 @@ pub fn sweeps(backbone: &Backbone, mol: &Molecule, style: &Style) -> Result<Vec<
         return Ok(Vec::new());
     }
     let cartoon_material = style.representation_styles.cartoon_material;
-    let mut visibility = vec![[false; 3]; backbone.anchors.len()];
-    for (slot, atom) in mol.atoms.iter().enumerate() {
-        if atom.present && mol.visible[slot] {
-            let flags = &mut visibility[representation::index(atom.residue_key)];
-            flags[0] |= cartoon_material.transparency < 1.0
-                && mol.representation_at(style, Representation::Cartoon, slot);
-            flags[1] |= mol.representation_at(style, Representation::Ribbon, slot);
-            flags[2] |= mol.representation_at(style, Representation::Putty, slot);
-        }
-    }
+    let visibility = backbone_visibility(backbone.anchors.len(), mol, style);
     let mut sweeps: Vec<Sweep> = Vec::new();
-    let residue_material = |owner: axmol_core::ResidueKey| {
-        let index = representation::index(owner);
-        let anchor = backbone.anchors[index].expect("visible polymer geometry has an anchor");
-        let id = u32::try_from(mol.atoms.len())
-            .ok()
-            .and_then(|offset| offset.checked_add(owner.get()))
-            .ok_or("residue exceeds the GPU pick ID range")?;
-        Ok::<_, &str>((mol.color[anchor], id))
-    };
     let mut previous = None;
-    for span in &backbone.spans {
+    for (span_index, span) in backbone.spans.iter().enumerate() {
         let index = representation::index(span.owner);
-        let [cartoon, ribbon, putty] = visibility[index];
+        let BackboneVisibility {
+            cartoon,
+            ribbon,
+            putty,
+        } = visibility[index];
+        let dash = cartoon == CartoonDraw::Dashed && !span.nucleic && !putty;
         let kind = if putty && !span.nucleic {
             Representation::Putty
-        } else if cartoon && !span.trace_only {
+        } else if cartoon != CartoonDraw::Hidden && (!span.trace_only || dash) {
             Representation::Cartoon
         } else if ribbon {
             Representation::Ribbon
@@ -176,12 +163,15 @@ pub fn sweeps(backbone: &Backbone, mol: &Molecule, style: &Style) -> Result<Vec<
             continue;
         };
         let first = span.first_ring;
-        let contiguous = previous == Some((first, kind));
+        let dash_owner = dash.then_some(span.owner);
+        let contiguous = previous == Some((first, kind, dash_owner));
         if contiguous && let Some(prior) = sweeps.last_mut() {
             prior.caps &= !2;
         }
-        let custom =
-            kind == Representation::Cartoon && !span.nucleic && !backbone.cartoon_rings.is_empty();
+        let custom = kind == Representation::Cartoon
+            && !dash
+            && !span.nucleic
+            && !backbone.cartoon_rings.is_empty();
         let source = if custom {
             &backbone.cartoon_rings
         } else {
@@ -195,27 +185,39 @@ pub fn sweeps(backbone: &Backbone, mol: &Molecule, style: &Style) -> Result<Vec<
                 _ => ring.radii,
             };
         }
-        let (color, id) = residue_material(span.owner)?;
+        if dash {
+            let tail = backbone
+                .spans
+                .get(span_index + 1)
+                .is_none_or(|next| next.first_ring != first + 1 || next.owner != span.owner);
+            trim_cartoon_dash(
+                &mut rings,
+                !contiguous,
+                tail,
+                style.representation_styles.cartoon.loop_radius,
+            );
+        }
+        let (color, id) = residue_sweep_material(backbone, mol, span.owner)?;
+        let (color, opacity) = if kind == Representation::Cartoon {
+            (
+                cartoon_material.color.unwrap_or(color),
+                cartoon_material.opacity(),
+            )
+        } else {
+            (color, 1.0)
+        };
         sweeps.push(Sweep {
             rings,
-            color: if kind == Representation::Cartoon {
-                cartoon_material.color.unwrap_or(color)
-            } else {
-                color
-            },
-            opacity: if kind == Representation::Cartoon {
-                cartoon_material.opacity()
-            } else {
-                1.0
-            },
+            color,
+            opacity,
             id,
             caps: if contiguous { 2 } else { 3 },
         });
-        previous = Some((first + 1, kind));
+        previous = Some((first + 1, kind, dash_owner));
     }
     for base in &backbone.bases {
-        if visibility[representation::index(base.owner)][0] {
-            let (color, id) = residue_material(base.owner)?;
+        if visibility[representation::index(base.owner)].cartoon != CartoonDraw::Hidden {
+            let (color, id) = residue_sweep_material(backbone, mol, base.owner)?;
             for rings in [base.stem, base.plate].into_iter().flatten() {
                 sweeps.push(Sweep {
                     rings,
@@ -228,6 +230,72 @@ pub fn sweeps(backbone: &Backbone, mol: &Molecule, style: &Style) -> Result<Vec<
         }
     }
     Ok(sweeps)
+}
+
+fn residue_sweep_material(
+    backbone: &Backbone,
+    mol: &Molecule,
+    owner: axmol_core::ResidueKey,
+) -> Result<(Point, u32), &'static str> {
+    let anchor = backbone.anchors[representation::index(owner)]
+        .ok_or("visible polymer geometry has no anchor")?;
+    let id = u32::try_from(mol.atoms.len())
+        .ok()
+        .and_then(|offset| offset.checked_add(owner.get()))
+        .ok_or("residue exceeds the GPU pick ID range")?;
+    Ok((mol.color[anchor], id))
+}
+
+#[derive(Clone, Copy, Default)]
+struct BackboneVisibility {
+    cartoon: CartoonDraw,
+    ribbon: bool,
+    putty: bool,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum CartoonDraw {
+    #[default]
+    Hidden,
+    Automatic,
+    Dashed,
+}
+
+fn backbone_visibility(count: usize, mol: &Molecule, style: &Style) -> Vec<BackboneVisibility> {
+    let mut visibility = vec![BackboneVisibility::default(); count];
+    let cartoon = style.representation_styles.cartoon_material.transparency < 1.0;
+    for (slot, atom) in mol.atoms.iter().enumerate() {
+        if atom.present && mol.visible[slot] {
+            let flags = &mut visibility[representation::index(atom.residue_key)];
+            if cartoon && mol.representation_at(style, Representation::Cartoon, slot) {
+                let mode = if mol.cartoon_dash.as_ref().is_some_and(|mask| mask[slot]) {
+                    CartoonDraw::Dashed
+                } else {
+                    CartoonDraw::Automatic
+                };
+                flags.cartoon = flags.cartoon.max(mode);
+            }
+            flags.ribbon |= mol.representation_at(style, Representation::Ribbon, slot);
+            flags.putty |= mol.representation_at(style, Representation::Putty, slot);
+        }
+    }
+    visibility
+}
+
+fn trim_cartoon_dash(rings: &mut [Ring; 2], start: bool, end: bool, radius: f32) {
+    let [a, b] = rings.map(|ring| ring.center);
+    // Reserve space at each residue boundary. A one-span fragment keeps a
+    // positive length even when it needs both ends trimmed.
+    let trim = if start && end { 0.25 } else { 0.75 };
+    for (i, ring) in rings.iter_mut().enumerate() {
+        ring.radii = [radius; 2];
+        ring.rectangularity = 0.0;
+        ring.helix_profile = 0.0;
+        if [start, end][i] {
+            let t = if i == 0 { trim } else { 1.0 - trim };
+            ring.center = std::array::from_fn(|axis| (b[axis] - a[axis]).mul_add(t, a[axis]));
+        }
+    }
 }
 
 impl Overlay {

@@ -7,6 +7,47 @@ const CRAMBIN_CIF: &str = include_str!("../../../axmol-io/tests/fixtures/rcsb/1c
 const DNA: &str = include_str!("../../tests/fixtures/1bna.pdb");
 
 #[test]
+fn arrow_dimensions_move_the_shoulder_without_moving_the_tip() {
+    let strand = Some(Annotation {
+        kind: SecondaryStructureKind::Strand,
+        segment: 0,
+        last: true,
+    });
+    let mut style = CartoonStyle::default();
+    let original = Arrowhead::for_end(strand, false, style).unwrap();
+    let measure = |arrow: Arrowhead, t| arrow.width(t, 0.79, 0.24).unwrap();
+    assert_eq!(measure(original, -0.375).to_bits(), 1.28_f32.to_bits());
+    let tip = measure(original, 0.5);
+
+    style.arrowheads.width = 1.5;
+    let wider = Arrowhead::for_end(strand, false, style).unwrap();
+    assert!((measure(wider, -0.375) - 1.92).abs() < 1e-6);
+    assert!((measure(wider, 0.5) - tip).abs() < 1e-6);
+
+    style.arrowheads.length = 1.5;
+    let longer = Arrowhead::for_end(strand, false, style).unwrap();
+    assert!(original.width(-0.75, 0.79, 0.24).is_none());
+    assert!(measure(longer, -0.75) > 1.7);
+    assert!((measure(longer, 0.5) - tip).abs() < 1e-6);
+    let (step, peak) = longer.shoulder_sample(1.0).unwrap();
+    assert!((1..SAMPLES / 2).contains(&step));
+    assert!((measure(longer, peak - 1.0) - 1.92).abs() < 1e-6);
+
+    let terminal = Arrowhead::for_end(strand, true, style).unwrap();
+    assert!((measure(terminal, 0.0) - tip).abs() < 1e-6);
+    assert!(terminal.width(-1.0, 0.79, 0.24).is_none());
+    let helix = strand.map(|annotation| Annotation {
+        kind: SecondaryStructureKind::Helix,
+        ..annotation
+    });
+    assert!(Arrowhead::for_end(helix, false, style).is_none());
+    style.arrowheads.helices = true;
+    assert!(Arrowhead::for_end(helix, false, style).is_some());
+    style.helix_cylinder.mode = HelixMode::Straight;
+    assert!(Arrowhead::for_end(helix, false, style).is_none());
+}
+
+#[test]
 fn dna_cartoon_uses_chain_runs_and_orients_each_base() {
     let (backbone, mol) = trace(DNA);
     let edge = usize::from(SAMPLES);
@@ -345,6 +386,74 @@ fn putty_radii_use_active_frame_and_respect_missing_values_and_chain_breaks() {
 }
 
 #[test]
+fn putty_mapping_uses_occupancy_and_signed_charge_with_an_explicit_range() {
+    use crate::scalar_color::ScalarField;
+
+    let mut input = String::new();
+    let occupancies = ["  0.00", "  0.50", "  1.00", "      "];
+    for (i, (x, occupancy)) in [0.0, 3.8, 7.6, 11.4]
+        .into_iter()
+        .zip(occupancies)
+        .enumerate()
+    {
+        let mut row = atom(i + 1, i32::try_from(i + 1).unwrap(), ' ', "CA", ' ', x);
+        row.replace_range(54..60, occupancy);
+        input.push_str(&row);
+    }
+    let mut style = PuttyStyle {
+        attribute: ScalarField::Occupancy,
+        radius_range: [0.25, 1.25],
+        power: 2.0,
+    };
+    let occupancy = import_text(ImportFormat::Pdb, &input).unwrap();
+    let structure = &occupancy.structures()[0];
+    let mol = Molecule::from_structure(structure, 0, "occupancy");
+    let backbone = Backbone::build_styled_frame(
+        structure,
+        0,
+        &structure.frames()[0],
+        &mol,
+        None,
+        CartoonStyle {
+            putty: style,
+            ..CartoonStyle::default()
+        },
+    )
+    .unwrap();
+    let radii = backbone
+        .rings
+        .iter()
+        .step_by(usize::from(SAMPLES))
+        .map(|ring| ring.putty_radius);
+    for (radius, expected) in radii.zip([0.25, 0.50, 1.25, 0.75]) {
+        assert!((radius - expected).abs() < 1e-6);
+    }
+    assert!(backbone.cartoon_rings.is_empty());
+
+    let charge = import_text(
+        ImportFormat::Pqr,
+        concat!(
+            "ATOM 1 CA ALA A 1 0.0 0.0 0.0 -0.75 1.7\n",
+            "ATOM 2 CA ALA A 2 3.8 0.0 0.0 0.00 1.7\n",
+            "ATOM 3 CA ALA A 3 7.6 0.0 0.0 0.75 1.7\n"
+        ),
+    )
+    .unwrap();
+    let structure = &charge.structures()[0];
+    style.attribute = ScalarField::PartialCharge;
+    let radii = putty_anchor_radii(
+        &[Some(0), Some(1), Some(2)],
+        structure,
+        &structure.frames()[0],
+        style,
+    );
+    assert_eq!(radii.len(), 3);
+    for (radius, expected) in radii.into_iter().zip([0.25, 0.50, 1.25]) {
+        assert!((radius - expected).abs() < 1e-6);
+    }
+}
+
+#[test]
 fn cartoon_style_changes_protein_profiles_without_moving_ribbon_and_putty() {
     let import = import_text(ImportFormat::Pdb, CRAMBIN_PDB).unwrap();
     let structure = &import.structures()[0];
@@ -353,6 +462,7 @@ fn cartoon_style_changes_protein_profiles_without_moving_ribbon_and_putty() {
     let style = CartoonStyle {
         oval_length: 1.2,
         oval_width: 0.4,
+        helix_profile: HelixProfile::Oval,
         rect_length: 1.0,
         rect_width: 0.2,
         loop_radius: 0.12,
@@ -360,6 +470,8 @@ fn cartoon_style_changes_protein_profiles_without_moving_ribbon_and_putty() {
         flat_sheets: true,
         rectangular_sheets: true,
         fancy_sheets: false,
+        arrowheads: crate::scene::CartoonArrows::default(),
+        putty: PuttyStyle::default(),
         helix_cylinder: HelixCylinder::default(),
     };
     let custom =

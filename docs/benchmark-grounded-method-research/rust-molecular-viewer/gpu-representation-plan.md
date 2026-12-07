@@ -69,7 +69,7 @@ ChimeraX 将表面计算的原子集合与显示的 patch 分开。其 SES 计�
 
 ### 7c Putty
 
-`show putty, chain A` 为选区内蛋白主链启用 Putty，`hide putty` 关闭。Cα-only 蛋白数据也可沿连续的主链片段绘制。当前帧所选构象的 Cα B-factor 来自输入文件，单位为 Å²。以结构中各蛋白 Cα 有效值的最小和最大值确定范围，将半径线性映射到 0.2–0.6 Å。缺值及恒定值用 0.4 Å，相邻采样截面线性插值。显隐、选择和着色沿用已准备的主链几何，切帧重新计算。重叠时优先级为 Putty、cartoon、ribbon。
+`show putty, chain A` 为选区内蛋白主链启用 Putty，`hide putty` 关闭。Cα-only 蛋白数据也可沿连续的主链片段绘制。默认取当前帧 Cα 的 B-factor（Å²）并线性映射到 0.2–0.6 Å，也可选择占有率或有符号部分电荷（e）。对同一对象当前帧的有限主链值按最小和最大值归一化为 `t`，按 `最小半径 + (最大半径 − 最小半径) × t^指数` 得到 Å 半径。缺值和恒定值采用半径区间的中点，相邻采样截面线性插值。切帧和映射设置变化时重建主链控制数据。重叠时优先级为 Putty、cartoon、ribbon。
 
 CPU 测试覆盖半径端点与插值、切帧、缺值、恒定值、链断点和残基归属。Apple M1 Pro Metal 使用 10 与 50 Å² 的双 Cα 片段验证像素宽度及两端实际拾取。样式使用 AXMol 自己的线性范围，跨帧的绝对管径比较和用户标量留待后续。参考 PyMOL 3.2.0a 的可变管径实现。 [PyMOL 源码](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer2/RepCartoon.cpp#L2307)
 

@@ -117,6 +117,14 @@ Sticks 和 Lines 共用多重键与芳香虚实线开关。Sticks 增加多重�
 
 Cartoon 的 α 螺旋支持弯曲圆柱和直圆柱。连续的螺旋段以 Cα 拟合轴线，圆截面半径可按对象设置。桌面面板和控制台共用命令与撤销记录，圆柱样式进入会话 1.29。 [桌面命令](../../user-guide/desktop-commands.md#cartoonsticks-与-spheres-参数) · [轴线源码核对](source-tracking.md#cartoon-参数核对)
 
+带状 α 螺旋可按对象选择椭圆、矩形、圆角或哑铃截面，尺寸沿用以 Å 为单位的半宽、半厚。圆角与哑铃使用 16 边截面，过渡到其他二级结构时沿连续主链插值。哑铃端面沿横轴分条三角化，以覆盖两侧加厚区域和中央凹腰。非默认截面进入会话 1.30。 [桌面命令](../../user-guide/desktop-commands.md#cartoonsticks-与-spheres-参数)
+
+β 链和带状 α 螺旋的 C 端箭头可分别开关。宽度和长度以各自默认尺寸的倍数调节。渐缩长度通过移动箭肩控制，箭尖与残基归属边界保留原位。只为连续且至少含两个残基的二级结构段标记末端。圆柱螺旋使用圆截面。自定义箭头进入会话 1.31。 [桌面命令](../../user-guide/desktop-commands.md#cartoonsticks-与-spheres-参数)
+
+`cartoon dash, SELECTION` 将选区中的蛋白残基切换为带端盖的分段圆管，`cartoon automatic, SELECTION` 恢复其自动样式。分段使用已有蛋白主链路径，在残基边界裁短并封端，沿用 Cartoon 的显隐、颜色和透明度。提交进入场景撤销记录。持久原子 ID 进入会话 1.32。 [桌面命令](../../user-guide/desktop-commands.md#cartoonsticks-与-spheres-参数)
+
+Putty 提供对象级的 Cα 属性、最小和最大半径及幂指数。沿用导入的 B-factor、占有率和部分电荷字段。取当前帧的主链锚点值，以对象当前帧有限值范围归一化后变换，缺值和恒定值使用中间半径。参数复用桌面设置、撤销、已有 GPU 放样和拾取，自定义映射进入会话 1.33。 [几何与单位](gpu-representation-plan.md#7c-putty)
+
 <a id="dssp-assignment"></a>
 
 #### 第 5 项补充：用 DSSP 从坐标识别蛋白二级结构

@@ -26,8 +26,8 @@ use crate::{
     object_tree::{NodeId, ObjectTree},
     saved_selection::SelectionState,
     scene::{
-        BondAppearance, BondDisplay, Camera, Molecule, ProjectionMode, Representation,
-        RepresentationStyles, Style,
+        BondAppearance, BondDisplay, Camera, CartoonArrows, CartoonStyle, Molecule, ProjectionMode,
+        Representation, RepresentationStyles, Style,
     },
     selection::SelStore,
     surface::{SurfaceDrawMode, SurfaceKind},
@@ -46,10 +46,18 @@ const BOND_DISPLAY_MINOR: u16 = 19;
 const REPRESENTATION_STYLES_MINOR: u16 = 27;
 const BOND_APPEARANCE_MINOR: u16 = 28;
 const HELIX_CYLINDER_MINOR: u16 = 29;
-const SOURCE_SCHEMA_MINOR: u16 = HELIX_CYLINDER_MINOR;
+const HELIX_PROFILE_MINOR: u16 = 30;
+const CARTOON_ARROWS_MINOR: u16 = 31;
+const CARTOON_DASH_MINOR: u16 = 32;
+const PUTTY_MAPPING_MINOR: u16 = 33;
+const SOURCE_SCHEMA_MINOR: u16 = PUTTY_MAPPING_MINOR;
 const REPRESENTATION_STYLES: &str = "representation_styles";
 const BOND_APPEARANCE: &str = "bond_appearance";
 const HELIX_CYLINDER: &str = "helix_cylinder";
+const HELIX_PROFILE: &str = "helix_profile";
+const CARTOON_ARROWS: &str = "cartoon_arrows";
+const CARTOON_DASH: &str = "cartoon_dash";
+const PUTTY_MAPPING: &str = "putty_mapping";
 const COORDINATE_STORE: &str = "external_coordinate_edits";
 const TRAJECTORY_PROJECTION: &str = "trajectory_atom_projection";
 const OBJECT_TREE_MINOR: u16 = 6;
@@ -139,16 +147,11 @@ impl Version {
         let has_bond_appearance = sources
             .iter()
             .any(|source| !source.state.view.style.bond_appearance.is_default());
-        let has_helix_cylinder = sources.iter().any(|source| {
-            !source
-                .state
-                .view
-                .style
-                .representation_styles
-                .cartoon
-                .helix_cylinder
-                .is_default()
-        });
+        let has_cartoon = |enabled: fn(CartoonStyle) -> bool| {
+            sources
+                .iter()
+                .any(|source| enabled(source.state.view.style.representation_styles.cartoon))
+        };
         for (enabled, feature, minor) in [
             (tree.has_label_content(), LABEL_CONTENT, LABEL_CONTENT_MINOR),
             (tree.has_label_styles(), LABEL_STYLE, LABEL_STYLE_MINOR),
@@ -180,7 +183,33 @@ impl Version {
             (has_surface_colors, SURFACE_COLORS, SURFACE_COLORS_MINOR),
             (styled, REPRESENTATION_STYLES, REPRESENTATION_STYLES_MINOR),
             (has_bond_appearance, BOND_APPEARANCE, BOND_APPEARANCE_MINOR),
-            (has_helix_cylinder, HELIX_CYLINDER, HELIX_CYLINDER_MINOR),
+            (
+                has_cartoon(|style| !style.helix_cylinder.is_default()),
+                HELIX_CYLINDER,
+                HELIX_CYLINDER_MINOR,
+            ),
+            (
+                has_cartoon(|style| !style.helix_profile.is_default()),
+                HELIX_PROFILE,
+                HELIX_PROFILE_MINOR,
+            ),
+            (
+                has_cartoon(|style| !style.arrowheads.is_default()),
+                CARTOON_ARROWS,
+                CARTOON_ARROWS_MINOR,
+            ),
+            (
+                sources
+                    .iter()
+                    .any(|source| !source.state.view.cartoon_dash.is_empty()),
+                CARTOON_DASH,
+                CARTOON_DASH_MINOR,
+            ),
+            (
+                has_cartoon(|style| !style.putty.is_default()),
+                PUTTY_MAPPING,
+                PUTTY_MAPPING_MINOR,
+            ),
         ] {
             if enabled {
                 required_features.push(feature.into());
@@ -227,7 +256,37 @@ impl Version {
                 HELIX_CYLINDER_MINOR,
                 HELIX_CYLINDER,
             ),
+            (
+                !view
+                    .style
+                    .representation_styles
+                    .cartoon
+                    .helix_profile
+                    .is_default(),
+                HELIX_PROFILE_MINOR,
+                HELIX_PROFILE,
+            ),
+            (
+                !view
+                    .style
+                    .representation_styles
+                    .cartoon
+                    .arrowheads
+                    .is_default(),
+                CARTOON_ARROWS_MINOR,
+                CARTOON_ARROWS,
+            ),
+            (
+                !view.style.representation_styles.cartoon.putty.is_default(),
+                PUTTY_MAPPING_MINOR,
+                PUTTY_MAPPING,
+            ),
             (has_coordinate_store, 26, COORDINATE_STORE),
+            (
+                !view.cartoon_dash.is_empty(),
+                CARTOON_DASH_MINOR,
+                CARTOON_DASH,
+            ),
             (!view.named_measurements.is_empty(), 1, NAMED_MEASUREMENTS),
             (
                 contains_format(structures, ImportFormat::Gro),
@@ -328,6 +387,55 @@ impl Version {
         Ok(())
     }
 
+    fn validate_style_features(
+        &self,
+        features: &HashSet<&str>,
+        style: &Style,
+    ) -> Result<(), String> {
+        let cartoon = style.representation_styles.cartoon;
+        for (feature, minor, is_default) in [
+            (
+                REPRESENTATION_STYLES,
+                REPRESENTATION_STYLES_MINOR,
+                style.representation_styles.is_default(),
+            ),
+            (
+                BOND_APPEARANCE,
+                BOND_APPEARANCE_MINOR,
+                style.bond_appearance.is_default(),
+            ),
+            (
+                HELIX_CYLINDER,
+                HELIX_CYLINDER_MINOR,
+                cartoon.helix_cylinder.is_default(),
+            ),
+            (
+                HELIX_PROFILE,
+                HELIX_PROFILE_MINOR,
+                cartoon.helix_profile.is_default(),
+            ),
+            (
+                CARTOON_ARROWS,
+                CARTOON_ARROWS_MINOR,
+                cartoon.arrowheads.is_default(),
+            ),
+            (
+                PUTTY_MAPPING,
+                PUTTY_MAPPING_MINOR,
+                cartoon.putty.is_default(),
+            ),
+        ] {
+            let declared = features.contains(feature);
+            if declared == is_default || (self.schema_minor == minor && !declared) {
+                let setting = feature.replace('_', " ");
+                return Err(format!(
+                    "session {setting} does not match required features"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn validate(
         &self,
         view: &View,
@@ -344,6 +452,10 @@ impl Version {
                 REPRESENTATION_STYLES => REPRESENTATION_STYLES_MINOR,
                 BOND_APPEARANCE => BOND_APPEARANCE_MINOR,
                 HELIX_CYLINDER => HELIX_CYLINDER_MINOR,
+                HELIX_PROFILE => HELIX_PROFILE_MINOR,
+                CARTOON_ARROWS => CARTOON_ARROWS_MINOR,
+                CARTOON_DASH => CARTOON_DASH_MINOR,
+                PUTTY_MAPPING => PUTTY_MAPPING_MINOR,
                 ORTHOGRAPHIC_CAMERA | XYZ_RECORDS => 4,
                 SURFACE_COLOR_OVERRIDES => 5,
                 WATER_DOTS => 7,
@@ -368,29 +480,12 @@ impl Version {
                 ));
             }
         }
-        let has_representation_styles = features.contains(REPRESENTATION_STYLES);
-        if has_representation_styles == view.style.representation_styles.is_default()
-            || (self.schema_minor == REPRESENTATION_STYLES_MINOR && !has_representation_styles)
+        self.validate_style_features(&features, &view.style)?;
+        let dash = features.contains(CARTOON_DASH);
+        if dash == view.cartoon_dash.is_empty()
+            || (self.schema_minor == CARTOON_DASH_MINOR && !dash)
         {
-            return Err("session representation styles do not match required features".into());
-        }
-        let has_bond_appearance = features.contains(BOND_APPEARANCE);
-        if has_bond_appearance == view.style.bond_appearance.is_default()
-            || (self.schema_minor == BOND_APPEARANCE_MINOR && !has_bond_appearance)
-        {
-            return Err("session bond appearance does not match required features".into());
-        }
-        let has_helix_cylinder = features.contains(HELIX_CYLINDER);
-        if has_helix_cylinder
-            == view
-                .style
-                .representation_styles
-                .cartoon
-                .helix_cylinder
-                .is_default()
-            || (self.schema_minor == HELIX_CYLINDER_MINOR && !has_helix_cylinder)
-        {
-            return Err("session helix cylinder does not match required features".into());
+            return Err("session cartoon dash does not match required features".into());
         }
         let orthographic = features.contains(ORTHOGRAPHIC_CAMERA);
         let has_surface_colors = features.contains(SURFACE_COLOR_OVERRIDES);
@@ -614,6 +709,8 @@ struct View {
     style: Style,
     atoms: Vec<AtomViewRow>,
     representations: BTreeMap<String, Option<Vec<String>>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    cartoon_dash: Vec<String>,
     named_selections: BTreeMap<String, Vec<String>>,
     measure: [Option<String>; 2],
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -825,6 +922,9 @@ fn validate_style(style: &Style) -> Result<(), String> {
         return Err("invalid session bond appearance".into());
     }
     if !RepresentationStyles::STICK_BALL_RATIO.contains(&rep.stick_ball_ratio)
+        || !rep.cartoon.putty.valid()
+        || !CartoonArrows::WIDTH.contains(&rep.cartoon.arrowheads.width)
+        || !CartoonArrows::LENGTH.contains(&rep.cartoon.arrowheads.length)
         || ![
             rep.cartoon.oval_length,
             rep.cartoon.oval_width,
@@ -932,10 +1032,51 @@ impl View {
             style: source.style.clone(),
             atoms,
             representations,
+            cartoon_dash: source
+                .molecule
+                .cartoon_dash
+                .as_deref()
+                .map_or_else(Vec::new, store_mask),
             named_selections,
             measure: [source.measure.a, source.measure.b].map(|slot| slot.map(|i| ids[i].clone())),
             named_measurements,
         })
+    }
+
+    fn restore_representation_masks(
+        molecule: &mut Molecule,
+        representations: &BTreeMap<String, Option<Vec<String>>>,
+        cartoon_dash: &[String],
+        load_mask: impl Fn(&[String]) -> Result<Vec<bool>, String> + Copy,
+    ) -> Result<(), String> {
+        if representations.keys().any(|name| {
+            !Representation::ALL
+                .into_iter()
+                .any(|kind| kind.name() == name)
+        }) {
+            return Err("invalid session representation set".into());
+        }
+        for kind in Representation::ALL {
+            let Some(mask) = representations.get(kind.name()) else {
+                if kind == Representation::WaterDots {
+                    continue;
+                }
+                return Err(format!("missing representation {}", kind.name()));
+            };
+            molecule.representation_masks[kind as usize] =
+                mask.as_deref().map(load_mask).transpose()?;
+        }
+        if !cartoon_dash.is_empty() {
+            let mut mask = load_mask(cartoon_dash)?;
+            if molecule.atoms.iter().zip(&mask).any(|(atom, &dashed)| {
+                dashed && !crate::selection::is_protein_residue(&atom.residue_name)
+            }) {
+                return Err("cartoon dash requires protein residues".into());
+            }
+            crate::selection::expand_residues(molecule, &mut mask);
+            molecule.cartoon_dash = Some(mask);
+        }
+        Ok(())
     }
 
     fn restore(
@@ -984,23 +1125,12 @@ impl View {
             }
             Ok(mask)
         };
-        if self.representations.keys().any(|name| {
-            !Representation::ALL
-                .into_iter()
-                .any(|kind| kind.name() == name)
-        }) {
-            return Err("invalid session representation set".into());
-        }
-        for kind in Representation::ALL {
-            let Some(mask) = self.representations.get(kind.name()) else {
-                if kind == Representation::WaterDots {
-                    continue;
-                }
-                return Err(format!("missing representation {}", kind.name()));
-            };
-            molecule.representation_masks[kind as usize] =
-                mask.as_deref().map(load_mask).transpose()?;
-        }
+        Self::restore_representation_masks(
+            molecule,
+            &self.representations,
+            &self.cartoon_dash,
+            load_mask,
+        )?;
         let mut selections = SelStore::default();
         for (name, references) in self.named_selections {
             if name.is_empty() || name != name.to_ascii_lowercase() {
