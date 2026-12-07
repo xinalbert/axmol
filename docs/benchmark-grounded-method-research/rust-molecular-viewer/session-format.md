@@ -45,7 +45,7 @@ JSON 根文档包含 `schema_major`、`schema_minor`、`required_features`、结
 
 读取先查文件头、受支持的算法和声明长度，再按应用配置的上限解压。实测解压长度必须与声明一致，并验证 gzip 校验和与文件末尾。加载未知容器版本、未知算法、截断或超过预算的文件时，在修改工作现场前返回错误。
 
-当前实现限制解压后的 JSON 为 128 MiB，压缩文件为 129 MiB。命名选区恢复允许最多 134,217,728 个原子掩码条目，按活动记录原子数乘以命名选区数计。当前会话要求先关闭独立 OpenDX 体数据再保存。
+普通保存限制解压后的 JSON 为 128 MiB；关联轨迹保存允许最多 512 MiB 的拓扑、显示和种子帧元数据。读取统一限制解压 JSON 为 512 MiB、压缩文件为 513 MiB，长度、gzip 完整性及重复字段仍校验。命名选区恢复允许最多 134,217,728 个原子掩码条目，按活动记录原子数乘以命名选区数计。当前会话要求先关闭独立 OpenDX 体数据再保存。
 
 帧的 `positions_angstrom`、`occupancy` 和 `b_factor` 与同一记录的原子表顺序一致。重排原子表时同时重排这三个帧列。视图颜色的 RGB 分量为 0 至 1。相机保存右、上、后轴和 Å 单位的可选目标及距离。表示掩码的 `null` 使用相应全局开关，空数组为显式空选区。命名选区保存小写键和原子 ID 数组。`display_bond_policy` 的 `axmol_v1` 使用当前显式成键优先、缺失或稀疏连接时按坐标补键的规则。GRO 轨迹从第 1 帧重建距离补键，使用活动帧坐标绘制。
 
@@ -86,6 +86,10 @@ JSON 根文档包含 `schema_major`、`schema_minor`、`required_features`、结
 编辑后的键若需要改变距离推断规则，单来源状态使用 1.18，声明 `bond_inference_edits`。`bond_inference_override` 保存原有推断开关，`suppressed_bonds` 以文件内稳定原子 ID 保存排除的原子对。1.6、1.9、1.16、1.17 和 1.20 场景可以内嵌该来源。 [Schema 1.18](session-1.18.schema.json)
 
 偏离默认值的键显示设置使用单来源状态 1.19，声明 `bond_display`，包含 `valence`、`aromatic` 和 `spacing`。旧来源恢复为 `offset`、`dashed` 和 `1.0`。多对象场景在各来源分别保存设置。 [Schema 1.19](session-1.19.schema.json)
+
+删减原子的外链 XTC 来源使用 1.25，声明 `external_xtc` 和 `trajectory_atom_projection`。`atom_order.retained_source_slots_v1` 保存原始绑定种子 `seed`（含一帧 Å 坐标及完整拓扑）与按当前原子顺序排列的原始零基索引 `slots`。恢复时核对原轨迹指纹、帧数、严格递增的索引以及保留原子的元素、名称、altloc、残基和链身份，再提交整个会话。重复删减直接组合到原始索引。普通内嵌会话保存删减后的全部帧，无需这一外链特性。现有场景格式可内嵌 1.25 来源。 [Schema 1.25](session-1.25.schema.json)
+
+大轨迹坐标修改的关联会话使用 1.26，声明 `external_coordinate_edits` 和 `external_xtc`。相应外链记录增加 `coordinates: {path, sha256}`，指向与会话同目录、按内容摘要命名的 `.axcoords` 文件。该文件以 `AXCOORD1`、小端 u64 原子数／帧数／帧偏移表和逐帧 MessagePack 保存 f64 可缺失坐标、occupancy、B-factor、晶胞及时间；每份最多 64 GiB、1000000 帧。拓扑由会话恢复，原始 XTC 继续用于绑定及指纹验证；当前权威坐标由附属文件提供。删减映射可与此能力组合，写出附属文件时使用当前原子顺序。重开先核对两类文件的摘要、尺寸和索引，再把坐标复制到私有临时文件，避免外部文件后续变动改变已打开场景。源轨迹不写回，撤销仅共享不可变文件句柄；关联保存的拓扑／显示／种子帧 JSON 上限单独设为 512 MiB，读取同样有界。普通内嵌保存继续物化实际处理结果并受既有 128 MiB 载荷限制。 [Schema 1.26](session-1.26.schema.json)
 
 至少一个对象节点具有自定义标签样式时，场景使用 1.16 或更高版本，声明 `object_tree`、`label_style`，有场景测量时再声明 `scene_measurements`。`label_style` 保存字体族 `font`，字号 `size`，文字色 `color`，引线开关 `leader`、颜色 `leader_color`、宽度 `leader_width`，以及视口偏移 `offset`。字号、线宽和偏移以逻辑点计，颜色是 0–1 的线性 RGB。`size: null` 使用对象名称 12 点和分子标签 11 点的默认字号。缺少 `label_style` 时使用原有的白色无衬线文字。 [Schema 1.16](session-1.16.schema.json)
 

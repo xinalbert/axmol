@@ -318,6 +318,12 @@ AXMol 的文本 mmCIF 与 BinaryCIF adapter 读取组件键级，mmCIF 写出保
 2026-12-07 核查本地 PyMOL `580fce6523f51860661a26d502c1883d53c20535`。`Executive.cpp` 按行类型派发 A 动作，分子、组和选区共用 S/H/L/C 入口。A 包含取景和对象或选区管理。S/H 共用表示操作，H 另有隐藏全部、原子类别和未选中，valence 使用 `set_bond`。L 提供标签清除及残基、链、原子和属性字段，C 包含元素、链、二级结构、表示、色阶和固定颜色。核查范围为菜单分派及调用的命令。 [菜单派发](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer3/Executive.cpp#L15026) · [S/H](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pymol/menu.py#L145) · [A](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pymol/menu.py#L1160) · [L](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pymol/menu.py#L1546) · [C](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pymol/menu.py#L672)
 
 
+### A 菜单的原子与选区删除
+
+2026-12-07 在同一固定 PyMOL 提交核对 `all_action`、`mol_action`、`sele_action` 和 `hydrogens`。去水调用限定对象或选区的 `remove solvent`，删除全部选区遍历选区名称调用 `delete`，清空场景调用 `delete all`。AXMol 保留原子删除与选区定义删除的区别，并为对象、组、当前选区和全局入口提供相应命令。核查范围为菜单调用关系，未声称完全复刻 PyMOL 内部轨迹存储。 [全局 A 菜单](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pymol/menu.py#L1497) · [分子 A 菜单](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pymol/menu.py#L1248)
+
+AXMol 的固定投影以删除前的零基原子槽为输入，按原顺序裁剪每一帧的 Å 坐标及逐原子属性，保留晶胞和时间；先解码原始索引帧，再投影到删减后的拓扑，重复删除组合到原始索引。XTC、TRR、DCD、NetCDF、MDCRD 的三帧水样本均与原始坐标逐项相等，源文件字节不变。这是保留原子映射的回归验证，不涉及轨迹插值或力场重参数化。链接 XTC 会话通过原始拓扑种子、文件 SHA-256 和映射重建，内嵌会话保存实际裁剪后的帧。PDBQT 扭转树不支持部分原子删除。 [科学回归](../../../crates/axmol-io/tests/trajectory_projection.rs) · [映射实现](../../../crates/axmol-io/src/trajectory/projection.rs) · [会话契约](session-format.md)
+
 ## PyMOL 设置命令
 
 2026-12-07 核查 PyMOL 提交 `580fce6523f51860661a26d502c1883d53c20535`。Python 入口先查设置类型，再验证值并传递 selection 和 state。设置表为投影、光照和背景声明全局范围，为半径、颜色、透明度或线宽声明各自的最低支持层级。AXMol 采用同一参数表驱动设置、查询、重置、帮助及补全。视口参数照全局处理，对象参数延续默认活动对象的桌面语义，可指定组或当前全部对象。按帧、原子、键的参数覆盖仍需要各自的运行时支持。 [PyMOL 命令源码](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pymol/setting.py#L185) · [PyMOL 设置表](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer1/SettingInfo.h#L90)
@@ -326,3 +332,38 @@ AXMol 的文本 mmCIF 与 BinaryCIF adapter 读取组件键级，mmCIF 写出保
 ## PyMOL 距离成键邻域搜索
 
 2026-12-07 核查 PyMOL 提交 `580fce6523f51860661a26d502c1883d53c20535`。距离成键先基于最大搜索距离建空间索引，再为每个原子枚举局部邻域。AXMol 采用相同的搜索思路，以自己的半径、距离容差和构象规则筛选候选，保留原有的原子下标和价态处理顺序。 [PyMOL 距离推断源码](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer2/ObjectMolecule2.cpp#L3769)
+
+
+## 轨迹坐标 smooth
+
+2026-12-07 核查用户指定的 PyMOL 源码树，HEAD `580fce6523f51860661a26d502c1883d53c20535`（3.2.0a）；涉及文件无本地改动。`editing.py:274` 给出 selection/all、passes/1、window/5、first/1、last/0、ends/0、quiet/1、cutoff/-1、pbc/1。`Executive.cpp:6194` 使用上一轮坐标计算窗口平均并写回；偶数 window 使用前后各 window/2 的奇数采样数。ends=0 保留首尾，1 加权端点，2 保留半窗口，3 循环；cutoff 在跳跃两侧延续位置。缺失样本跳过。`ObjectMolecule3.cpp:83–252` 按成键分子中心展开周期边界，处理后按首个有效状态的平均中心包回。 [入口](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pymol/editing.py#L274) · [平均实现](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer3/Executive.cpp#L6194) · [PBC](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer2/ObjectMolecule3.cpp#L83)
+
+实际对照使用本机 PyMOL 3.1.0 Open-Source（构建日期 2026-03-25）。51 组普通坐标覆盖 passes=1/2、window=3/4/5、ends=0/1/2/3、cutoff=-1/2 和正逆帧区间；16 组含 PBC 的三原子七帧用例覆盖正交／三斜晶胞、整组选区／部分选区和全部端点模式。将实际 `cmd.smooth` 输出作为[仓库数值样本](../../../crates/axmol-app/src/smooth/pymol-3.1-golden.txt)，测试容差分别为 1e-5 Å 和 2e-5 Å。AXMol 使用 f64 运算。多对象按各自范围和晶胞处理，区别于参考源码只对首个对象执行 PBC；不声称覆盖任意晶体对称操作、状态矩阵、任意缺帧布局或无限大轨迹。 [回归](../../../crates/axmol-app/src/smooth/tests.rs)
+
+<a id="auto-secondary-structure"></a>
+
+## 无文件注释时的自动二级结构赋值
+
+2026-12-07 只读核查 PyMOL `580fce6523f51860661a26d502c1883d53c20535`（3.2.0a），所涉源码无本地改动。`auto_dss` 默认启用；对象加入时，对只有一个坐标状态的分子调用保留既有注释的自动赋值。`dss` 结合主链几何、氢键、连续螺旋和 β 配对规则。氢键候选通过空间索引枚举局部邻域，再计算 φ/ψ 和相邻残基模式；这说明它可以直接从坐标快速赋值，无需下载预测模型。缺少完整 N、Cα、C、O 的残基跳过。其帮助明确说明结果与标准 DSSP 可能不同，不把两者当作同一算法。 [默认设置](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer1/SettingInfo.h#L412) · [加载触发](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer3/Executive.cpp#L14880) · [dss 帮助](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pymol/editing.py#L1772) · [赋值与邻域搜索](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer3/Selector.cpp#L1597)
+
+AXMol 已有内置 Rust DSSP：以双精度 Å 坐标和虚拟酰胺 H 计算主链氢键能，使用 −0.5 kcal/mol 阈值和 9 Å Cα 空间网格筛选，再识别螺旋、β 桥、β 链、turn、bend 和 PPII。既有 1CRN、1UBQ、1TTA、1FHA 的 546 个逐残基原码及 104 个 β 配对对照固定为 DSSP 4.6.1，本轮复跑通过。保留此算法，修复自动调度只处理活动对象、焦点变化丢弃有效结果的问题；所有可见对象按各自当前帧计算，活动对象优先，非活动隐藏对象延后。最多一个在途任务，每个来源只缓存最近一次结果；换帧、坐标修改、记录替换和删除按对象身份与不可变坐标快照拒收旧结果。会话重开重新派生，脚本及 PNG 等待所需对象完成。 [DSSP 4.6.1 算法来源](https://github.com/PDB-REDO/dssp/blob/v4.6.1/libdssp/src/dssp.cpp) · [已有科学对照](../../../crates/axmol-app/tests/fixtures/dssp/README.md) · [调度回归](../../../crates/axmol-app/src/dssp_job/tests.rs)
+
+计算耗时实测使用 Apple M4、macOS 15.7.7 arm64、Rust 1.99.0、Cargo Release 的 app `opt-level=2`。从仓库 PDB 样本删去 HELIX/SHEET，导入后先热身 3 次，再测量 21 次纯赋值调用；不含文件读取、线程调度、几何生成和出图时间。
+
+| 样本 | 原子数 | 赋值残基数 | 中位耗时 | 最小–最大 |
+| --- | --- | --- | --- | --- |
+| 1CRN | 327 | 46 | 0.180 ms | 0.172–0.300 ms |
+| 1TII | 5,684 | 712 | 1.981 ms | 1.499–3.086 ms |
+
+复跑：`CARGO_INCREMENTAL=0 cargo test --locked --release -p axmol-app --lib --no-default-features benchmark_unannotated_proteins -- --ignored --nocapture`。这是现有算法在两个样本上的实测，不是调度修改的算法加速比，也不外推到任意大体系或轨迹帧率。另用已安装的 PyMOL 3.1.0 实际加载相同无注释样本，确认自动产生 H/S/L：1CRN 为 20/6/20，1TII 为 231/211/270；不要求 AXMol 的 DSSP 原码与这些启发式标签一致。
+
+Apple M4 Metal 的两项原生窗口回归通过：切换双帧后重新赋值并更新 PNG；双无注释蛋白在会话重开后各赋值 46 个残基，1000 × 800 cartoon PNG 与保存前逐像素一致。缺失主链、仅 Cα、断链和非周期坐标的适用限制沿用已有 DSSP 约定；本轮不增加 Cα 几何猜测或周期镜像赋值。 [桌面用法](../../user-guide/desktop-commands.md#按帧计算蛋白二级结构) · [原生窗口回归](../../../crates/axmol-app/tests/viewport_export.rs)
+
+
+## 大轨迹 smooth 的有界存储
+
+2026-12-07 只读核对 PyMOL `580fce6523f51860661a26d502c1883d53c20535` 的 `ExecutiveSmooth`：坐标缓冲按全部选中原子 × 状态 × 3 分配，`coord1` 复制 `coord0`，另有两份原子／状态标记。其 OpenMP 帧循环不改变整段坐标常驻的前提。326,525 × 1001 的一份 float32 XYZ 约 3.65 GiB；按源码类型估计，两份坐标与两份 int32 标记的临时空间约 9.74 GiB，不包含源对象及其他开销。这是静态计算，未运行该大样本的 PyMOL 性能测试。 [固定源码](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer3/Executive.cpp#L6194)
+
+采用 [MDTraj iterload](https://mdtraj.readthedocs.io/en/latest/api/generated/mdtraj.iterload.html) 的分块读取思路，以及 [MDAnalysis 2.9.0](https://userguide.mdanalysis.org/2.9.0/reading_and_writing.html) 区分逐帧读取与显式 MemoryReader 的存储边界；未引入这两个工具为依赖。AXMol 仍执行已验过的 PyMOL 窗口平均，128 MiB 平滑缓存与既有索引读取缓存均独立于总帧数。PBC 展开和包回分别顺序遍历，平均轮次读旧文件写新文件，保留 f64 坐标、缺失状态、标量、晶胞和时间。67 组既有 PyMOL 对照现在同时核对流式路径与内存路径，逐帧结果完全相同。 [实现](../../../crates/axmol-app/src/smooth/streaming.rs) · [磁盘契约](../../../crates/axmol-io/src/coordinate_store.rs) · [参数](../../user-guide/desktop-commands.md#轨迹播放与-smooth)
+
+真实大样本、耗时、RSS、输出大小及导出失败范围记录于[研究记录](../../project-implementation-tracker/research.md#2026-12-07-大轨迹-smooth-的内存与结果存储)。可复跑 `cargo build --locked --release -p axmol-app --example smooth_trajectory` 后，用 `/usr/bin/time -l target/release/examples/smooth_trajectory topology.gro trajectory.xtc` 测量。测试环境为 Apple M4、macOS 15.7.7 arm64、Rust 1.99.0，Cargo Release 的 app opt-level=2；临时目录在同一外置卷，通过 `AXMOL_SCRATCH_DIR` 指定。两次运行含其他测试／原生窗口的并发负载，不提供泛化帧率或加速结论。

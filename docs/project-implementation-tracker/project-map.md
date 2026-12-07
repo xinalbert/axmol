@@ -78,13 +78,19 @@
 | `crates/axmol-app/src/desktop_scene.rs` | 桌面对象管理 | Document 对象和实例、追加、焦点、拾取归属 | 每个源文件的当前 record、帧和视图状态 |
 | `crates/axmol-app/src/object_tree.rs`、`object_panel.rs`、`object_panel/display.rs` | 桌面对象树与行菜单 | 对象、当前及命名选区的 A/S/H/L/C，取景和管理、显隐、标签与配色 | 命名选区操作直接使用保存成员，保留当前点选。整对象 Surface 开关与标签显隐随会话保存，批量操作支持场景撤销 |
 | `crates/axmol-app/src/object_panel/status.rs` | 右下角视口状态 | Mouse、拾取粒度、帧与播放、任务提示 | 控件沿用命令，右栏收起时任务提示移到视口底部 |
+| `crates/axmol-app/src/color_input.rs` | 公共颜色编辑组件 | HEX、0–255 RGB、图形取色器、命名色卡及背景存储转换 | C 菜单、背景、表面及标签三类颜色共用；草稿应用时提交命令 |
+| `crates/axmol-app/src/object_panel/colors.rs` | C 菜单的自定义颜色窗口 | 对象、组、全部、当前与命名选区的范围绑定 | 复用公共组件及类型化着色；保留当前点选 |
 | `crates/axmol-app/src/selection_ui.rs` | 桌面当前选区 | 按稳定身份点选、跨对象 `sele` 表达式、计数与高亮 | 每个来源独立保存当前记录的选中原子，右栏与控制台共用命令 |
 | `crates/axmol-app/src/selection_ui.rs`、`saved_selection.rs`、`session/selections.rs` | 桌面场景选择与原子标签 | 表达式和点选共用命名快照，按来源与记录恢复 | Document 空间求值、1.22 与 1.23 会话、拓扑编辑后的身份映射 |
 | `crates/axmol-app/src/labels.rs`、`labels/command.rs`、`labels/expression.rs` | 视口标签 | `label`、对象名称、残基、链和原子表达式 | 复用对象树与选区设置，自定义文本在命令执行时取值 |
 | `crates/axmol-app/src/graph_view.rs` | 二维分子图和三维视口切换 | `open_smiles`、`open_inchi`、`graph`、PNG 导出 | 使用后台导入结果绘图，保留来源和当前记录 |
 | `crates/axmol-app/src/sequence_panel.rs`、`sequence_panel/fasta.rs` | 视口上方可调高度的序列面板 | 结构链、残基编号、鼠标选区、FASTA 参考记录、`sequence` 命令 | 按稳定残基身份更新共用选区，FASTA 支持切换记录和折行 |
-| `crates/axmol-app/src/playback.rs` | 轨迹播放与预读 | `Playback`、`play`、`pause`、单个在途读帧 | 播放速率、暂停和切换后的结果失效 |
-| `crates/axmol-app/src/dssp_job.rs` | 桌面 DSSP 计算调度 | 自动判定、`dssp auto\|on\|file\|list`、帧匹配和取消 | 当前帧结果和文件来源切换 |
+| `crates/axmol-app/src/playback.rs` | 轨迹及内嵌多帧播放 | `Playback`、`play`、`pause`、单个在途读帧 | 按统一帧入口读取权威坐标，暂停或切换后废弃过期结果 |
+| `crates/axmol-app/src/smooth.rs`、`smooth/pbc.rs`、`smooth/streaming.rs`、`trajectory_smooth.rs` | PyMOL 式坐标窗口平均 | `SmoothOptions`、`smooth_structure`、`smooth` 类型化命令及场景撤销 | 同拓扑帧替换、PBC、有界缓存、后台取消／提交及磁盘撤销 |
+| `crates/axmol-io/src/coordinate_store.rs`、`crates/axmol-app/src/session/trajectory/coordinates.rs` | 无损磁盘坐标与会话附属文件 | `CoordinateStore`、`CoordinateStoreWriter`、1.26 外链坐标 | 私有临时文件、逐帧读取、删减投影及 SHA-256 恢复 |
+| `crates/axmol-app/src/dssp_job.rs`、`dssp_job/tests.rs` | 桌面 DSSP 计算调度 | 自动判定、`dssp auto\|on\|file\|list`、帧匹配和取消 | 单个在途计算覆盖活动及其余可见对象，结果按源缓存；切焦点不失效 |
+| `crates/axmol-app/src/deletion.rs`、`deletion/` | 对象与选区删除、全帧原子删减 | `remove`、`delete`、A 菜单、批量提交与历史交换 | 同步原子身份、显示、选区、标签与测量，保留未涉及对象 |
+| `crates/axmol-io/src/trajectory/projection.rs` | 索引轨迹的固定原子投影 | 删除映射组合、按需解码、外链恢复验证 | 保留原始轨迹和索引，逐帧裁剪坐标与属性 |
 | `crates/axmol-app/src/export_structure.rs` | 桌面结构导出命令 | `export_structure`、`--selected`、`--frame`、`--all-frames` | 活动记录、原子选择和用户帧号 |
 | `crates/axmol-app/src/measurement.rs`、`measurement/scene.rs` | 距离、夹角和二面角 | 各对象活动帧的双精度坐标、顺序拾取、视口标注 | 原子槽位及跨对象端点的来源、记录与原子身份 |
 | `crates/axmol-app/src/view_edit.rs` | 桌面视图编辑与撤销 | 全局表示、局部掩码、命名测量 | GUI 与控制台共用有界历史 |
@@ -134,7 +140,7 @@
 ## 刷新规则
 
 - 刷新触发：源码入口、crate 路径、skill 路由或文档位置发生变化。
-- 最近依据：2026-12-07 增加命名选区、原子标签及 1.22 会话。 [当前进度](current.md)
+- 最近依据：2026-12-07 增加命名选区行菜单、save 后缀分派、轨迹坐标 smooth、多对象自动 DSSP、轨迹全帧删减／删除菜单和 C 菜单自定义颜色窗口。 [当前进度](current.md)
 
 ## 最后更新时间
 

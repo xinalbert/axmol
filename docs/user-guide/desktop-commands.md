@@ -89,7 +89,7 @@ macOS 在屏幕顶部显示 AXMol 菜单，Windows 在 AXMol 窗口顶部显示�
 
 **Objects** 位于 3D 视口右侧。点击对象名称切换活动对象，点击组名称或 `+`、`-` 展开和折叠。拖到组名可移入该组，拖到行间可排序。窄窗口会自动收起右栏，为视口留出空间。
 
-对象树底部固定显示鼠标模式、拖动手势、**Pick** 拾取粒度和活动对象的帧号。多帧结构可用帧号两侧的箭头切换。已绑定可播放的轨迹时，这里也有播放、暂停和 FPS。导入与表面准备期间会显示进度状态和 **Cancel**。右栏收起时，任务提示移到视口底部，鼠标模式仍可通过 **View → Mouse Mode** 切换。
+对象树底部固定显示鼠标模式、拖动手势、**Pick** 拾取粒度和活动对象的帧号。多帧结构可用帧号两侧的箭头切换。已绑定可播放的轨迹时，这里也有播放、暂停、FPS。导入与表面准备期间会显示进度状态和 **Cancel**。右栏收起时，任务提示移到视口底部，鼠标模式仍可通过 **View → Mouse Mode** 切换。
 
 | 菜单 | 操作 |
 | --- | --- |
@@ -97,7 +97,7 @@ macOS 在屏幕顶部显示 AXMol 菜单，Windows 在 AXMol 窗口顶部显示�
 | **S** | 显示一种表示，包括 Surface，或恢复标签、氢原子和水。 |
 | **H** | 隐藏一种表示、标签、氢原子或水。**Everything** 一次隐藏目标的全部表示和标签，**Hide object** 或 **Hide group** 控制整行有效显隐。 |
 | **L** | 选择标签内容或清除标签。对象或组的 **Label style…** 打开样式窗口，可调字体、文字颜色、引线和偏移。 |
-| **C** | 按元素或链着色，也可选择固定颜色。 |
+| **C** | 按元素或链着色，也可选择固定颜色。**Custom color / cards…** 支持 HEX、RGB、取色器和色卡。 |
 
 桌面命令框和启动参数 `--run` 使用同一套命令。输入 `help scene` 查看完整用法。`scene list` 同时列出组和对象的节点 ID、层级、有效显隐状态及活动对象。每个载入的来源对应一个对象节点，切换来源内的 record 或 frame 时节点 ID 保持不变。旧命令 `objects` 和 `object` 继续使用 Document 对象 ID。
 
@@ -140,6 +140,36 @@ cargo run --locked -p axmol-app -- \
 ```
 
 组关系、顺序、节点 ID、显隐、配色、表示及对象的标签内容和样式保存在 `.axmol` 会话。用 `open_session comparison.axmol` 或下次启动时用 `--open comparison.axmol` 恢复。 [会话格式](../benchmark-grounded-method-research/rust-molecular-viewer/session-format.md)
+
+### 公共颜色输入与色卡
+
+所有可配置颜色使用同一个编辑组件：
+
+| 入口 | 作用范围 |
+| --- | --- |
+| 对象、组、`all`、`(sele)` 或命名选区的 **C → Custom color / cards…** | 对应行的原子颜色 |
+| **Appearance → Background** | 视口预览背景 |
+| 表示面板的 **Surface color** | 活动对象的统一表面颜色；**Use atom colors** 恢复原子配色 |
+| **L → Label style…** 中的 **Text color**、**Background color**、**Line color** | 标签文字、底色和引线 |
+
+HEX 可输入 `#3399CC`、`#39C` 或 `0x3399CC`，编辑窗口内也接受不带前缀的十六进制。RGB 输入三个 0–255 整数；点击 **Pick color** 右边的色块打开图形取色器。**Color cards** 提供 Classic、Pastel、Dark 和全部命名颜色，并可按名称筛选。
+
+窗口内先编辑颜色草稿，点 **Apply color** 提交一次命令；**Cancel** 或关闭窗口放弃草稿。无效 HEX 显示错误并禁用应用。修改支持回显、撤销／重做和 `.axmol` 会话保存。命名选区着色保留当前 `(sele)`。
+
+```text
+color #3399CC, #2
+color #39C, pocket
+color rgb(51,153,204), sele
+color rgb(51,153,204), all
+set surface_color, #3399CC, #2
+set label_color, rgb(51,153,204), #2
+label style background #123456, #2
+label style line-color rgb(102,204,153), #2
+background #203040
+set bg_rgb, rgb(32,48,64)
+```
+
+各入口的 HEX 与 `rgb(...)` 都使用 sRGB，转换后得到同一颜色；命名颜色也共用同一调色板。原有原子、表面和标签的 0–1 RGB 保持线性语义，背景的旧数值命令及会话数据保持原有存储约定。背景快捷按钮 **dark** 保留原来的深色背景；`background slate` 现在与其他入口的命名色 slate 一致。Rust／Python 的共享 `Color::parse` 同样支持 HEX 和 `rgb(...)`；透明度继续由表示设置控制。
 
 ## 标签
 
@@ -185,7 +215,24 @@ label resi 200, ""
 
 也可选中原子后直接输入 `move 1 0 0`，沿结构 X 轴平移 1 Å。三个参数分别为 X、Y、Z 位移，支持小数和负数。输入 `help move` 查看用法。跨对象选区可通过拖动分别移动，每次只编辑被拖动的对象。轨迹外链和 PDBQT 的编辑限制同下。
 
-`scene delete ID` 删除 `scene list` 中指定的对象节点及其所有记录。单记录对象也可用 `ax delete object OBJECT` 按名称删除。无参数的 `delete` 或 `remove` 清空整个场景。
+对象和组的 **A** 菜单提供 **Remove waters**、**Remove hydrogens** 和删除对象。选区的 **A** 菜单区分删除成员原子和删除选区定义；对象树底部的 **all → A** 提供 **Delete selections** 和 **Delete everything**。菜单操作均回显可复制的命令。
+
+```text
+remove solvent
+remove hydro, #2
+remove sele
+remove pocket
+delete pocket
+delete selections
+delete #2
+delete everything
+undo
+redo
+```
+
+`remove EXPR [, TARGET]` 删除表达式匹配的原子。默认覆盖各对象当前显示的记录，包括隐藏对象；`TARGET` 可限定为 `active`、`#ID`、对象名或组名。`solvent` 匹配水残基，`hydro` 匹配氢原子。`delete NAME` 优先删除同名选区定义，删除对象可用 `#ID` 消除歧义。`delete selections` 清除全部选区定义和当前高亮，保留分子；`delete sele` 只清除当前选区。`delete all` 与 `delete everything` 清空对象、组、选区及关联测量。`scene delete ID` 也支持删除组及其子对象。为兼容旧命令，无参数的 `delete` 或 `remove` 仍清空场景。
+
+删除原子会同步裁剪该记录的所有帧、键、显示属性、选区和原子标签，移除端点已删除的测量。XTC、TRR、DCD、NetCDF、MDCRD 保持按需读取，通过固定的原子索引映射适配每帧；重复删减组合映射，原轨迹文件保持原样。删空记录时关闭该记录，删空最后一个记录时关闭对象。各目标先全部验证再提交，支持既有 32 MiB 历史预算内的撤销与重做；超出历史预算会提示且无法撤销。标准格式导出写出当前帧的删减结果；普通 `.axmol` 内嵌所有帧，链接 XTC 会话保存映射与原始绑定信息。PDBQT 扭转树记录暂不支持部分原子删除。
 
 以下命令假设已载入名为 `sample` 的结构。对象名或选择表达式包含空格时用引号包围。
 
@@ -203,7 +250,7 @@ ax residue delete sample --selection "chain B and resi 101"
 
 选择限定在指定对象内，可用表达式、命名选区或当前选区 `sele`。新增原子和残基改名分别要求匹配一个残基，`atom set` 要求匹配一个原子。删除可匹配多个成员，同步移除连接到已删除原子的键。删除残基最后一个原子也会移除该残基。删除整个对象请用 `scene delete ID`。
 
-坐标使用 Å。新增原子和残基要求单帧记录，新增残基时可创建目标链。多帧记录共用拓扑，名称、元素、连接和删除操作都作用于该拓扑。坐标修改只作用于当前帧。带外部轨迹的记录及 PDBQT 暂不支持编辑。MOL2、PQR 和带力场类型的拓扑暂不支持新增原子。新增原子初始没有显式键，残基改名只更新名称。
+坐标使用 Å。新增原子和残基要求单帧记录，新增残基时可创建目标链。多帧记录共用拓扑，名称、元素、连接和删除操作都作用于该拓扑。坐标修改只作用于当前帧。带外部轨迹的记录只支持原子／残基删除，其余结构编辑及 PDBQT 编辑暂不支持。MOL2、PQR 和带力场类型的拓扑暂不支持新增原子。新增原子初始没有显式键，残基改名只更新名称。
 
 `bond` 在指定对象中要求恰好选中两个原子，支持 `single`、`double`、`triple` 和 `aromatic`。设置键级和删除均可作用于当前帧的距离推断键。删除保留两个原子，并阻止同一记录重新推断这条键。已有外部力场拓扑的记录不支持成键编辑。
 
@@ -381,7 +428,7 @@ help set surface_color
 
 ## 视口光照与背景
 
-从 **View → Appearance** 打开实时调节浮窗。没有原生菜单时，入口是 **Panels → Appearance**。浮窗可移动，可与场景设置同时打开。选择预设、拖动光照滑块或调整背景色时，视口即时更新。控制台和启动参数 `--run` 可调同一组设置，已打开的浮窗会同步显示当前值。
+从 **View → Appearance** 打开实时调节浮窗。没有原生菜单时，入口是 **Panels → Appearance**。浮窗可移动，可与场景设置同时打开。选择预设或拖动光照滑块时，视口即时更新；背景颜色在公共颜色窗口点击 **Apply color** 后生效。控制台和启动参数 `--run` 可调同一组设置，已打开的浮窗会同步显示当前值。
 
 新窗口默认使用 **soft** 柔光，提高环境光并关闭镜面高光，保留 cartoon 螺旋和 β 折叠的表面明暗。
 
@@ -391,10 +438,61 @@ help set surface_color
 | 切换光照 | `lighting soft` 使用柔光，`lighting classic` 恢复原有高光，`lighting flat` 使用均匀的环境光。 |
 | 查询当前光照 | `lighting` |
 | 微调光照 | `set ambient 0.65`、`set direct 0.35`、`set reflect 0.45`、`set specular 0.15`、`set shininess 32`。镜面强度由 `specular` 调整，光斑集中程度由 `shininess` 调整。 |
-| 设置背景 | `background slate`、`background white`、`background #203040`、`background 0.12 0.18 0.24`。RGB 三个数值的范围为 0–1。 |
+| 设置背景 | `background white`、`background #203040`、`background rgb(32,48,64)`、`background 0.12 0.18 0.24`。显式 `rgb(...)` 为 0–255，旧数值写法为 0–1。 |
 | 查询当前背景 | `background` |
 
 光照影响预览和分子 PNG。背景色用于 AXMol 窗口预览，两项设置随 `.axmol` 会话保存。输入 `help appearance` 可查看速查，按 Tab 可补全窗口开关及光照和背景参数。
+
+## 轨迹播放与 Smooth
+
+多帧结构和绑定的 XTC、TRR、DCD、AMBER NetCDF、ASCII 轨迹可用 `play [FPS]` 顺序播放，默认 10 FPS，范围 1–60。播放到末帧停止，再次播放从首帧开始；`pause [FRAME]` 暂停并可指定一基帧号。右栏底部提供播放、暂停和 FPS。
+
+`smooth` 对选中原子的多帧坐标执行窗口平均，写回当前会话的坐标。先执行命令，再播放即可使用处理结果，也可继续测量和导出。`undo` 恢复处理前坐标，`redo` 重做；原始磁盘轨迹文件不被改写。每次重复执行 `smooth` 都基于当前坐标继续平均。
+
+```text
+smooth
+smooth all, 2, 5
+smooth chosen, 1, 5, 10, 100, 1, cutoff=2.0, pbc=1
+play 10
+pause
+undo
+```
+
+语法：`smooth [selection [, passes [, window [, first [, last [, ends]]]]]] [, quiet=1, cutoff=-1, pbc=1]`。参数可按顺序填写，留空保留默认；也可使用 `参数=值`，位置参数应放在具名参数之前。`help smooth` 显示帮助。
+
+| 参数 | 默认值 | 含义 |
+| --- | --- | --- |
+| selection | all | 当前显示记录中的原子，支持命名选区及 `object NAME` |
+| passes | 1 | 平均次数；0 不修改 |
+| window | 5 | 窗口大小，至少为 2。沿用 PyMOL 的前后各 `floor(window/2)` 帧；偶数值实际取 `window+1` 个样本 |
+| first / last | 1 / 0 | 一基、包含边界的帧区间；last=0 到末帧，逆序端点会交换 |
+| ends | 0 | 0 保留首尾帧；1 连端点一起平均；2 保留两端半窗口；3 循环平均。边界不足时，0/1 重复端点作为加权窗口 |
+| cutoff | -1 | 正值为相邻样本移动阈值（Å），遇到跳跃时延续该侧位置；非正值不限制 |
+| pbc | 1 | 有晶胞时先按成键分子中心展开周期边界，再平均并重新包回；无晶胞时不处理 |
+| quiet | 1 | 0 输出成功处理的对象数 |
+
+缺失坐标不参与平均，缺失原子不会凭空出现。PBC 的整分子平移可影响选区外原子和帧；多对象各用自己的晶胞、成键关系和帧区间。原子身份、存在掩码、晶胞、时间及标量属性保留。小记录处理后使用内嵌坐标；大记录使用可按帧读取的无损磁盘坐标，播放、测量和导出都读取同一处理结果。
+
+大索引轨迹在后台逐帧处理，`jobs` 查看进度，`jobs cancel` 取消。完成前保留当前坐标，全部目标成功后一次提交；处理途中更换目标坐标会丢弃旧任务结果。移除了大索引轨迹的 32 MiB 完整记录限制和一亿次采样限制，撤销通过共享磁盘结果实现。内嵌原始数据的撤销仍受 32 MiB 合计预算约束；PDBQT 扭转树暂不支持。
+
+磁盘坐标保留 f64 精度，每份结果最多 64 GiB；计算一般同时保留上一轮和新一轮文件，需要足够空闲磁盘。临时文件在相应坐标和撤销记录全部释放后删除。默认使用系统临时目录，可在启动前设置 `AXMOL_SCRATCH_DIR` 指定现有可写目录。
+
+大 XTC 平滑后用 `save_session --external-xtc "work.axmol"` 保存关联会话：除原始 XTC 外，同目录生成 `.axcoords` 无损坐标文件。移动或归档时保留这三类文件及其相对路径；重开会核对 SHA-256。关联会话的拓扑及显示元数据上限为 512 MiB，普通内嵌会话仍有 128 MiB 载荷限制。通用结构导出沿用各格式的来源字段要求，GRO 来源目前无法直接写成 PDB/mmCIF。
+
+## 保存结构、会话与压缩
+
+`save PATH` 根据扩展名选择格式。`.pdb` / `.ent`、`.cif` / `.mmcif`、`.mol2`、`.mol` 和 `.sdf` 写出活动结构当前帧的标准文本，只有显式使用 `.gz`（如 `model.pdb.gz`）才 gzip 压缩。`.axmol` 使用 AXMol 压缩会话容器，保留场景与视图状态。`.png` 保存分子图像，省略路径时默认 `axmol_view.png`。
+
+```text
+save model.pdb
+save model.cif
+save ligand.mol
+save model.pdb.gz
+save work.axmol
+save figure.png
+```
+
+结构写出沿用各格式的字段和来源约束；不支持的格式或字段会报告错误并保留原文件。需要选择或指定帧时使用 `export_structure --selected --frame 2 model.pdb`，需要链接外部 XTC 时用 `save_session --external-xtc work.axmol`。`png PATH.png` 和 **Save Viewport PNG** 只接受 `.png`，尺寸选项也只适用于 PNG。
 
 ## 从结构到 PNG
 
@@ -441,20 +539,20 @@ save "crambin 1200.png" --width 1200 --height 900
 
 结构文件、拖放、会话、GROMACS 配套文件、粘贴文本和轨迹索引在后台处理。导入期间仍可操作已显示的场景，成功后才更新场景。导入队列最多有 16 项。一次拖入多个结构时，第一个成功打开的结构替换场景，之后的结构追加。
 
-分子表面的 CPU 准备在后台执行。切帧、隐藏或修改表面几何参数会让旧计算失效。计算或导入期间，右下角的视口状态区显示进度和 **Cancel** 按钮。
+分子表面的 CPU 准备和大轨迹 smooth 在后台执行。切帧、隐藏或修改表面几何参数会让旧表面计算失效。计算或导入期间，右下角的视口状态区显示进度和 **Cancel** 按钮。
 
 | 操作 | 命令 |
 | --- | --- |
-| 查看待处理的导入数与分子表面状态 | `jobs` |
-| 清除待导入文件，取消在途导入和未完成的分子表面 | `jobs cancel` |
+| 查看待处理的导入数、分子表面及 smooth 状态 | `jobs` |
+| 清除待导入文件，取消在途导入、分子表面和 smooth | `jobs cancel` |
 
-取消保留已显示的结构和已生成的表面。后台工作在读取、扫描或计算的检查点停止。要重建取消的表面，可先运行 `hide surface`，再运行 `show surface`。
+取消保留已显示的结构和已生成的表面，未完成的 smooth 不提交坐标。后台工作在读取、扫描或计算的检查点停止。要重建取消的表面，可先运行 `hide surface`，再运行 `show surface`。
 
-`--run` 会等前一条导入或附件命令完成再执行下一条命令。PNG 导出会等当前分子表面完成，并在写出后继续执行后续脚本命令。
+`--run` 会等前一条导入、附件或 smooth 命令完成再执行下一条命令。PNG 导出会等当前分子表面和所需二级结构计算完成，并在写出后继续执行后续脚本命令。
 
 ## 常用控制台命令
 
-`open` 和 `append` 支持带空格的双引号路径，例如 `open "my structures/1crn.pdb"`。`save` 与 `png` 使用不带空格的文件名。相对路径以启动 AXMol 时的工作目录为基准。
+`open`、`append`、`save` 与 `png` 支持带空格的双引号路径，例如 `open "my structures/1crn.pdb"`。相对路径以启动 AXMol 时的工作目录为基准。
 
 | 操作 | 命令 | 行为 |
 | --- | --- | --- |
@@ -465,7 +563,7 @@ save "crambin 1200.png" --width 1200 --height 900
 | 表示与颜色 | `show sticks, ligand`、`hide everything`、`color cyan` | 可给表示指定表达式。`color cyan` 应用于当前选区，空选区时应用到整个活动结构。 |
 | 测量 | `dist 0 1`、`measure bend angle 0 1 2`、`measure gap distance #1:0 #2:0` | 索引从 0 起计。距离以 Å 显示，角度以度显示。用 `help measure` 查看点选和撤销命令。 |
 | 轨迹 | `attach_xtc "trajectory.xtc"`、`play 12`、`pause` | 先加载与轨迹原子顺序一致的 GRO、PDB 或配套拓扑。 [其他轨迹与支持范围](../benchmark-grounded-method-research/rust-molecular-viewer/implementation-plan.md#file-format-expansion) |
-| 结构与会话 | `export_structure model.pdb`、`save_session "work.axmol"`、`open_session "work.axmol"` | 分别写出活动结构、保存工作状态、恢复会话。 [会话格式与限制](../benchmark-grounded-method-research/rust-molecular-viewer/session-format.md) |
+| 结构与会话 | `save model.pdb`、`save "work.axmol"`、`open_session "work.axmol"` | `save` 按后缀写出结构或保存会话，`export_structure` 与 `save_session` 保留原有用途。 [保存格式与压缩](#保存结构会话与压缩) |
 | 投影、视角与 PNG | `projection orthographic`、`projection perspective`、`view top`、`save molecule.png` | 切换投影或视角，并保存当前分子视口。 |
 
 先把源结构拖入 AXMol，再拖入轨迹，轨迹会绑定到活动对象。把一个结构和对应轨迹一起拖入时，AXMol 先加载结构。同一场景有多个对象时，先在对象树点选目标。也可以用 **File → Open…** 加载结构，再用 **File → Attach Trajectory…** 选择轨迹。
@@ -587,13 +685,15 @@ CHARMM PSF 可配 `.pdb`、`.ent` 或未压缩的 `.dcd`。PDB 同时核对原�
 
 ## 按帧计算蛋白二级结构
 
-场景面板的 **Secondary structure** 默认设为 **Auto**。有二级结构注释的记录使用文件注释。蛋白记录缺少注释时，AXMol 使用内置 Rust DSSP 在后台计算活动帧，切帧时自动更新。可用 `dssp on` 强制计算，`dssp file` 仅使用文件注释，或 `dssp auto` 恢复自动模式。
+场景面板的 **Secondary structure** 默认设为 **Auto**。有二级结构注释的记录使用文件注释。蛋白记录缺少注释时，AXMol 使用内置 Rust DSSP 在后台计算该对象的当前帧，切帧时自动更新。活动对象优先，其他可见对象随后计算，切换焦点会保留各对象的有效结果；隐藏的非活动对象延后计算。可用 `dssp on` 强制计算，`dssp file` 仅使用文件注释，或 `dssp auto` 恢复自动模式。
 
 `dssp list` 显示残基的 DSSP 原码。`coil` 是有效的空白状态，`missing backbone` 表示缺少计算所需的主链原子 N、Cα、C 或 O。
 
 内置计算无需安装 `mkdssp` 或设置 `AXMOL_MKDSSP`。计算失败时，日志显示诊断，cartoon 使用可用的文件注释或主链轨迹。
 
-脚本会等活动帧计算完成。用 `--run 'dssp list'` 或 `--run 'save molecule.png'` 可查看赋值或导出当前 cartoon。手动选择的模式随当前载入源生效，打开结构或会话时采用自动模式。
+脚本和 PNG 导出会等活动对象及其他可见对象的计算完成。用 `--run 'dssp list'` 查看活动对象的赋值，或 `--run 'save molecule.png'` 导出当前场景的 cartoon。手动选择的模式随当前载入源生效，打开结构或会话时采用自动模式。
+
+识别依据是主链氢键和几何关系，无需序列预测或网络查询。只有 Cα 的轨迹不能提供完整的 DSSP 输入；缺主链原子会显示为 `missing backbone`。AXMol 使用 DSSP 4.6.1 的规则，PyMOL `dss` 另有偏向 cartoon 外观的几何判据，因此两者在螺旋或折叠边缘的赋值可能不同。 [方法及实测范围](../benchmark-grounded-method-research/rust-molecular-viewer/source-tracking.md#auto-secondary-structure)
 
 ## 常用启动参数
 

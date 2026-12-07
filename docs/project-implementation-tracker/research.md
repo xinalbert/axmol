@@ -260,3 +260,40 @@
 - 关键结论：该菜单包含清除、残基、链及多种原子属性标签，包括单字母残基码、B-factor、占有率、范德华半径和原子编号。
 - 对实施计划的影响：AXMol 在对象或组和 `(sele)` 上添加基于已导入拓扑与当前帧的预设，以稳定身份合并残基与链标签。
 - 未解决问题：segment 标签和 PyMOL 标签表达式不在当前实现范围。
+
+## 2026-12-07 无注释蛋白的自动二级结构
+
+- 时间：2026-12-07 15:46 +0800
+- 检索问题：PyMOL 如何在 PDB 没有 HELIX/SHEET 时快速识别二级结构，AXMol 是否需要另写算法。
+- 检索原因：用户要求核查方法并实施有依据的改进。
+- 来源列表：PyMOL 固定提交 `580fce6523f51860661a26d502c1883d53c20535` 的 [dss 帮助](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pymol/editing.py#L1772)、[加载触发](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer3/Executive.cpp#L14880) 及 [SelectorAssignSS](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer3/Selector.cpp#L1597)；[DSSP 4.6.1](https://github.com/PDB-REDO/dssp/blob/v4.6.1/libdssp/src/dssp.cpp)。
+- 关键结论：PyMOL 默认对单状态分子自动调用结合主链几何和氢键的启发式赋值，空间索引缩小候选范围。其帮助说明与 DSSP 结果可能不同。AXMol 已有经过 546 个残基和 104 个 β 配对验证的 Rust DSSP，Release 实测无注释 1TII 的 712 个残基中位计算时间为 1.981 ms；不足之处是自动调度只覆盖活动对象。
+- 对实施计划的影响：保留已验证算法，完成 DSSP-AUTO 的可见对象调度、按对象接收、焦点切换缓存复用与过期结果拒收；脚本和出图等待全部所需赋值。 [方法、实测条件与回归](../benchmark-grounded-method-research/rust-molecular-viewer/source-tracking.md#auto-secondary-structure)
+- 未解决问题：仅 Cα 或缺失主链不执行几何猜测，不使用周期镜像，不承诺与 PyMOL 启发式标签完全一致；两个样本的核函数耗时不代表任意体系的完整加载时间或轨迹播放帧率。
+
+
+## 2026-12-07 A 菜单与轨迹原子删除
+
+- 时间：2026-12-07 16:44 +0800
+- 检索问题：去水、删除选区与清空场景应采用什么命令语义，外部轨迹如何保留一致的原子顺序。
+- 检索原因：用户要求补齐常用 A 操作并自动适配分子删减后的轨迹。
+- 来源列表：本地 PyMOL 固定提交 `580fce6523f51860661a26d502c1883d53c20535` 的 [all_action](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pymol/menu.py#L1497)、[mol_action](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pymol/menu.py#L1248) 及 AXMol 既有索引轨迹实现。
+- 关键结论：原子 remove 与对象／选区定义 delete 分开；全局 A 菜单提供去水、删除选区与删除全部。AXMol 可组合保留原子槽映射，在原始轨迹索引解码后逐帧裁剪，无需改写原文件或预先物化全部帧。
+- 对实施计划的影响：实施 ACTION-DELETE，增加类型化命令、对象／选区／全局菜单、批量提交、历史交换和链接 XTC 投影会话 1.25。五种索引格式逐帧坐标、晶胞和时间对照通过，Apple M4 Metal 验证处理后播放与恢复出图。
+- 未解决问题：仍须解码原始完整帧；不重参数化力场；PDBQT 扭转树暂不支持部分删除。32 MiB 历史预算以上的删除会提示无法撤销。
+
+
+## 2026-12-07 大轨迹 smooth 的内存与结果存储
+
+- 时间：2026-12-07 17:52 +0800
+
+- 检索问题：326,525 原子、1001 帧为何被 32 MiB 编辑预算阻断；参考工具能否提供不加载整条轨迹的处理方式。
+- 检索原因：用户要求核查 PyMOL 并结合其他工具优化，保留此前选定的坐标窗口平均语义。
+- 来源列表：[PyMOL ExecutiveSmooth，固定提交 580fce6](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer3/Executive.cpp#L6194)；[MDTraj iterload 文档](https://mdtraj.readthedocs.io/en/latest/api/generated/mdtraj.iterload.html)；[MDAnalysis 2.9.0 读写文档](https://userguide.mdanalysis.org/2.9.0/reading_and_writing.html)。2026-12-07 读取官方文档并只读核对本地同版 PyMOL 源码。
+- 关键结论：PyMOL 为全部选中原子和状态分配两份 float32 坐标与两份整型标记，不能直接解决本例的内存限制。MDTraj 通过分块迭代限制读取内存；MDAnalysis 默认按需读帧，MemoryReader 是显式载入全部帧。这些提供读取与存储策略依据，不代表采用它们的平滑算法或测得其性能。
+- 对实施计划的影响：保留既有 PyMOL 参数算法，新增按顺序 PBC 展开、128 MiB 平滑帧缓存、磁盘逐轮平均和包回。处理后按帧读取 f64 结果；后台全部成功后提交，撤销共享文件句柄，大 XTC 关联会话保存结果附属文件。
+- 实测：Release 探针对同一 326,525 × 1001 XTC 完成默认 passes=1/window=5/pbc=1 的三轮写帧。两次平滑计算分别 129.016 s 和 179.206 s，进程峰值 RSS 为 1,161,379,840 与 1,265,860,608 bytes；第二次与原生窗口验证并行竞争磁盘，不能解释为稳定性能分布。每份结果 9,151,924,814 bytes；抽查五帧的存在状态、晶胞和时间保留，第二次原始 XTC 前后 SHA-256 相同。首轮平滑成功后试导出 CIF，被 GRO 来源既有 ATOM/HETATM 字段要求拒绝，故首轮进程以失败结束；第二轮不请求此导出，正常结束。
+- 已验证的失败与修复：首轮原生窗口完成 smooth、切帧和撤销重做，但关联保存因拓扑／视图 JSON 超过 128 MiB 而拒绝；随后为关联保存单独设置 512 MiB 元数据预算，普通内嵌保存继续限制为 128 MiB。另一次窗口运行因最终截图在启动命令未完成时提前计时，在 smooth 后报布局超时；修正为启动命令全部完成后才计时。失败均未改写源 XTC。
+- 完整窗口复核：Apple M4 Metal 中对同一全原子轨迹执行 smooth，切至第 501 帧，关联保存、撤销重做和重开后实际播放至第 1001 帧。处理后、重做和重开的 644 × 677 分子 PNG 逐像素相同，撤销画面不同，均非空白。会话压缩容器为 7,958,858 bytes，解压元数据为 147,717,484 bytes，坐标附属文件为 9,151,924,814 bytes。整个进程耗时 685.48 s、峰值 RSS 2,130,198,528 bytes，包含平滑、保存校验、恢复复制、500 帧播放与末尾截图等待，不能当作纯平滑耗时。最后的整窗截图因系统窗口遮挡失败；此前分子 PNG 与完整功能流程均已完成。退出后私有临时坐标文件清理完毕。
+- 会话契约复核：27 个 Schema 定义合法。实际大会话的来源按 1.26 完整验证，再验证外层 1.22 场景；核对其余来源分支的版本常量均不匹配，避免为不兼容版本构造海量错误明细。两层验证通过，未抽样或删减实际元数据。
+- 未解决问题：不声称与 PyMOL/MDTraj/MDAnalysis 同机加速比；大窗口缓存容量不足时增加磁盘重读。GRO → PDB/mmCIF 的格式兼容边界沿用原实现。
