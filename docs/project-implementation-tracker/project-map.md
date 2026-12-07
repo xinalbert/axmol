@@ -65,18 +65,22 @@
 | `crates/axmol-app/src/lib.rs` | 应用领域库与 scene selection | `Document`、object/instance、named selection、PBC | scene revision 与空间求值边界 |
 | `crates/axmol-app/src/commands.rs`、`crates/axmol-app/src/commands/color.rs` | 无窗口会话与桌面共用的部分操作 | `Session`、`Command`、`Outcome`、`SelectionQuery`、`Color` | 共用导入、结构注册、选择解析与调色板。在 `tests/session_commands.rs` 验证命名选区身份和失败回滚 |
 | `crates/axmol-app/src/commands/edit.rs` | 桌面、脚本与 Python 的结构编辑 | `StructureEdit`、`prepare_edit` | 在指定对象上解析表达式和命名选区，检查目标数量 |
+| `crates/axmol-app/src/atom_move.rs`、`mouse_mode.rs` | 桌面鼠标模式和原子拖动 | `mouse viewing\|editing`、`MoveCommand`、`AtomDrag` | 视口手势、GPU 拾取、屏幕平面预览、当前帧提交、命令重放和撤销 |
 | `crates/axmol-app/src/commands/view.rs` | 共享取景与出图命令 | 选区坐标、投影和 `PngReport` | 当前帧、尺寸、表示状态与输出诊断 |
 | `crates/axmol-python/src/lib.rs`、`python/axmol/_native.pyi` | Python 公开 API 与类型信息 | `Session`、`Commands`、`LoadReport`、`PngReport`、`AXMolError` | 按会话串行执行 Rust 命令，在安装后的包中验证签名和行为 |
 | `crates/axmol-app/src/commands/script.rs`、`crates/axmol-app/src/commands/script/metadata.rs` | `.axm` 解析与命令帮助 | CLI、桌面 `ax` 和生成的命令参考 | 按行执行，解析相对路径，命令参数和帮助共用定义 |
 | `crates/axmol-app/src/command_console.rs`、`python/axmol/cli.py` | 桌面与 Python 的脚本入口 | 桌面 `ax`、`axmol run/help`、`python -m axmol` | 桌面适配当前视口和 Document，Python CLI 走无窗口 Rust 会话 |
 | `crates/axmol-app/src/main.rs` | 桌面入口 | egui、文件拖放、控制台、拾取与截图 | 桌面程序和无窗口自检 |
-| `crates/axmol-app/src/console.rs`、`console/` | 桌面命令控制台 | 焦点、历史、草稿、Tab 补全与日志着色 | 左栏输入及显示，执行仍走桌面命令入口 |
+| `crates/axmol-app/src/console.rs`、`console/` | 桌面命令控制台 | 焦点、历史、草稿、Tab 补全、日志着色和复制 | 左栏输入及显示，执行仍走桌面命令入口 |
 | `crates/axmol-app/src/appearance.rs` | 桌面 Appearance 浮窗 | 浮窗显隐、实时光照预设与参数、背景颜色 | 控件与控制台共用命令，双渲染路径复用 Style |
 | `crates/axmol-app/src/native_menu.rs` | macOS 与 Windows 原生菜单 | 文件对话框、选择、投影、表示开关和面板入口 | eframe 主线程执行菜单命令，勾选反映活动视图和 Appearance 显隐 |
+| `crates/axmol-app/src/edit_menu.rs`、`edit_history.rs` | Edit 菜单与撤销重做 | 剪贴板、文本焦点路由、有界双向历史 | 原生和 egui 菜单共用入口，视图与场景命令各自可重放 |
 | `crates/axmol-app/src/desktop_scene.rs` | 桌面对象管理 | Document 对象和实例、追加、焦点、拾取归属 | 每个源文件的当前 record、帧和视图状态 |
-| `crates/axmol-app/src/object_tree.rs`、`object_panel.rs` | 桌面对象树 | 稳定来源节点、嵌套分组、A/S/H/L/C 行菜单、对象取景与氢/水显隐、标签样式、类型化 `scene` 命令及批量撤销 | 视口使用树的有效显隐，组操作更新后代对象各自的视图 |
-| `crates/axmol-app/src/selection_ui.rs` | 桌面当前选区 | 按稳定身份点选、跨对象 `sele` 表达式、计数、高亮和选区标签模式 | 每个来源独立保存当前记录的选中原子，右栏与控制台共用命令 |
-| `crates/axmol-app/src/labels.rs` | 视口标签 | 对象名称、残基、链和原子属性标签的内容和视口绘制 | 仅遍历可见对象，从当前帧取属性，对象与选区标签共用所属对象的样式 |
+| `crates/axmol-app/src/object_tree.rs`、`object_panel.rs`、`object_panel/display.rs` | 桌面对象树与行菜单 | 对象、当前及命名选区的 A/S/H/L/C，取景和管理、显隐、标签与配色 | 命名选区操作直接使用保存成员，保留当前点选。整对象 Surface 开关与标签显隐随会话保存，批量操作支持场景撤销 |
+| `crates/axmol-app/src/object_panel/status.rs` | 右下角视口状态 | Mouse、拾取粒度、帧与播放、任务提示 | 控件沿用命令，右栏收起时任务提示移到视口底部 |
+| `crates/axmol-app/src/selection_ui.rs` | 桌面当前选区 | 按稳定身份点选、跨对象 `sele` 表达式、计数与高亮 | 每个来源独立保存当前记录的选中原子，右栏与控制台共用命令 |
+| `crates/axmol-app/src/selection_ui.rs`、`saved_selection.rs`、`session/selections.rs` | 桌面场景选择与原子标签 | 表达式和点选共用命名快照，按来源与记录恢复 | Document 空间求值、1.22 与 1.23 会话、拓扑编辑后的身份映射 |
+| `crates/axmol-app/src/labels.rs`、`labels/command.rs`、`labels/expression.rs` | 视口标签 | `label`、对象名称、残基、链和原子表达式 | 复用对象树与选区设置，自定义文本在命令执行时取值 |
 | `crates/axmol-app/src/graph_view.rs` | 二维分子图和三维视口切换 | `open_smiles`、`open_inchi`、`graph`、PNG 导出 | 使用后台导入结果绘图，保留来源和当前记录 |
 | `crates/axmol-app/src/sequence_panel.rs`、`sequence_panel/fasta.rs` | 视口上方可调高度的序列面板 | 结构链、残基编号、鼠标选区、FASTA 参考记录、`sequence` 命令 | 按稳定残基身份更新共用选区，FASTA 支持切换记录和折行 |
 | `crates/axmol-app/src/playback.rs` | 轨迹播放与预读 | `Playback`、`play`、`pause`、单个在途读帧 | 播放速率、暂停和切换后的结果失效 |
@@ -84,7 +88,7 @@
 | `crates/axmol-app/src/export_structure.rs` | 桌面结构导出命令 | `export_structure`、`--selected`、`--frame`、`--all-frames` | 活动记录、原子选择和用户帧号 |
 | `crates/axmol-app/src/measurement.rs`、`measurement/scene.rs` | 距离、夹角和二面角 | 各对象活动帧的双精度坐标、顺序拾取、视口标注 | 原子槽位及跨对象端点的来源、记录与原子身份 |
 | `crates/axmol-app/src/view_edit.rs` | 桌面视图编辑与撤销 | 全局表示、局部掩码、命名测量 | GUI 与控制台共用有界历史 |
-| `crates/axmol-app/src/session.rs` | 桌面会话与文件读写 | `save_session`、`open_session`、多来源对象树、表示、选区与场景测量 | 1.0–1.9 读取，全量校验后切换工作现场 |
+| `crates/axmol-app/src/session.rs` | 桌面会话与文件读写 | `save_session`、`open_session`、多来源对象树、表示、选区与场景测量 | 读取已定义的 1.0–1.22 格式，全量校验后切换工作现场 |
 | `crates/axmol-app/src/session/trajectory.rs` | 会话外部 XTC 引用 | 相对路径、帧数和 SHA-256 验证 | 复用已索引文件和源原子顺序 |
 | `crates/axmol-io/src/session.rs` | 会话结构快照 | 持久 ID、拓扑、帧与导入注释 | `session` feature，归一化结构重建 |
 | `crates/axmol-app/src/representation.rs` | 主链表示数据 | `Backbone`、分段、采样、截面及 B-factor 半径 | 蛋白 cartoon、ribbon 和 Putty |
@@ -95,6 +99,7 @@
 | `crates/axmol-app/src/surface.rs` | 表面场前置数据 | 半径、探针、Gaussian 参数、网格预算、空间分桶、缓存键 | VdW/SAS/SES/Gaussian 网格输入或科学边界变化 |
 | `crates/axmol-app/src/surface/ses.rs` | SES 探针中心 | 外部连通、边界样本与 CPU 几何对照 | 探针可达性、空腔或距离场输入变化 |
 | `crates/axmol-app/src/command.rs` | 桌面类型化命令入口 | `Command`、`Selection`、`Color` | GUI、脚本和控制台加载、选择与着色 |
+| `crates/axmol-app/src/settings.rs` | 桌面显示设置 | `set`、`get`、`unset`、参数帮助与补全 | 视口和对象范围，表示及光照滑块、查询、重置和撤销 |
 | `crates/axmol-app/src/jobs.rs`、`crates/axmol-app/src/import_jobs.rs` | 桌面后台执行 | 可取消 worker、导入 FIFO、主线程提交 | 导入顺序、取消和过期结果隔离 |
 | `crates/axmol-app/src/render_data.rs` | 桌面与离屏绘制数据 | 球体、圆柱、线段、截面、材料和选区拾取槽 | 多重键、配位虚线、五/六元环内线、显示掩码、着色和拾取归属 |
 | `crates/axmol-app/src/scalar_color.rs` | 原子标量到颜色的映射 | `ScalarField`、选区极值、缺值和色阶 | B-factor、占有率与部分电荷着色 |
@@ -105,7 +110,7 @@
 | `crates/axmol-app/src/gpu/surface.rs`、`surface_compute.wgsl` | GPU 表面场与三角网格 | 有限距离搜索、Gaussian 密度、六四面体提取、间接绘制、网格扩容 | GPU 表面场、容量、显示样式和拾取回归 |
 | `crates/axmol-app/tests/viewport_export.rs` | 桌面窗口和 PNG 回归 | GPU/CPU 视口、表面输出、整窗裁剪 | 原生窗口截图失败或超时 |
 | `crates/axmol-app/src/viewport.rs` | 桌面渲染适配 | 原生纹理、后台表面准备、逐对象表面缓存、CPU 回退与拾取队列 | 表面归属与缓存失效、resize、DPI 和拾取失效 |
-| `crates/axmol-app/src/capture.rs` | 视口与整窗 PNG | 设备像素、截图事件、裁剪、编码与窗口遮挡诊断 | 修改导出范围、定位超时或核对屏幕一致性 |
+| `crates/axmol-app/src/capture.rs` | 透明视口 PNG 与整窗截图 | 按视口像素合成分子和场景标注，独立捕获整窗画面 | 核对导出范围、透明度、预览像素和截图遮挡诊断 |
 | `crates/README.md` | 源码布局 | crate 目录、测试、shader | 创建 Cargo 成员 |
 | `docs/benchmark-grounded-method-research/rust-molecular-viewer/architecture.md` | 完整设计 | 数据、表示、命令、任务 | 模块边界 |
 | `docs/benchmark-grounded-method-research/rust-molecular-viewer/implementation-plan.md` | 长期路线 | M0-M5 | 安排实现与验收 |
@@ -129,8 +134,8 @@
 ## 刷新规则
 
 - 刷新触发：源码入口、crate 路径、skill 路由或文档位置发生变化。
-- 最近依据：2026-12-06 交付 M5 无窗口 GPU 出图。 [当前进度](current.md)
+- 最近依据：2026-12-07 增加命名选区、原子标签及 1.22 会话。 [当前进度](current.md)
 
 ## 最后更新时间
 
-- 2026-12-06
+- 2026-12-07

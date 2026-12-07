@@ -24,7 +24,7 @@
 | [PyMOL `.pse`](https://github.com/schrodinger/pymol-open-source/blob/46530027e68dcda561c2126c8e65be8e3102ccc5/modules/pymol/exporting.py) 与 Mol* `.molj` / `.molx` | 各自应用的原生状态格式。PyMOL 提供 `pse_export_version` 处理旧版写出。Mol* 文档区分状态快照与包含资源的 ZIP 会话。 | 参考显式版本转换和自包含资源设计。原生会话的编辑状态和版本迁移以 `.axmol` 规格为准。[Mol* 查看器文档](https://molstar.org/viewer-docs/common-actions/) · [Mol* 会话文件格式](https://molstar.org/me-docs/fileformat/) |
 | [ChimeraX `.cxs`](https://chimerax.readthedocs.io/en/latest/modules/core/session.html) | ChimeraX 原生会话，应用对象分别实现快照与恢复接口 | 参考各类状态对象的保存和恢复边界。 |
 
-`.axmol` 1.0 至 1.17 已接入桌面和控制台。MolViewSpec 场景交换待实施。 [来源记录](source-tracking.md#session-format-sources)
+`.axmol` 1.0 至 1.24 已接入桌面和控制台。MolViewSpec 场景交换待实施。 [来源记录](source-tracking.md#session-format-sources)
 
 ## 文件封装
 
@@ -47,7 +47,7 @@ JSON 根文档包含 `schema_major`、`schema_minor`、`required_features`、结
 
 当前实现限制解压后的 JSON 为 128 MiB，压缩文件为 129 MiB。命名选区恢复允许最多 134,217,728 个原子掩码条目，按活动记录原子数乘以命名选区数计。当前会话要求先关闭独立 OpenDX 体数据再保存。
 
-帧的 `positions_angstrom`、`occupancy` 和 `b_factor` 与同一记录的原子表顺序一致。重排原子表时同时重排这三个帧列。视图颜色的 RGB 分量为 0 至 1。相机保存右、上、后轴和 Å 单位的可选目标及距离。表示掩码的 `null` 使用相应全局开关，空数组为显式空选区。命名选区保存小写键和原子 ID 数组。`display_bond_policy` 的 `axmol_v1` 使用当前显式成键优先、缺失或稀疏连接时按坐标补键的规则。
+帧的 `positions_angstrom`、`occupancy` 和 `b_factor` 与同一记录的原子表顺序一致。重排原子表时同时重排这三个帧列。视图颜色的 RGB 分量为 0 至 1。相机保存右、上、后轴和 Å 单位的可选目标及距离。表示掩码的 `null` 使用相应全局开关，空数组为显式空选区。命名选区保存小写键和原子 ID 数组。`display_bond_policy` 的 `axmol_v1` 使用当前显式成键优先、缺失或稀疏连接时按坐标补键的规则。GRO 轨迹从第 1 帧重建距离补键，使用活动帧坐标绘制。
 
 `view.measure` 保存临时测距的两个端点。1.1 增加 `view.named_measurements`，以名称为键，保存 `kind` 和有序的 `atoms` 持久 ID。`distance` 为两个 ID，`angle` 为三个，`dihedral` 为四个。名称含 1 至 64 个 ASCII 字母、数字、下划线或连字符，区分大小写，每个活动记录最多保存 1024 条。读取器验证每个端点属于活动记录。
 
@@ -83,13 +83,23 @@ JSON 根文档包含 `schema_major`、`schema_minor`、`required_features`、结
 
 包含 Maestro 的单来源会话写为 1.15，声明 `maestro_records`，记录格式为 `maestro`。会话内嵌源行号、链和残基身份、显式键、源坐标和记录属性。定义了 `r_m_charge1` 的原子以 `partial_charge_source: "maestro"` 保存其部分电荷。1.6 和 1.9 场景均可内嵌 1.15 来源。 [Schema 1.15](session-1.15.schema.json)
 
-编辑后的键若需要改变距离推断规则，单来源状态使用 1.18，声明 `bond_inference_edits`。`bond_inference_override` 保存原有推断开关，`suppressed_bonds` 以文件内稳定原子 ID 保存排除的原子对。1.6、1.9、1.16 和 1.17 场景可以内嵌该来源。 [Schema 1.18](session-1.18.schema.json)
+编辑后的键若需要改变距离推断规则，单来源状态使用 1.18，声明 `bond_inference_edits`。`bond_inference_override` 保存原有推断开关，`suppressed_bonds` 以文件内稳定原子 ID 保存排除的原子对。1.6、1.9、1.16、1.17 和 1.20 场景可以内嵌该来源。 [Schema 1.18](session-1.18.schema.json)
 
 偏离默认值的键显示设置使用单来源状态 1.19，声明 `bond_display`，包含 `valence`、`aromatic` 和 `spacing`。旧来源恢复为 `offset`、`dashed` 和 `1.0`。多对象场景在各来源分别保存设置。 [Schema 1.19](session-1.19.schema.json)
 
 至少一个对象节点具有自定义标签样式时，场景使用 1.16 或更高版本，声明 `object_tree`、`label_style`，有场景测量时再声明 `scene_measurements`。`label_style` 保存字体族 `font`，字号 `size`，文字色 `color`，引线开关 `leader`、颜色 `leader_color`、宽度 `leader_width`，以及视口偏移 `offset`。字号、线宽和偏移以逻辑点计，颜色是 0–1 的线性 RGB。`size: null` 使用对象名称 12 点和分子标签 11 点的默认字号。缺少 `label_style` 时使用原有的白色无衬线文字。 [Schema 1.16](session-1.16.schema.json)
 
-至少一个对象设置了分子标签时，场景写为 1.17，声明 `object_tree`、`label_content`，按实际内容再声明 `label_style` 和 `scene_measurements`。对象节点的 `label_content` 保存 `scene label ID by FIELD` 的字段名，恢复时从当前记录和帧生成相应文字。`(sele)` 行的标签内容属于窗口状态。 [Schema 1.17](session-1.17.schema.json)
+至少一个对象设置了分子标签时，场景写为 1.17，声明 `object_tree`、`label_content`，按实际内容再声明 `label_style` 和 `scene_measurements`。对象节点的 `label_content` 保存标签字段名，恢复时从当前记录和帧生成相应文字。 [Schema 1.17](session-1.17.schema.json)
+
+整对象的 Surface 显隐或标签隐藏使用场景 1.20，声明 `object_tree` 和 `display_controls`，按已存在的数据额外声明标签和场景测量特性。`tree` 节点的 `representations.surface` 保存跨记录的表示开关，`labels_hidden: true` 暂停绘制已有的名称及分子标签。未携带隐藏标记的旧会话照常显示其已配置标签。内嵌单来源状态仍使用其对应版本。 [Schema 1.20](session-1.20.schema.json)
+
+场景含显式标签底色时写为 1.21，声明 `object_tree`、`label_style` 和 `label_background`。对象的 `label_style.background` 用三个 0–1 的线性 RGB 数值保存实色底。缺少这一字段时绘制透明底，包括读入没有底色设置的旧会话。清除所有显式底色后，保存时按其余字段选择会话版本。 [Schema 1.21](session-1.21.schema.json)
+
+通过 `label FIELD, sele` 附加到原子的标签和 `sele save NAME` 保存的场景选区写为 1.22，声明 `object_tree` 和 `selection_state`。可选的 `atom_labels` 记录原子引用、字段和隐藏状态，`saved_selections` 把小写名称映射到成员列表。两者均通过 `source`、持久 `record` 和持久 `atom` ID 定位。标签使用原子所属对象的样式，恢复成员依照当前显示记录。 [Schema 1.22](session-1.22.schema.json)
+
+至少有一个表达式文本标签时，场景写为 1.23 并额外声明 `label_text`。文本存于该原子标签的 `content.text`，保存执行命令时生成的字符串，长度为 1 至 1024 个字符。预设字段仍用原有的 `content` 枚举值。恢复时沿用 1.22 的原子身份解析和标签显隐状态。 [Schema 1.23](session-1.23.schema.json)
+
+包含显式对象表面颜色时，场景写为 1.24 并声明 `surface_colors`。该字段以场景源 ID 为键保存三个 0–1 RGB 通道，只应用于该对象的分子表面。清除最后一个表面颜色覆盖后按其他仍在使用的特性选择会话版本。读取时检查每个颜色的源 ID 和通道范围。 [Schema 1.24](session-1.24.schema.json)
 
 对象节点可选字段 `label` 默认关闭。开启时以对象当前帧中心作为名称标签锚点。组和对象隐藏时不绘制对应标签。组的标签命令作用于现有后代对象，由各对象节点保存状态。
 

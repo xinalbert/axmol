@@ -23,6 +23,10 @@ M5 的 `EDIT1` 覆盖单对象删除和按选择编辑原子与残基。共享�
 
 M5 的 `EDIT2` 覆盖按双原子选择新增键、设置键级和删除键。桌面、脚本和 Python 共用执行。桌面会话保留距离推断排除项。构象构建仍待实施。 [桌面编辑命令](../../user-guide/desktop-commands.md#编辑结构)
 
+M5 的 `EDIT3` 和 `MOUSE1` 提供桌面 `move` 短命令，以及编辑模式下的 Ctrl＋Shift＋左键拖动。移动对象中单个原子或当前选区，松手只提交一次当前帧坐标编辑，支持命令重放、撤销和会话恢复。 [桌面结构编辑](../../user-guide/desktop-commands.md#编辑结构)
+
+M2 的 `SET1` 用同一设置表处理桌面 `set`、`get`、`unset`、帮助和补全。视口参数作用于全场景，对象参数可指定对象、组或当前全部对象。对象表面颜色独立于原子配色，随会话 1.24 保存。 [桌面设置命令](../../user-guide/desktop-commands.md#setget-与-unset) · [PyMOL 设置核查](source-tracking.md#pymol-设置命令)
+
 <a id="pymol-display"></a>
 
 ### PyMOL 显示能力对照与分项实施计划
@@ -66,11 +70,36 @@ M5 的 `EDIT2` 覆盖按双原子选择新增键、设置键级和删除键。�
 
 第 9 项的视口对象树与多来源会话已接入。组及对象支持嵌套、排序、显隐和批量显示编辑。右栏操作与控制台、启动脚本共用 `scene` 命令。组隐藏按层级生效，组着色和表示应用到现有后代对象。DOC1 按对象绘制与拾取表面，控制台和鼠标可跨对象创建距离、夹角和二面角。场景测量通过 `.axmol` 1.9 保存。 [桌面使用与脚本](../../user-guide/desktop-commands.md#多对象表面和测量) · [会话格式](session-format.md)
 
-第 9 项的对象行 A 菜单可对对象或组执行 Zoom、Orient、Center 及氢、水原子显隐。菜单回显可重放的命令。原子显隐作用于各对象的当前记录，可用 `scene undo` 撤销。 [对象树与命令](../../user-guide/desktop-commands.md#右侧对象树与-scene-命令)
+#### 对象树行菜单
 
-第 9 项同时提供 PyMOL 式当前选区 `(sele)`。视口点选按残基或原子跨对象累积。右栏和控制台共用选区操作，选择成员沿用会话中的稳定原子引用。高亮通过 GPU 合成黄色轮廓，配色、遮挡和拾取沿用各表示。 [点选、表示和配色](../../user-guide/desktop-commands.md#视口点选与-sele)
+| 入口 | 实施 | 验收 |
+| --- | --- | --- |
+| A | 对象和组的取景、移动与重命名。选区的取景、清除和拾取方式。 | 显隐在 S/H，取景用原有相机命令。 |
+| S/H | 同一组已有表示，含 Surface，另提供水、氢和标签的显隐。H 提供隐藏全部表示及标签，整行显隐单列。 | 对象、组和 `(sele)` 各自派发。批量隐藏一次撤销，恢复标签保留内容和样式。 |
+| L | 清除、对象名称、常用字段、其他属性与独立的标签样式窗口。 | 连续调整样式时保留窗口，命令日志可重放。 |
+| C | 按元素、按链和固定颜色。 | 目标为该行，场景颜色与标签文字颜色分别使用其现有设置。 |
+
+这组入口已接入桌面。普通对象、当前 `(sele)` 和保存的命名选区均提供 A/S/H/L/C。命名选区直接按保存的成员取景、显隐、设置标签和配色，保留当前点选。菜单回显可重放的 `show`、`hide`、`label` 和 `color` 命令。跨记录的 Surface 开关与对象标签隐藏写入会话 1.20。 [操作与命令](../../user-guide/desktop-commands.md#右侧对象树与-scene-命令)
+
+表示、原子类别及配色的短命令支持对象或组目标，例如 `show sticks, #3`、`hide hydrogens, #2` 和 `color cyan, "My complex"`。外观窗口使用 `appearance show|hide`，原有脚本写法可继续执行。标签按对象当前记录或当前选区绘制，通过 1TII 的 712 个蛋白残基检查完整性。
+
+标签样式默认使用透明底。对象和组可通过标签样式窗口或 `label style background` 设置实色底，颜色保存在 1.21 会话并进入视口 PNG。 [标签命令](../../user-guide/desktop-commands.md#标签)
+
+后续独立评估 Show As、主链和侧链范围、仅隐藏非极性氢、隐藏未选中，以及非键合原子、晶胞和独立网格、点等表示。PyMOL 的 valence 使用选区键设置，AXMol 当前使用视图的键显示设置。 [PyMOL 行菜单源码](source-tracking.md#pymol-row-menus)
+
+显隐命令的显式 `all` 目标覆盖已载入对象。表示、原子类别、标签与 `everything` 接受活动对象命名选区和跨对象快照，使用保存的成员执行，批量编辑一次撤销。`help hide` 列出默认范围、目标和整对象恢复命令。 [操作与命令](../../user-guide/desktop-commands.md#右侧对象树与-scene-命令)
+
+第 9 项同时提供 PyMOL 式当前选区 `(sele)`。视口点选按残基或原子跨对象累积。A 菜单可保存命名选区快照，添加的选区标签随原子身份保留，可在 1.22 会话中恢复。高亮通过 GPU 合成黄色轮廓，配色、遮挡和拾取沿用各表示。 [点选、表示和配色](../../user-guide/desktop-commands.md#视口点选与-sele)
+
+`label SELECTION, EXPRESSION` 在执行时生成逐原子标签，支持字段、文字、拼接和小数格式。命名选区和选择表达式可直接作为目标，编辑沿用原子身份和场景撤销。1.23 会话保存生成的文本，原有预设字段继续使用当前帧。 [自定义原子标签](../../user-guide/desktop-commands.md#自定义原子标签)
+
+`select NAME, EXPR` 与 A 菜单共用场景选区快照和会话格式，显示、着色和标签可直接引用名称。桌面通过 Document 的布尔、残基和空间算子评估当前记录。全场景查询支持跨对象的笛卡尔距离。 [选择表达式](../../user-guide/desktop-commands.md#选择表达式)
 
 第 9 项的桌面鼠标操作在左栏回显可重放的命令。视口旋转、缩放、滑块和面板尺寸记录手势结束时的值，点选记录对象节点及其记录中的原子索引。 [鼠标操作与命令回显](../../user-guide/desktop-commands.md#鼠标操作与命令回显)
+
+第 9 项的 **Edit** 菜单接入日志单行和全文复制、剪切粘贴、全选及撤销重做。文本编辑沿用当前输入焦点，活动对象与场景历史支持按最近操作回退和恢复，并回显对应命令。 [桌面菜单](../../user-guide/desktop-commands.md#桌面菜单)
+
+第 9 项的标签可用 `label residues` 操作活动对象，逗号后可指定选区、对象或组。对象行和选区行的标签菜单回显相同语法。 [桌面标签](../../user-guide/desktop-commands.md#标签)
 
 视口上方的序列条按稳定残基身份选取活动记录中的链、残基和非水配体。单击、拖选和修饰键多选复用 `(sele)`，控制台与启动脚本使用同一套 `sequence` 命令。 [序列条用法](../../user-guide/desktop-commands.md#视口上方的序列条)
 
@@ -198,9 +227,11 @@ Python 或第三方工具可以用于生成固定回归样本和比较解析输�
 1. 在根目录建立 virtual workspace，成员源码位于 `crates/axmol-*`，再建立工具链锁。按同一个 egui 发布系列选择 egui/eframe/wgpu/winit，使用 `cargo tree -d` 检查重复依赖，并确认跨 API 传递的是兼容的 wgpu 类型。
 2. eframe wgpu 宿主展示一个离屏分子视口，独立 color/depth pass，接入 egui 面板。先验证两个遮挡球，再用真实小分子。
 
-M0 曾用双球原型验证 color/depth pass。当前桌面 GPU 视口已绘制真实分子，PNG 读取含 egui 叠加层的显示帧。
+M0 曾用双球原型验证 color/depth pass。桌面 GPU 视口绘制分子，窗口截图记录含 egui 控件的显示帧。
 
-3. 桌面 OrbitCamera 已支持透视和正交投影。两种投影共享视口坐标变换、裁剪与拾取，正交模式可保存到会话 1.4。左键拖动旋转，右键拖动整体平移，释放时以 `pan X Y` 记录最终平移偏移量。
+分子 PNG 改用透明目标。桌面在有色底上显示分子图层，导出时合成同一图层及场景标签。二维图和 CPU 回退使用相同的导出入口，指定尺寸和无窗口 PNG 按 RGBA 保存。验收检查背景 alpha 为 0、实体前景为 255，并检查半透明表面和抗锯齿边缘。整窗截图记录应用界面。
+
+3. 桌面 OrbitCamera 已支持透视和正交投影。两种投影共享视口坐标变换、裁剪与拾取，正交模式可保存到会话 1.4。左键拖动旋转，中键拖动平移，右键拖动缩放。相机在手势结束时回显最终值。
    `zoom` 和 `orient` 默认适配所有可见对象，也接受 `active`、`sele`、对象或组的名称及 `#ID`。`orient` 按当前帧目标原子坐标的未加权主轴调整朝向。桌面菜单的 Fit Scene 等同于 `zoom all`。
 4. 桌面 `Command::Load`、`Command::Select`、`Command::Color` 已接入控制台、GUI 和相应的启动入口。M5 的 API1-CMD 增加无窗口执行，会话与桌面共用导入、结构注册、选择语法解析和调色板。
 5. PDB adapter 已覆盖作者编号、插入码、altloc、occupancy、B-factor、CRYST1、CONECT、TER 与按身份匹配的多 model。基础 mmCIF adapter 已覆盖 `_atom_site`、`_cell`、`_struct_conn` 和同一身份的多 model 对齐。二者都保留蛋白螺旋与 β 链文件区间。固定的 RCSB 1CRN PDB/mmCIF snapshot 已验证这些当前范围；其余 mmCIF category 或第三方 parser 的适配成本尚未评估。

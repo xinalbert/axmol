@@ -1,6 +1,6 @@
 # AXMol：Rust 分子可视化软件评估与架构建议
 
-截至 2026-12-06，四个包共用根 workspace。`axmol-app` 的桌面二进制通过 `axmol-io` 导入，并使用同包 `axmol_app::select` 解析表达式、在本地 scene 上求值，再由 wgpu 默认绘制分子。库目标提供文档、场景选择和独立会话。`axmol-python` 向 CPython 提供同一套无窗口命令。eframe 管理桌面 wgpu 后端，截图和视口保存共用最终画面。基础 mmCIF adapter 覆盖 `_atom_site`、`_cell`、`_struct_conn` 和蛋白二级结构注释，显式 PBC 限同一未平移实例和相容 cell。
+截至 2026-12-07，四个包共用根 workspace。`axmol-app` 的桌面二进制通过 `axmol-io` 导入，并使用同包 `axmol_app::select` 解析表达式、在本地 scene 上求值，再由 wgpu 默认绘制分子。库目标提供文档、场景选择和独立会话。`axmol-python` 向 CPython 提供同一套无窗口命令。eframe 管理桌面 wgpu 后端，分子图层用于透明 PNG 和窗口预览。基础 mmCIF adapter 覆盖 `_atom_site`、`_cell`、`_struct_conn` 和蛋白二级结构注释，显式 PBC 限同一未平移实例和相容 cell。
 
 本文以项目初始空仓库为起点，以用户提供的本地 PyMOL 源码为主要行为参考。原始证据、文件位置和版本见 [来源记录](source-tracking.md)，任务顺序和完成条件见 [实施计划](implementation-plan.md)。标为“建议”的内容是本项目的设计决策，不代表已有实现或实测结论。项目规则见 [AGENTS.md](../../../AGENTS.md)，源码位置以 [源码布局](../../../crates/README.md) 为准。
 
@@ -66,7 +66,7 @@ axmol/
   crates/axmol-app/src/gpu.rs           # wgpu 分子颜色、深度和 atom ID
   crates/axmol-app/src/viewport.rs      # egui 纹理、拾取调度与 CPU 回退
   crates/axmol-app/src/raster.rs        # CPU 光栅参考
-  crates/axmol-app/src/capture.rs       # 读取合成后的窗口、裁剪视口和编码 PNG
+  crates/axmol-app/src/capture.rs       # 透明场景合成与整窗截图
   crates/axmol-python/src/lib.rs        # CPython 会话、命令与异常绑定
   docs/
 ```
@@ -155,7 +155,7 @@ pub struct AtomRef {
 
 altloc 必须保留，并给出明确活动构象策略。同一残基关联原子的构象选择应保持一致，不能逐原子挑最高 occupancy 后拼出不存在的混合构象。显式兼容的空白 altloc 原子可与选定构象共用；推断键必须遵守构象兼容规则。
 
-桌面距离成键跳过同一残基内各自带有不同 altloc 标签的原子对。空白 altloc 可以参与成键，文件显式键照常读取。跨残基沿用原有距离规则。
+桌面距离成键跳过同一残基内各自带有不同 altloc 标签的原子对。空白 altloc 可以参与成键，文件显式键照常读取。普通 GRO 仅为聚合物之间推断跨残基连接。成键按 Å 坐标将可参与的原子放入空间网格，按每个原子的最大成键距离查找候选。通过距离、元素和构象规则的原子对按原子下标顺序消耗价态。
 
 键应至少保存 `order`、`kind` 和 `source`。区分共价键、配位连接，以及未知键级；输入文件、化学组件字典、几何推断的来源不能混为一谈。建议优先采用可靠显式连接和模板，冲突给诊断；距离推断只作为受约束的兜底，使用共价半径与价态/构象规则，不把 VdW 半径直接当成成键半径。PyMOL CIF reader 单独处理组件键和 struct_conn。[P6]
 
@@ -329,6 +329,8 @@ CPU 计算可选 Rayon，有界 I/O worker 和消息通道负责加载；尚无�
 任务标识建议含 `object generation + topology revision + coordinate revision + representation revision + parameter hash`。结果提交前重新核对；对象被删除、重新导入、切帧或改变参数后，旧结果必须失效。进度消息可以合并，队列不能无限增长。
 
 桌面以一个 I/O worker 串行处理最多 16 项导入，以另一个 worker 准备当前可见对象的分子表面。轨迹索引提交校验活动节点、记录、拓扑身份和版本。表面结果按所属节点及几何缓存键核对，GPU 上传和调度留在渲染线程。取消后忽略 worker 的结果，较长的读取和几何阶段通过检查点及时退出。旧会话 XTC 引用在后台恢复索引及核验内容指纹。 [后台任务用法](../../user-guide/desktop-commands.md#后台任务)
+
+同一记录切帧时，完整成键对象和 GRO 轨迹在视口原位更新坐标、存在掩码和包围盒，复用原子元数据和显示键。GRO 轨迹的距离补键使用第 1 帧，重新绑定时重新推断，内嵌或链接会话按相同规则重建。
 
 | 变化 | 应失效的内容 | 通常可保留 |
 | --- | --- | --- |

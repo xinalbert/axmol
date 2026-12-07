@@ -101,7 +101,7 @@ with Session() as scene:
     print(report.path, report.width, report.height, report.backend)
 ```
 
-`fit()` 使用当前帧中所选原子的坐标，导出时按图像宽高比取景。切帧后可以重新调用 `fit()`。省略 `fit()` 时自动对所有对象取景，默认使用透视投影。PNG 只包含分子视口，最大 16,777,216 像素，单边尺寸受图形设备限制。成功编码后替换目标文件。取景失败抛出 `ViewError`，选择语法错误抛出 `SelectionError`，GPU 或导出失败抛出 `ExportError`。
+`fit()` 使用当前帧中所选原子的坐标，导出时按图像宽高比取景。切帧后可以重新调用 `fit()`。省略 `fit()` 时自动对所有对象取景，默认使用透视投影。PNG 的空白区域透明，最大 16,777,216 像素，单边尺寸受图形设备限制。成功编码后替换目标文件。取景失败抛出 `ViewError`，选择语法错误抛出 `SelectionError`，GPU 或导出失败抛出 `ExportError`。
 
 ## 运行 `.axm` 脚本
 

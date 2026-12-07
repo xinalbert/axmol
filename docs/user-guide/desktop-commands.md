@@ -2,7 +2,7 @@
 
 启动后，光标默认在 AXMol 左栏底部的命令框。输入 `help` 并按 Enter 可查看命令列表，提交后可继续输入。结果显示在输入框上方的日志中，`clear` 清空日志。
 
-用 `help COMMAND` 查看命令参数和示例，例如 `help open`、`help select`、`help scene group`、`help attach_xtc`、`help projection`、`help surface_mode` 和 `help save`。也可以在命令后输入 `--help`，例如 `select --help` 或 `save --help`。命令框的 Tab 会补全命令名称、选择谓词和已支持补全的参数值。带 `ax` 前缀的脚本命令通过 `ax help COMMAND` 查询。
+用 `help COMMAND` 查看命令参数和示例，例如 `help label`、`help show`、`help select` 或 `help save`。也可以输入 `label --help` 或 `save --help`。命令框的 Tab 会补全命令名称、帮助主题、选择谓词和已支持补全的参数值。带 `ax` 前缀的脚本命令通过 `ax help COMMAND` 查询。
 
 在命令框按 ↑ / ↓ 可浏览本次运行提交过的命令。选中的命令可以修改，再按 Enter 执行。向下回到最新位置会恢复原先未提交的草稿。
 
@@ -31,6 +31,7 @@ macOS 在屏幕顶部显示 AXMol 菜单，Windows 在 AXMol 窗口顶部显示�
 | 菜单 | 常用操作 |
 | --- | --- |
 | **File** | 打开结构、会话或地图，添加结构，绑定轨迹，保存会话和视口 PNG。**Open GROMACS…** 和 **Open AMBER / CHARMM…** 配套打开拓扑和坐标。**Show Import Panel** 打开文本导入。 |
+| **Edit** | 撤销、重做、剪切、复制、粘贴、全选和复制控制台日志。 |
 | **Selection** | 全选或反选活动结构的原子，或清除场景当前选区。 |
 | **View** | 切换透视和正交投影，适配场景大小，开关序列条、右侧 Objects 树、Scene 面板和 Appearance 浮窗。 |
 | **Representation** | 开关 Cartoon、Sticks、Surface 等表示，按链、元素或标量着色，打开表示参数面板。 |
@@ -38,17 +39,27 @@ macOS 在屏幕顶部显示 AXMol 菜单，Windows 在 AXMol 窗口顶部显示�
 
 左栏专用于日志和命令。通过 **View → Show Scene Panel** 可查看活动结构、原子与键数、二级结构来源、记录和轨迹帧。场景、表示参数、测量和导入面板按需显示，每次打开一个。Appearance 浮窗可与这些面板同时打开。点击标题栏的 × 可关闭对应窗口。原生菜单不可用时，窗口顶部的 **Panels** 菜单提供面板入口。
 
-在分子视口内按住左键拖动可旋转，按住右键拖动可整体平移，滚轮可缩放。左键单击拾取原子或残基，右键单击清除临时测量或取消正在进行的测量拾取。拖动离开视口或经过浮窗时暂停，移回视口后从当前位置继续。左栏的滚动用于查看日志。
+右键单条日志选择 **Copy Line**，可复制整条原文。拖选后按 `⌘C` 或 `Ctrl+C` 可复制所选文字。**Edit → Copy Console Log** 复制当前保留的全部日志。以 `> ` 开头的回显可直接粘贴到命令框重放。
+
+在文本框中，**Edit → Undo / Redo** 操作当前草稿。在视口中，或命令框没有可撤销的草稿时，按 `⌘Z` / `Ctrl+Z` 撤销活动对象及场景历史中最近的编辑，按 `⌘⇧Z` / `Ctrl+Shift+Z` 重做。Windows 和 Linux 也可用 `Ctrl+Y` 重做。结构历史覆盖坐标平移、表示、命名测量和已记录的对象树操作。控制台和脚本中的 `undo` / `redo` 沿用同一编辑顺序。`scene undo` / `scene redo` 专用于场景历史。
+
+启动时使用 **Viewing**（浏览）。从 **View → Mouse Mode**、右下角的 **Mouse** 菜单，或命令 `mouse editing` 切换到 **Editing**。输入 `mouse` 查看当前模式，输入 `mouse viewing` 回到浏览。两个模式都支持左键拖动旋转、中键拖动平移、右键上下拖动缩放。没有中键时可用 Alt／Option＋左键拖动平移，浏览模式也支持 Ctrl＋左键平移。滚轮也可缩放。
+
+左键单击拾取原子或残基，右键单击清除临时测量或取消正在进行的测量拾取。相机拖动离开视口或经过浮窗时暂停，移回视口后从当前位置继续。左栏的滚动用于查看日志。
 
 ## 鼠标操作与命令回显
 
 在左栏日志中选中一整行 `> 命令`，复制到命令框并按 Enter 即可执行。拖动旋转或平移、滚轮缩放、调整滑块和拖动面板边缘时，界面实时更新，手势结束后只记录最终值。悬停、展开菜单以浏览选项和滚动阅读日志等属于界面导航。
 
+在标签样式窗口连续拖动字号、引线宽度、偏移或颜色时，松手后生成一条可重放的 `label style` 命令。对组应用样式时，`undo` 一次恢复组内各对象拖动前的样式。
+
 | 鼠标操作 | 日志命令示例 |
 | --- | --- |
 | 左键拖动旋转结构 | `orientation RX RY RZ UX UY UZ BX BY BZ`，日志会填入相机朝向的 9 个实际数值。 |
-| 右键拖动平移场景 | `pan 48 -34` 表示相对视口中心向右 48、向上 34 个物理像素。`pan 0 0` 恢复居中。 |
-| 缩放或适配视口 | `zoom 1.25`、`scene fit` |
+| 中键或 Alt／Option＋左键拖动平移 | `pan 48 -34` 表示相对视口中心向右 48、向上 34 个物理像素。`pan 0 0` 恢复居中。 |
+| 右键拖动或滚轮缩放 | `zoom 1.25` |
+| 切换鼠标模式 | `mouse editing`、`mouse viewing` |
+| 编辑模式下 Ctrl＋Shift＋左键拖动原子或选区 | `move #1:0 1 0 0`，松手后记录对象、原子下标和 Å 位移。 |
 | 点选原子或残基、点空白清除 | `sele toggle 2 15`、`unselect` |
 | 在序列条拖选 | `sequence select 8-14`、`sequence add 8-14` |
 | 选择测量类型、开始测量、拾取测量点 | `measure kind distance`、`measure pick gap distance`、`measure point #2:15` |
@@ -67,6 +78,7 @@ macOS 在屏幕顶部显示 AXMol 菜单，Windows 在 AXMol 窗口顶部显示�
 | 所有可见对象 | `zoom all`、`orient all` |
 | 活动对象 | `zoom active`、`orient active` |
 | 当前选区 | `zoom sele`、`orient sele` |
+| 命名选区 | `zoom pocket`、`orient pocket`、`center pocket` |
 | 指定对象或组 | `zoom 1tii.pdb`、`orient "My complex"` |
 | 通过节点 ID 指定 | `zoom #2`、`orient #2`，ID 由 `scene list` 列出。 |
 | 只移动相机中心 | `center #2`、`center "My complex"` |
@@ -75,7 +87,17 @@ macOS 在屏幕顶部显示 AXMol 菜单，Windows 在 AXMol 窗口顶部显示�
 
 ## 右侧对象树与 `scene` 命令
 
-**Objects** 位于 3D 视口右侧。点击对象名称切换活动对象，点击组名称或 `+`、`-` 展开和折叠。拖到组名可移入该组，拖到行间可排序。每行直接显示 **A**、**S**、**H**、**L** 和 **C** 菜单。**A** 可按对象取景、调整朝向、移动相机中心、显示或隐藏氢原子和水原子，并管理对象或组。**S** 显示对象、组或表示，**H** 隐藏对象、组或表示，**L** 管理标签显隐和样式，**C** 设置配色。窄窗口会自动收起右栏，为视口留出空间。
+**Objects** 位于 3D 视口右侧。点击对象名称切换活动对象，点击组名称或 `+`、`-` 展开和折叠。拖到组名可移入该组，拖到行间可排序。窄窗口会自动收起右栏，为视口留出空间。
+
+对象树底部固定显示鼠标模式、拖动手势、**Pick** 拾取粒度和活动对象的帧号。多帧结构可用帧号两侧的箭头切换。已绑定可播放的轨迹时，这里也有播放、暂停和 FPS。导入与表面准备期间会显示进度状态和 **Cancel**。右栏收起时，任务提示移到视口底部，鼠标模式仍可通过 **View → Mouse Mode** 切换。
+
+| 菜单 | 操作 |
+| --- | --- |
+| **A** | 取景、定向和居中。对象或组可重命名、移入组，选区可清除或切换拾取粒度。 |
+| **S** | 显示一种表示，包括 Surface，或恢复标签、氢原子和水。 |
+| **H** | 隐藏一种表示、标签、氢原子或水。**Everything** 一次隐藏目标的全部表示和标签，**Hide object** 或 **Hide group** 控制整行有效显隐。 |
+| **L** | 选择标签内容或清除标签。对象或组的 **Label style…** 打开样式窗口，可调字体、文字颜色、引线和偏移。 |
+| **C** | 按元素或链着色，也可选择固定颜色。 |
 
 桌面命令框和启动参数 `--run` 使用同一套命令。输入 `help scene` 查看完整用法。`scene list` 同时列出组和对象的节点 ID、层级、有效显隐状态及活动对象。每个载入的来源对应一个对象节点，切换来源内的 record 或 frame 时节点 ID 保持不变。旧命令 `objects` 和 `object` 继续使用 Document 对象 ID。
 
@@ -89,24 +111,18 @@ macOS 在屏幕顶部显示 AXMol 菜单，Windows 在 AXMol 窗口顶部显示�
 | 激活对象、取景 | `scene focus 2`、`scene fit` |
 | 只移动相机中心 | `center #2`，保留缩放和当前朝向 |
 | 显隐对象或组 | `scene show 3`、`scene hide 3` |
-| 显隐氢原子或水原子 | `scene atoms 2 hide hydrogens`、`scene atoms 2 show water`，组 ID 也可用 |
-| 着色 | `scene color 3 cyan`、`scene color 2 0.2 0.7 0.9`、`scene color 3 element`、`scene color 3 chain` |
-| 表示 | `scene repr 3 show sticks`、`scene repr 2 hide spheres`。可用 `sticks`、`spheres`、`lines`、`cartoon`、`ribbon` 和 `putty`。 |
-| 对象名称标签 | `scene label 3 show` 或 `scene label 3 hide`，可对对象或组使用。组操作应用到现有后代对象。 |
-| 分子标签内容 | `scene label 3 by residues`、`scene label 3 by chains`、`scene label 3 by b-factor` |
-| 清除对象标签 | `scene label 3 clear`，清除名称及分子标签，保留字体、文字色和引线设定。 |
-| 标签字体、字号和文字颜色 | `scene label 3 style font mono`、`scene label 3 style size 18`、`scene label 3 style color yellow` |
-| 标签引线与偏移 | `scene label 3 style line show`、`scene label 3 style line-color 0.5 0.7 1`、`scene label 3 style line-width 2`、`scene label 3 style offset 20 -12` |
-| 重置标签样式 | `scene label 3 style reset` |
-| 撤销树或批量样式修改 | `scene undo` |
+| 显隐氢原子或水原子 | `hide hydrogens, #2`、`show water, #2`，组 ID 也可用。 |
+| 着色 | `color cyan, #3`、`color 0.2 0.7 0.9, #2`、`color element, #3`、`color chain, #3` |
+| 表示和标签显隐 | `show sticks, #3`、`hide surface, #2`、`hide labels, #2`、`show labels, #2` |
+| 全场景显隐 | `hide lines, all`、`show labels, all`、`hide everything, all` |
+| 隐藏目标的全部表示和标签 | `hide everything, #2`、`hide everything, sele`、`hide everything, pocket` |
+| 撤销或重做树与批量样式修改 | `scene undo`、`scene redo` |
 
-对象或组的 **L** 提供 **Residues**、**Chains** 和 **Atom properties**。残基标签含残基名与编号，例如 `GLY-10A`，每个残基一个标签。链标签每条链显示一次。原子属性可显示原子名、元素、残基名、单字母残基码、残基编号、链 ID、B-factor、占有率、范德华半径、源原子 ID、当前记录中从 1 开始的原子序号。属性缺失时跳过该标签。对象分子标签在整个视口最多显示 256 个。组设置应用到当前所有后代对象。
+取景和原子类别操作可作用于组内所有当前来源。氢按元素识别，水按已识别的水残基识别。隐藏水原子也会隐藏水点。单独控制水点表示用 **S/H** 的 **Water dots**。**H → Labels** 保留该行的标签字段和样式，**S → Labels** 恢复显示，**L → Clear labels** 清除标签内容。对象和组控制名称及分子标签，`(sele)` 行控制选区标签。菜单操作回显可重放命令，批量修改可用 `scene undo` 撤销。
 
-对象行的 **L** 也可选无衬线或等宽字体，设置字号、文字色、引线开关、引线色、线宽和 X/Y 偏移。偏移单位为视口逻辑点，正值向右、向下。开启引线时默认留出 12 点间距，X/Y 偏移在此基础上应用。`(sele)` 行提供同一套标签内容，按当前选区的可见原子生成，每个标签使用其所属对象的样式。输入 `help scene label` 查看全部字段与示例。
+隐藏组会同时从绘制与拾取中移除组内对象，重新显示组时沿用各子节点原有的显隐设置。组配色和表示操作应用到组内现有的所有层级对象，颜色和表示随对象跨记录保留。整对象表示会替换相同表示的局部掩码，Surface 沿用默认排水规则。`show`、`hide`、`color` 支持 `active`、`sele`、`#ID` 和带双引号的对象或组名，例如 `show sticks, "My complex"`。如果对象名与已保存选区同名，用 `#ID` 指定对象。表面参数可以在表示面板调节活动对象，也可以用 `set` 命令指定对象。所有可见对象已开启的表面一起绘制。旧脚本中的 `scene atoms`、`scene repr`、`scene color` 可继续执行。
 
-对象行的 **A** 对组执行取景和原子类别显隐时，会作用于该组内所有当前来源。氢原子按元素识别，水原子按已识别的水残基识别。隐藏水原子也会隐藏水点；需要单独控制水点表示时使用 **S/H** 中的 `water_dots`，或运行 `scene repr ID show|hide water_dots`。菜单操作会在日志中回显对应命令。氢、水显隐可用 `scene undo` 撤销。
-
-隐藏组会同时从绘制与拾取中移除组内对象，重新显示组时沿用各子节点原有的显隐设置。组配色和表示操作应用到组内现有的所有层级对象，颜色和表示随对象跨记录保留。`scene repr` 的作用单位是整个对象，同类表示的原子掩码会被清除。单个选区可通过 `show`、`hide`、`color` 操作。表面参数通过活动对象编辑，所有可见对象已开启的表面一起绘制。
+`help hide` 列出表示、目标和示例。`hide ribbon` 默认作用于活动对象，`hide ribbon, all` 作用于所有已载入对象。旧写法 `hide` 隐藏活动对象的原子，`hide everything` 关闭活动对象的表示。显式指定 `hide everything, TARGET` 时同时隐藏目标的表示与标签。`hide labels, pocket` 和 `hide lines, pocket` 可使用 `select pocket, EXPR`、**A → Save selection as…** 或 `sele save pocket` 保存的命名选区。命名选区的标签显隐作用于绑定到成员原子的标签，当前 `(sele)` 保持原样。全场景和命名选区显隐可用一次 `scene undo` 撤销。
 
 从仓库根目录运行下面的示例。新场景中两个来源的 ID 是 1、2，随后创建的组是 3。
 
@@ -117,7 +133,7 @@ cargo run --locked -p axmol-app -- \
   --run 'scene group Comparison' \
   --run 'scene move 1 3' \
   --run 'scene move 2 3' \
-  --run 'scene color 3 cyan' \
+  --run 'color cyan, #3' \
   --run 'scene hide 2' \
   --run 'scene list' \
   --run 'save_session comparison.axmol'
@@ -125,7 +141,49 @@ cargo run --locked -p axmol-app -- \
 
 组关系、顺序、节点 ID、显隐、配色、表示及对象的标签内容和样式保存在 `.axmol` 会话。用 `open_session comparison.axmol` 或下次启动时用 `--open comparison.axmol` 恢复。 [会话格式](../benchmark-grounded-method-research/rust-molecular-viewer/session-format.md)
 
+## 标签
+
+直接输入 `label residues` 给活动对象加残基标签。逗号后可指定 `sele`、命名选区、`#ID` 或对象和组名称。含空格的名称可加引号。用 `scene list` 查节点 ID。命名选区支持字段标签和清除标签，例如 `label residues, pocket`、`label clear, pocket`；标签样式沿用成员所属对象。
+
+| 操作 | 命令 |
+| --- | --- |
+| 标注活动对象的残基或链 | `label residues`、`label chains` |
+| 标注选区的原子名称 | `label atom-name, sele` |
+| 标注指定对象或组 | `label residues, #3`、`label chains, "My complex"` |
+| 显示或隐藏对象名称 | `label name`、`label name off` |
+| 清除标签 | `label clear`、`label clear, sele` |
+| 调整字体、字号或颜色 | `label style font mono`、`label style size 18`、`label style color yellow` |
+| 设置或清除标签底色 | `label style background black`、`label style background 0.2 0.3 0.4, #2`、`label style background none` |
+| 调整引线和偏移 | `label style line show`、`label style line-color yellow`、`label style line-width 2`、`label style offset 20 -12` |
+| 恢复样式 | `label style reset` |
+
+对象行的 **L** 菜单作用于该对象的整个当前记录。选区行的 **L** 菜单作用于已选原子。**Residues** 为每个可见残基绘制一个标签，例如 `GLY-10A`。**Chains** 为每条可见链绘制一个标签。原子属性取自当前帧，隐藏原子、视口外锚点和缺失属性会跳过。结构缩小时，相邻标签可能重叠。
+
+标签底色默认透明。需要底色时，在对象行的 **L → Label style…** 勾选 **Label background** 并选择颜色。显式设置的底色随标签进入视口 PNG。选区标签绑定到添加时选中的原子，取消选择后仍显示，并使用所属对象的样式。重新选中这些原子后可用 `label clear, sele` 清除标签，或用对象行的 **L → Clear labels** 清除该对象上的所有标签。对象和选区标签均可随会话保存。组样式应用到当前所有后代对象。偏移以视口逻辑点计，正值向右、向下。
+
+`help label` 列出完整语法、字段、目标、样式参数和示例。用 `help label fields` 查预设字段，`help label targets` 查目标写法，`help label style` 或 `label style --help` 查看文字、底色、引线和偏移。已有的 `scene label` 和 `sele label` 写法仍可执行。
+
+### 自定义原子标签
+
+`label SELECTION, EXPRESSION` 在当前帧逐原子生成文本。左侧可以写 `all`、`sele`、命名选区、对象或组，或使用 `chain A` 等选择表达式。表达式在全场景的当前记录中求值，距离可跨对象。当前 `(sele)` 保持原样。
+
+```text
+label chain A, chain
+label name CA, "%s-%s" % (resn,resi)
+label name CA, resn + "-" + resi
+label resi 200, "%1.3f" % partial_charge
+label resi 200, ""
+```
+
+`resi` 保留残基插入码，例如 `200B`。`b` 和 `q` 读取当前帧的 B-factor 和占有率。`partial_charge` 使用导入的部分电荷，单位为 e。属性缺失的原子保留原标签。空字符串清除匹配原子的标签。生成的文本随原子保留，切换帧后仍显示执行时的值，可以用 `scene undo` 或编辑菜单撤销，并随 `.axmol` 会话恢复。
+
+用 `help label expressions` 查看完整字段和可复制的格式示例。
+
 ## 编辑结构
+
+切到 **Editing** 后，先按住 **Ctrl＋Shift**（macOS 也可用 **⌘＋Shift**），再用左键从原子上拖动。按下鼠标时确定手势。拖动已选中的原子会平移同一对象里的选区，位移沿屏幕平面。松开左键提交当前帧坐标。按 **Esc** 或切回 **Viewing** 取消预览，用 `undo` 撤销已提交的移动。若当前只显示分子表面，可用 `show sticks` 或 `show spheres` 显示可拖动的原子。输入 `help mouse` 查看按键说明。
+
+也可选中原子后直接输入 `move 1 0 0`，沿结构 X 轴平移 1 Å。三个参数分别为 X、Y、Z 位移，支持小数和负数。输入 `help move` 查看用法。跨对象选区可通过拖动分别移动，每次只编辑被拖动的对象。轨迹外链和 PDBQT 的编辑限制同下。
 
 `scene delete ID` 删除 `scene list` 中指定的对象节点及其所有记录。单记录对象也可用 `ax delete object OBJECT` 按名称删除。无参数的 `delete` 或 `remove` 清空整个场景。
 
@@ -155,13 +213,15 @@ ax residue delete sample --selection "chain B and resi 101"
 
 左键点击 3D 结构会把命中的残基加入当前选区，再点击已完整选中的残基会移除它。点选可跨对象累积，点击视口背景清空选区。用 `sele mode atom` 切换至原子模式。点到键时使用距离鼠标较近的端点，点到 cartoon 时原子模式使用该残基的主链锚点。
 
-选中原子后，右侧 **Objects** 顶部显示 **(sele)** 和原子数。点击 **(sele)** 切换黄色轮廓。**A** 清空选区或切换拾取模式，**S** 与 **H** 调整选中原子的表示，**L** 管理选区标签，**C** 给选区配色。Cartoon、ribbon 和 putty 的显示范围按残基展开。选区标签最多同时显示 256 个。
+选中原子后，右侧 **Objects** 顶部显示 **(sele)** 和原子数。点击 **(sele)** 切换黄色轮廓。**A** 可保存、清空选区或切换拾取模式，**S** 与 **H** 调整选中原子的表示，**L** 管理选区标签，**C** 给选区配色。Cartoon、ribbon 和 putty 的显示范围按残基展开。
+
+用 **(sele) → A → Save selection as…** 将当前点选存为命名选区。用 `select NAME, EXPR` 可直接把全场景中匹配的原子存到同一列表。取消选择后，命名行仍留在 **Objects** 面板，并提供完整的 **A/S/H/L/C**：A 取景、恢复或删除选区，S/H 显隐表示、原子类别和标签，L 设置或清除标签，C 配色。这些操作直接作用于保存的原子成员，保留当前 `(sele)`；只有点击名称或 **A → Select** 才恢复该选区。**A → Delete selection** 删除保存的名称。保存 `.axmol` 会话后可在下次打开时继续调用。
 
 默认以黄色描边标记可见选区，保留原子和表示的配色。轮廓随相机和遮挡更新，并进入 PNG 导出。Cartoon、ribbon 和 putty 按残基描边，线框按键描边，任一可见端点选中即可标记该键。隐藏的表示仍可保留选区成员。
 
 ### 选择表达式
 
-`select`、`create` 和带选择范围的 `show`、`hide` 共用表达式解析器。要给表达式匹配的原子配色，先用 `select sele, EXPR` 选中它们，再执行 `color magenta, sele`。
+`select`、`create` 和带选择范围的 `show`、`hide` 共用表达式解析器。将匹配的原子保存为 `pocket` 后，可直接执行 `color cyan, pocket`、`show sticks, pocket` 或 `label pocket, resn`，当前点选会保留。
 
 | 选择目标 | 写法 | 等价短写 |
 | --- | --- | --- |
@@ -178,8 +238,10 @@ AXMol 用 `ca` 快速选择名为 `CA` 的原子，已有同名的保存选区�
 
 | 操作 | 命令 |
 | --- | --- |
-| 用表达式设置整场景选区 | `select sele, chain A and resi 10-20` |
-| 保存或更新活动对象的命名选区 | `select pocket, chain A and resi 10-20` |
+| 用表达式设置整场景选区 | `select (resn HIS)`、`select sele, chain A and resi 10-20` |
+| 保存或更新全场景命名选区 | `select pocket, chain A and resi 10-20` |
+| 仅更新活动对象里的点选 | `select chain A and resi 10-20` |
+| 保存跨对象点选或删除保存的名称 | `sele save pocket`、`sele delete pocket` |
 | 恢复命名选区或用名称指定显示范围 | `select pocket`、`show sticks, pocket` |
 | 从当前选区保留一部分 | `select sele, sele and name CA` |
 | 查看数量、清空选区 | `sele count`、`unselect` |
@@ -187,10 +249,12 @@ AXMol 用 `ca` 快速选择名为 `CA` 的原子，已有同名的保存选区�
 | 显示、隐藏选区的表示 | `show sticks, sele`、`hide spheres, sele` |
 | 给选区配色 | `color magenta, sele`、`color by chain, sele`、`color 0.2 0.7 0.9, sele` |
 | 显隐选区轮廓 | `sele highlight show`、`sele highlight hide` |
-| 设置或清除选区标签 | `sele label by residues`、`sele label by atom-name`、`sele label clear` |
+| 设置或清除选区标签 | `label residues, sele`、`label atom-name, sele`、`label clear, sele` |
 | 开始或取消测量拾取 | `measure pick bond distance`、`measure cancel` |
 
-`select EXPR`、`select NAME, EXPR` 和兼容写法 `create NAME, EXPR` 按活动对象执行。用同一个名称再次保存会覆盖该选区。保存命名选区后，用 `select NAME` 将它设为当前选区，或在表达式中引用名称。带有 `sele,` 的选择命令会在每个对象的当前记录中求值，`within` 和 `around` 的距离范围也在各对象内计算。坐标帧切换和会话重开按原子身份恢复成员。高亮、原子标签和拾取模式使用当前窗口的设置。
+`select NAME, EXPR` 和兼容写法 `create NAME, EXPR` 搜索各对象的当前记录，保存匹配时的原子身份。用同名再次保存会更新成员，零匹配时保留原选区。成员可用于后续表达式，例如 `select shell, byres (pocket)`。坐标帧切换和会话重开后，保存的成员按原子身份恢复。普通 `select EXPR` 更新活动对象的点选，`select (EXPR)` 和 `select sele, EXPR` 则更新整个场景。`select NAME` 恢复命名选区中属于当前显示记录的成员。
+
+距离以 Å 计，使用当前帧的笛卡尔坐标。全场景查询可以选中其他对象中的邻近原子。`A within 5 of B` 返回 A 中与 B 距离不超过 5 Å 的原子，A 和 B 的重叠成员也满足条件。`B around 5` 返回同一距离范围内的邻居，排除 B 本身。`byres (EXPR)` 将命中的原子扩展为所属的完整残基。
 
 `scene undo` 撤销最近一次场景编辑，含跨对象命名测量。表面通过活动对象的 `show surface, sele` 或 `hide surface, sele` 调整，并使用 `undo`。
 
@@ -198,12 +262,13 @@ AXMol 用 `ca` 快速选择名为 `CA` 的原子，已有同名的保存选区�
 
 ```text
 select ca
-select pocket, chain A and resi 10-20
+select chA, chain A
+select (resn HIS)
+select near142, resi 142 around 5
+select pocket, byres (polymer.protein within 5 of organic)
 show sticks, pocket
-select sele, c. A & i. 10-20 & n. CA+CB
-show sticks, sele
-color magenta, sele
-sele highlight show
+color cyan, pocket
+label pocket, "%s-%s" % (resn,resi)
 ```
 
 ## 视口上方的序列条
@@ -289,6 +354,31 @@ AXMol 使用内置 IUPAC InChI 1.07.5 还原键级、电荷、同位素、普通
 
 文件提供链名、残基编号、插入码和原子名时，可以用这些字段选择原子。形式电荷和 `r_m_charge1` 部分电荷分别保存。旧版 `p_m_ct` 部分连接表需要先转为完整连接表。识别到的立体化学属性保留为记录属性，导入时会提示解释范围。
 
+## set、get 与 unset
+
+```text
+set orthoscopic
+set line_width, 3
+set stick_radius 0.22, ligand
+set surface_color, white, "My complex"
+set transparency, 0.25, #2
+set label_color, cyan, #2
+get line_width, all
+unset surface_color, "My complex"
+help set surface_color
+```
+
+`set NAME [, VALUE [, TARGET [, STATE]]]` 也接受原有的 `set NAME VALUE`。布尔值可写 `0/1`、`off/on` 或 `false/true`。数值和布尔设置省略值时尝试使用 1。用 `get NAME [, TARGET [, STATE]]` 查询当前值，用 `unset NAME [, TARGET [, STATE]]` 恢复 AXMol 默认值。Tab 会补全已注册的参数、可用的枚举值和对象目标。
+
+| 作用范围 | 参数与目标 |
+| --- | --- |
+| 整个视口 | `orthoscopic`、`fov`、`bg_rgb`、`ambient`、`direct`、`reflect`、`specular`、`shininess`。省略目标。 |
+| 整个对象 | `line_width`、`stick_radius`、`sphere_scale`、表面参数、键显示样式和标签样式。默认作用于活动对象，也可指定 `active`、对象名、`#ID`、组名或 `all`。组和 `all` 包含当前已载入的隐藏对象。 |
+
+对象设置跨帧保留。显式 `state` 支持 0，表示对象级设置。按帧、按原子和按键的设置会返回诊断。控制台 `undo` 和 `redo` 与 Edit 菜单使用相同的编辑顺序，一次命令修改多个对象只占一步。用 `help set NAME` 查看参数范围、默认值和示例。
+
+`surface_color` 只改变表面材质。设为 `auto` 或执行 `unset surface_color` 可恢复按链或显式原子颜色。表面参数通过 GPU 分子视口生效。`transparency` 和 `surface_opacity` 互为补数，例如透明度 0.25 等于不透明度 0.75。`bg_rgb` 只影响应用内预览，分子 PNG 的空白区域保持透明。
+
 ## 视口光照与背景
 
 从 **View → Appearance** 打开实时调节浮窗。没有原生菜单时，入口是 **Panels → Appearance**。浮窗可移动，可与场景设置同时打开。选择预设、拖动光照滑块或调整背景色时，视口即时更新。控制台和启动参数 `--run` 可调同一组设置，已打开的浮窗会同步显示当前值。
@@ -297,14 +387,14 @@ AXMol 使用内置 IUPAC InChI 1.07.5 还原键级、电荷、同位素、普通
 
 | 操作 | 命令 |
 | --- | --- |
-| 打开或关闭调节窗口 | `appearance window show`、`appearance window hide` |
+| 打开或关闭调节窗口 | `appearance show`、`appearance hide` |
 | 切换光照 | `lighting soft` 使用柔光，`lighting classic` 恢复原有高光，`lighting flat` 使用均匀的环境光。 |
 | 查询当前光照 | `lighting` |
 | 微调光照 | `set ambient 0.65`、`set direct 0.35`、`set reflect 0.45`、`set specular 0.15`、`set shininess 32`。镜面强度由 `specular` 调整，光斑集中程度由 `shininess` 调整。 |
 | 设置背景 | `background slate`、`background white`、`background #203040`、`background 0.12 0.18 0.24`。RGB 三个数值的范围为 0–1。 |
 | 查询当前背景 | `background` |
 
-光照与背景设置应用于场景，随视口 PNG 和 `.axmol` 会话保存。输入 `help appearance` 可查看速查，按 Tab 可补全窗口开关及光照和背景参数。导出干净的视口 PNG 前可以用 `appearance window hide` 关闭覆盖在结构上的浮窗。
+光照影响预览和分子 PNG。背景色用于 AXMol 窗口预览，两项设置随 `.axmol` 会话保存。输入 `help appearance` 可查看速查，按 Tab 可补全窗口开关及光照和背景参数。
 
 ## 从结构到 PNG
 
@@ -326,7 +416,7 @@ show cartoon, chain A
 save crambin.png
 ```
 
-也可以给启动命令传多个 `--run`，每次传一条完整的控制台命令。`--screenshot` 保存含侧栏的整窗并在截图完成后退出。直接执行 `save crambin.png` 或 `--screenshot` 时，分别按视口或整窗的实际显示尺寸保存。
+也可以给启动命令传多个 `--run`，每次传一条完整的控制台命令。`save crambin.png` 和 **File → Save Viewport PNG** 按当前视口像素尺寸导出透明 PNG，保留场景中的分子及已显示的标签和测量。应用浮窗和侧栏属于窗口界面。`--screenshot` 按窗口实际尺寸保存包括背景色和侧栏在内的界面，并在截图完成后退出。
 
 ```sh
 cargo run --locked -p axmol-app -- \
@@ -337,7 +427,7 @@ cargo run --locked -p axmol-app -- \
   --screenshot axmol-window.png
 ```
 
-在三维视口使用 `save PATH --width N --height N` 可指定输出尺寸。两个参数均以像素为单位且须一起提供。输入文件名后按 Tab 可补全参数。大小可控的 PNG 使用 wgpu 按输出宽高比重新渲染当前三维场景，包含视口内的分子图形。需要视口里的测量文字或二维分子图时，直接用 `save PATH` 截图。脚本中的对应命令为 `ax export png PATH --width N --height N`。
+在三维视口使用 `save PATH --width N --height N` 可指定输出尺寸。两个参数均以像素为单位且须一起提供。输入文件名后按 Tab 可补全参数。wgpu 按指定宽高比重新渲染分子图形，空白区域透明。需要视口里的测量文字或二维分子图时，直接用 `save PATH`。脚本中的对应命令为 `ax export png PATH --width N --height N`。
 
 ```text
 ax view projection orthographic
@@ -349,9 +439,9 @@ save "crambin 1200.png" --width 1200 --height 900
 
 ## 后台任务
 
-结构文件、拖放、会话、GROMACS 配套文件、粘贴文本和轨迹索引在后台处理。导入期间仍可操作已显示的场景，成功后才更新场景。导入队列最多有 16 项，按提交顺序执行。一次拖入多个文件时，第一个成功打开的文件替换场景，之后的文件追加。
+结构文件、拖放、会话、GROMACS 配套文件、粘贴文本和轨迹索引在后台处理。导入期间仍可操作已显示的场景，成功后才更新场景。导入队列最多有 16 项。一次拖入多个结构时，第一个成功打开的结构替换场景，之后的结构追加。
 
-分子表面的 CPU 准备在后台执行。切帧、隐藏或修改表面几何参数会让旧计算失效。计算或导入期间，命令框上方显示状态和 **Cancel** 按钮。
+分子表面的 CPU 准备在后台执行。切帧、隐藏或修改表面几何参数会让旧计算失效。计算或导入期间，右下角的视口状态区显示进度和 **Cancel** 按钮。
 
 | 操作 | 命令 |
 | --- | --- |
@@ -378,6 +468,12 @@ save "crambin 1200.png" --width 1200 --height 900
 | 结构与会话 | `export_structure model.pdb`、`save_session "work.axmol"`、`open_session "work.axmol"` | 分别写出活动结构、保存工作状态、恢复会话。 [会话格式与限制](../benchmark-grounded-method-research/rust-molecular-viewer/session-format.md) |
 | 投影、视角与 PNG | `projection orthographic`、`projection perspective`、`view top`、`save molecule.png` | 切换投影或视角，并保存当前分子视口。 |
 
+先把源结构拖入 AXMol，再拖入轨迹，轨迹会绑定到活动对象。把一个结构和对应轨迹一起拖入时，AXMol 先加载结构。同一场景有多个对象时，先在对象树点选目标。也可以用 **File → Open…** 加载结构，再用 **File → Attach Trajectory…** 选择轨迹。
+
+XTC 保存坐标、时间、模拟步号和晶胞，绑定需要与轨迹原子数及原子顺序一致的源结构。拖放支持 XTC、TRR、DCD、AMBER NetCDF 和 AMBER ASCII。绑定成功后，右下角出现帧数和播放控件。
+
+单独打开 GRO 时，AXMol 从标准残基和 `C12`、`O3x`、`Cl1` 等原子名称推断元素。距离补键主要在残基内进行，跨残基仅推断聚合物之间的连接。GRO 绑定轨迹后使用第 1 帧推断显示键，后续帧沿用这些连接。要使用显式连接，可先加载带 `CONECT` 的溶质 PDB，再拖入同一组原子提取的 XTC。保留整盒溶剂时，可加载同一体系的 TPR 或通过 `open_gromacs` 打开拓扑与 GRO。GRO 的距离补键按单键显示，PDB `CONECT` 的键级为未知。
+
 `open "molecule.xyz"` 可加载普通 XYZ，多个数据块用 `record N` 切换。`show lines` 显示键级和端点颜色，点击线框中的键可在日志查看键级、来源和端点。
 
 载入结构时，有 cartoon 的聚合物默认显示 cartoon，小分子和配体默认显示 sticks，水在氧原子位置显示一个半径 0.20 Å 的红点。使用 `hide water_dots`、`show water_dots` 或 **Representation → Water Dots** 切换水点。
@@ -394,7 +490,7 @@ Sticks 和 lines 都显示已知的双键、三键和芳香键。Sticks 默认�
 | `set aromatic_style solid` / `set aromatic_style dashed` | 切换芳香键附加线的线型 |
 | `set bond_spacing 1.5` | 将附加线间距调为默认的 1.5 倍，范围 0.5–3.0 |
 
-设置作用于活动对象，随 `.axmol` 会话保存。用 `help set` 查看参数。
+设置默认作用于活动对象，也可指定对象、组或 `all`，并随 `.axmol` 会话保存。用 `help set bond_valence` 查看参数。
 
 ### 使用本地 CCD 补齐组件键
 

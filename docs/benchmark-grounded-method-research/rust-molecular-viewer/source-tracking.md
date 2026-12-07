@@ -19,6 +19,7 @@
 | P7 | 一手源码与测试入口 | `modules/pymol/viewing.py:516`；`modules/pymol/selecting.py:49`；`layer3/Selector.h:42`；`layer3/Selector.cpp:430`、`:494`、`:594` | 已读 Python 选择入口、C++ 声明和操作符；测试路径已发现 | 命令和选择行为参考；未声称与 AXMol 设计的所有优先级相同 |
 | P8 | 一手源码 | `layer2/RepSurface.cpp:3756`、`:3787`、`:5016` | 定向检索探针、溶剂点和裁剪相关实现 | 表面构造并非仅有网格提取；未复现算法或精度 |
 | P9 | 一手源码目录 | `layer2/RepCartoon.cpp`、`layer2/RepCylBond.cpp`、`layer2/RepSphere.cpp` | 路径已确认，未详细审计 | 后续表示开发参考入口；不据此声称性能或具体算法验证 |
+| P10 | 一手源码 | `layer3/PlugIOManager.cpp:192–285`，本地基础版本同上 | 2026-12-07 核对插件轨迹读取、原子数校验与新建 CoordSet | 逐帧复制坐标并使表示失效，连接保存在原对象。此处没有 PyMOL 帧率实测 |
 
 ## 2. 远程一手来源
 
@@ -305,3 +306,23 @@ CDF-1 由 SciPy 1.18.1 直接写出并回读。它以双精度存储相同坐标
 AXMol 的文本 mmCIF 与 BinaryCIF adapter 读取组件键级，mmCIF 写出保留组件键表。Sticks 对已知双键和三键画平行细杆，并在五元或六元共轭环的内侧画短细线。合成结构的 CPU 几何和 Metal 像素回归覆盖这两种环。
 
 后续按相同组件 ID 和 label 原子名支持本地 CCD 查找，结构文件内的显式连接和组件键表优先。将 `OK8.cif` 放入 `AXMOL_CCD_DIR` 后，未修改的原始 CIF 读出 248 条组件键，未配置时源拓扑读出 0 条键。选择一份含 30 个重原子的 OK8，在 macOS arm64 Metal 上以 960 × 720 像素出图，确认了五元环内侧虚线。 [本地 CCD 用法](../../user-guide/desktop-commands.md#使用本地-ccd-补齐组件键)
+
+## PyMOL 浏览与编辑鼠标模式
+
+2026-12-07 核查本地 PyMOL `580fce6523f51860661a26d502c1883d53c20535` 的三键浏览、编辑绑定和 Qt 修饰键映射。两个模式均以左键旋转、中键平移、右键沿视深缩放，Alt＋左键用于平移。原子移动在三键编辑模式绑定 Ctrl＋Shift＋左键。Qt 输入将 Control 和 Meta 映射到同一个内部 Ctrl 位。AXMol 对齐这些键位，并保留滚轮缩放。 [按键绑定](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pymol/controlling.py#L320) · [Qt 键位转换](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pmg_qt/keymapping.py#L44)
+
+<a id="pymol-row-menus"></a>
+
+## PyMOL 对象、组和选区的行菜单
+
+2026-12-07 核查本地 PyMOL `580fce6523f51860661a26d502c1883d53c20535`。`Executive.cpp` 按行类型派发 A 动作，分子、组和选区共用 S/H/L/C 入口。A 包含取景和对象或选区管理。S/H 共用表示操作，H 另有隐藏全部、原子类别和未选中，valence 使用 `set_bond`。L 提供标签清除及残基、链、原子和属性字段，C 包含元素、链、二级结构、表示、色阶和固定颜色。核查范围为菜单分派及调用的命令。 [菜单派发](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer3/Executive.cpp#L15026) · [S/H](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pymol/menu.py#L145) · [A](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pymol/menu.py#L1160) · [L](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pymol/menu.py#L1546) · [C](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pymol/menu.py#L672)
+
+
+## PyMOL 设置命令
+
+2026-12-07 核查 PyMOL 提交 `580fce6523f51860661a26d502c1883d53c20535`。Python 入口先查设置类型，再验证值并传递 selection 和 state。设置表为投影、光照和背景声明全局范围，为半径、颜色、透明度或线宽声明各自的最低支持层级。AXMol 采用同一参数表驱动设置、查询、重置、帮助及补全。视口参数照全局处理，对象参数延续默认活动对象的桌面语义，可指定组或当前全部对象。按帧、原子、键的参数覆盖仍需要各自的运行时支持。 [PyMOL 命令源码](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pymol/setting.py#L185) · [PyMOL 设置表](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer1/SettingInfo.h#L90)
+
+
+## PyMOL 距离成键邻域搜索
+
+2026-12-07 核查 PyMOL 提交 `580fce6523f51860661a26d502c1883d53c20535`。距离成键先基于最大搜索距离建空间索引，再为每个原子枚举局部邻域。AXMol 采用相同的搜索思路，以自己的半径、距离容差和构象规则筛选候选，保留原有的原子下标和价态处理顺序。 [PyMOL 距离推断源码](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer2/ObjectMolecule2.cpp#L3769)
