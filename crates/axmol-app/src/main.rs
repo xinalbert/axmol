@@ -1149,7 +1149,13 @@ impl AxmolApp {
                 }
             }
             "save" | "png" => {
-                if let Err(error) = self.save_console(line[cmd.len()..].trim()) {
+                let arguments = line[cmd.len()..].trim();
+                let result = if cmd.eq_ignore_ascii_case("png") {
+                    self.png_console(arguments)
+                } else {
+                    self.save_console(arguments)
+                };
+                if let Err(error) = result {
                     self.say(error);
                 }
             }
@@ -1272,7 +1278,7 @@ impl AxmolApp {
                     "save_session [--external-xtc] FILE.axmol / open_session FILE.axmol",
                     "record N        choose a molecular record; frame N chooses a model",
                     "properties      show SDF data fields; atoms lists source atom fields",
-                    "save [FILE.png] [--width N --height N]   write a PNG (help save)",
+                    "save [FILE]   write structure text, PNG or an AXMol session by extension (help save)",
                     export_structure::EXPORT_STRUCTURE_USAGE,
                     export_structure::EXPORT_RECORDS_USAGE,
                     "view DIR|centre  front/rear/left/right/top/bottom; centre recentres",
@@ -2865,8 +2871,7 @@ impl AxmolApp {
     }
 
     fn save_png_from_ui(&mut self, path: &Path) {
-        self.record_command(&format!("save \"{}\"", path.display()));
-        self.save_viewport_png(path);
+        self.run_command(&format!("png \"{}\"", path.display()));
     }
 
     fn load_path_controls(&mut self, ui: &mut egui::Ui) {

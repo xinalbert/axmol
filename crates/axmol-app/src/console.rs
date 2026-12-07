@@ -432,5 +432,8 @@ mod tests {
         );
         let input = "save view.png --width ";
         assert!(Completion::at(input, input.len(), &[]).is_none());
+        for input in ["save model.pdb ", "save model.cif.gz ", "save work.axmol "] {
+            assert!(Completion::at(input, input.len(), &[]).is_none());
+        }
     }
 }

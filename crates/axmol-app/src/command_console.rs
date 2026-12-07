@@ -9,15 +9,18 @@ use axmol_app::{
 
 use crate::{AxmolApp, LoadedFile, Molecule, Style, view_edit::History};
 
-const SAVE_USAGE: &str = "save [PATH] | save PATH --width N --height N";
+const SAVE_USAGE: &str = "save [PATH] | save PATH.png --width N --height N";
 
 impl AxmolApp {
     pub(super) fn save_help(&mut self) {
         for line in [
             SAVE_USAGE,
+            "The extension selects PDB/ENT, CIF/mmCIF, MOL2, MOL, SDF, PNG or an AXMol session (.axmol).",
+            "Structure files are standard text; only an explicit .gz suffix compresses them.",
+            "AXMol sessions use the compressed session container. Use export_structure for selection or frame options.",
             "PATH defaults to axmol_view.png. Quote a path containing spaces when using options.",
-            "Without dimensions, export the current scene at the viewport's displayed pixel size.",
-            "Supply both --width and --height in pixels to render the 3D scene with wgpu.",
+            "PNG without dimensions exports the scene at the viewport's displayed pixel size.",
+            "PNG only: supply both --width and --height in pixels to render the 3D scene with wgpu.",
             "PNG exports have a transparent background.",
             "Example: save \"publication figure.png\" --width 2400 --height 1600",
         ] {
@@ -26,6 +29,34 @@ impl AxmolApp {
     }
 
     pub(super) fn save_console(&mut self, arguments: &str) -> Result<(), String> {
+        let path = arguments
+            .strip_prefix('"')
+            .and_then(|path| path.strip_suffix('"'))
+            .unwrap_or(arguments);
+        let has_options = arguments
+            .split_whitespace()
+            .any(|word| word.starts_with("--"))
+            && !matches!(commands::parse_line(arguments)?.as_slice(), [_] if arguments.starts_with('"'));
+        if arguments.is_empty()
+            || Path::new(path)
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
+            || has_options
+        {
+            return self.png_console(arguments);
+        }
+        if path.is_empty() {
+            return Err(format!("usage: {SAVE_USAGE}"));
+        }
+        if crate::session::is_session_path(Path::new(path)) {
+            return self.session_command(crate::session::SessionCommand::Save(Path::new(path)));
+        }
+        let message = self.export_structure(arguments)?;
+        self.say(message);
+        Ok(())
+    }
+
+    pub(super) fn png_console(&mut self, arguments: &str) -> Result<(), String> {
         if arguments
             .split_whitespace()
             .any(|word| word.starts_with("--"))
@@ -43,6 +74,10 @@ impl AxmolApp {
                 let Invocation::Command(command) = invocation else {
                     return Err(format!("usage: {SAVE_USAGE}"));
                 };
+                let Command::ExportPng { path, .. } = command else {
+                    return Err(format!("usage: {SAVE_USAGE}"));
+                };
+                validate_png_path(path)?;
                 return self.run_ax_command(command);
             }
         }
@@ -55,6 +90,7 @@ impl AxmolApp {
         } else if path.is_empty() {
             return Err(format!("usage: {SAVE_USAGE}"));
         } else {
+            validate_png_path(Path::new(path))?;
             self.save_viewport_png(path);
         }
         Ok(())
@@ -576,6 +612,17 @@ impl AxmolApp {
     }
 }
 
+fn validate_png_path(path: &Path) -> Result<(), String> {
+    if path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
+    {
+        Ok(())
+    } else {
+        Err("PNG output requires a .png path; use save PATH for structures or sessions. Size options apply only to PNG".into())
+    }
+}
+
 impl LoadedFile {
     fn contains_object(&self, key: ObjectKey) -> bool {
         self.identities
@@ -593,6 +640,131 @@ mod tests {
     use crate::Representation;
     use axmol_app::DistanceMode;
     use std::path::PathBuf;
+
+    #[test]
+    fn save_writes_standard_structure_text_and_compresses_only_explicit_gzip_paths() {
+        let mut app = AxmolApp::new_empty(None, Vec::new(), None, Arc::default());
+        let directory = tempfile::tempdir().unwrap();
+        for suffix in ["pdb", "ent", "cif", "mmcif", "mol2", "mol", "sdf", "PDB"] {
+            let (format, source) = match suffix {
+                "mol2" => (
+                    axmol_io::ImportFormat::Mol2,
+                    include_str!("../../axmol-io/tests/fixtures/ligands/basic.mol2"),
+                ),
+                "mol" | "sdf" => (
+                    axmol_io::ImportFormat::Sdf,
+                    include_str!("../../axmol-io/tests/fixtures/ligands/records.sdf"),
+                ),
+                _ => (
+                    axmol_io::ImportFormat::Pdb,
+                    concat!(
+                        "HETATM    1  C1  LIG A   1       1.250   2.500   3.750  1.00  0.00           C\n",
+                        "HETATM    2  O1  LIG A   1       2.500   2.500   3.750  1.00  0.00           O\nEND\n",
+                    ),
+                ),
+            };
+            app.load_text(source, format, "probe");
+            let original = app.active_structure().unwrap();
+            let positions: Vec<_> = original
+                .topology()
+                .atoms()
+                .iter()
+                .map(|atom| {
+                    original.frames()[0]
+                        .position(original.topology().atom_index(atom.key()).unwrap())
+                        .unwrap()
+                })
+                .collect();
+            for gzip in [false, true] {
+                let path = directory.path().join(format!(
+                    "probe --notes.{suffix}{}",
+                    if gzip { ".gz" } else { "" }
+                ));
+                app.run_command(&format!("save \"{}\"", path.display()));
+                let bytes = std::fs::read(&path)
+                    .unwrap_or_else(|error| panic!("{}: {error}; {:?}", path.display(), app.log));
+                assert_eq!(bytes.starts_with(&[0x1f, 0x8b]), gzip);
+                if !gzip {
+                    assert!(std::str::from_utf8(&bytes).is_ok());
+                    assert!(!bytes.starts_with(b"AXMOL"));
+                    assert!(!bytes.starts_with(b"\x89PNG"));
+                }
+                let imported = axmol_io::import_file(&path).unwrap();
+                let structure = &imported.structures()[0];
+                assert_eq!(structure.topology().atoms().len(), positions.len());
+                let restored: Vec<_> = structure
+                    .topology()
+                    .atoms()
+                    .iter()
+                    .map(|atom| {
+                        structure.frames()[0]
+                            .position(structure.topology().atom_index(atom.key()).unwrap())
+                            .unwrap()
+                    })
+                    .collect();
+                assert_eq!(restored, positions);
+                assert!(
+                    app.log
+                        .last()
+                        .unwrap()
+                        .contains(&format!("exported {} atoms", positions.len()))
+                );
+            }
+        }
+        assert!(app.viewport_exports.is_empty());
+    }
+
+    #[test]
+    fn save_axmol_writes_a_compressed_session_that_reopens() {
+        let mut app = AxmolApp::new_empty(None, Vec::new(), None, Arc::default());
+        app.load_text(
+            "1\nprobe\nC 1 2 3\n",
+            axmol_io::ImportFormat::Xyz,
+            "probe.xyz",
+        );
+        app.run_command("select probe, all");
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("work session.axmol");
+        app.run_command(&format!("save \"{}\"", path.display()));
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(bytes.starts_with(b"AXMOL\0\r\n\x01\0\x01\0"));
+        assert_eq!(&bytes[20..22], &[0x1f, 0x8b]);
+        assert!(app.viewport_exports.is_empty());
+        app.run_command("remove");
+        app.run_command(&format!("open_session \"{}\"", path.display()));
+        app.wait_for_imports();
+        assert_eq!(app.saved_selection.saved["probe"].len(), 1);
+        assert_eq!(app.mol.as_ref().unwrap().atoms.len(), 1);
+    }
+
+    #[test]
+    fn save_rejects_mismatched_png_paths_and_preserves_existing_files() {
+        let mut app = AxmolApp::new_empty(None, Vec::new(), None, Arc::default());
+        app.load_text(
+            "1\nprobe\nC 1 2 3\n",
+            axmol_io::ImportFormat::Xyz,
+            "probe.xyz",
+        );
+        let directory = tempfile::tempdir().unwrap();
+        for (name, command) in [
+            ("existing.pdb", "png PATH"),
+            ("existing.cif", "save PATH --width 100 --height 100"),
+            ("existing.axmol", "png PATH --width 100 --height 100"),
+            ("existing.xyz", "save PATH"),
+        ] {
+            let path = directory.path().join(name);
+            std::fs::write(&path, "original").unwrap();
+            let command = command.replace("PATH", &format!("\"{}\"", path.display()));
+            app.run_command(&command);
+            assert_eq!(std::fs::read_to_string(path).unwrap(), "original");
+            assert!(app.viewport_exports.is_empty());
+            assert!(!app.log.last().unwrap().starts_with('>'));
+        }
+        let path = directory.path().join("dialog.pdb");
+        app.save_png_from_ui(&path);
+        assert!(!path.exists());
+        assert!(app.viewport_exports.is_empty());
+    }
 
     #[test]
     fn viewport_save_preserves_paths_and_validates_size_options() {

@@ -247,6 +247,13 @@ fn current_selection_candidates(args: &[&str]) -> Vec<&'static str> {
 fn image_options(before: &str) -> Vec<&'static str> {
     let options = ["--width", "--height"];
     let words = axmol_app::commands::parse_line(before).unwrap_or_default();
+    if words.get(1).is_some_and(|path| {
+        !std::path::Path::new(path)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
+    }) {
+        return Vec::new();
+    }
     let mut args = words.iter().skip(1);
     while let Some(arg) = args.next() {
         if options.contains(&arg.as_str()) && args.next().is_none() {
