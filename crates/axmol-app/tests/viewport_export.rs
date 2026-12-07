@@ -1405,6 +1405,76 @@ fn desktop_auto_dssp_recalculates_after_switching_frames_and_updates_png() {
 
 #[test]
 #[ignore = "opens a native desktop window"]
+fn desktop_auto_dssp_assigns_all_visible_proteins_after_session_restore() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = include_str!("../../axmol-io/tests/fixtures/rcsb/1crn.pdb");
+    for (name, offset) in [("left.pdb", 0.0), ("right.pdb", 40.0)] {
+        let mut pdb = String::new();
+        for atom in source.lines().filter(|line| line.starts_with("ATOM  ")) {
+            let x = atom[30..38].trim().parse::<f64>().unwrap() + offset;
+            writeln!(pdb, "{}{x:8.3}{}", &atom[..30], &atom[38..]).unwrap();
+        }
+        pdb.push_str("END\n");
+        std::fs::write(dir.path().join(name), pdb).unwrap();
+    }
+    let mut initial = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    initial.current_dir(dir.path()).args([
+        "--open",
+        "left.pdb",
+        "--run",
+        "append right.pdb",
+        "--run",
+        "save_session scene.axmol",
+        "--run",
+        "save original.png --width 1000 --height 800",
+        "--screenshot",
+        "initial-window.png",
+    ]);
+    let output = run_desktop(initial, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    assert_eq!(log.matches("46 assigned residues").count(), 2, "{log}");
+
+    let mut restore = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    restore.current_dir(dir.path()).args([
+        "--open",
+        "scene.axmol",
+        "--run",
+        "save restored.png --width 1000 --height 800",
+        "--run",
+        "object 2",
+        "--run",
+        "dssp list",
+        "--run",
+        "dssp file",
+        "--run",
+        "save no-left-assignment.png --width 1000 --height 800",
+        "--screenshot",
+        "restored-window.png",
+    ]);
+    let output = run_desktop(restore, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    assert!(!log.contains("DSSP failed"), "{log}");
+    assert_eq!(log.matches("46 assigned residues").count(), 2, "{log}");
+    assert!(log.contains("DSSP A 2 THR E"), "{log}");
+    let original = Image::read(&dir.path().join("original.png"));
+    let restored = Image::read(&dir.path().join("restored.png"));
+    let without_left = Image::read(&dir.path().join("no-left-assignment.png"));
+    assert!(
+        original.rgba == restored.rgba,
+        "both cartoons must survive a session restore"
+    );
+    assert!(
+        without_left.rgba != restored.rgba,
+        "the inactive object's assignment must affect the cartoon"
+    );
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
 fn desktop_opens_and_switches_molecular_records() {
     let dir = tempfile::tempdir().unwrap();
     let sdf = dir.path().join("molecular records.SDF");

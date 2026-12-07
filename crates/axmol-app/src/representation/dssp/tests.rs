@@ -10,6 +10,53 @@ const UBIQUITIN: &str = include_str!("../../../tests/fixtures/dssp/1ubq.pdb");
 const REFERENCE: &[u8] = b" EE SSHHHHHHHHHHHTTT  HHHHHHHHS EE SSS   GGG  ";
 
 #[test]
+#[ignore = "measures DSSP compute time; run with --release --nocapture"]
+fn benchmark_unannotated_proteins() {
+    for (name, pdb) in [
+        ("1CRN", PDB),
+        ("1TII", include_str!("../../../assets/1tii.pdb")),
+    ] {
+        let text = pdb
+            .lines()
+            .filter(|line| !line.starts_with("HELIX ") && !line.starts_with("SHEET "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let imported = import_text(ImportFormat::Pdb, &text).unwrap();
+        let structure = &imported.structures()[0];
+        assert!(structure.secondary_structure().is_empty());
+        let cancel = AtomicBool::new(false);
+        let run = || {
+            calculate(
+                structure.topology(),
+                &structure.frames()[0],
+                structure.chain_terminations(0),
+                &cancel,
+            )
+            .unwrap()
+        };
+        for _ in 0..3 {
+            std::hint::black_box(run());
+        }
+        let mut samples = Vec::new();
+        for _ in 0..21 {
+            let start = std::time::Instant::now();
+            let assignment = std::hint::black_box(run());
+            samples.push(start.elapsed());
+            assert!(assignment.assigned_count() >= 46);
+        }
+        samples.sort_unstable();
+        println!(
+            "{name}: atoms={} assigned={} median_ms={:.3} min_ms={:.3} max_ms={:.3} n=21",
+            structure.topology().atom_count(),
+            run().assigned_count(),
+            samples[10].as_secs_f64() * 1000.0,
+            samples[0].as_secs_f64() * 1000.0,
+            samples[20].as_secs_f64() * 1000.0
+        );
+    }
+}
+
+#[test]
 fn missing_oxygen_breaks_a_segment_and_ca_only_is_unassigned() {
     let imported = import_text(ImportFormat::Pdb, PDB).unwrap();
     let structure = &imported.structures()[0];

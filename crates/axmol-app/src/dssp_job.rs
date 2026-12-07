@@ -1,4 +1,4 @@
-//! Desktop lifecycle for secondary structure derived from the active frame.
+//! Desktop lifecycle for secondary structure derived from each displayed frame.
 
 use std::{
     sync::{
@@ -14,7 +14,7 @@ use axmol_core::CoordinateFrame;
 use axmol_io::ImportResult;
 
 use crate::{
-    AxmolApp,
+    AxmolApp, LoadedFile,
     representation::dssp::{self, Assignment},
     selection::is_protein_residue,
 };
@@ -97,6 +97,12 @@ impl State {
         self.mode = mode;
     }
 
+    pub(super) fn for_result(&self, result: &ImportResult) -> Self {
+        let mut next = Self::new(result);
+        next.mode = self.mode;
+        next
+    }
+
     fn enabled(&self, record: usize) -> bool {
         match self.mode {
             Mode::Auto => self.auto_records[record],
@@ -111,14 +117,15 @@ impl State {
         object: ObjectKey,
         frame: &CoordinateFrame,
     ) -> Option<&Assignment> {
-        let cached = self.cached.as_ref()?;
-        if self.enabled(record)
-            && cached.target.object == object
-            && std::ptr::eq(frame, cached.target.frame.as_ref())
-        {
-            return cached.result.as_ref().ok();
-        }
-        None
+        self.enabled(record)
+            .then(|| self.current(object, frame)?.result.as_ref().ok())
+            .flatten()
+    }
+
+    fn current(&self, object: ObjectKey, frame: &CoordinateFrame) -> Option<&Completed> {
+        self.cached.as_ref().filter(|cached| {
+            cached.target.object == object && std::ptr::eq(frame, cached.target.frame.as_ref())
+        })
     }
 }
 
@@ -128,14 +135,29 @@ struct Target {
 }
 
 impl Target {
+    fn file<'a>(&self, app: &'a AxmolApp) -> Option<&'a LoadedFile> {
+        app.displayed_objects().map(|(file, _)| file).find(|file| {
+            file.identity()
+                .is_some_and(|(object, _)| object == self.object)
+        })
+    }
+
     fn is_current(&self, app: &AxmolApp) -> bool {
-        app.loaded
-            .as_ref()
-            .and_then(crate::LoadedFile::identity)
-            .is_some_and(|(object, _)| object == self.object)
+        self.file(app).is_some()
             && app
-                .active_frame()
-                .is_some_and(|frame| std::ptr::eq(frame, self.frame.as_ref()))
+                .document
+                .object(self.object)
+                .is_ok_and(|object| std::ptr::eq(object.frame(), self.frame.as_ref()))
+    }
+
+    fn is_needed(&self, app: &AxmolApp) -> bool {
+        self.is_current(app)
+            && self.file(app).is_some_and(|file| {
+                app.needs_dssp(file)
+                    && file
+                        .active
+                        .is_some_and(|(record, _)| file.dssp.enabled(record))
+            })
     }
 }
 
@@ -169,14 +191,35 @@ impl AxmolApp {
     }
 
     pub(super) fn dssp_pending(&self) -> bool {
-        self.dssp_enabled() && self.active_frame().is_some() && self.dssp_current().is_none()
+        self.pending_dssp_file().is_some()
+    }
+
+    // The active source also needs an answer for `dssp list` when hidden.
+    // Other hidden sources are deferred until they become visible or active.
+    fn needs_dssp(&self, file: &LoadedFile) -> bool {
+        self.loaded
+            .as_ref()
+            .is_some_and(|active| active.node == file.node)
+            || self.object_tree.visible(file.node)
+    }
+
+    fn pending_dssp_file(&self) -> Option<&LoadedFile> {
+        self.displayed_objects().map(|(file, _)| file).find(|file| {
+            let (Some((record, _)), Some((object, _))) = (file.active, file.identity()) else {
+                return false;
+            };
+            self.needs_dssp(file)
+                && file.dssp.enabled(record)
+                && self
+                    .document
+                    .object(object)
+                    .is_ok_and(|object| file.dssp.current(object.key(), object.frame()).is_none())
+        })
     }
 
     fn dssp_current(&self) -> Option<&Completed> {
-        self.dssp_state()?
-            .cached
-            .as_ref()
-            .filter(|result| result.target.is_current(self))
+        let file = self.loaded.as_ref()?;
+        file.dssp.current(file.identity()?.0, self.active_frame()?)
     }
 
     pub(super) fn dssp_assignment(&self) -> Option<&Assignment> {
@@ -206,7 +249,7 @@ impl AxmolApp {
         self.invalidate_geometry();
         if !self.dssp_enabled() {
             self.say("secondary structure: file annotations");
-        } else if self.dssp_pending() {
+        } else if self.dssp_current().is_none() {
             self.say("secondary structure: calculating DSSP for the active frame");
         }
         Ok(())
@@ -273,9 +316,7 @@ impl AxmolApp {
 
     pub(super) fn update_dssp(&mut self) {
         if let Some(job) = &self.dssp_job {
-            let accept = self.dssp_enabled()
-                && job.target.is_current(self)
-                && !job.cancel.load(Ordering::Relaxed);
+            let accept = job.target.is_needed(self) && !job.cancel.load(Ordering::Relaxed);
             if !accept {
                 job.cancel.store(true, Ordering::Relaxed);
             }
@@ -296,9 +337,8 @@ impl AxmolApp {
                 self.store_dssp(Completed { target, result });
             }
         }
-        if self.dssp_pending()
-            && let (Some(file), Some(structure)) = (self.loaded.as_ref(), self.active_structure())
-            && let (Some((object, _)), Some((_, index))) = (file.identity(), file.active)
+        if let Some(file) = self.pending_dssp_file()
+            && let (Some((object, _)), Some((record, index))) = (file.identity(), file.active)
             && let Ok(document_object) = self.document.object(object)
         {
             let target = Target {
@@ -307,7 +347,9 @@ impl AxmolApp {
             };
             let topology = document_object.shared_topology();
             let frame = Arc::clone(&target.frame);
-            let terminated = structure.chain_terminations(index).to_vec();
+            let terminated = file.result.structures()[record]
+                .chain_terminations(index)
+                .to_vec();
             let cancel = Arc::new(AtomicBool::new(false));
             let worker_cancel = Arc::clone(&cancel);
             let (sender, result) = mpsc::channel();
@@ -338,105 +380,52 @@ impl AxmolApp {
     }
 
     fn store_dssp(&mut self, answer: Completed) {
-        let Some(file) = &mut self.loaded else { return };
+        if !answer.target.is_current(self) {
+            return;
+        }
+        let object = answer.target.object;
+        let (file, backbone) = if let Some(file) = self
+            .loaded
+            .as_mut()
+            .filter(|file| file.identity().is_some_and(|(key, _)| key == object))
+        {
+            (file, &mut self.backbone)
+        } else if let Some(entry) = self
+            .other_objects
+            .iter_mut()
+            .find(|entry| entry.file.identity().is_some_and(|(key, _)| key == object))
+        {
+            (&mut entry.file, &mut entry.backbone)
+        } else {
+            return;
+        };
         let Some((record, frame)) = file.active else {
             return;
         };
         let message = match &answer.result {
             Ok(assignment) => format!(
-                "DSSP {}: record {}, frame {}, {} assigned residues",
+                "DSSP {}: record {}, frame {}, {} assigned residues (object {}, {:?})",
                 assignment.version,
                 record + 1,
                 frame + 1,
-                assignment.assigned_count()
+                assignment.assigned_count(),
+                object.get(),
+                file.name
             ),
             Err(error) => format!(
-                "DSSP failed for record {}, frame {}: {error}; showing file annotations",
+                "DSSP failed for record {}, frame {} (object {}, {:?}): {error}; showing file annotations",
                 record + 1,
-                frame + 1
+                frame + 1,
+                object.get(),
+                file.name
             ),
         };
         file.dssp.cached = Some(answer);
-        self.backbone = None;
+        *backbone = None;
         self.invalidate_geometry();
         self.say(message);
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::atomic::AtomicUsize;
-
-    #[test]
-    fn auto_uses_file_annotations_and_skips_nonprotein_records() {
-        let mut app = AxmolApp::new(None, Vec::new(), None, Arc::new(AtomicUsize::new(0)));
-        assert!(
-            !app.active_structure()
-                .unwrap()
-                .secondary_structure()
-                .is_empty()
-        );
-        assert!(!app.dssp_pending());
-        app.set_dssp(Action::parse("on").unwrap()).unwrap();
-        assert!(app.dssp_pending());
-        app.set_dssp(Action::parse("auto").unwrap()).unwrap();
-        assert!(!app.dssp_pending());
-
-        app.load_text(
-            "HETATM    1  C1  LIG A   1       0.000   0.000   0.000  1.00  0.00           C\nEND\n",
-            axmol_io::ImportFormat::Pdb,
-            "ligand.pdb",
-        );
-        assert!(
-            app.active_structure()
-                .unwrap()
-                .secondary_structure()
-                .is_empty()
-        );
-        assert!(!app.dssp_pending());
-    }
-
-    #[test]
-    fn result_from_previous_frame_cannot_replace_current_result() {
-        let mut app = AxmolApp::new(None, Vec::new(), None, Arc::new(AtomicUsize::new(0)));
-        app.load_text(
-            concat!(
-                "MODEL        1\n",
-                "ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00  0.00           C\n",
-                "ENDMDL\nMODEL        2\n",
-                "ATOM      1  CA  ALA A   1       0.000   0.000   1.000  1.00  0.00           C\n",
-                "ENDMDL\nEND\n",
-            ),
-            axmol_io::ImportFormat::Pdb,
-            "frames.pdb",
-        );
-        assert!(app.dssp_pending());
-        let object = app.loaded.as_ref().unwrap().identity().unwrap().0;
-        let frame = app.document.object(object).unwrap().shared_frame();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let (sender, result) = mpsc::channel();
-        app.dssp_job = Some(Job {
-            target: Target { object, frame },
-            cancel: Arc::clone(&cancel),
-            result,
-        });
-
-        app.activate_record(0, 1).unwrap();
-        app.store_dssp(Completed {
-            target: Target {
-                object,
-                frame: app.document.object(object).unwrap().shared_frame(),
-            },
-            result: Err("current frame result".into()),
-        });
-        sender.send(Err("stale frame result".into())).unwrap();
-        app.update_dssp();
-
-        assert!(cancel.load(Ordering::Relaxed));
-        assert_eq!(
-            app.dssp_current().unwrap().result.as_ref().err().unwrap(),
-            "current frame result"
-        );
-    }
-}
+mod tests;
