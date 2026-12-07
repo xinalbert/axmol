@@ -1635,9 +1635,11 @@ impl AxmolApp {
     fn saved_selection_row(&mut self, ui: &mut egui::Ui, name: &str, count: usize) {
         ui.push_id(("saved_selection", name), |ui| {
             ui.horizontal(|ui| {
+                let select = Command::Select(Selection::Expression(name));
+                let width = row_name_width(ui);
                 if ui
                     .add_sized(
-                        [row_name_width(ui), ROW_HEIGHT],
+                        [width, ROW_HEIGHT],
                         egui::Button::new((name, egui::Atom::grow()))
                             .small()
                             .truncate(),
@@ -1645,15 +1647,29 @@ impl AxmolApp {
                     .on_hover_text(format!("Restore selection · {count} atoms"))
                     .clicked()
                 {
-                    self.submit(Command::Select(Selection::Expression(name)));
+                    self.submit(select);
                 }
-                if ui
-                    .small_button("×")
-                    .on_hover_text("Delete selection")
-                    .clicked()
-                {
-                    self.submit(Command::Select(Selection::DeleteSaved(name)));
-                }
+                let target = SceneTarget::Name(name);
+                row_actions(ui, None, |ui, letter| match letter {
+                    "A" => {
+                        self.camera_actions(ui, target, true);
+                        ui.separator();
+                        if ui.button("Select").clicked() {
+                            self.submit(select);
+                            ui.close();
+                        }
+                        if ui.button("Delete selection").clicked() {
+                            self.submit(Command::Select(Selection::DeleteSaved(name)));
+                            ui.close();
+                        }
+                    }
+                    "S" | "H" => self.display_menu(ui, target, None, letter == "S"),
+                    "L" => self.selection_label_menu(ui, target),
+                    "C" => color_menu(ui, |palette| {
+                        self.submit(Command::Scene(SceneCommand::Color(target, palette)));
+                    }),
+                    _ => unreachable!(),
+                });
             });
         });
     }
@@ -2398,6 +2414,49 @@ mod tests {
         })
     }
 
+    fn row_action_center(
+        shapes: &[egui::epaint::ClippedShape],
+        name: &str,
+        letter: &str,
+    ) -> egui::Pos2 {
+        let row = label_bounds(shapes, name).unwrap();
+        shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == letter => {
+                    let bounds = text.visual_bounding_rect();
+                    if (bounds.center().y - row.center().y).abs() > ROW_HEIGHT * 0.5 {
+                        return None;
+                    }
+                    assert!(shape.clip_rect.contains_rect(bounds), "clipped {letter}");
+                    Some(bounds.center())
+                }
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    fn assert_ligand_menu_display(app: &AxmolApp) {
+        let cyan = crate::named_color("cyan").unwrap().map(f32::to_bits);
+        for (_, view) in app.displayed_objects() {
+            for slot in 0..4 {
+                assert_eq!(
+                    view.molecule.color[slot].map(f32::to_bits) == cyan,
+                    slot < 2
+                );
+                for (kind, expected) in [
+                    (Representation::Lines, slot >= 2),
+                    (Representation::Spheres, slot < 2),
+                ] {
+                    assert_eq!(
+                        view.molecule.representation_at(view.style, kind, slot),
+                        expected
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn docked_status_shows_bindings_and_replays_picking_and_frame_controls() {
         let mut app = AxmolApp::new_empty(None, Vec::new(), None, std::sync::Arc::default());
@@ -3054,6 +3113,111 @@ mod tests {
                 .all(|&atom| app.saved_selection.label(atom).unwrap().hidden)
         );
         assert_eq!(app.selected_atoms(), picked);
+    }
+
+    #[test]
+    fn named_selection_menus_target_saved_atoms_without_changing_current_selection() {
+        let mut app = AxmolApp::new_empty(None, Vec::new(), None, std::sync::Arc::default());
+        app.load_text(ATOM_CATEGORIES, ImportFormat::Pdb, "first.pdb");
+        app.append_result(
+            import_text(ImportFormat::Pdb, ATOM_CATEGORIES).unwrap(),
+            "second.pdb".into(),
+        )
+        .unwrap();
+        for command in [
+            "scene panel width 184",
+            "hide everything, all",
+            "show lines, all",
+            "select sele, all",
+            "label atom-name, sele",
+            "select pocket, resn LIG",
+            "select (name O)",
+        ] {
+            app.run_command(command);
+        }
+        let picked = app.selected_atoms();
+        let pocket = app.saved_selection.saved["pocket"].clone();
+        assert_eq!(pocket.len(), 4);
+        let context = egui::Context::default();
+        draw_tree(&context, &mut app, Vec::new());
+        let mut shapes = draw_tree(&context, &mut app, Vec::new());
+        let action = |shapes: &[egui::epaint::ClippedShape], letter| {
+            row_action_center(shapes, "pocket", letter)
+        };
+        let buttons = ["A", "S", "H", "L", "C"].map(|letter| action(&shapes, letter));
+        assert!(buttons.windows(2).all(|pair| pair[0].x < pair[1].x));
+        for (menu, item, command) in [
+            ("A", "Zoom to", "zoom \"pocket\""),
+            ("A", "Orient", "orient \"pocket\""),
+            ("A", "Center on", "center \"pocket\""),
+            ("L", "Residues", "label residues, \"pocket\""),
+            ("H", "Labels", "hide labels, \"pocket\""),
+            ("S", "Labels", "show labels, \"pocket\""),
+            ("C", "cyan", "color cyan, \"pocket\""),
+            ("H", "Hydrogens", "hide hydrogens, \"pocket\""),
+            ("S", "Hydrogens", "show hydrogens, \"pocket\""),
+            ("H", "Everything", "hide everything, \"pocket\""),
+            ("S", "Spheres", "show spheres, \"pocket\""),
+            ("L", "Clear labels", "label clear, \"pocket\""),
+        ] {
+            let button = action(&shapes, menu);
+            shapes = click_tree(&context, &mut app, button);
+            let button = label_bounds(&shapes, item).unwrap().center();
+            shapes = click_tree(&context, &mut app, button);
+            assert_eq!(app.log.last().unwrap(), &format!("> {command}"));
+            assert_eq!(app.selected_atoms(), picked);
+            assert_eq!(app.saved_selection.saved["pocket"], pocket);
+            if item == "Hydrogens" {
+                for (_, view) in app.displayed_objects() {
+                    assert_eq!(view.molecule.visible, [true, menu == "S", true, true]);
+                }
+            }
+            if item == "Residues" {
+                assert!(pocket.iter().all(|&atom| {
+                    app.saved_selection.label(atom).unwrap().content
+                        == AtomLabelContent::Field(LabelContent::Residues)
+                }));
+            }
+        }
+        assert_ligand_menu_display(&app);
+        assert!(
+            pocket
+                .iter()
+                .all(|&atom| app.saved_selection.label(atom).is_none())
+        );
+        assert!(
+            picked
+                .iter()
+                .all(|&atom| !app.saved_selection.label(atom).unwrap().hidden)
+        );
+        app.run_command("scene undo");
+        assert!(
+            pocket
+                .iter()
+                .all(|&atom| app.saved_selection.label(atom).unwrap().hidden)
+        );
+        app.run_command("scene redo");
+        assert!(
+            pocket
+                .iter()
+                .all(|&atom| app.saved_selection.label(atom).is_none())
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("selection-menus.axmol");
+        app.run_command(&format!("save_session \"{}\"", path.display()));
+        assert!(path.is_file());
+        app.run_command("remove");
+        assert!(app.saved_selection.saved.is_empty());
+        app.run_command(&format!("open_session \"{}\"", path.display()));
+        app.wait_for_imports();
+        let shapes = draw_tree(&context, &mut app, Vec::new());
+        for letter in ["A", "S", "H", "L", "C"] {
+            action(&shapes, letter);
+        }
+        assert_eq!(app.named_selection_masks("pocket").unwrap().len(), 2);
+        assert_eq!(app.selection_count(), 2);
+        assert_ligand_menu_display(&app);
     }
 
     #[test]

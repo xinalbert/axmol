@@ -33,6 +33,7 @@ const TARGET_HELP: &[&str] = &[
     "Label targets",
     "  active    active object (default when the target is omitted)",
     "  sele      current selection, for FIELD and clear",
+    "  NAME      a named selection, for FIELD and clear; preserves the current selection",
     "Labels attached with sele stay on those atoms after unselect. Select them again to clear or hide their labels.",
     "  #ID       an object or group ID from scene list",
     "  \"NAME\"    an object or group name. Quote names with spaces.",
@@ -369,6 +370,30 @@ impl<'a> LabelCommand<'a> {
                 }
             };
             return app.execute(Command::Select(selection));
+        }
+        if let SceneTarget::Name(name) = target
+            && let Some(scopes) = app.named_selection_masks(name)
+        {
+            let content = match action {
+                LabelAction::Content(content) => Some(content),
+                LabelAction::Clear => None,
+                _ => {
+                    return Err(
+                        "label name and label style require an object or group target".into(),
+                    );
+                }
+            };
+            let atoms = app.atoms_in_masks(|file, _| {
+                scopes
+                    .iter()
+                    .find(|(id, _)| *id == file.node)
+                    .map(|(_, mask)| mask.as_slice())
+            });
+            if atoms.is_empty() {
+                return Err(format!("selection matches no atoms: {name}"));
+            }
+            app.set_atom_labels(atoms, content);
+            return Ok(());
         }
         let node = app
             .scene_target_node(target)?

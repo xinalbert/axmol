@@ -88,10 +88,11 @@ const CAMERA_PRESETS: &[(&str, f32, f32)] = &[
     ("top", 0.0, std::f32::consts::FRAC_PI_2),
     ("bottom", 0.0, -std::f32::consts::FRAC_PI_2),
 ];
-const CAMERA_HELP: [&str; 3] = [
+const CAMERA_HELP: [&str; 4] = [
     "zoom [TARGET] | scene fit  fit the visible atoms and keep the camera orientation",
     "orient [TARGET]  fit the visible atoms and align their principal axes",
     "zoom N  replay a zoom scale; TARGET defaults to all",
+    "TARGET accepts all, active, sele, a named selection, an object or group name, or #ID",
 ];
 
 #[derive(Default)]
@@ -1484,7 +1485,7 @@ impl AxmolApp {
             "mouse" => mouse_mode::MouseMode::HELP,
             "view" | "center" | "centre" => &[
                 "view [front|rear|left|right|top|bottom]   orient to a standard view",
-                "center TARGET   move to visible atoms while keeping zoom and orientation. TARGET accepts all, active, sele, a scene name or #ID",
+                "center TARGET   move to visible atoms while keeping zoom and orientation. TARGET accepts all, active, sele, a named selection, a scene name or #ID",
                 "center with no target resets pan while keeping the camera orientation",
                 "Standard views also work with center, for example center front.",
                 "Examples: center #2, center sele",

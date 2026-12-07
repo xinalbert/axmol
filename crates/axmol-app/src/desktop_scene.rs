@@ -388,24 +388,46 @@ impl AxmolApp {
         &self,
         target: SceneTarget<'_>,
     ) -> Result<Vec<&crate::scene::AtomView>, String> {
-        let nodes = self
-            .scene_target_node(target)?
-            .map(|node| self.object_tree.targets(node))
-            .transpose()?;
+        let scopes = if let SceneTarget::Name(name) = target {
+            self.named_selection_masks(name)
+        } else {
+            None
+        };
+        let named = scopes.is_some();
+        let nodes = if named {
+            None
+        } else {
+            self.scene_target_node(target)?
+                .map(|node| self.object_tree.targets(node))
+                .transpose()?
+        };
         Ok(self
             .visible_objects()
             .filter(|(file, _)| nodes.as_ref().is_none_or(|ids| ids.contains(&file.node)))
-            .flat_map(|(_, view)| {
+            .flat_map(|(file, view)| {
+                let scope = scopes.as_ref().and_then(|scopes| {
+                    scopes
+                        .iter()
+                        .find(|(id, _)| *id == file.node)
+                        .map(|(_, mask)| mask)
+                });
                 view.molecule
                     .atoms
                     .iter()
                     .zip(&view.molecule.visible)
                     .zip(&view.molecule.selected)
+                    .enumerate()
+                    .filter(move |&(slot, ((atom, visible), selected))| {
+                        atom.present
+                            && *visible
+                            && if named {
+                                scope.is_some_and(|mask| mask[slot])
+                            } else {
+                                !matches!(target, SceneTarget::Selected) || *selected
+                            }
+                    })
+                    .map(|(_, ((atom, _), _))| atom)
             })
-            .filter(|&((atom, visible), selected)| {
-                atom.present && *visible && (!matches!(target, SceneTarget::Selected) || *selected)
-            })
-            .map(|((atom, _), _)| atom)
             .collect())
     }
 

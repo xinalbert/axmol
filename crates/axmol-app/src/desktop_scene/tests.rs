@@ -180,6 +180,49 @@ fn camera_commands_fit_visible_scene_targets_and_preserve_focus() {
 }
 
 #[test]
+fn named_selection_camera_targets_saved_members_and_rejects_hidden_members() {
+    let mut app = two_objects();
+    app.run_command("select pocket, elem C");
+    app.run_command("select (elem O)");
+    let selected = app.selected_atoms();
+    for command in ["zoom pocket", "orient pocket", "center pocket"] {
+        app.run_command(command);
+        assert_eq!(app.log.last().unwrap(), &format!("> {command}"));
+        assert_eq!(app.cam.target, Some([-3.0, 0.0, 0.0]));
+        assert_eq!(app.selected_atoms(), selected);
+    }
+    app.run_command("select pair, all");
+    assert_eq!(
+        app.camera_target_atoms(SceneTarget::Name("pair"))
+            .unwrap()
+            .len(),
+        2
+    );
+    app.run_command("scene hide 1");
+    assert_eq!(
+        app.camera_target_atoms(SceneTarget::Name("pair"))
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        app.camera_target_atoms(SceneTarget::Name("pocket"))
+            .unwrap()
+            .is_empty()
+    );
+    let target = app.cam.target;
+    app.run_command("zoom pocket");
+    assert!(
+        app.log
+            .last()
+            .unwrap()
+            .contains("no visible atom coordinates")
+    );
+    assert_eq!(app.cam.target, target);
+    assert_eq!(app.selected_atoms(), selected);
+}
+
+#[test]
 fn center_command_moves_the_camera_target_without_changing_zoom_or_orientation() {
     let mut app = two_objects();
     app.cam.set_angles(0.35, -0.2);
