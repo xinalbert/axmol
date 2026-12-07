@@ -660,6 +660,8 @@ impl ImportResult {
         structure.provenance.model_numbers = prepared.model_numbers;
         structure.chain_terminations.truncate(1);
         structure.frames = Vec::new();
+        structure.coordinate_revision = Arc::new(());
+        structure.coordinate_store = None;
         structure.trajectory_source = Some(prepared.source);
         Ok(prepared.first)
     }
@@ -676,10 +678,10 @@ pub struct TrajectoryBinding {
 
 /// Validated output ready to install into its source import.
 pub struct PreparedTrajectory {
-    topology: (axmol_core::TopologyId, axmol_core::TopologyRevision),
-    model_numbers: Vec<Option<i32>>,
-    source: TrajectorySource,
-    first: Arc<CoordinateFrame>,
+    pub(super) topology: (axmol_core::TopologyId, axmol_core::TopologyRevision),
+    pub(super) model_numbers: Vec<Option<i32>>,
+    pub(super) source: TrajectorySource,
+    pub(super) first: Arc<CoordinateFrame>,
 }
 
 impl TrajectoryBinding {
@@ -729,6 +731,7 @@ impl TrajectoryBinding {
                 path: source_path,
                 steps: steps.into(),
                 index: Some(Arc::new(index)),
+                projection: None,
             },
             first,
         })

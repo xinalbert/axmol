@@ -7,6 +7,7 @@
 //! topology and coordinate-frame values. No PDB or mmCIF parser type appears in
 //! the returned domain model.
 
+mod coordinate_store;
 mod diagnostic;
 mod dx;
 mod export;
@@ -26,6 +27,7 @@ pub mod session;
 mod structure_edit;
 mod tpr;
 mod trajectory;
+pub use coordinate_store::{CoordinateStore, CoordinateStoreWriter};
 mod trr;
 mod xtc;
 
@@ -189,6 +191,8 @@ pub struct ImportedStructure {
     mol2_molecule_type: Option<String>,
     pdbqt_torsion_trees: Vec<PdbqtTorsionTree>,
     trajectory_source: Option<TrajectorySource>,
+    coordinate_store: Option<CoordinateStore>,
+    coordinate_revision: Arc<()>,
     bond_inference_override: Option<bool>,
     suppressed_bonds: Vec<[axmol_core::AtomKey; 2]>,
 }
@@ -225,6 +229,8 @@ impl ImportedStructure {
             mol2_molecule_type: None,
             pdbqt_torsion_trees: Vec::new(),
             trajectory_source: None,
+            coordinate_store: None,
+            coordinate_revision: Arc::new(()),
             bond_inference_override: None,
             suppressed_bonds: Vec::new(),
         }
@@ -303,18 +309,52 @@ impl ImportedStructure {
     }
 
     /// Returns frames stored inline, aligned with [`Self::topology`].
-    /// Use [`Self::load_frame`] to access frames in indexed trajectories.
+    /// Use [`Self::load_frame`] for indexed trajectories and disk-backed coordinate edits.
     #[must_use]
     pub fn frames(&self) -> &[CoordinateFrame] {
         &self.frames
     }
 
-    /// Counts both inline and indexed frames.
+    /// Replaces coordinates without changing topology, atom identity or record metadata.
+    /// Indexed trajectories become inline snapshots; the source file is never changed.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a changed frame count, incompatible topology, or PDBQT torsion trees.
+    pub fn with_coordinate_frames(&self, frames: Vec<CoordinateFrame>) -> Result<Self, String> {
+        if frames.len() != self.frame_count()
+            || frames
+                .iter()
+                .any(|frame| !frame.is_compatible_with(&self.topology))
+        {
+            return Err("replacement coordinates must preserve frame count and topology".into());
+        }
+        if self.provenance.format() == ImportFormat::Pdbqt {
+            return Err("coordinate smoothing is unavailable for PDBQT torsion trees".into());
+        }
+        let mut structure = self.clone();
+        if structure.trajectory_source.take().is_some() {
+            let terminations = self.chain_terminations(0).to_vec();
+            structure.chain_terminations = vec![terminations; frames.len()];
+            structure.provenance.model_numbers = vec![None; frames.len()];
+        }
+        structure.coordinate_revision = Arc::new(());
+        structure.coordinate_store = None;
+        structure.frames = frames;
+        Ok(structure)
+    }
+
+    /// Counts inline, indexed and disk-edited frames.
     #[must_use]
     pub fn frame_count(&self) -> usize {
-        self.trajectory_source
-            .as_ref()
-            .map_or(self.frames.len(), TrajectorySource::frame_count)
+        self.coordinate_store.as_ref().map_or_else(
+            || {
+                self.trajectory_source
+                    .as_ref()
+                    .map_or(self.frames.len(), TrajectorySource::frame_count)
+            },
+            CoordinateStore::frame_count,
+        )
     }
 
     /// Loads the zero-based frame aligned with this topology.
@@ -323,6 +363,9 @@ impl ImportedStructure {
     ///
     /// Returns an error for an invalid index or an unavailable or invalid indexed frame.
     pub fn load_frame(&self, index: usize) -> std::io::Result<Arc<CoordinateFrame>> {
+        if let Some(store) = &self.coordinate_store {
+            return store.load(index, &self.topology);
+        }
         if let Some(result) = self
             .trajectory_source
             .as_ref()
@@ -421,6 +464,11 @@ impl ImportResult {
         Some(Self::new(vec![structure], diagnostics))
     }
 
+    /// Remove one record while keeping the other records and their original order.
+    pub fn remove_record(&mut self, index: usize) -> Option<ImportedStructure> {
+        (index < self.structures.len()).then(|| self.structures.remove(index))
+    }
+
     /// Replaces one record while retaining the other records and diagnostics.
     pub fn replace_record(&mut self, index: usize, structure: ImportedStructure) -> Option<()> {
         *self.structures.get_mut(index)? = structure;
@@ -444,6 +492,7 @@ impl ImportResult {
             return Err("replacement frame has a different topology".into());
         }
         structure.frames[frame] = data;
+        structure.coordinate_revision = Arc::new(());
         Ok(())
     }
 

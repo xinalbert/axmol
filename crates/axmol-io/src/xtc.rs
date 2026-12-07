@@ -83,6 +83,7 @@ impl ImportResult {
             path: path.to_path_buf(),
             steps: steps.into(),
             index: None,
+            projection: None,
         });
         Ok(count)
     }

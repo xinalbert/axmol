@@ -107,6 +107,16 @@ impl ImportedStructure {
         self.copy_bond_inference(&mut structure, &previous_slots, edit);
         self.copy_residue_annotations(&mut structure, &residues, moved.is_some());
         self.copy_atom_annotations(&mut structure, &previous_slots, &bond_slots, edit)?;
+        if let Some(source) = &self.trajectory_source {
+            structure.trajectory_source = Some(if source.is_indexed() {
+                source.project_atoms(self, structure.shared_topology(), &previous_slots)?
+            } else {
+                source.clone()
+            });
+        }
+        if let Some(store) = &self.coordinate_store {
+            structure.coordinate_store = Some(store.project(&previous_slots).map_err(error_text)?);
+        }
         Ok(EditedRecord {
             structure,
             previous_slots,
@@ -118,7 +128,23 @@ impl ImportedStructure {
         frame: usize,
         edit: RecordEdit<'a>,
     ) -> Result<Option<NewAtom<'a>>, String> {
-        self.validate_inline_edit(frame)?;
+        if matches!(
+            edit,
+            RecordEdit::DeleteAtoms(_) | RecordEdit::DeleteResidues(_)
+        ) && self.trajectory_source().is_some()
+        {
+            if self.provenance().format() == ImportFormat::Pdbqt {
+                return Err(
+                    "editing PDBQT would invalidate its torsion tree; export a structure first"
+                        .into(),
+                );
+            }
+            if frame >= self.frame_count() {
+                return Err("trajectory edit frame is out of range".into());
+            }
+        } else {
+            self.validate_inline_edit(frame)?;
+        }
         if matches!(
             edit,
             RecordEdit::Bond { .. } | RecordEdit::SuppressInferredBond(_)
@@ -756,7 +782,7 @@ fn add_residue(
         .map_err(error_text)
 }
 
-fn remap_frame(
+pub(crate) fn remap_frame(
     frame: &CoordinateFrame,
     topology: &Topology,
     old: &Topology,

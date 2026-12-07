@@ -11,6 +11,7 @@ use crate::{ImportFormat, ImportResult, ImportedStructure};
 
 mod dcd;
 mod indexed;
+mod projection;
 pub use indexed::{PreparedTrajectory, TrajectoryBinding};
 mod mdcrd;
 mod netcdf;
@@ -64,6 +65,7 @@ pub struct TrajectorySource {
     pub(super) format: TrajectoryFormat,
     pub(super) notes: Arc<[String]>,
     pub(super) reference_cell: Option<UnitCell>,
+    pub(super) projection: Option<Arc<projection::AtomProjection>>,
 }
 
 impl TrajectorySource {
@@ -143,8 +145,7 @@ impl TrajectorySource {
     ) -> Option<Result<Arc<CoordinateFrame>, TrajectoryImportError>> {
         let indexed = self.index.as_ref()?;
         Some(
-            indexed
-                .load(index, topology)
+            self.read_projected_frame(index, topology)
                 .map_err(|source| TrajectoryImportError {
                     path: self.path.clone(),
                     frame: indexed.source_frame(index).or_else(|| index.checked_add(1)),
