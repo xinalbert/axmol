@@ -373,7 +373,31 @@ pub(super) fn infer_element(residue: &str, atom: &str) -> Element {
     {
         atom
     } else {
-        ""
+        numbered_element_symbol(atom)
     };
     Element::from_symbol(symbol).unwrap_or(Element::UNKNOWN)
+}
+
+fn numbered_element_symbol(atom: &str) -> &str {
+    // Ligand atom labels commonly use C12, O3x, or Cl1. Keep ambiguous
+    // all-uppercase prefixes such as CA and HG on the unknown-element path.
+    let prefix_end = atom
+        .find(|ch: char| ch.is_ascii_digit())
+        .unwrap_or(atom.len());
+    let (prefix, number) = atom.split_at(prefix_end);
+    let suffix = number.trim_start_matches(|ch: char| ch.is_ascii_digit());
+    if suffix.len() > 1 || !suffix.bytes().all(|byte| byte.is_ascii_lowercase()) {
+        return "";
+    }
+    match prefix.as_bytes() {
+        [symbol] if symbol.is_ascii_alphabetic() => prefix,
+        [first, second]
+            if !number.is_empty()
+                && first.is_ascii_uppercase()
+                && (second.is_ascii_lowercase() || matches!(prefix, "CL" | "BR")) =>
+        {
+            prefix
+        }
+        _ => "",
+    }
 }

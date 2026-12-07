@@ -5,7 +5,7 @@
 //! existing `axmol-io` parsers; per-atom state (selection/visibility/colour)
 //! lives here, not in the topology.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::commands::Color;
 
@@ -390,6 +390,7 @@ fn infer_missing_bond_views(mol: &mut Molecule, structure: &ImportedStructure) {
         CONNECT_CUTOFF,
         &template_atoms,
         &suppressed,
+        structure.provenance().format() == ImportFormat::Gro,
     );
     mol.bonds.extend(
         inferred
@@ -457,67 +458,118 @@ fn viewport_positions(
 /// remaining-capacity byte array is decremented per accepted bond
 /// (0x24c72c-0x24c75c).
 ///
-/// Label: observed for the rule and constants, derived for the ordering (the
-/// target's exact neighbour enumeration depends on `connect_mode`, which we
-/// approximate with a plain all-pairs scan).
+/// Enumerate nearby pairs with a spatial grid, then apply the existing greedy
+/// valence limits in atom-slot order.
 fn infer_bonds(
     atoms: &[AtomView],
     source: &[Atom],
     cutoff: f32,
     template_atoms: &[bool],
     suppressed: &HashSet<(usize, usize)>,
+    gro: bool,
 ) -> Vec<BondView> {
+    const SEARCH_PADDING: f64 = 0.01;
     let mut left: Vec<u8> = atoms.iter().map(|a| max_bonds(a.z)).collect();
+    let max_radius = atoms.iter().map(|atom| atom.vdw).fold(0.0, f32::max);
+    // The sulfur correction gives the largest possible cutoff. Padding
+    // includes pairs that pass because of f32 distance and radius rounding.
+    let cell_width = f64::from(max_radius + bond_margin(16, 16, cutoff)) + SEARCH_PADDING;
+    let mut cells: HashMap<[i32; 3], Vec<usize>> = HashMap::new();
+    for (i, atom) in atoms.iter().enumerate() {
+        if atom.present && left[i] > 0 {
+            cells
+                .entry(bond_cell(atom.pos.map(f64::from), cell_width))
+                .or_default()
+                .push(i);
+        }
+    }
+
     let mut out = Vec::new();
-    for i in 0..atoms.len() {
-        for j in (i + 1)..atoms.len() {
-            if !atoms[i].present || !atoms[j].present || left[i] == 0 || left[j] == 0 {
-                continue;
+    let mut candidates = Vec::new();
+    for (i, atom) in atoms.iter().enumerate() {
+        if !atom.present || left[i] == 0 {
+            continue;
+        }
+        let position = atom.pos.map(f64::from);
+        let reach = f64::from((atom.vdw + max_radius) * 0.5 + bond_margin(atom.z, 16, cutoff))
+            + SEARCH_PADDING;
+        let [min_x, min_y, min_z] = bond_cell(position.map(|axis| axis - reach), cell_width);
+        let [max_x, max_y, max_z] = bond_cell(position.map(|axis| axis + reach), cell_width);
+        candidates.clear();
+        for x in min_x..=max_x {
+            for y in min_y..=max_y {
+                for z in min_z..=max_z {
+                    for &j in cells.get(&[x, y, z]).into_iter().flatten() {
+                        if i < j
+                            && left[j] > 0
+                            && bonds_by_distance(atoms, source, cutoff, template_atoms, gro, i, j)
+                            && !suppressed.contains(&(i, j))
+                        {
+                            candidates.push(j);
+                        }
+                    }
+                }
             }
-            // Altloc labels describe mutually exclusive conformers within a
-            // residue. Unlabelled atoms can belong to either conformer.
-            if source[i].residue() == source[j].residue()
-                && ((template_atoms[i] && template_atoms[j])
-                    || source[i]
-                        .alternate_location()
-                        .zip(source[j].alternate_location())
-                        .is_some_and(|(a, b)| a != b))
-            {
-                continue;
-            }
-            let dx = atoms[i].pos[0] - atoms[j].pos[0];
-            let dy = atoms[i].pos[1] - atoms[j].pos[1];
-            let dz = atoms[i].pos[2] - atoms[j].pos[2];
-            let d2 = dx * dx + dy * dy + dz * dz;
-            let dist = d2.sqrt();
-            // 0x24c464: the pair must be at least 1e-4 angstrom apart
-            if dist < 1e-4 {
-                continue;
-            }
-            // 0x24c484: (vdw_i + vdw_j) * -0.5, added to the distance at 0x24c494
-            let mean = (atoms[i].vdw + atoms[j].vdw) * 0.5;
-            // 0x24c4ac-0x24c4b4: a hydrogen on one side and a hydrogen on the
-            // other take the `b.ne` branch, so H-H pairs are never bonded no
-            // matter how close they are.
-            if atoms[i].z == 1 && atoms[j].z == 1 {
-                continue;
-            }
-            if dist - mean <= bond_margin(atoms[i].z, atoms[j].z, cutoff)
-                && !suppressed.contains(&(i, j))
-            {
-                out.push(BondView {
-                    a: i,
-                    b: j,
-                    order: BondOrder::Single,
-                    kind: BondKind::Covalent,
-                    source: BondSource::GeometryInferred,
-                });
-                left[i] -= 1;
-                left[j] -= 1;
-            }
+        }
+        // Slot order determines which pairs win when a valence limit is hit.
+        candidates.sort_unstable();
+        for &j in candidates.iter().take(usize::from(left[i])) {
+            out.push(BondView {
+                a: i,
+                b: j,
+                order: BondOrder::Single,
+                kind: BondKind::Covalent,
+                source: BondSource::GeometryInferred,
+            });
+            left[i] -= 1;
+            left[j] -= 1;
         }
     }
     out
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "integer grid cells use floor and saturate extreme coordinates"
+)]
+fn bond_cell(position: [f64; 3], width: f64) -> [i32; 3] {
+    position.map(|axis| (axis / width).floor() as i32)
+}
+
+fn bonds_by_distance(
+    atoms: &[AtomView],
+    source: &[Atom],
+    cutoff: f32,
+    template_atoms: &[bool],
+    gro: bool,
+    i: usize,
+    j: usize,
+) -> bool {
+    let (a, b) = (&atoms[i], &atoms[j]);
+    if a.z == 1 && b.z == 1 {
+        return false;
+    }
+    let dx = a.pos[0] - b.pos[0];
+    let dy = a.pos[1] - b.pos[1];
+    let dz = a.pos[2] - b.pos[2];
+    let distance = (dx * dx + dy * dy + dz * dz).sqrt();
+    let mean = (a.vdw + b.vdw) * 0.5;
+    if distance < 1e-4 || distance - mean > bond_margin(a.z, b.z, cutoff) {
+        return false;
+    }
+    if source[i].residue() != source[j].residue() {
+        // A coordinate-only GRO has no molecule table. Permit polymer links,
+        // but avoid joining separate solvent or ligand residues by contact.
+        return !gro
+            || (crate::residue_class::is_polymer_residue(&a.residue_name)
+                && crate::residue_class::is_polymer_residue(&b.residue_name));
+    }
+    // Labelled alternative conformers in one residue are mutually exclusive.
+    !(template_atoms[i] && template_atoms[j]
+        || source[i]
+            .alternate_location()
+            .zip(source[j].alternate_location())
+            .is_some_and(|(a, b)| a != b))
 }
 
 /// The comparison value `s1` the target builds for one pair at
@@ -1093,6 +1145,83 @@ pub fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 }
 pub fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+#[cfg(test)]
+mod bond_tests {
+    use super::*;
+
+    #[test]
+    fn gro_fallback_connects_atoms_within_ligands_without_joining_neighbors() {
+        let imported = axmol_io::import_text(
+            ImportFormat::Gro,
+            concat!(
+                "close ligand residues\n4\n",
+                "    1LIG    C1x    1   0.000   0.000   0.000\n",
+                "    1LIG    O1x    2  -0.140   0.000   0.000\n",
+                "    2LIG    C1x    3   0.180   0.000   0.000\n",
+                "    2LIG    O1x    4   0.320   0.000   0.000\n",
+                "2 2 2\n",
+            ),
+        )
+        .unwrap();
+        let molecule = Molecule::from_structure(&imported.structures()[0], 0, "two ligands");
+        let pairs: Vec<_> = molecule.bonds.iter().map(|bond| (bond.a, bond.b)).collect();
+        assert_eq!(pairs, [(0, 1), (2, 3)]);
+    }
+
+    #[test]
+    fn spatial_bond_search_preserves_atom_order_and_exclusions() {
+        let imported = axmol_io::import_text(
+            ImportFormat::Xyz,
+            concat!(
+                "9\nneighboring cells\n",
+                "H -0.2 -0.2 -0.2\n",
+                "O 0.3 0.3 0.3\n",
+                "O -1.1 -0.2 -0.2\n",
+                "H 0.3 0.3 1.2\n",
+                "C 20 0 0\n",
+                "O 21.2 0 0\n",
+                "H 22.1 0 0\n",
+                "S -12 3.1 6.4\n",
+                "S -12 5.25 6.4\n",
+            ),
+        )
+        .unwrap();
+        let structure = &imported.structures()[0];
+        let mut mol = Molecule::from_structure(structure, 0, "neighboring cells");
+        assert_eq!((mol.bonds[0].a, mol.bonds[0].b), (0, 1));
+        mol.atoms[5].present = false;
+        let atoms = &mol.atoms;
+        let source = structure.topology().atoms();
+        let template = [false; 9];
+        let suppressed = HashSet::from([(0, 1)]);
+        let mut left: Vec<_> = atoms.iter().map(|atom| max_bonds(atom.z)).collect();
+        let mut expected = Vec::new();
+        for i in 0..atoms.len() {
+            for j in i + 1..atoms.len() {
+                if atoms[i].present
+                    && atoms[j].present
+                    && left[i] > 0
+                    && left[j] > 0
+                    && !suppressed.contains(&(i, j))
+                    && bonds_by_distance(atoms, source, CONNECT_CUTOFF, &template, false, i, j)
+                {
+                    expected.push((i, j));
+                    left[i] -= 1;
+                    left[j] -= 1;
+                }
+            }
+        }
+        assert_eq!(expected.first(), Some(&(0, 2)));
+        assert!(expected.contains(&(7, 8)));
+        let actual: Vec<_> =
+            infer_bonds(atoms, source, CONNECT_CUTOFF, &template, &suppressed, false)
+                .iter()
+                .map(|bond| (bond.a, bond.b))
+                .collect();
+        assert_eq!(actual, expected);
+    }
 }
 
 #[cfg(test)]

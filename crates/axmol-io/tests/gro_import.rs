@@ -96,6 +96,27 @@ fn recognizes_paste_and_gzip_with_a_free_form_title() {
 }
 
 #[test]
+fn infers_elements_from_numbered_ligand_atom_names() {
+    let input = concat!(
+        "numbered ligand atoms\n5\n",
+        "    1LIG    C1x    1   0.000   0.000   0.000\n",
+        "    1LIG    O2x    2   0.100   0.000   0.000\n",
+        "    1LIG   H12x    3   0.000   0.100   0.000\n",
+        "    1LIG    Cl1    4   0.000   0.000   0.100\n",
+        "    1LIG    CA1    5  -0.100   0.000   0.000\n",
+        "2 2 2\n",
+    );
+    let result = import_text(ImportFormat::Gro, input).unwrap();
+    let symbols: Vec<_> = result.structures()[0]
+        .topology()
+        .atoms()
+        .iter()
+        .map(|atom| atom.element().symbol())
+        .collect();
+    assert_eq!(symbols, [Some("C"), Some("O"), Some("H"), Some("Cl"), None]);
+}
+
+#[test]
 fn reads_five_decimals_and_reports_unknown_elements_and_title_time() {
     let input = concat!(
         "unknown ligand t=nope\n1\n",
