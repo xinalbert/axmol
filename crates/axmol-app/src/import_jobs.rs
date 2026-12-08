@@ -77,6 +77,12 @@ struct Batch {
 struct Running {
     job: Job<Result<Prepared, String>>,
     failure_prefix: String,
+    mode: Mode,
+}
+
+fn is_volume_path(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("dx"))
 }
 
 impl Request {
@@ -170,11 +176,7 @@ impl Request {
             if trajectory_format(path).is_some() {
                 return Err("open the matching structure, then use Attach trajectory".into());
             }
-            if path
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("dx"))
-            {
+            if is_volume_path(path) {
                 return Volume::load(path)
                     .map(Prepared::Volume)
                     .map_err(|error| format!("{}: {error}", path.display()));
@@ -283,7 +285,7 @@ impl AxmolApp {
         requests.extend(trajectories);
         if let Err(error) = self.imports.enqueue(Batch {
             requests,
-            mode: Mode::Open,
+            mode: Mode::Append,
             dropped: true,
             startup: false,
             waiting_for_dropped_structure,
@@ -354,15 +356,9 @@ impl AxmolApp {
         if let Some(running) = self.imports.running.take()
             && let Some(result) = running.job.finish()
         {
-            let mode = self
-                .imports
-                .batches
-                .front()
-                .expect("running import has a batch")
-                .mode;
             let prepared = result.and_then(|prepared| prepared);
             let loaded_structure = matches!(&prepared, Ok(Prepared::Structure(..)));
-            let result = prepared.and_then(|prepared| self.commit_import(prepared, mode));
+            let result = prepared.and_then(|prepared| self.commit_import(prepared, running.mode));
             self.finish_import(result, &running.failure_prefix, loaded_structure)?;
         }
         while let Some(batch) = self.imports.batches.front_mut() {
@@ -370,7 +366,15 @@ impl AxmolApp {
                 self.imports.batches.pop_front();
                 continue;
             };
-            let mode = batch.mode;
+            let mode = match &request {
+                Request::Path(path)
+                    if batch.dropped
+                        && (session::is_session_path(path) || is_volume_path(path)) =>
+                {
+                    Mode::Open
+                }
+                _ => batch.mode,
+            };
             if batch.dropped {
                 match &request {
                     Request::Path(path) => {
@@ -397,6 +401,7 @@ impl AxmolApp {
                     self.imports.running = Some(Running {
                         job,
                         failure_prefix,
+                        mode,
                     });
                     break;
                 }
@@ -418,12 +423,7 @@ impl AxmolApp {
             .front_mut()
             .expect("finished import has a batch");
         match result {
-            Ok(()) if batch.dropped => {
-                batch.mode = Mode::Append;
-                if loaded_structure {
-                    batch.waiting_for_dropped_structure = false;
-                }
-            }
+            Ok(()) if loaded_structure => batch.waiting_for_dropped_structure = false,
             Ok(()) => {}
             Err(error) => {
                 let message = format!("{prefix}: {error}");

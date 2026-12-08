@@ -3851,7 +3851,7 @@ mod viewport_input_tests {
             assert_eq!(
                 commands,
                 [
-                    &format!("> open \"{}\"", topology.display()),
+                    &format!("> append \"{}\"", topology.display()),
                     &format!("> attach_xtc \"{}\"", trajectory.display()),
                 ]
             );
@@ -3908,38 +3908,51 @@ mod viewport_input_tests {
     }
 
     #[test]
-    fn dropped_files_use_the_desktop_open_and_add_commands() {
+    fn dropped_structures_append_across_batches_and_keep_the_scene() {
         let mut app = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("missing.pdb");
         let first = dir.path().join("带空格 structure.pdb");
         let second = dir.path().join("second.pdb");
+        let third = dir.path().join("third.pdb");
         let pdb = include_str!("../../axmol-io/tests/fixtures/rcsb/1crn.pdb");
         std::fs::write(&first, pdb).unwrap();
         std::fs::write(&second, pdb).unwrap();
+        std::fs::write(&third, pdb).unwrap();
+        let original = app.loaded.as_ref().unwrap().node;
+        app.run_command("show spheres");
 
         drop_files_on_viewport(&mut app, vec![missing.clone()]);
         app.wait_for_imports();
         assert_eq!(app.loaded.as_ref().unwrap().name, "1tii.pdb");
         assert!(app.log.last().unwrap().contains("missing.pdb"));
 
-        drop_files_on_viewport(&mut app, vec![missing, first, second]);
+        drop_files_on_viewport(&mut app, vec![missing, first.clone(), second.clone()]);
+        drop_files_on_viewport(&mut app, vec![third.clone()]);
         app.wait_for_imports();
-        assert_eq!(app.loaded.as_ref().unwrap().name, "second.pdb");
-        assert_eq!(app.other_objects.len(), 1);
-        assert!(
-            app.log
-                .iter()
-                .any(|line| line.starts_with("loaded 带空格 structure.pdb"))
-        );
-        assert!(app.log.last().unwrap().starts_with("added second.pdb"));
+        assert_eq!(app.loaded.as_ref().unwrap().name, "third.pdb");
+        let displayed: Vec<_> = app.displayed_objects().collect();
+        assert_eq!(displayed.len(), 4);
+        let (_, original_view) = displayed
+            .iter()
+            .find(|(file, _)| file.node == original)
+            .unwrap();
+        assert!(original_view.style.spheres);
+        for path in [first, second, third] {
+            assert!(
+                app.log
+                    .iter()
+                    .any(|line| line == &format!("> append \"{}\"", path.display()))
+            );
+        }
+        assert!(app.log.last().unwrap().starts_with("added third.pdb"));
 
         let fasta = dir.path().join("reference sequence.fasta");
         std::fs::write(&fasta, ">reference\naC-N\n").unwrap();
         drop_files_on_viewport(&mut app, vec![fasta]);
         app.wait_for_imports();
-        assert_eq!(app.loaded.as_ref().unwrap().name, "second.pdb");
-        assert_eq!(app.other_objects.len(), 1);
+        assert_eq!(app.loaded.as_ref().unwrap().name, "third.pdb");
+        assert_eq!(app.other_objects.len(), 3);
         assert!(
             app.log
                 .last()
