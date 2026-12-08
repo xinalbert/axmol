@@ -152,7 +152,7 @@ fn candidates(before: &str) -> Vec<&'static str> {
         ("label", ["name"]) => vec!["off", "on"],
         ("label", ["style", rest @ ..]) => label_style_candidates(rest),
         ("lighting", []) => Lighting::ALL.map(Lighting::name).to_vec(),
-        ("background" | "bg_color", []) => colors().collect(),
+        ("background" | "bg_color", []) | ("color_sticks", ["by", "element"]) => colors().collect(),
         ("set" | "get" | "unset", []) | ("help", ["set" | "get" | "unset"]) => {
             SETTINGS.iter().map(|setting| setting.name).collect()
         }

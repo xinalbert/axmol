@@ -12,14 +12,25 @@ pub(super) fn to_color32(rgb: [f32; 3]) -> egui::Color32 {
     egui::Color32::from(egui::Rgba::from_rgb(rgb[0], rgb[1], rgb[2]))
 }
 
+pub(super) fn to_srgb(rgb: [f32; 3]) -> [u8; 3] {
+    let [r, g, b, _] = to_color32(rgb).to_array();
+    [r, g, b]
+}
+
+pub(super) fn srgb_linear(rgb: [u8; 3]) -> [f32; 3] {
+    match axmol_app::commands::Color::from_srgb(rgb) {
+        axmol_app::commands::Color::Solid(linear) => linear,
+        _ => unreachable!("an sRGB triple produces a solid color"),
+    }
+}
+
 // Background values in existing sessions are gamma-encoded; atom/label colors are linear.
 pub(super) fn background_to_linear(rgb: [f32; 3]) -> [f32; 3] {
     rgb.map(egui::ecolor::linear_from_gamma)
 }
 
 pub(super) fn linear_to_background(rgb: [f32; 3]) -> [f32; 3] {
-    let [r, g, b, _] = to_color32(rgb).to_array();
-    [r, g, b].map(|channel| f32::from(channel) / 255.0)
+    to_srgb(rgb).map(|channel| f32::from(channel) / 255.0)
 }
 
 /// A reusable editor with a local draft and one explicit Apply/Cancel transaction.
@@ -86,18 +97,14 @@ impl ColorInput {
 
     pub(super) fn set_linear(&mut self, linear: [f32; 3]) {
         self.linear = linear;
-        let [r, g, b, _] = to_color32(linear).to_array();
+        let [r, g, b] = to_srgb(linear);
         self.rgb = [r, g, b];
         self.hex = format!("#{r:02X}{g:02X}{b:02X}");
         self.error = None;
     }
 
     pub(super) fn set_rgb(&mut self, rgb: [u8; 3]) {
-        if let axmol_app::commands::Color::Solid(linear) =
-            axmol_app::commands::Color::from_srgb(rgb)
-        {
-            self.set_linear(linear);
-        }
+        self.set_linear(srgb_linear(rgb));
     }
 
     pub(super) fn read_hex(&mut self) {
@@ -111,8 +118,7 @@ impl ColorInput {
             Ok(axmol_app::commands::Color::Solid(linear)) => {
                 // Preserve the text/caret while typing, including short #RGB.
                 self.linear = linear;
-                let [r, g, b, _] = to_color32(linear).to_array();
-                self.rgb = [r, g, b];
+                self.rgb = to_srgb(linear);
                 self.error = None;
             }
             Ok(_) => self.error = Some("Enter a hexadecimal color".into()),
@@ -212,6 +218,8 @@ impl ColorInput {
             .clicked()
     }
 }
+
+pub(super) const ELEMENT_CARD: usize = 3;
 
 pub(super) const CARDS: &[(&str, &[&str])] = &[
     (

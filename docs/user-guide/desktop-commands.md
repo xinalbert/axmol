@@ -445,10 +445,12 @@ help set surface_color
 | Spheres | `sphere_scale` 为相对于原子半径的倍率。 |
 | 三种表示的颜色与透明度 | 分别用 `cartoon_color`、`stick_color`、`sphere_color` 设置颜色。用 `auto` 恢复底层配色。`cartoon_transparency`、`stick_transparency`、`sphere_transparency` 的范围均为 0–1。0 为不透明，1 为不可见。 |
 
-选中原子后，从对象、`(sele)` 或命名选区的 **C → Sticks** 设置棒颜色。**By element (CPK)** 按元素配色。**Custom stick color / cards…** 可输入 HEX、RGB 或从 **Elements (CPK)** 选取常用元素色卡。选区覆盖优先于对象的 `stick_color`，同一根棒的两端分别取对应原子的颜色。**Use inherited color** 清除局部覆盖。配色随当前记录的轨迹帧和会话保留。
+从对象、组、`(sele)` 或命名选区的 **C → Sticks** 设置棒颜色。**By element (CPK)** 按元素配色，**By chain** 按链配色。**Carbon color (CPK)** 提供灰、青、金、紫四组预设，也可从色卡自定义碳色，其他元素沿用 CPK。**Custom stick color / cards…** 可给目标选区统一配色。**Use inherited color** 清除该范围的棒颜色覆盖。配色随当前记录的轨迹帧和会话保留。
 
 ```text
 color_sticks by element, ligand
+color_sticks by element #3CBEC8, ligand
+color_sticks by chain, active
 color_sticks #33AADD, sele
 color_sticks auto, sele
 ```

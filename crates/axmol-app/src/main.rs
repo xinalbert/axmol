@@ -1550,10 +1550,11 @@ impl AxmolApp {
         let lines: &[&str] = match name {
             "color_property" => object_panel::properties::HELP,
             "color_sticks" => &[
-                "color_sticks COLOR|by element|by chain|auto [, TARGET]",
+                "color_sticks COLOR|by element [CARBON_COLOR]|by chain|auto [, TARGET]",
                 "Colors the stick ball and its end of each bond. Use auto to inherit.",
                 "Targets: active (default), sele, a named selection, #ID, object, group or all.",
                 "color_sticks by element, sele",
+                "color_sticks by element #3CBEC8, sele",
             ],
             "cartoon" => &[
                 "cartoon dash|automatic [, SELECTION]   change the Cartoon style at protein residues",

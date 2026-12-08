@@ -85,12 +85,30 @@ pub(super) enum SceneCommand<'a> {
     LabelClear(NodeId),
     LabelStyle(NodeId, LabelStyleProperty),
     Color(SceneTarget<'a>, Palette),
-    StickColor(SceneTarget<'a>, Option<Palette>),
+    StickColor(SceneTarget<'a>, StickColor),
     Representation(NodeId, Representation, bool),
     AtomVisibility(NodeId, AtomCategory, bool),
     Fit,
     Undo,
     Redo,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum StickColor {
+    Inherit,
+    Element(Option<[f32; 3]>),
+    Chain,
+    Solid([f32; 3]),
+}
+
+impl From<Palette> for StickColor {
+    fn from(palette: Palette) -> Self {
+        match palette {
+            Palette::Element => Self::Element(None),
+            Palette::Chain => Self::Chain,
+            Palette::Solid(rgb) => Self::Solid(rgb),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,10 +171,13 @@ impl<'a> SceneCommand<'a> {
             }
             Self::StickColor(target, palette) => {
                 let color = match palette {
-                    Some(Palette::Element) => "by element".into(),
-                    Some(Palette::Chain) => "by chain".into(),
-                    Some(palette) => palette_text(palette),
-                    None => "auto".into(),
+                    StickColor::Element(None) => "by element".into(),
+                    StickColor::Element(Some(rgb)) => {
+                        format!("by element {}", crate::command::rgb_text(rgb))
+                    }
+                    StickColor::Chain => "by chain".into(),
+                    StickColor::Solid(rgb) => palette_text(Palette::Solid(rgb)),
+                    StickColor::Inherit => "auto".into(),
                 };
                 return format!("color_sticks {color}, {}", target.console_text());
             }
@@ -1181,7 +1202,7 @@ impl AxmolApp {
     fn color_stick_target(
         &mut self,
         target: SceneTarget<'_>,
-        palette: Option<Palette>,
+        palette: StickColor,
     ) -> Result<(), String> {
         let scopes = self.atom_style_targets(target)?;
         if scopes.iter().all(|(_, mask)| !mask.contains(&true)) {
@@ -1207,20 +1228,21 @@ impl AxmolApp {
             };
             let record = view.file.active.ok_or("object has no active record")?.0;
             let molecule = view.molecule;
-            let chain_colors = (palette == Some(Palette::Chain)).then(|| molecule.chain_colors());
+            let chain_colors =
+                matches!(palette, StickColor::Chain).then(|| molecule.chain_colors());
             let mut values = Vec::new();
             for (slot, _) in scope
                 .into_iter()
                 .enumerate()
                 .filter(|(_, included)| *included)
             {
+                let atom = &molecule.atoms[slot];
                 let color = match palette {
-                    Some(Palette::Solid(rgb)) => Some(rgb),
-                    Some(Palette::Element) => {
-                        Some(crate::elements::cpk_color(&molecule.atoms[slot].symbol))
-                    }
-                    Some(Palette::Chain) => chain_colors.as_ref().map(|colors| colors[slot]),
-                    None => None,
+                    StickColor::Solid(rgb) => Some(rgb),
+                    StickColor::Element(Some(rgb)) if atom.z == 6 => Some(rgb),
+                    StickColor::Element(_) => Some(crate::elements::cpk_color(&atom.symbol)),
+                    StickColor::Chain => chain_colors.as_ref().map(|colors| colors[slot]),
+                    StickColor::Inherit => None,
                 };
                 if molecule.stick_colors.get(&slot).copied() != color {
                     values.push((slot, exchange_stick_color(molecule, slot, color)));

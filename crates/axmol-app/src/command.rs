@@ -276,9 +276,9 @@ fn parse_cartoon_mode(arguments: &str) -> Result<Command<'_>, String> {
 }
 
 fn parse_stick_color(arguments: &str) -> Result<Command<'_>, String> {
-    use crate::object_panel::{SceneCommand, parse_palette};
+    use crate::object_panel::{SceneCommand, StickColor, parse_palette};
     let mut fields = crate::settings::arguments(arguments);
-    let usage = "usage: color_sticks COLOR|by element|by chain|auto [, TARGET]";
+    let usage = "usage: color_sticks COLOR|by element [CARBON_COLOR]|by chain|auto [, TARGET]";
     let value = fields
         .next()
         .filter(|value| !value.is_empty())
@@ -288,10 +288,17 @@ fn parse_stick_color(arguments: &str) -> Result<Command<'_>, String> {
         Some(_) => return Err(usage.into()),
         None => SceneTarget::Active,
     };
+    let (first, rest) = crate::settings::setting_name(value);
+    let (second, tint) = crate::settings::setting_name(rest);
     let palette = if value.eq_ignore_ascii_case("auto") {
-        None
+        StickColor::Inherit
+    } else if first.eq_ignore_ascii_case("by")
+        && second.eq_ignore_ascii_case("element")
+        && !tint.is_empty()
+    {
+        StickColor::Element(Some(crate::color_input::parse(tint)?))
     } else {
-        Some(parse_palette(Color::parse(value)?)?)
+        parse_palette(Color::parse(value)?)?.into()
     };
     Ok(Command::Scene(SceneCommand::StickColor(target, palette)))
 }
