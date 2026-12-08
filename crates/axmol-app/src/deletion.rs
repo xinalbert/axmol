@@ -332,6 +332,9 @@ fn preserve_display(next: &mut Molecule, old: &Molecule, slots: &[Option<usize>]
         let i = old_slot.expect("retained atom");
         next.color[new] = old.color[i];
         next.explicit_color[new] = old.explicit_color[i];
+        if let Some(&color) = old.property_colors.get(&i) {
+            next.property_colors.insert(new, color);
+        }
         next.visible[new] = old.visible[i];
         next.selected[new] = old.selected[i];
     }

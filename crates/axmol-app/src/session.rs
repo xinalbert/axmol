@@ -51,7 +51,9 @@ const CARTOON_ARROWS_MINOR: u16 = 31;
 const CARTOON_DASH_MINOR: u16 = 32;
 const PUTTY_MAPPING_MINOR: u16 = 33;
 const BACKBONE_SAMPLING_MINOR: u16 = 34;
-const SOURCE_SCHEMA_MINOR: u16 = BACKBONE_SAMPLING_MINOR;
+const PROPERTY_COLORS_MINOR: u16 = 35;
+const SOURCE_SCHEMA_MINOR: u16 = PROPERTY_COLORS_MINOR;
+const PROPERTY_COLORS: &str = "property_colors";
 const REPRESENTATION_STYLES: &str = "representation_styles";
 const BOND_APPEARANCE: &str = "bond_appearance";
 const HELIX_CYLINDER: &str = "helix_cylinder";
@@ -217,6 +219,13 @@ impl Version {
                 BACKBONE_SAMPLING,
                 BACKBONE_SAMPLING_MINOR,
             ),
+            (
+                sources
+                    .iter()
+                    .any(|source| source.state.view.has_property_colors()),
+                PROPERTY_COLORS,
+                PROPERTY_COLORS_MINOR,
+            ),
         ] {
             if enabled {
                 required_features.push(feature.into());
@@ -243,6 +252,11 @@ impl Version {
                         .is_some_and(axmol_io::XtcSource::is_indexed)
             });
         let features = [
+            (
+                view.has_property_colors(),
+                PROPERTY_COLORS_MINOR,
+                PROPERTY_COLORS,
+            ),
             (
                 !view.style.representation_styles.is_default(),
                 REPRESENTATION_STYLES_MINOR,
@@ -479,6 +493,7 @@ impl Version {
                 CARTOON_DASH => CARTOON_DASH_MINOR,
                 PUTTY_MAPPING => PUTTY_MAPPING_MINOR,
                 BACKBONE_SAMPLING => BACKBONE_SAMPLING_MINOR,
+                PROPERTY_COLORS => PROPERTY_COLORS_MINOR,
                 ORTHOGRAPHIC_CAMERA | XYZ_RECORDS => 4,
                 SURFACE_COLOR_OVERRIDES => 5,
                 WATER_DOTS => 7,
@@ -504,6 +519,12 @@ impl Version {
             }
         }
         self.validate_style_features(&features, &view.style)?;
+        let has_property_colors = features.contains(PROPERTY_COLORS);
+        if has_property_colors != view.has_property_colors()
+            || (self.schema_minor == PROPERTY_COLORS_MINOR && !has_property_colors)
+        {
+            return Err("session property colors do not match required features".into());
+        }
         let dash = features.contains(CARTOON_DASH);
         if dash == view.cartoon_dash.is_empty()
             || (self.schema_minor == CARTOON_DASH_MINOR && !dash)
@@ -730,6 +751,10 @@ struct View {
     camera: CameraRow,
     #[serde(with = "StyleRow")]
     style: Style,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    property_colors: BTreeMap<String, PropertyColorRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    surface_potential: Option<SurfacePotentialRow>,
     atoms: Vec<AtomViewRow>,
     representations: BTreeMap<String, Option<Vec<String>>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -754,6 +779,74 @@ struct RestoredView {
     selections: SelStore,
     measure: Measure,
     named_measurements: BTreeMap<String, Measurement>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PropertyColorRow {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    backbone: Option<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    all: Option<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    surface: Option<[f32; 3]>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SurfacePotentialRow {
+    charges: BTreeMap<String, f32>,
+    targets: Vec<String>,
+    values: [f32; 3],
+    colors: [[f32; 3]; 3],
+}
+
+impl SurfacePotentialRow {
+    fn capture(potential: &crate::scene::SurfacePotential, ids: &[String]) -> Self {
+        Self {
+            charges: ids
+                .iter()
+                .cloned()
+                .zip(potential.charges.iter().copied())
+                .collect(),
+            targets: ids
+                .iter()
+                .zip(&potential.mask)
+                .filter(|(_, selected)| **selected)
+                .map(|(id, _)| id.clone())
+                .collect(),
+            values: potential.values,
+            colors: potential.colors,
+        }
+    }
+
+    fn restore(
+        self,
+        count: usize,
+        resolve: &impl Fn(&str) -> Result<usize, String>,
+        load_mask: &impl Fn(&[String]) -> Result<Vec<bool>, String>,
+    ) -> Result<crate::scene::SurfacePotential, String> {
+        let [low, mid, high] = self.values;
+        if count > crate::scene::SurfacePotential::MAX_ATOMS
+            || self.charges.len() != count
+            || !self.charges.values().all(|value| value.is_finite())
+            || self.targets.is_empty()
+            || !(self.values.into_iter().all(f32::is_finite) && low < mid && mid < high)
+            || !self.colors.into_iter().all(valid_color)
+        {
+            return Err("invalid session Coulombic potential".into());
+        }
+        let mut charges = vec![0.0; count];
+        for (id, value) in self.charges {
+            charges[resolve(&id)?] = value;
+        }
+        Ok(crate::scene::SurfacePotential {
+            charges,
+            mask: load_mask(&self.targets)?,
+            values: self.values,
+            colors: self.colors,
+        })
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -981,7 +1074,40 @@ fn check_selection_budget(atoms: usize, masks: usize) -> Result<(), String> {
     Ok(())
 }
 
+fn restore_property_colors(
+    molecule: &mut Molecule,
+    rows: BTreeMap<String, PropertyColorRow>,
+    resolve: &impl Fn(&str) -> Result<usize, String>,
+) -> Result<(), String> {
+    for (id, row) in rows {
+        let slot = resolve(&id)?;
+        if (row.all.is_none() && row.surface.is_none() && row.backbone.is_none())
+            || row
+                .all
+                .into_iter()
+                .chain(row.surface)
+                .chain(row.backbone)
+                .any(|color| !valid_color(color))
+        {
+            return Err(format!("invalid session property colors for {id:?}"));
+        }
+        molecule.property_colors.insert(
+            slot,
+            crate::scene::PropertyColors {
+                all: row.all,
+                backbone: row.backbone,
+                surface: row.surface,
+            },
+        );
+    }
+    Ok(())
+}
+
 impl View {
+    fn has_property_colors(&self) -> bool {
+        !self.property_colors.is_empty() || self.surface_potential.is_some()
+    }
+
     fn has_water_dots(&self) -> bool {
         self.style.water_dots || self.representations.contains_key(WATER_DOTS)
     }
@@ -1056,6 +1182,26 @@ impl View {
             style: source.style.clone(),
             atoms,
             representations,
+            property_colors: source
+                .molecule
+                .property_colors
+                .iter()
+                .map(|(&slot, color)| {
+                    (
+                        ids[slot].clone(),
+                        PropertyColorRow {
+                            all: color.all,
+                            backbone: color.backbone,
+                            surface: color.surface,
+                        },
+                    )
+                })
+                .collect(),
+            surface_potential: source
+                .molecule
+                .surface_potential
+                .as_ref()
+                .map(|potential| SurfacePotentialRow::capture(potential, ids)),
             cartoon_dash: source
                 .molecule
                 .cartoon_dash
@@ -1149,6 +1295,11 @@ impl View {
             }
             Ok(mask)
         };
+        restore_property_colors(molecule, self.property_colors, &resolve)?;
+        molecule.surface_potential = self
+            .surface_potential
+            .map(|row| row.restore(ids.len(), &resolve, &load_mask))
+            .transpose()?;
         Self::restore_representation_masks(
             molecule,
             &self.representations,

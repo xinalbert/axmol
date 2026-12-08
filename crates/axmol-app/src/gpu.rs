@@ -118,7 +118,10 @@ struct View {
 struct SurfaceParameters {
     pick_base: u32,
     opacity: f32,
-    padding: [u32; 2],
+    charge_count: u32,
+    padding: u32,
+    potential_range_offset: [f32; 4],
+    potential_colors: [[f32; 4]; 3],
 }
 
 #[derive(Clone, Copy)]
@@ -777,6 +780,71 @@ impl Renderer {
         options: SurfaceDrawOptions,
         colors: &[[f32; 4]],
     ) -> Result<(), String> {
+        let params = SurfaceParameters {
+            pick_base: options.pick_base,
+            opacity: options.opacity,
+            ..SurfaceParameters::zeroed()
+        };
+        self.write_surface_materials(device, queue, id, options.mode, params, colors)
+    }
+
+    pub fn upload_object_surface_materials(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        id: u32,
+        pick_base: u32,
+        molecule: &crate::scene::Molecule,
+        style: &crate::scene::Style,
+    ) -> Result<(), String> {
+        let mut materials = crate::render_data::object_surface_materials(molecule, style);
+        let mut params = SurfaceParameters {
+            pick_base,
+            opacity: style.surface_opacity,
+            ..SurfaceParameters::zeroed()
+        };
+        if let Some(potential) = &molecule.surface_potential {
+            params.charge_count =
+                u32::try_from(potential.charges.len()).map_err(|e| e.to_string())?;
+            let [low, mid, high] = potential.values;
+            let offset = if style.surface_kind == crate::surface::SurfaceKind::Ses {
+                style.surface_kind.probe_radius()
+            } else {
+                0.0
+            };
+            params.potential_range_offset = [low, mid, high, offset];
+            params.potential_colors = potential
+                .colors
+                .map(|[red, green, blue]| [red, green, blue, 1.0]);
+            for (material, &selected) in materials.iter_mut().zip(&potential.mask) {
+                material[3] = f32::from(u8::from(selected));
+            }
+            materials.extend(molecule.atoms.iter().zip(&potential.charges).map(
+                |(atom, &charge)| {
+                    let [x, y, z] = atom.pos;
+                    [x, y, z, if atom.present { charge } else { 0.0 }]
+                },
+            ));
+        }
+        self.write_surface_materials(
+            device,
+            queue,
+            id,
+            style.surface_draw_mode,
+            params,
+            &materials,
+        )
+    }
+
+    fn write_surface_materials(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        id: u32,
+        mode: SurfaceDrawMode,
+        params: SurfaceParameters,
+        colors: &[[f32; 4]],
+    ) -> Result<(), String> {
         let Some(draw) = self.surfaces.get_mut(&id) else {
             return Ok(());
         };
@@ -800,15 +868,10 @@ impl Renderer {
             ));
         }
         let (buffer, _) = draw.material.as_ref().expect("surface materials allocated");
-        let params = SurfaceParameters {
-            pick_base: options.pick_base,
-            opacity: options.opacity,
-            padding: [0; 2],
-        };
         queue.write_buffer(buffer, 0, bytemuck::bytes_of(&params));
         queue.write_buffer(buffer, header_size, bytes);
-        draw.mode = options.mode;
-        draw.opacity = options.opacity;
+        draw.mode = mode;
+        draw.opacity = params.opacity;
         Ok(())
     }
 

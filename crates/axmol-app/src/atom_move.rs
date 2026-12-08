@@ -335,6 +335,11 @@ impl AxmolApp {
         molecule.highlight_selection = previous.highlight_selection;
         mem::swap(&mut molecule.color, &mut previous.color);
         mem::swap(&mut molecule.explicit_color, &mut previous.explicit_color);
+        mem::swap(&mut molecule.property_colors, &mut previous.property_colors);
+        mem::swap(
+            &mut molecule.surface_potential,
+            &mut previous.surface_potential,
+        );
         mem::swap(&mut molecule.visible, &mut previous.visible);
         mem::swap(&mut molecule.selected, &mut previous.selected);
         mem::swap(

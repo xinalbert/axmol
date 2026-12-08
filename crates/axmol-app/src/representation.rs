@@ -2,6 +2,8 @@
 
 pub mod dssp;
 mod nucleic;
+#[cfg(feature = "desktop")]
+pub mod property_color;
 
 use std::collections::{BTreeMap, HashSet};
 

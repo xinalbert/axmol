@@ -37,6 +37,7 @@ impl AxmolApp {
                 .unwrap_or([1.0; 3]);
             self.object_panel.color_edit = Some(ColorEdit::new(target, rgb));
         }
+        self.property_color_menu(ui, target);
     }
 
     pub(super) fn draw_atom_color(&mut self, ctx: &egui::Context) {

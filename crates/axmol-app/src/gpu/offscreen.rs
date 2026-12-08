@@ -8,12 +8,12 @@ use std::{
 };
 
 use crate::{
-    render_data::{self, Geometry, RenderObject},
+    render_data::{Geometry, RenderObject},
     scene::{Camera, Representation, Style},
     surface::{SurfaceError, SurfaceGeometry, coarser_surface_spacing},
 };
 
-use super::{Renderer, SurfaceDrawOptions, SurfaceProgress, Targets, extent};
+use super::{Renderer, SurfaceProgress, Targets, extent};
 
 const MAX_PIXELS: u64 = 4096 * 4096;
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -309,16 +309,13 @@ fn prepare_surface(
             _ => return Ok(false),
         }
     };
-    renderer.upload_surface_materials(
+    renderer.upload_object_surface_materials(
         device,
         queue,
         view.node,
-        SurfaceDrawOptions {
-            mode: view.style.surface_draw_mode,
-            opacity: view.style.surface_opacity,
-            pick_base,
-        },
-        &render_data::object_surface_materials(view.molecule, view.style),
+        pick_base,
+        view.molecule,
+        view.style,
     )?;
     Ok(pending)
 }

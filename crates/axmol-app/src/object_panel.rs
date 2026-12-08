@@ -2,6 +2,7 @@
 
 mod colors;
 mod display;
+pub(super) mod properties;
 mod status;
 
 pub(super) use display::DisplayCommand;
@@ -370,6 +371,7 @@ pub(super) struct ObjectPanel {
     name_edit: Option<NameEdit>,
     label_style_target: Option<NodeId>,
     color_edit: Option<colors::ColorEdit>,
+    property_edit: Option<properties::Draft>,
 }
 
 impl Default for ObjectPanel {
@@ -381,6 +383,7 @@ impl Default for ObjectPanel {
             name_edit: None,
             label_style_target: None,
             color_edit: None,
+            property_edit: None,
         }
     }
 }
@@ -445,6 +448,12 @@ enum ObjectPatch {
         colors: Vec<[f32; 3]>,
         explicit: Vec<bool>,
     },
+    PropertyColors {
+        id: NodeId,
+        record: usize,
+        previous: std::collections::BTreeMap<usize, crate::scene::PropertyColors>,
+        potential: Option<crate::scene::SurfacePotential>,
+    },
     Representation {
         id: NodeId,
         record: usize,
@@ -475,9 +484,9 @@ impl ObjectPatch {
             | Self::Representation {
                 id, record, scoped, ..
             } => (*id, *record, *scoped),
-            Self::AtomVisibility { id, record, .. } | Self::CartoonMode { id, record, .. } => {
-                (*id, *record, true)
-            }
+            Self::AtomVisibility { id, record, .. }
+            | Self::CartoonMode { id, record, .. }
+            | Self::PropertyColors { id, record, .. } => (*id, *record, true),
         }
     }
 
@@ -490,6 +499,19 @@ impl ObjectPatch {
     ) {
         let view = view.and_then(|view| view.file.active.map(|(record, _)| (view, record)));
         match self {
+            Self::PropertyColors {
+                record,
+                previous,
+                potential,
+                ..
+            } => {
+                if let Some((view, active)) = view
+                    && *record == active
+                {
+                    mem::swap(&mut view.molecule.property_colors, previous);
+                    mem::swap(&mut view.molecule.surface_potential, potential);
+                }
+            }
             Self::Color {
                 record,
                 palette,
@@ -718,6 +740,16 @@ impl PatchSize for ScenePatch {
                     ObjectPatch::Representation { mask, .. }
                     | ObjectPatch::CartoonMode { mask, .. } => mask.as_ref().map_or(0, Vec::len),
                     ObjectPatch::AtomVisibility { visible, .. } => visible.len(),
+                    ObjectPatch::PropertyColors {
+                        previous,
+                        potential,
+                        ..
+                    } => {
+                        previous.len() * mem::size_of::<(usize, crate::scene::PropertyColors)>()
+                            + potential.as_ref().map_or(0, |value| {
+                                mem::size_of_val(value.charges.as_slice()) + value.mask.len()
+                            })
+                    }
                 })
                 .sum::<usize>()
     }
@@ -1529,6 +1561,7 @@ impl AxmolApp {
         self.draw_object_name(ui.ctx());
         self.draw_label_style(ui.ctx());
         self.draw_atom_color(ui.ctx());
+        self.draw_property_color(ui.ctx());
         visible
     }
 

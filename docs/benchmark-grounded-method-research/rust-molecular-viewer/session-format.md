@@ -24,7 +24,7 @@
 | [PyMOL `.pse`](https://github.com/schrodinger/pymol-open-source/blob/46530027e68dcda561c2126c8e65be8e3102ccc5/modules/pymol/exporting.py) 与 Mol* `.molj` / `.molx` | 各自应用的原生状态格式。PyMOL 提供 `pse_export_version` 处理旧版写出。Mol* 文档区分状态快照与包含资源的 ZIP 会话。 | 参考显式版本转换和自包含资源设计。原生会话的编辑状态和版本迁移以 `.axmol` 规格为准。[Mol* 查看器文档](https://molstar.org/viewer-docs/common-actions/) · [Mol* 会话文件格式](https://molstar.org/me-docs/fileformat/) |
 | [ChimeraX `.cxs`](https://chimerax.readthedocs.io/en/latest/modules/core/session.html) | ChimeraX 原生会话，应用对象分别实现快照与恢复接口 | 参考各类状态对象的保存和恢复边界。 |
 
-`.axmol` 1.0 至 1.34 已接入桌面和控制台。MolViewSpec 场景交换待实施。 [来源记录](source-tracking.md#session-format-sources)
+`.axmol` 1.0 至 1.35 已接入桌面和控制台。MolViewSpec 场景交换待实施。 [来源记录](source-tracking.md#session-format-sources)
 
 ## 文件封装
 
@@ -106,6 +106,8 @@ JSON 根文档包含 `schema_major`、`schema_minor`、`required_features`、结
 自定义 Putty 映射的来源和上层对象树写出 1.33 并声明 `putty_mapping`。`view.style.representation_styles.cartoon.putty` 保存 `attribute`、按最小和最大顺序保存的 Å 半径 `radius_range`，以及 `power`。应用拒绝倒置或超出范围的半径。缺少映射时保留默认 B-factor、0.2–0.6 Å 和指数 1。 [Schema 1.33](session-1.33.schema.json)
 
 非默认蛋白主链采样的来源和上层对象树写出 1.34 并声明 `backbone_sampling`。`view.style.representation_styles.cartoon.sampling` 保存 `longitudinal`（4–24 的偶数）与 `radial`（`eight` 或 `sixteen`）。缺少字段时两项均为 8。 [Schema 1.34](session-1.34.schema.json)
+
+属性着色的来源和上层对象树写出 1.35，声明 `property_colors`。来源按稳定原子 ID 保存 Surface、全表示和主链的线性 RGB 覆盖。Coulombic 模式保存对位电荷、目标 ID、三个阈值及其颜色，恢复后用当前帧位置重新求取表面电势。 [Schema 1.35](session-1.35.schema.json)
 
 至少一个对象节点具有自定义标签样式时，场景使用 1.16 或更高版本，声明 `object_tree`、`label_style`，有场景测量时再声明 `scene_measurements`。`label_style` 保存字体族 `font`，字号 `size`，文字色 `color`，引线开关 `leader`、颜色 `leader_color`、宽度 `leader_width`，以及视口偏移 `offset`。字号、线宽和偏移以逻辑点计，颜色是 0–1 的线性 RGB。`size: null` 使用对象名称 12 点和分子标签 11 点的默认字号。缺少 `label_style` 时使用原有的白色无衬线文字。 [Schema 1.16](session-1.16.schema.json)
 

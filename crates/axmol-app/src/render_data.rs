@@ -107,11 +107,26 @@ pub fn surface_materials(molecule: &Molecule) -> Vec<[f32; 4]> {
 }
 
 pub fn object_surface_materials(molecule: &Molecule, style: &Style) -> Vec<[f32; 4]> {
-    if let Some([r, g, b]) = style.surface_color {
+    let mut materials = if let Some([r, g, b]) = style.surface_color {
         vec![[r, g, b, 1.0]; molecule.atoms.len()]
     } else {
         surface_materials(molecule)
+    };
+    for (&slot, color) in &molecule.property_colors {
+        if let Some([r, g, b]) = color.surface.or(color.all) {
+            materials[slot] = [r, g, b, 1.0];
+        }
     }
+    materials
+}
+
+fn atom_color(molecule: &Molecule, slot: usize, uniform: Option<Point>) -> Point {
+    molecule
+        .property_colors
+        .get(&slot)
+        .and_then(|color| color.all)
+        .or(uniform)
+        .unwrap_or(molecule.color[slot])
 }
 
 /// Append flags in the same atom, residue, and bond order as the pick slots.
@@ -147,6 +162,10 @@ pub fn sweeps(backbone: &Backbone, mol: &Molecule, style: &Style) -> Result<Vec<
     let visibility = backbone_visibility(backbone.anchors.len(), mol, style);
     let mut sweeps: Vec<Sweep> = Vec::new();
     let mut previous = None;
+    let residue_color = |index: usize| {
+        let slot = backbone.anchors[index]?;
+        mol.property_colors.get(&slot)?.backbone
+    };
     let sampling = style.representation_styles.cartoon.sampling;
     let mut dash_run = 0..0;
     for (span_index, span) in backbone.spans.iter().enumerate() {
@@ -193,11 +212,13 @@ pub fn sweeps(backbone: &Backbone, mol: &Molecule, style: &Style) -> Result<Vec<
         let (color, id) = residue_sweep_material(backbone, mol, span.owner)?;
         let (color, opacity) = if kind == Representation::Cartoon {
             (
-                cartoon_material.color.unwrap_or(color),
+                residue_color(index)
+                    .or(cartoon_material.color)
+                    .unwrap_or(color),
                 cartoon_material.opacity(),
             )
         } else {
-            (color, 1.0)
+            (residue_color(index).unwrap_or(color), 1.0)
         };
         sweeps.push(Sweep {
             rings,
@@ -215,7 +236,9 @@ pub fn sweeps(backbone: &Backbone, mol: &Molecule, style: &Style) -> Result<Vec<
             for rings in [base.stem, base.plate].into_iter().flatten() {
                 sweeps.push(Sweep {
                     rings,
-                    color: cartoon_material.color.unwrap_or(color),
+                    color: residue_color(representation::index(base.owner))
+                        .or(cartoon_material.color)
+                        .unwrap_or(color),
                     opacity: cartoon_material.opacity(),
                     id,
                     caps: 3,
@@ -399,7 +422,7 @@ pub fn primitives(mol: &Molecule, style: &Style, residue_slots: usize) -> Vec<Pr
             }
             let slots = [bond.a, bond.b];
             let materials = slots.map(|slot| Material {
-                color: stick_material.color.unwrap_or(mol.color[slot]),
+                color: atom_color(mol, slot, stick_material.color),
                 opacity: stick_opacity,
                 slot,
             });
@@ -437,7 +460,7 @@ fn append_atom_spheres(
         if !mol.visible[slot] || !atom.present {
             continue;
         }
-        let color = mol.color[slot];
+        let color = atom_color(mol, slot, None);
         let stick_ball_radius = stick_radius
             * if rep.stick_ball {
                 rep.stick_ball_ratio
@@ -456,7 +479,7 @@ fn append_atom_spheres(
         let draw_stick_ball = || {
             draw_sphere(
                 stick_ball_radius,
-                rep.stick_material.color.unwrap_or(color),
+                atom_color(mol, slot, rep.stick_material.color),
                 stick_opacity,
             )
         };
@@ -469,7 +492,7 @@ fn append_atom_spheres(
                 sphere_opacity,
                 draw_sphere(
                     radius,
-                    rep.sphere_material.color.unwrap_or(color),
+                    atom_color(mol, slot, rep.sphere_material.color),
                     sphere_opacity,
                 ),
             ))
@@ -483,7 +506,7 @@ fn append_atom_spheres(
             && mol.bonds.is_empty()
             && mol.representation_at(style, Representation::Lines, slot)
         {
-            let line_color = style.bond_appearance.line_color.unwrap_or(color);
+            let line_color = atom_color(mol, slot, style.bond_appearance.line_color);
             Some((
                 stick_radius,
                 1.0,
@@ -845,7 +868,7 @@ fn append_bond_lines(
             if !mol.visible[slot] || !mol.representation_at(style, Representation::Lines, slot) {
                 continue;
             }
-            let color = style.bond_appearance.line_color.unwrap_or(mol.color[slot]);
+            let color = atom_color(mol, slot, style.bond_appearance.line_color);
             let [start, end] = if half == 0 { [0.0, 0.5] } else { [0.5, 1.0] };
             for &offset in offsets {
                 let mut draw = |range: [f32; 2]| {
@@ -996,14 +1019,21 @@ impl RenderObject<'_> {
             {
                 continue;
             }
-            let color = mol.color[slot];
+            let color = atom_color(mol, slot, None);
             let (color, opacity) = if shows(Representation::Ribbon) || shows(Representation::Putty)
             {
                 (color, 1.0)
             } else if shows(Representation::Cartoon) && cartoon.opacity() > 0.0 {
-                (cartoon.color.unwrap_or(color), cartoon.opacity())
+                (atom_color(mol, slot, cartoon.color), cartoon.opacity())
             } else if surface {
-                (style.surface_color.unwrap_or(color), style.surface_opacity)
+                (
+                    mol.property_colors
+                        .get(&slot)
+                        .and_then(|color| color.surface.or(color.all))
+                        .or(style.surface_color)
+                        .unwrap_or(color),
+                    style.surface_opacity,
+                )
             } else {
                 continue;
             };

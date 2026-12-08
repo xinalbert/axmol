@@ -208,6 +208,7 @@ struct AxmolApp {
     dssp_job: Option<dssp_job::Job>,
     imports: import_jobs::ImportJobs,
     smooth_job: Option<trajectory_smooth::SmoothJob>,
+    property_job: Option<object_panel::properties::Pending>,
     startup_failure: Option<mpsc::Sender<String>>,
     viewport: viewport::Viewport,
     viewport_drag: Option<ViewportDrag>,
@@ -306,6 +307,7 @@ impl AxmolApp {
             dssp_job: None,
             imports: import_jobs::ImportJobs::default(),
             smooth_job: None,
+            property_job: None,
             startup_failure: None,
             viewport: viewport::Viewport::default(),
             viewport_drag: None,
@@ -501,6 +503,8 @@ impl AxmolApp {
             if same_record && let Some(previous) = self.mol.take() {
                 molecule.color = previous.color;
                 molecule.explicit_color = previous.explicit_color;
+                molecule.property_colors = previous.property_colors;
+                molecule.surface_potential = previous.surface_potential;
                 molecule.visible = previous.visible;
                 molecule.selected = previous.selected;
                 molecule.representation_masks = previous.representation_masks;
@@ -1542,6 +1546,7 @@ impl AxmolApp {
 
     fn representation_command_help(name: &str) -> Option<&'static [&'static str]> {
         let lines: &[&str] = match name {
+            "color_property" => object_panel::properties::HELP,
             "cartoon" => &[
                 "cartoon dash|automatic [, SELECTION]   change the Cartoon style at protein residues",
                 "Without a selection, apply to the active record. Explicit selections can match multiple objects.",
@@ -3163,6 +3168,7 @@ impl eframe::App for AxmolApp {
         }
         self.update_dssp();
         self.update_smoothing();
+        self.poll_property_colors(ctx);
         self.update_video_export(ctx);
         self.run_script_commands(ctx);
         if self.dssp_job.is_some() || self.imports_busy() {

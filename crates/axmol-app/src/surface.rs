@@ -68,7 +68,7 @@ impl SurfaceKind {
         }
     }
 
-    const fn probe_radius(self) -> f32 {
+    pub(crate) const fn probe_radius(self) -> f32 {
         match self {
             Self::Vdw | Self::Gaussian => 0.0,
             Self::Sas | Self::Ses => SAS_PROBE_RADIUS,

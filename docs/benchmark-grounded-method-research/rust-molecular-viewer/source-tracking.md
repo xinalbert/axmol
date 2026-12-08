@@ -404,3 +404,22 @@ Apple M4 Metal 的两项原生窗口回归通过：切换双帧后重新赋值�
 | [Remade 固定提交 72c8284](https://github.com/Remade-With-Rust/remade_ffmpeg_rs/tree/72c82849850a78f4794c03a09dbc46a8f67739bc) | 官方源码与说明 | 2026-12-08 | 已构建 `rff-cli 0.4.39` 并实测 | 核对程序名、H.264/MP4 和 Y4M 输入。采用实际帧率结果，主页基准因设置和工作负载不同未用于排序。 |
 
 实测条件、对照结果及待验证项见[视频方案](movie-plan.md#编码后端评估2026-12-08)。
+
+## 2026-12-08 分子属性着色来源
+
+访问日期为 2026-12-08。ChimeraX 固定提交为 `ce6f2b3fe31388d98a76a9a435da8a91a61179bb`。 [方法对照](property-color-research.md)
+
+| 来源 | 类型 | 查询／路径 | 状态 | 证据用途 |
+| --- | --- | --- | --- | --- |
+| [BIOVIA Visualizer](https://www.3ds.com/products/biovia/discovery-studio/visualization) | 官方产品说明 | receptor-ligand interaction surfaces | 已读 | 公开功能范围 |
+| [BIOVIA 疏水性操作](https://3dswym.3dexperience.3ds.com/question/biovia-drug-discovery-development/color-surface-by-hydrophobicity_0yBv4X0bTT6LX5y3O0H3zQ) | 官方社区操作 | Protein Hydrophobicity / Parent Color | 已读 | 简单残基尺度及继承关系，未给出尺度名 |
+| [BIOVIA SASA](https://3dswym.3dexperience.3ds.com/post/biovia-drug-discovery-development/info-solvent-accessible-surface-area-calculation_-rX-U73qQs6mvM8no-qthw) | 官方社区操作 | Solvent Accessibility | 已读 | 整分子、残基和侧链输出，细节见本机 Theory |
+| [BIOVIA 蛋白溶解度](https://www.3ds.com/fileadmin/PRODUCTS-SERVICES/BIOVIA/PDF/biovia-discovery-studio-protein-solubility.pdf) | 厂商白皮书 | CHARMM、蛋白电离 | 限定范围 | 属于特定商业协议，未用作 Visualizer Charge 算法证据 |
+| [Discovery Studio 表面示例](https://pmc.ncbi.nlm.nih.gov/articles/PMC10951604/pdf/#page=6) | 原始应用论文 | Fig. 4 | 已读图例 | Edge / Face 和 Acidic / Basic 的输出含义 |
+| [ChimeraX 源码](https://github.com/RBVI/ChimeraX/tree/ce6f2b3fe31388d98a76a9a435da8a91a61179bb/src/bundles) | 一手源码 | `mlp.py`、`mlp.cpp`、`coulombic/src/cmd.py`、`esp.cpp`、`measure_sasacmd.py`、`sasa.py`、`std_commands/src/color.py` | 已读相关函数 | 空间场公式和默认参数、SASA 球并集、属性聚合 |
+| [ChimeraX 命令文档](https://www.rbvi.ucsf.edu/chimerax/docs/user/commands/color.html#byattribute) | 官方文档 | `color`、`mlp`、`coulombic`、`measure sasa` | 已读 UCSF 镜像 | 补齐字段作用范围、单位及参数说明 |
+| [UCSF 露出残基示例](https://rbvi.github.io/chimerax-recipes/surface_residues/surface_residues.html) | 官方示例 | `measure sasa` / `defattr` / `mlp` | 已读 | 区分残基疏水值与空间亲脂势 |
+| [Kyte–Doolittle 1982](https://doi.org/10.1016/0022-2836(82)90515-0) | 方法原始论文 | 表 2 | 已读 | 20 种标准氨基酸疏水尺度 |
+| [RDKit Book](https://www.rdkit.org/docs/RDKit_Book.html#aromaticity) · [特征定义](https://github.com/rdkit/rdkit/blob/master/Docs/Book/data/MinimalFeatures.fdef) | 官方文档及源码 | Aromaticity、SMARTS、PosIonizable、NegIonizable | 已读 | 开源化学分类对照，未用来推断 BIOVIA 算法 |
+| [PROPKA3](https://doi.org/10.1021/ct100578z) | 方法原始论文 | 蛋白环境相关 pKa | 核对题录和方法用途 | pH 相关质子化与官能团分类的区分 |
+| [Shrake–Rupley 1973](https://doi.org/10.1016/0022-2836(73)90011-9) · [FreeSASA](https://pmc.ncbi.nlm.nih.gov/articles/PMC4776673/) | 原始论文与实现论文 | 溶剂可及面积、球点采样、数值对照 | 核对原论文题录与 FreeSASA 论文 | 数值基准与输入参数控制 |

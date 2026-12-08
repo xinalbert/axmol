@@ -102,6 +102,28 @@ impl Representation {
     }
 }
 
+/// Optional per-atom colors from a property ramp.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PropertyColors {
+    pub all: Option<[f32; 3]>,
+    pub backbone: Option<[f32; 3]>,
+    pub surface: Option<[f32; 3]>,
+}
+
+/// A surface field for the current molecular record, in atom slot order.
+#[derive(Clone, Debug)]
+pub struct SurfacePotential {
+    pub charges: Vec<f32>,
+    pub mask: Vec<bool>,
+    pub values: [f32; 3],
+    pub colors: [[f32; 3]; 3],
+}
+
+impl SurfacePotential {
+    /// Bounds the direct sum per surface vertex on the default render path.
+    pub const MAX_ATOMS: usize = 8192;
+}
+
 /// A loaded molecule plus its per-atom render state.
 #[derive(Clone, Debug)]
 pub struct Molecule {
@@ -118,6 +140,8 @@ pub struct Molecule {
     pub cartoon_dash: Option<Vec<bool>>,
     pub color: Vec<[f32; 3]>,
     pub explicit_color: Vec<bool>,
+    pub property_colors: std::collections::BTreeMap<usize, PropertyColors>,
+    pub surface_potential: Option<SurfacePotential>,
     pub center: [f32; 3],
     pub radius: f32,
 }
@@ -328,6 +352,8 @@ impl Molecule {
             cartoon_dash: None,
             color: Vec::new(),
             explicit_color: vec![false; n],
+            property_colors: std::collections::BTreeMap::new(),
+            surface_potential: None,
             center: [0.0; 3],
             radius: 10.0,
         };

@@ -256,16 +256,13 @@ impl GpuViewport {
             let pick_base = u32::try_from(offset).map_err(|_| "scene exceeds GPU pick capacity")?;
             offset += view.pick_slots();
             if self.renderer.surface_exists(view.node) {
-                self.renderer.upload_surface_materials(
+                self.renderer.upload_object_surface_materials(
                     device,
                     queue,
                     view.node,
-                    gpu::SurfaceDrawOptions {
-                        mode: view.style.surface_draw_mode,
-                        opacity: view.style.surface_opacity,
-                        pick_base,
-                    },
-                    &render_data::object_surface_materials(view.molecule, view.style),
+                    pick_base,
+                    view.molecule,
+                    view.style,
                 )?;
             }
         }

@@ -486,6 +486,9 @@ impl AxmolApp {
                     molecule.color[slot] = previous.color[old_slot];
                     molecule.explicit_color[slot] = true;
                 }
+                if let Some(&color) = previous.property_colors.get(&old_slot) {
+                    molecule.property_colors.insert(slot, color);
+                }
                 molecule.visible[slot] = previous.visible[old_slot];
                 molecule.selected[slot] = previous.selected[old_slot];
             }

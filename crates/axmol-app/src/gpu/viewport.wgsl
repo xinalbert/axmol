@@ -437,12 +437,40 @@ fn vs_sweep(sweep: Sweep, @builtin(vertex_index) vertex: u32) -> TriangleFragmen
 struct SurfaceMaterials {
     pick_base: u32,
     opacity: f32,
-    padding: vec2u,
+    charge_count: u32,
+    padding: u32,
+    potential_range_offset: vec4f,
+    potential_colors: array<vec4f, 3>,
     colors: array<vec4f>,
 }
 
 @group(1) @binding(0)
 var<storage, read> surface_materials: SurfaceMaterials;
+
+fn surface_color(owner: u32, position: vec3f, normal: vec3f) -> vec3f {
+    let material = surface_materials.colors[owner];
+    let count = surface_materials.charge_count;
+    if count == 0u || material.w == 0.0 {
+        return material.rgb;
+    }
+    let range = surface_materials.potential_range_offset;
+    let point = position + range.w * normal;
+    var sum = 0.0;
+    for (var index = 0u; index < count; index++) {
+        let atom = surface_materials.colors[count + index];
+        let delta = point - atom.xyz;
+        sum += atom.w / max(dot(delta, delta), 1e-6);
+    }
+    // Distance-dependent dielectric ε = 4r, in kcal/(mol·e).
+    let value = clamp(sum * (331.62 / 4.0), range.x, range.z);
+    let lower = value <= range.y;
+    let start_value = select(range.y, range.x, lower);
+    let end_value = select(range.z, range.y, lower);
+    let fraction = (0.5 * value - 0.5 * start_value) / (0.5 * end_value - 0.5 * start_value);
+    let colors = surface_materials.potential_colors;
+    return mix(select(colors[1].rgb, colors[0].rgb, lower),
+        select(colors[2].rgb, colors[1].rgb, lower), fraction);
+}
 
 struct SurfaceVertexInput {
     @location(0) position: vec3f,
@@ -456,11 +484,11 @@ fn vs_surface(input: SurfaceVertexInput, @builtin(vertex_index) index: u32) -> T
     if input.owner == 0xffffffffu {
         return triangle_vertex(input.position, input.normal.xyz, vec3f(0.39, 0.73, 0.89), 0xffffffffu);
     }
-    let material = surface_materials.colors[input.color_owner];
+    let color = surface_color(input.color_owner, input.position, normalize(input.normal.xyz));
     var fragment = triangle_vertex(
         input.position,
         input.normal.xyz,
-        material.xyz,
+        color,
         surface_materials.pick_base + input.owner + 1u,
     );
     let corner = index % 3u;
@@ -609,17 +637,17 @@ fn vs_surface_dot(input: SurfaceDotInput, @builtin(vertex_index) vertex: u32, @b
         vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0),
     );
     let center = to_view(input.center.xyz);
-    let material = surface_materials.colors[input.owner];
-    let base = triangle_vertex(input.center.xyz, vec3f(0.0, 0.0, -1.0), material.xyz, surface_materials.pick_base + input.owner + 1u);
+    let color = surface_color(input.owner, input.center.xyz, vec3f(0.0));
+    let base = triangle_vertex(input.center.xyz, vec3f(0.0, 0.0, -1.0), color, surface_materials.pick_base + input.owner + 1u);
     if center.z <= NEAR {
-        return SurfaceDotFragment(vec4f(2.0, 2.0, 0.0, 1.0), corners[vertex % 6u], material.xyz, surface_materials.pick_base + input.owner + 1u, instance + 1u, center.z);
+        return SurfaceDotFragment(vec4f(2.0, 2.0, 0.0, 1.0), corners[vertex % 6u], color, surface_materials.pick_base + input.owner + 1u, instance + 1u, center.z);
     }
     let corner = corners[vertex % 6u];
     let offset = vec2f(
         corner.x * 1.75 * 2.0 * base.position.w / view.viewport.x,
         -corner.y * 1.75 * 2.0 * base.position.w / view.viewport.y,
     );
-    return SurfaceDotFragment(base.position + vec4f(offset, 0.0, 0.0), corner, material.xyz, surface_materials.pick_base + input.owner + 1u, instance + 1u, center.z);
+    return SurfaceDotFragment(base.position + vec4f(offset, 0.0, 0.0), corner, color, surface_materials.pick_base + input.owner + 1u, instance + 1u, center.z);
 }
 
 fn dot_pick(fragment: SurfaceDotFragment) -> vec4u {

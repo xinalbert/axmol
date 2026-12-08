@@ -293,7 +293,7 @@ impl AxmolApp {
     }
 
     pub(super) fn imports_pending(&self) -> bool {
-        self.imports.count() != 0 || self.smooth_job.is_some()
+        self.imports.count() != 0 || self.smooth_job.is_some() || self.property_job.is_some()
     }
 
     pub(super) fn imports_busy(&self) -> bool {
@@ -308,6 +308,9 @@ impl AxmolApp {
             "idle"
         };
         self.say(format!("import jobs: {imports} | surface: {surface}"));
+        if self.property_job.is_some() {
+            self.say("calculating SASA");
+        }
         if let Some((done, total)) = self.smooth_progress() {
             self.say(format!("smooth: {done}/{total} frame writes"));
         }
@@ -327,6 +330,9 @@ impl AxmolApp {
     pub(super) fn cancel_jobs(&mut self) {
         self.cancel_imports();
         self.cancel_smoothing();
+        if let Some(job) = &self.property_job {
+            job.cancel();
+        }
         if let Some(export) = &self.video_export {
             export.cancel();
         }

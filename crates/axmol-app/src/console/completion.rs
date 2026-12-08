@@ -32,6 +32,7 @@ pub(super) const COMMANDS: &[&str] = &[
     "centre",
     "clear",
     "color",
+    "color_property",
     "console",
     "create",
     "delete",

@@ -46,6 +46,7 @@ pub(super) enum Command<'a> {
     LoadGraph(GraphFormat, &'a str),
     Graph(GraphCommand),
     Color(Color<'a>),
+    PropertyColor(crate::object_panel::properties::PropertyCommand<'a>),
     Projection(ProjectionMode),
     Mouse(Option<MouseMode>),
     Appearance(Appearance),
@@ -201,6 +202,8 @@ impl<'a> Command<'a> {
             "unselect" => Ok(Self::Select(Selection::Clear)),
             "invert" => Ok(Self::Select(Selection::Invert)),
             "color" => parse_color_command(arguments),
+            "color_property" => crate::object_panel::properties::PropertyCommand::parse(arguments)
+                .map(Self::PropertyColor),
             "cartoon" => parse_cartoon_mode(arguments),
             "scene" => crate::object_panel::SceneCommand::parse(arguments).map(Self::Scene),
             "label" => LabelCommand::parse(arguments).map(Self::Label),
@@ -530,6 +533,7 @@ impl Command<'_> {
             Self::Move(command) => command.console_text(),
             Self::Delete(command) => command.console_text(),
             Self::Smooth(command) => command.console_text(),
+            Self::PropertyColor(command) => command.console_text(),
             Self::History(action) => action.command().into(),
             Self::Zoom(value) => format!("zoom {value}"),
             Self::Center(target) => format!("center {}", target.console_text()),
@@ -739,6 +743,7 @@ impl AxmolApp {
             Command::Move(command) => self.move_atoms(command),
             Command::Delete(command) => self.execute_delete(command),
             Command::Smooth(command) => self.smooth_coordinates(command),
+            Command::PropertyColor(command) => self.apply_property_color(command),
             Command::History(action) => match self.history_command(action) {
                 Some(Command::Scene(scene)) => self.execute_scene(scene),
                 _ => self.apply_view_history(action),
