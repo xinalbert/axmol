@@ -8,10 +8,10 @@
 
 ## 当前会话的实施范围
 
-- 目标 ID：20261208-property-color
-- 目标：分子属性三点色阶着色。
-- 交付物：C 菜单、Surface 与全部表示范围、预设及可回放命令。
-- 本会话状态：已完成属性着色、三点色阶和 Surface Coulombic，已做 FreeSASA、Metal 和会话对照。
+- 目标 ID：20261208-surface-fields
+- 目标：将 Surface 的芳香性、疏水性、电荷、可电离位点和 SASA 预设按表面位置着色。
+- 交付物：C → Surface 预设、可重放命令、撤销与会话恢复、计算定义及 Metal 验证。
+- 本会话状态：五种 Surface 渐变已交付，通过 1CRN 的 Metal 渲染与会话验证。
 
 ## 项目边界
 
@@ -31,6 +31,9 @@
 
 | Step | Status | Deliverable | Verification | Notes |
 | --- | --- | --- | --- | --- |
+| SURFACE-LOCAL-UPDATE | completed | 分段测量首次 SES，优化 CPU 探针场与外部连通扫描 | 1TII Release Metal、体素连通对照、SES 数值与桌面切帧通过 | 稀疏网格和帧间增量另按轨迹预算验证 |
+| SURFACE-FIELD-CACHE | completed | GPU 缓存表面顶点标量，相机操作复用 | 1TII Metal 旋转和 1CRN 五种渐变 PNG 对照 | 几何及贡献项变化时重新采样 |
+| SURFACE-FIELDS | completed | Face／Edge、MLP、Coulombic、局部可电离位点及 SASA 表面着色 | 应用、无桌面、Metal PNG 与会话往返通过 | 导入电荷优先，蛋白 PDB 提供 ff14SB 模板 |
 | PROPERTY-COLOR-METHODS | completed | Discovery Studio、ChimeraX 和可复现方法对照 | 核对公开资料及 ChimeraX 固定提交 | [计算定义与参考](../benchmark-grounded-method-research/rust-molecular-viewer/property-color-research.md) |
 | PROPERTY-COLOR | completed | Surface 与全部表示的属性三点色阶、残基平均和独立表面电势 | FreeSASA 对照、Metal 像素及 1.35 会话重开验证通过 | [数值、范围与后续方法](../benchmark-grounded-method-research/rust-molecular-viewer/property-color-research.md#sasa-与-metal-实测) |
 | MOVIE-PLAN | completed | 对照 PyMOL 时间线及编码，验证现有 AXMol 逐帧路径 | 实际 XTC 生成 90 帧 H.264 样片，`ffprobe` 核对 960 × 540、30 FPS 和 3 秒 | [方案及验收](../benchmark-grounded-method-research/rust-molecular-viewer/movie-plan.md) |
@@ -89,7 +92,7 @@
 | CMD1 | completed | Open、Select、Color 的桌面类型化执行入口 | GUI、控制台与启动载入共用执行，载入和选择错误保留当前状态 | 库层共享执行见 API1-CMD |
 | CMD4 | completed | 完善桌面命令参数发现与 PyMOL 风格命名选区；让 `save` 支持显式 PNG 像素尺寸 | 桌面命令帮助、具体命令 `help`、`--help`、Tab 补全、命名选区、组命令和尺寸校验测试；应用测试及严格 Clippy 通过 | `help COMMAND` 在通用命令解析前分发；`save FILE.png` 保留当前视口截图行为，指定 `--width` 和 `--height` 时走 GPU 离屏渲染；macOS Metal 尺寸导出回归此前已通过 |
 | CMD3 | completed | 鼠标操作回显可重放的命令 | 验证旋转、缩放、跨对象点选、序列拖选及面板高度重放。通过 macOS Metal 和原生窗口回归、Windows x64 MSVC 交叉 Clippy | [鼠标操作与命令速查](../user-guide/desktop-commands.md#鼠标操作与命令回显) |
-| DROP1 | completed | 窗口消费 egui 文件拖放事件并执行 Open 或 Add | 通过 egui 拖放事件回归及 3 项原生打开／追加回归。用户的 1HQ3 通过原生 `--open` 载入并导出 PNG | Finder 手势未自动复测 |
+| DROP1 | completed | 拖入结构以独立对象追加到当前场景，回显 `append` | egui 连续及批量拖放、失败文件和原生多对象同屏通过 | 会话文件恢复其保存的场景，配对轨迹绑定新追加的结构 |
 | CAM1 | completed | 透视与正交投影 | CPU、Metal、拾取、原生 PNG 和旧会话兼容通过 | 默认透视，正交状态存入 1.4 |
 | CAM2 | completed | 拖动平移场景和旋转相机 | 2× DPI 鼠标手势、视口边界与命令重放，macOS Metal 和 CPU 原生窗口像素对照通过 | 当前键位见 MOUSE1，`pan X Y` 使用现有会话相机字段 |
 | CAM3 | completed | `zoom` 和 `orient` 支持全场景、活动对象、选区和指定对象或组 | 目标解析、正交和透视主轴取景、Tab 补全、Metal PNG 与会话重开通过 | 默认 `all`，[命令速查](../user-guide/desktop-commands.md#相机取景) |
@@ -227,6 +230,12 @@
 
 ## 验证
 
+- Surface 首显：1TII 0.5 Å 的 SES 约 399 万格点。Apple M4 Release 的 CPU 准备、GPU 完成中位数分别由 95.45／69.63 ms 变为 87.13／68.00 ms。12 个非规则格点体素的连通分类与逐体素参考一致。 [分段测量和轨迹方案](../benchmark-grounded-method-research/rust-molecular-viewer/gpu-representation-plan.md#首次显示和轨迹中的表面更新)
+
+- Surface 旋转：Apple M4 Metal、Release、1TII 1280 × 720 的 MLP 重绘 p50／p95 从 386.93／395.51 ms 降至 3.89／4.40 ms。时段包括编码、GPU 提交和等待完成。1CRN 的四种模式 RGBA 完全一致，Coulombic 单像素相差 1 级，alpha 均一致。两帧 PDB 轨迹切帧后自动更新 MLP，重应用与返回首帧均逐像素复现。 [测量条件](../benchmark-grounded-method-research/rust-molecular-viewer/property-color-research.md#表面采样缓存与旋转实测)
+
+- Surface 渐变：281 项应用与 87 项无桌面测试通过。1CRN 的五个 720 × 720 Metal PNG 颜色各异且 alpha 一致，MLP、Face／Edge 和局部 SASA 会话重开逐像素一致。普通 PDB 的 ff14SB 模板覆盖 327／327 个原子，已有 1.35 Coulombic 会话可重开。格式和差异检查通过，Clippy 排除既有 lint 后通过。 [方法与样本定义](../benchmark-grounded-method-research/rust-molecular-viewer/property-color-research.md#表面空间着色)
+
 - 轨迹播放 FPS：73 项库、186 项桌面、5 项脚本命令及 6 项会话命令测试通过。5 项原生 Metal 播放回归复跑均通过，首轮 NetCDF 在写出末帧截图后遇到 winit 的 macOS 窗口关闭 panic。格式和差异检查通过。严格 Clippy 被既有 core `manual_midpoint` 阻断，排除已知 lint 后应用全部目标通过。
 
 - 蛋白主链采样：387 项工作区、84 项无桌面、23 项 Metal 测试通过。验证 4–24 偶数纵向细分、连续段边界、每段残基归属及混合截面绘制与拾取。1CRN 原生 800 × 650 默认 PNG 与改动前逐像素一致，单独调整两项设置均改变渲染，重开会话后的自定义 PNG 一致。35 个 Schema 定义和实际 1.34 单对象、叠加 Putty 与分段、混合 1.33／1.34 会话通过校验。排除已有 `float_cmp` 后应用全部目标 Clippy 通过。
@@ -357,4 +366,4 @@
 
 ## 最后更新时间
 
-- 2026-12-08 12:06 +0800
+- 2026-12-08 14:22 +0800

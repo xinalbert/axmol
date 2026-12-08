@@ -111,7 +111,7 @@
 | `crates/axmol-app/src/jobs.rs`、`crates/axmol-app/src/import_jobs.rs` | 桌面后台执行 | 可取消 worker、导入 FIFO、主线程提交 | 导入顺序、取消和过期结果隔离 |
 | `crates/axmol-app/src/render_data.rs` | 桌面与离屏绘制数据 | 球体、圆柱、线段、截面、分段 Cartoon、材料和选区拾取槽 | 多重键、分段端盖、显示掩码、着色和拾取归属 |
 | `crates/axmol-app/src/scalar_color.rs` | 原子标量取值与归一化 | `ScalarField`、选区极值、缺值和色阶 | 着色与 Putty 共用 B-factor、占有率与部分电荷读取 |
-| `crates/axmol-app/src/object_panel/properties.rs`、`representation/property_color.rs` | Surface 和全部表示的分子属性着色 | `color_property`、三点色阶、SASA 与残基平均 | SASA 后台计算，表面与主链消费独立颜色 |
+| `crates/axmol-app/src/object_panel/properties.rs`、`representation/property_color.rs` | Surface 和全部表示的分子属性着色 | `color_property`、三点色阶、SASA 与残基平均 | `representation/surface_fields.rs` 准备 MLP 原子系数与芳香环，GPU 在表面位置求值 |
 | `crates/axmol-app/src/volume.rs` | 独立体数据状态 | `Volume`、地图范围、名称、单位、等值与面板输入回归 | OpenDX 地图及桌面交互 |
 | `crates/axmol-app/src/gpu.rs` | wgpu 分子渲染器 | 离屏附件、绘制、按对象提交表面、WBOIT、ID 读回 | 分子颜色、球棒、Cartoon 与表面遮挡、浮点混合和整数拾取 |
 | `crates/axmol-app/src/gpu/offscreen.rs` | 无窗口 wgpu 和 PNG | 设备初始化、像素读回、行对齐、临时文件替换 | 首次导出失败、尺寸上限及重复导出 |
@@ -144,8 +144,8 @@
 ## 刷新规则
 
 - 刷新触发：源码入口、crate 路径、skill 路由或文档位置发生变化。
-- 最近依据：2026-12-07 增加命名选区行菜单、save 后缀分派、轨迹坐标 smooth、多对象自动 DSSP、轨迹全帧删减／删除菜单和 C 菜单自定义颜色窗口。 [当前进度](current.md)
+- 最近依据：2026-12-08 增加 Surface 连续着色的应用及渲染入口。 [当前进度](current.md)
 
 ## 最后更新时间
 
-- 2026-12-07
+- 2026-12-08
