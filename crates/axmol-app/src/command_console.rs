@@ -486,9 +486,7 @@ impl AxmolApp {
                     molecule.color[slot] = previous.color[old_slot];
                     molecule.explicit_color[slot] = true;
                 }
-                if let Some(&color) = previous.property_colors.get(&old_slot) {
-                    molecule.property_colors.insert(slot, color);
-                }
+                molecule.copy_atom_overrides(slot, previous, old_slot);
                 molecule.visible[slot] = previous.visible[old_slot];
                 molecule.selected[slot] = previous.selected[old_slot];
             }
@@ -840,7 +838,7 @@ mod tests {
             ("scene group --help", "create a named group"),
             ("dist --help", "measure NAME distance|angle|dihedral"),
             ("appearance --help", "background [COLOR|#RGB|#RRGGBB"),
-            ("help appearance", "appearance show|hide"),
+            ("help appearance", "appearance show|selection|hide"),
             ("help set", "set NAME [, VALUE [, TARGET [, STATE]]]"),
             ("help set surface_color", "set surface_color, white, ligand"),
             ("get line_width --help", "Default 1.49"),

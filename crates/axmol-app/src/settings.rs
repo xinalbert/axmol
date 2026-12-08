@@ -355,7 +355,7 @@ pub(super) static SETTINGS: &[Setting] = &[
     material_color!(
         "stick_color",
         stick_material,
-        "Uniform stick color. Use auto for the existing atom or residue color.",
+        "Object-wide stick color. Use auto for inherited atom colors. Use color_sticks for per-atom overrides.",
         "set stick_color, cyan"
     ),
     number!(
@@ -633,6 +633,14 @@ impl Setting {
                 | Property::Background
                 | Property::Playback(_)
         )
+    }
+
+    pub(super) fn takes_target(&self) -> bool {
+        !self.is_viewport() || self.takes_selection()
+    }
+
+    pub(super) fn takes_selection(&self) -> bool {
+        matches!(self.property, Property::Light(_))
     }
 
     fn needs_object(&self) -> bool {
@@ -999,7 +1007,7 @@ impl<'a> SettingCommand<'a> {
                 setting.name
             ));
         }
-        if setting.is_viewport() && target.is_some() {
+        if target.is_some() && !setting.takes_target() {
             return Err(format!(
                 "{} is a viewport setting and takes no object target",
                 setting.name
@@ -1017,6 +1025,14 @@ impl<'a> SettingCommand<'a> {
             setting,
             action: Action::Set(value),
             target: None,
+        }
+    }
+
+    pub(super) fn inherit_light(field: Light, target: SceneTarget<'a>) -> Self {
+        Self {
+            setting: Setting::light(field),
+            action: Action::Unset,
+            target: Some(target),
         }
     }
 
@@ -1064,6 +1080,29 @@ impl<'a> SettingCommand<'a> {
     }
 
     pub(super) fn execute(self, app: &mut AxmolApp) -> Result<(), String> {
+        if let (&Property::Light(field), Some(target)) = (&self.setting.property, self.target) {
+            if matches!(self.action, Action::Get) {
+                let scopes = app.atom_style_targets(target)?;
+                let light = app
+                    .scoped_light(field, &scopes)
+                    .ok_or("lighting target has no atoms")?;
+                let value = if light.mixed {
+                    "mixed".into()
+                } else if light.overridden {
+                    light.value.to_string()
+                } else {
+                    format!("{} (inherited)", light.value)
+                };
+                app.say(format!(
+                    "{} = {value} ({})",
+                    field.name(),
+                    target.console_text()
+                ));
+            } else if let Some(patch) = self.apply_scoped_light(app, field, target)? {
+                app.record_scene_patch(patch);
+            }
+            return Ok(());
+        }
         let targets = self.targets(app)?;
         if matches!(self.action, Action::Get) {
             let multiple = targets.len() > 1 || self.target.is_some();
@@ -1095,6 +1134,20 @@ impl<'a> SettingCommand<'a> {
             }
         }
         Ok(())
+    }
+
+    fn apply_scoped_light(
+        self,
+        app: &mut AxmolApp,
+        field: Light,
+        target: SceneTarget<'_>,
+    ) -> Result<Option<crate::object_panel::ScenePatch>, String> {
+        let value = match self.action {
+            Action::Set(Value::Number(value)) => Some(value),
+            Action::Unset => None,
+            _ => unreachable!("a scoped light edit sets a number or clears the override"),
+        };
+        app.set_scoped_light(field, target, value)
     }
 
     fn apply(
@@ -1256,18 +1309,37 @@ impl AxmolApp {
         setting: &'static Setting,
         value: Value,
     ) {
-        let command = SettingCommand::set(setting, value);
+        self.preview_targeted_setting(response, setting, value, None);
+    }
+
+    pub(super) fn preview_targeted_setting(
+        &mut self,
+        response: &egui::Response,
+        setting: &'static Setting,
+        value: Value,
+        target: Option<SceneTarget<'_>>,
+    ) {
+        let command = SettingCommand {
+            setting,
+            action: Action::Set(value),
+            target,
+        };
         self.begin_control_change(response.id);
-        match command
-            .targets(self)
-            .and_then(|targets| command.apply(self, targets, value))
-        {
+        let result = if let (&Property::Light(field), Some(target)) = (&setting.property, target) {
+            command.apply_scoped_light(self, field, target)
+        } else {
+            command
+                .targets(self)
+                .and_then(|targets| command.apply(self, targets, value))
+                .map(|patch| patch.map(crate::object_panel::ScenePatch::setting))
+        };
+        match result {
             Ok(Some(patch)) => {
                 self.log_control_change(
                     &response.ctx,
                     response.id,
                     Command::Setting(command).console_text(self),
-                    Some(crate::object_panel::ScenePatch::setting(patch)),
+                    Some(patch),
                 );
             }
             Ok(None) => {}
@@ -1284,6 +1356,8 @@ impl AxmolApp {
             self.say(format!("{}   {}", setting.name, setting.description));
             let scope = if matches!(setting.property, Property::Playback(_)) {
                 "Global playback scope for this desktop run. Omit the target."
+            } else if matches!(setting.property, Property::Light(_)) {
+                "Omit the target for viewport lighting. Use sele, a named selection, or an object/group target for atom lighting."
             } else if setting.is_viewport() {
                 "Viewport scope. Omit the target."
             } else {
@@ -1306,12 +1380,13 @@ impl AxmolApp {
             "unset" => "unset NAME [, TARGET [, STATE]]",
             _ => "set NAME [, VALUE [, TARGET [, STATE]]]   set NAME VALUE also works",
         });
-        self.say("Viewport: orthoscopic, fov, bg_rgb and lighting. Object settings default to the active object.");
+        self.say("Viewport: orthoscopic, fov, bg_rgb and untargeted lighting. Object settings default to the active object.");
+        self.say("Lighting accepts sele and named selections. Unset with a lighting target restores viewport inheritance.");
         self.say("Playback: movie_fps and movie_delay are global for this desktop run, with no object target.");
         self.say("Object targets: active, #ID, an object or group name, or all (current objects, including hidden objects). Quote names with spaces.");
-        self.say("State 0 uses the object setting. Per-state, per-atom and per-bond settings are unsupported.");
+        self.say("State 0 uses an object setting. Lighting targets apply across frames of the current record.");
         self.say(
-            "Unset restores AXMol defaults. An omitted numeric or boolean value uses 1 when valid.",
+            "Unset restores AXMol defaults or clears a scoped light override. An omitted numeric or boolean value uses 1 when valid.",
         );
         for line in [
             "set orthoscopic",
@@ -1371,6 +1446,61 @@ mod tests {
         assert_eq!(app.style.ambient.to_bits(), 0.34_f32.to_bits());
         app.run_command("undo");
         assert_eq!(app.style.ambient.to_bits(), 2.0_f32.to_bits());
+    }
+
+    #[test]
+    fn selection_lighting_captures_atoms_and_inherits_each_parameter_independently() {
+        let mut app = AxmolApp::new_empty(None, Vec::new(), None, std::sync::Arc::default());
+        app.load_text(
+            concat!(
+                "MODEL        1\n",
+                "HETATM    1  C1  LIG A   1       0.000   0.000   0.000  1.00 20.00           C\n",
+                "HETATM    2  O1  LIG A   1       2.000   0.000   0.000  1.00 20.00           O\n",
+                "ENDMDL\nMODEL        2\n",
+                "HETATM    1  C1  LIG A   1       0.000   1.000   0.000  1.00 20.00           C\n",
+                "HETATM    2  O1  LIG A   1       2.000   1.000   0.000  1.00 20.00           O\n",
+                "ENDMDL\nEND\n",
+            ),
+            ImportFormat::Pdb,
+            "pair",
+        );
+        for line in [
+            "select ligand, elem O",
+            "select sele, ligand",
+            "set specular, 0.8, sele",
+            "set shininess, 12, ligand",
+            "set ambient, 0.55",
+            "select none",
+            "frame 2",
+            "get ambient, ligand",
+        ] {
+            app.run_command(line);
+        }
+        let lights = |app: &AxmolApp| app.mol.as_ref().unwrap().lighting.clone();
+        let original = [None, None, None, Some(0.8), Some(12.0)];
+        assert_eq!(
+            lights(&app),
+            std::collections::BTreeMap::from([(1, original)])
+        );
+        assert!(
+            app.log
+                .iter()
+                .any(|line| line == "ambient = 0.55 (inherited) (\"ligand\")")
+        );
+        assert_eq!(
+            app.loaded.as_ref().and_then(|file| file.active),
+            Some((0, 1))
+        );
+        app.geometry_dirty = false;
+        app.run_command("unset specular, ligand");
+        assert!(!app.geometry_dirty);
+        assert_eq!(lights(&app)[&1], [None, None, None, None, Some(12.0)]);
+        app.run_command("undo");
+        assert!(!app.geometry_dirty);
+        assert_eq!(lights(&app)[&1], original);
+        app.run_command("redo");
+        app.run_command("unset shininess, ligand");
+        assert!(lights(&app).is_empty());
     }
 
     #[test]

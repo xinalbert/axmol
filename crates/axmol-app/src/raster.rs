@@ -4,7 +4,7 @@
 mod solids;
 
 use crate::{
-    render_data::{self, Line, Overlay, Primitive},
+    render_data::{self, DrawLighting, Geometry, Line, Overlay, Primitive, RenderObject},
     scene::{Camera, Molecule, NEAR, Style},
 };
 use solids::Projection;
@@ -116,14 +116,23 @@ pub fn render(
     height: u32,
     overlays: &[Overlay],
 ) -> Frame {
-    render_primitives(
+    let lighting = Geometry(std::iter::once(RenderObject {
+        node: 0,
+        molecule: mol,
+        style,
+        backbone: None,
+    }))
+    .lighting(style);
+    let [r, g, b] = to_u8(style.background);
+    render_lit_primitives(
         mol.center,
         cam,
-        style,
+        &lighting,
         [width, height],
         render_data::primitives(mol, style, 0)
             .into_iter()
             .chain(overlays.iter().map(Overlay::line)),
+        [r, g, b, 255],
     )
 }
 
@@ -142,6 +151,27 @@ pub fn render_primitives_with_clear(
     center: [f32; 3],
     cam: &Camera,
     style: &Style,
+    size: [u32; 2],
+    primitives: impl IntoIterator<Item = Primitive>,
+    clear: [u8; 4],
+) -> Frame {
+    render_lit_primitives(
+        center,
+        cam,
+        &DrawLighting {
+            viewport: style.lighting(),
+            ..Default::default()
+        },
+        size,
+        primitives,
+        clear,
+    )
+}
+
+pub fn render_lit_primitives(
+    center: [f32; 3],
+    cam: &Camera,
+    lighting: &DrawLighting,
     size: [u32; 2],
     primitives: impl IntoIterator<Item = Primitive>,
     clear: [u8; 4],
@@ -169,7 +199,7 @@ pub fn render_primitives_with_clear(
                     radius,
                     materials,
                     &light,
-                    style,
+                    materials.map(|material| lighting.for_slot(material.slot)),
                 );
             }
             Primitive::Sphere {
@@ -183,7 +213,7 @@ pub fn render_primitives_with_clear(
                     radius,
                     material,
                     &light,
-                    style,
+                    lighting.for_slot(material.slot),
                 );
             }
         }
@@ -223,16 +253,21 @@ fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
-fn shade(base: [f32; 3], n: [f32; 3], light: &[f32; 3], style: &Style) -> [u8; 3] {
+fn shade(
+    base: [f32; 3],
+    n: [f32; 3],
+    light: &[f32; 3],
+    [ambient, direct, reflect, specular, shininess]: [f32; 5],
+) -> [u8; 3] {
     let lambert = dot(n, *light).max(0.0);
     let halfway = normalize([light[0], light[1], light[2] + 1.0]);
     // `shininess` is the specular exponent of the target's movable lights
     // (CSettingInfo row 86, default 55.0, evidence
     // ev_979b4b54d7faf5244ec8f8fc2507e10994fdabc78b94510746cf5109fee308a0,
     // label: observed).  An earlier build hardcoded 48.0, which was estimated.
-    let spec = dot(n, halfway).max(0.0).powf(style.shininess) * style.specular;
-    let v = style.ambient + style.direct * lambert;
-    base.map(|channel| channel_byte(channel * v * 255.0 + spec * style.reflect * 255.0))
+    let spec = dot(n, halfway).max(0.0).powf(shininess) * specular;
+    let v = ambient + direct * lambert;
+    base.map(|channel| channel_byte(channel * v * 255.0 + spec * reflect * 255.0))
 }
 
 /// Unlit constant-width line (representation lines, measurements).

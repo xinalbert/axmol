@@ -8,7 +8,7 @@ use wgpu::util::DeviceExt as _;
 
 use crate::{
     raster,
-    render_data::{Primitive, Sweep},
+    render_data::{DrawLighting, Primitive, Sweep},
     scene::{Camera, Style},
     surface::{PreparedSurface, PreparedSurfaceDots, SurfaceDrawMode, SurfaceError},
 };
@@ -110,7 +110,8 @@ struct View {
     basis: [[f32; 4]; 3],
     viewport: [f32; 4],
     projection: [f32; 4],
-    lighting: [f32; 4],
+    lighting: [f32; 3],
+    last_lit_id: u32,
 }
 
 #[repr(C)]
@@ -181,7 +182,8 @@ impl View {
                 style.ambient,
                 style.direct,
             ],
-            lighting: [style.specular, style.reflect, style.shininess, 0.0],
+            lighting: [style.specular, style.reflect, style.shininess],
+            last_lit_id: 0,
         }
     }
 }
@@ -446,13 +448,43 @@ pub struct Renderer {
     sweep_batches: Vec<SweepBatch>,
     opaque_sweep_count: u32,
     uniforms: wgpu::Buffer,
+    view_layout: wgpu::BindGroupLayout,
+    default_view_group: wgpu::BindGroup,
     view_group: wgpu::BindGroup,
+    light_table: Vec<u32>,
     scene: Option<wgpu::Buffer>,
     staging_instances: Vec<Instance>,
     instance_count: u32,
     opaque_instance_count: u32,
     overlay: wgpu::Buffer,
     overlay_visible: bool,
+}
+
+fn lighting_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    uniforms: &wgpu::Buffer,
+    words: &[u32],
+) -> wgpu::BindGroup {
+    let lighting = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("AXMol selection lighting"),
+        contents: bytemuck::cast_slice(words),
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("AXMol view"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniforms.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: lighting.as_entire_binding(),
+            },
+        ],
+    })
 }
 
 struct TransparencyPipelines {
@@ -482,16 +514,28 @@ impl Renderer {
         let shader = device.create_shader_module(wgpu::include_wgsl!("gpu/viewport.wgsl"));
         let view_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("AXMol view layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: wgpu::BufferSize::new(size_of::<View>() as u64),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(size_of::<View>() as u64),
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(4),
+                    },
+                    count: None,
+                },
+            ],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("AXMol molecular viewport layout"),
@@ -566,14 +610,7 @@ impl Renderer {
             contents: bytemuck::bytes_of(&View::zeroed()),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
-        let view_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("AXMol viewport uniforms"),
-            layout: &view_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniforms.as_entire_binding(),
-            }],
-        });
+        let view_group = lighting_bind_group(device, &view_layout, &uniforms, &[0]);
         let overlay = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("AXMol measurement line"),
             size: size_of::<Instance>() as u64,
@@ -604,7 +641,10 @@ impl Renderer {
             sweep_batches: Vec::new(),
             opaque_sweep_count: 0,
             uniforms,
+            view_layout,
+            default_view_group: view_group.clone(),
             view_group,
+            light_table: vec![0],
             scene: None,
             staging_instances: Vec::new(),
             instance_count: 0,
@@ -1030,7 +1070,55 @@ impl Renderer {
         self.outline.upload(device, slots)
     }
 
+    pub fn upload_lighting(
+        &mut self,
+        device: &wgpu::Device,
+        lighting: DrawLighting,
+    ) -> Result<(), String> {
+        // A pick ID indexes a row offset. Zero inherits the viewport uniforms.
+        let Some((&last_slot, _)) = lighting.overrides.last_key_value() else {
+            if self.light_table.len() != 1 {
+                self.clear_lighting();
+            }
+            return Ok(());
+        };
+        let last_id = last_slot + 1;
+        let limits = device.limits();
+        let max_words = limits
+            .max_buffer_size
+            .min(limits.max_storage_buffer_binding_size)
+            / 4;
+        let max_words = usize::try_from(max_words).unwrap_or(usize::MAX);
+        if last_id + 1 > max_words {
+            return Err("selection lighting exceeds the GPU buffer limit".into());
+        }
+        let mut words = vec![0; last_id + 1];
+        words[0] = u32::try_from(last_id)
+            .map_err(|_| "selection lighting exceeds the GPU pick capacity")?;
+        let mut rows = std::collections::HashMap::new();
+        for (slot, values) in lighting.overrides {
+            let bits = values.map(f32::to_bits);
+            let row = rows.entry(bits).or_insert_with(|| {
+                let start = words.len();
+                words.extend(bits);
+                start
+            });
+            if words.len() > max_words {
+                return Err("selection lighting exceeds the GPU buffer limit".into());
+            }
+            words[slot + 1] = u32::try_from(*row)
+                .map_err(|_| "selection lighting exceeds the GPU buffer limit")?;
+        }
+        if self.light_table != words {
+            self.view_group =
+                lighting_bind_group(device, &self.view_layout, &self.uniforms, &words);
+            self.light_table = words;
+        }
+        Ok(())
+    }
+
     pub fn clear_scene(&mut self) {
+        self.clear_lighting();
         self.outline.clear();
         self.scene = None;
         self.staging_instances = Vec::new();
@@ -1046,6 +1134,12 @@ impl Renderer {
         self.volume_material = None;
     }
 
+    fn clear_lighting(&mut self) {
+        self.light_table.clear();
+        self.light_table.push(0);
+        self.view_group = self.default_view_group.clone();
+    }
+
     pub fn prepare_frame(
         &mut self,
         queue: &wgpu::Queue,
@@ -1055,11 +1149,9 @@ impl Renderer {
         style: &Style,
         overlay: Option<Primitive>,
     ) -> Result<(), String> {
-        queue.write_buffer(
-            &self.uniforms,
-            0,
-            bytemuck::bytes_of(&View::new(camera, center, style, targets.size)),
-        );
+        let mut view = View::new(camera, center, style, targets.size);
+        view.last_lit_id = self.light_table[0];
+        queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&view));
         if let Some(overlay) = overlay {
             queue.write_buffer(
                 &self.overlay,

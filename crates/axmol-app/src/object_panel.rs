@@ -454,6 +454,12 @@ enum ObjectPatch {
         previous: std::collections::BTreeMap<usize, crate::scene::PropertyColors>,
         potential: Option<crate::scene::SurfaceField>,
     },
+    Lighting {
+        id: NodeId,
+        record: usize,
+        field: usize,
+        values: Vec<(usize, Option<f32>)>,
+    },
     Representation {
         id: NodeId,
         record: usize,
@@ -486,10 +492,15 @@ impl ObjectPatch {
             } => (*id, *record, *scoped),
             Self::AtomVisibility { id, record, .. }
             | Self::CartoonMode { id, record, .. }
-            | Self::PropertyColors { id, record, .. } => (*id, *record, true),
+            | Self::PropertyColors { id, record, .. }
+            | Self::Lighting { id, record, .. } => (*id, *record, true),
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keep each patch variant and its inverse together"
+    )]
     fn exchange(
         &mut self,
         node: &mut Node,
@@ -499,6 +510,20 @@ impl ObjectPatch {
     ) {
         let view = view.and_then(|view| view.file.active.map(|(record, _)| (view, record)));
         match self {
+            Self::Lighting {
+                record,
+                field,
+                values,
+                ..
+            } => {
+                if let Some((view, active)) = view
+                    && *record == active
+                {
+                    for (slot, value) in values {
+                        *value = exchange_atom_light(view.molecule, *slot, *field, *value);
+                    }
+                }
+            }
             Self::PropertyColors {
                 record,
                 previous,
@@ -634,6 +659,20 @@ fn residue_scope(molecule: &Molecule, scope: &[bool]) -> Vec<bool> {
     expanded
 }
 
+fn exchange_atom_light(
+    molecule: &mut Molecule,
+    slot: usize,
+    field: usize,
+    value: Option<f32>,
+) -> Option<f32> {
+    let lighting = molecule.lighting.entry(slot).or_default();
+    let previous = mem::replace(&mut lighting[field], value);
+    if lighting.iter().all(Option::is_none) {
+        molecule.lighting.remove(&slot);
+    }
+    previous
+}
+
 fn selection_color(
     node: &Node,
     molecule: &mut Molecule,
@@ -740,6 +779,7 @@ impl PatchSize for ScenePatch {
                     ObjectPatch::Representation { mask, .. }
                     | ObjectPatch::CartoonMode { mask, .. } => mask.as_ref().map_or(0, Vec::len),
                     ObjectPatch::AtomVisibility { visible, .. } => visible.len(),
+                    ObjectPatch::Lighting { values, .. } => mem::size_of_val(values.as_slice()),
                     ObjectPatch::PropertyColors {
                         previous,
                         potential,
@@ -1281,6 +1321,60 @@ impl AxmolApp {
         Ok(())
     }
 
+    pub(super) fn set_scoped_light(
+        &mut self,
+        field: crate::appearance::Light,
+        target: SceneTarget<'_>,
+        value: Option<f32>,
+    ) -> Result<Option<ScenePatch>, String> {
+        let scopes = self.atom_style_targets(target)?;
+        if scopes.iter().all(|(_, mask)| !mask.contains(&true)) {
+            return Err("lighting target has no atoms".into());
+        }
+        let mut patch = ScenePatch::default();
+        let field = field as usize;
+        let mut changed = false;
+        for (id, scope) in scopes {
+            let Some(view) = find_object_view(
+                &mut self.loaded,
+                &mut self.mol,
+                &mut self.style,
+                &mut self.backbone,
+                &mut self.other_objects,
+                id,
+            ) else {
+                continue;
+            };
+            let record = view.file.active.ok_or("object has no active record")?.0;
+            let mut values = Vec::new();
+            for (slot, included) in scope.into_iter().enumerate() {
+                if included {
+                    let old = view.molecule.lighting.get(&slot).and_then(|row| row[field]);
+                    if old != value {
+                        exchange_atom_light(view.molecule, slot, field, value);
+                        changed = true;
+                    }
+                    // The first slider update supplies the undo snapshot for the entire gesture.
+                    values.push((slot, old));
+                }
+            }
+            if !values.is_empty() {
+                patch.objects.push(ObjectPatch::Lighting {
+                    id,
+                    record,
+                    field,
+                    values,
+                });
+            }
+        }
+        if !changed {
+            return Ok(None);
+        }
+        self.viewport.invalidate_lighting();
+        self.dirty = true;
+        Ok(Some(patch))
+    }
+
     pub(super) fn edit_scene_measurement(
         &mut self,
         name: String,
@@ -1533,7 +1627,17 @@ impl AxmolApp {
             );
             object.exchange(node, view, &self.document, gpu);
         }
-        self.invalidate_geometry();
+        if !patch.objects.is_empty()
+            && patch
+                .objects
+                .iter()
+                .all(|object| matches!(object, ObjectPatch::Lighting { .. }))
+        {
+            self.viewport.invalidate_lighting();
+            self.dirty = true;
+        } else {
+            self.invalidate_geometry();
+        }
         Ok(())
     }
 
@@ -1799,6 +1903,14 @@ impl AxmolApp {
                                 expression: "sele",
                                 target: SceneTarget::All,
                             }));
+                            ui.close();
+                        }
+                        if ui.button("Lighting…").clicked() {
+                            self.submit(Command::Appearance(
+                                crate::appearance::Appearance::Window(
+                                    crate::appearance::AppearanceWindow::Selection,
+                                ),
+                            ));
                             ui.close();
                         }
                         if ui.button("Clear selection").clicked() {

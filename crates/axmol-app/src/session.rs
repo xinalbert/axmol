@@ -54,9 +54,11 @@ const PUTTY_MAPPING_MINOR: u16 = 33;
 const BACKBONE_SAMPLING_MINOR: u16 = 34;
 const PROPERTY_COLORS_MINOR: u16 = 35;
 const SURFACE_FIELDS_MINOR: u16 = 36;
-const SOURCE_SCHEMA_MINOR: u16 = SURFACE_FIELDS_MINOR;
+const SELECTION_LIGHTING_MINOR: u16 = 37;
+const SOURCE_SCHEMA_MINOR: u16 = SELECTION_LIGHTING_MINOR;
 const PROPERTY_COLORS: &str = "property_colors";
 const SURFACE_FIELDS: &str = "surface_fields";
+const SELECTION_LIGHTING: &str = "selection_lighting";
 const REPRESENTATION_STYLES: &str = "representation_styles";
 const BOND_APPEARANCE: &str = "bond_appearance";
 const HELIX_CYLINDER: &str = "helix_cylinder";
@@ -240,6 +242,13 @@ impl Version {
                 SURFACE_FIELDS,
                 SURFACE_FIELDS_MINOR,
             ),
+            (
+                sources
+                    .iter()
+                    .any(|source| !source.state.view.selection_lighting.is_empty()),
+                SELECTION_LIGHTING,
+                SELECTION_LIGHTING_MINOR,
+            ),
         ] {
             if enabled {
                 required_features.push(feature.into());
@@ -266,6 +275,11 @@ impl Version {
                         .is_some_and(axmol_io::XtcSource::is_indexed)
             });
         let features = [
+            (
+                !view.selection_lighting.is_empty(),
+                SELECTION_LIGHTING_MINOR,
+                SELECTION_LIGHTING,
+            ),
             (
                 view.surface_field.is_some(),
                 SURFACE_FIELDS_MINOR,
@@ -437,6 +451,38 @@ impl Version {
         Ok(())
     }
 
+    fn validate_atom_style_features(
+        &self,
+        features: &HashSet<&str>,
+        view: &View,
+    ) -> Result<(), String> {
+        for (feature, minor, present) in [
+            (
+                PROPERTY_COLORS,
+                PROPERTY_COLORS_MINOR,
+                view.has_property_colors(),
+            ),
+            (
+                SURFACE_FIELDS,
+                SURFACE_FIELDS_MINOR,
+                view.surface_field.is_some(),
+            ),
+            (
+                SELECTION_LIGHTING,
+                SELECTION_LIGHTING_MINOR,
+                !view.selection_lighting.is_empty(),
+            ),
+        ] {
+            let required = features.contains(feature);
+            if required != present || (self.schema_minor == minor && !required) {
+                return Err(format!(
+                    "session {feature} does not match required features"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn validate_style_features(
         &self,
         features: &HashSet<&str>,
@@ -514,6 +560,7 @@ impl Version {
                 BACKBONE_SAMPLING => BACKBONE_SAMPLING_MINOR,
                 PROPERTY_COLORS => PROPERTY_COLORS_MINOR,
                 SURFACE_FIELDS => SURFACE_FIELDS_MINOR,
+                SELECTION_LIGHTING => SELECTION_LIGHTING_MINOR,
                 ORTHOGRAPHIC_CAMERA | XYZ_RECORDS => 4,
                 SURFACE_COLOR_OVERRIDES => 5,
                 WATER_DOTS => 7,
@@ -539,18 +586,7 @@ impl Version {
             }
         }
         self.validate_style_features(&features, &view.style)?;
-        let has_property_colors = features.contains(PROPERTY_COLORS);
-        if has_property_colors != view.has_property_colors()
-            || (self.schema_minor == PROPERTY_COLORS_MINOR && !has_property_colors)
-        {
-            return Err("session property colors do not match required features".into());
-        }
-        let has_surface_field = features.contains(SURFACE_FIELDS);
-        if has_surface_field != view.surface_field.is_some()
-            || (self.schema_minor == SURFACE_FIELDS_MINOR && !has_surface_field)
-        {
-            return Err("session surface field does not match required features".into());
-        }
+        self.validate_atom_style_features(&features, view)?;
         let dash = features.contains(CARTOON_DASH);
         if dash == view.cartoon_dash.is_empty()
             || (self.schema_minor == CARTOON_DASH_MINOR && !dash)
@@ -779,6 +815,8 @@ struct View {
     style: Style,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     property_colors: BTreeMap<String, PropertyColorRow>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    selection_lighting: BTreeMap<String, [Option<f32>; 5]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     surface_potential: Option<SurfacePotentialRow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1176,6 +1214,23 @@ fn check_selection_budget(atoms: usize, masks: usize) -> Result<(), String> {
     Ok(())
 }
 
+fn restore_selection_lighting(
+    molecule: &mut Molecule,
+    lighting: BTreeMap<String, [Option<f32>; 5]>,
+    resolve: &impl Fn(&str) -> Result<usize, String>,
+) -> Result<(), String> {
+    for (id, values) in lighting {
+        if values.iter().all(Option::is_none)
+            || values.iter().flatten().any(|value| !value.is_finite())
+            || values[crate::appearance::Light::Shininess as usize].is_some_and(|value| value < 0.0)
+        {
+            return Err(format!("invalid selection lighting for atom {id:?}"));
+        }
+        molecule.lighting.insert(resolve(&id)?, values);
+    }
+    Ok(())
+}
+
 fn restore_property_colors(
     molecule: &mut Molecule,
     rows: BTreeMap<String, PropertyColorRow>,
@@ -1218,6 +1273,10 @@ impl View {
         self.atoms.iter().any(|atom| atom.explicit_color)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "capture all view state using one stable atom ID table"
+    )]
     fn capture(source: &SourceView<'_>, camera: &Camera, ids: &[String]) -> Result<Self, String> {
         let camera = CameraRow::from(camera);
         camera.validate()?;
@@ -1284,6 +1343,12 @@ impl View {
             style: source.style.clone(),
             atoms,
             representations,
+            selection_lighting: source
+                .molecule
+                .lighting
+                .iter()
+                .map(|(&slot, &values)| (ids[slot].clone(), values))
+                .collect(),
             property_colors: source
                 .molecule
                 .property_colors
@@ -1404,6 +1469,7 @@ impl View {
             Ok(mask)
         };
         restore_property_colors(molecule, self.property_colors, &resolve)?;
+        restore_selection_lighting(molecule, self.selection_lighting, &resolve)?;
         molecule.surface_field = match (self.surface_potential, self.surface_field) {
             (Some(row), None) => Some(row.restore(ids.len(), &resolve, &load_mask)?),
             (None, Some(row)) => Some(row.restore(molecule, &resolve, &load_mask, cancel)?),

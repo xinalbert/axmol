@@ -141,7 +141,7 @@ fn candidates(before: &str) -> Vec<&'static str> {
     let colors = || elements::NAMED_COLORS.iter().map(|&(name, _)| name);
     let representations = || Representation::ALL.into_iter().map(Representation::name);
     match (command.to_ascii_lowercase().as_str(), args) {
-        ("appearance", [] | ["window"]) => vec!["hide", "show"],
+        ("appearance", [] | ["window"]) => vec!["hide", "selection", "show"],
         ("sele", _) => current_selection_candidates(args),
         ("label", []) => LabelContent::OPTIONS
             .into_iter()
@@ -324,21 +324,25 @@ fn scene_commands() -> Vec<&'static str> {
     ]
 }
 
-fn setting_target<'a>(command: &str, input: &'a str) -> Option<&'a str> {
+fn setting_target<'a>(command: &str, input: &'a str) -> Option<(&'a str, bool)> {
     let command = command.to_ascii_lowercase();
     if !matches!(command.as_str(), "set" | "get" | "unset") {
         return None;
     }
     let mut fields = settings::arguments(input);
     let (name, value) = settings::setting_name(fields.next()?);
-    if Setting::find(name)?.is_viewport() {
+    let setting = Setting::find(name)?;
+    if !setting.takes_target() {
         return None;
     }
     if command == "set" && value.is_empty() {
         fields.next()?;
     }
     let target = fields.next()?;
-    fields.next().is_none().then_some(target)
+    fields
+        .next()
+        .is_none()
+        .then_some((target, setting.takes_selection()))
 }
 
 fn delimiter(ch: char) -> bool {
@@ -356,7 +360,7 @@ impl Completion {
         let right = input.get(cursor..)?;
         let command = input.trim_start();
         if let Some((name, argument)) = command.split_once(char::is_whitespace)
-            && let Some(target) = setting_target(name, argument)
+            && let Some((target, takes_selection)) = setting_target(name, argument)
         {
             let start = input.trim_end().len() - target.len();
             let start = if target.is_empty() {
@@ -369,7 +373,11 @@ impl Completion {
                     start..input.len(),
                     prefix,
                     nodes,
-                    &["active", "all"],
+                    if takes_selection {
+                        &["active", "all", "sele"]
+                    } else {
+                        &["active", "all"]
+                    },
                     false,
                 );
             }

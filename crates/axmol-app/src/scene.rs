@@ -146,12 +146,23 @@ pub struct Molecule {
     pub color: Vec<[f32; 3]>,
     pub explicit_color: Vec<bool>,
     pub property_colors: std::collections::BTreeMap<usize, PropertyColors>,
+    pub lighting: std::collections::BTreeMap<usize, [Option<f32>; 5]>,
     pub surface_field: Option<SurfaceField>,
     pub center: [f32; 3],
     pub radius: f32,
 }
 
 impl Molecule {
+    #[cfg(feature = "desktop")]
+    pub fn copy_atom_overrides(&mut self, slot: usize, previous: &Self, old_slot: usize) {
+        if let Some(&color) = previous.property_colors.get(&old_slot) {
+            self.property_colors.insert(slot, color);
+        }
+        if let Some(&lighting) = previous.lighting.get(&old_slot) {
+            self.lighting.insert(slot, lighting);
+        }
+    }
+
     #[cfg(feature = "desktop")]
     pub fn remap_cartoon_dash(&mut self, previous: &Self, previous_slots: &[Option<usize>]) {
         use std::collections::HashSet;
@@ -358,6 +369,7 @@ impl Molecule {
             color: Vec::new(),
             explicit_color: vec![false; n],
             property_colors: std::collections::BTreeMap::new(),
+            lighting: std::collections::BTreeMap::new(),
             surface_field: None,
             center: [0.0; 3],
             radius: 10.0,
@@ -1143,6 +1155,16 @@ pub struct Style {
 }
 
 impl Style {
+    pub const fn lighting(&self) -> [f32; 5] {
+        [
+            self.ambient,
+            self.direct,
+            self.reflect,
+            self.specular,
+            self.shininess,
+        ]
+    }
+
     pub const fn representation(&self, kind: Representation) -> bool {
         match kind {
             Representation::Sticks => self.sticks,

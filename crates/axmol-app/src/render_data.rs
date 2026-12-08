@@ -1,6 +1,6 @@
 //! World-space draw data shared by the desktop renderers.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use axmol_core::{BondKind, BondOrder};
 
@@ -1053,10 +1053,63 @@ impl RenderObject<'_> {
 /// An ordered set of draw objects with scene-wide pick slot offsets.
 pub struct Geometry<I>(pub I);
 
+#[derive(Default)]
+pub struct DrawLighting {
+    pub overrides: BTreeMap<usize, [f32; 5]>,
+    pub viewport: [f32; 5],
+}
+
+impl DrawLighting {
+    pub fn for_slot(&self, slot: usize) -> [f32; 5] {
+        self.overrides.get(&slot).copied().unwrap_or(self.viewport)
+    }
+}
+
 impl<'a, I> Geometry<I>
 where
     I: Clone + Iterator<Item = RenderObject<'a>>,
 {
+    pub fn lighting(&self, style: &Style) -> DrawLighting {
+        let viewport = style.lighting();
+        let mut overrides = BTreeMap::new();
+        let mut offset = 0;
+        let resolve = |values: &[Option<f32>; 5]| {
+            std::array::from_fn(|field| values[field].unwrap_or(viewport[field]))
+        };
+        for view in self.0.clone() {
+            let molecule = view.molecule;
+            let mut residues = BTreeMap::<usize, [Option<(f64, u32)>; 5]>::new();
+            for (&slot, values) in &molecule.lighting {
+                overrides.insert(offset + slot, resolve(values));
+                let residue = representation::index(molecule.atoms[slot].residue_key);
+                if residue < view.residue_slots() {
+                    let fields = residues.entry(residue).or_default();
+                    for (value, field) in values.iter().zip(fields) {
+                        if let Some(value) = value {
+                            let (sum, count) = field.get_or_insert((0.0, 0));
+                            *sum += f64::from(*value);
+                            *count += 1;
+                        }
+                    }
+                }
+            }
+            for (residue, fields) in residues {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "an average of finite f32 settings stays in range"
+                )]
+                let values =
+                    fields.map(|field| field.map(|(sum, count)| (sum / f64::from(count)) as f32));
+                overrides.insert(offset + molecule.atoms.len() + residue, resolve(&values));
+            }
+            offset += view.pick_slots();
+        }
+        DrawLighting {
+            overrides,
+            viewport,
+        }
+    }
+
     pub fn selection_slots(&self) -> Vec<u32> {
         if !self
             .0

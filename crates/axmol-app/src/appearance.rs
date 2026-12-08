@@ -1,13 +1,19 @@
-use crate::{AxmolApp, command::Command, scene::Style};
+use crate::{
+    AxmolApp,
+    command::{Command, SceneTarget},
+    object_tree::NodeId,
+    scene::Style,
+};
 
-const WINDOW_USAGE: &str = "appearance show|hide";
-pub(super) const WINDOW_HELP: &str = "appearance show|hide  open or close the Appearance window";
+const WINDOW_USAGE: &str = "appearance show|selection|hide";
+pub(super) const WINDOW_HELP: &str =
+    "appearance show|selection|hide  edit viewport or selection lighting";
 pub(super) const HELP: [&str; 6] = [
     WINDOW_HELP,
     "lighting soft     diffuse lighting with ambient fill and no specular highlight (default)",
     "lighting classic  original lighting with specular highlights",
     "lighting flat     even ambient lighting",
-    "set NAME VALUE    ambient, direct, reflect, specular or shininess",
+    "set NAME VALUE [, TARGET]    ambient, direct, reflect, specular or shininess",
     "background [COLOR|#RGB|#RRGGBB|0xRRGGBB|rgb(R,G,B)|R G B]  set or report the viewport background",
 ];
 
@@ -23,18 +29,19 @@ pub(super) enum Appearance {
 #[derive(Clone, Copy, Default)]
 pub(super) enum AppearanceWindow {
     Open,
+    Selection,
     #[default]
     Closed,
 }
 
 impl AppearanceWindow {
     pub(super) fn is_open(self) -> bool {
-        matches!(self, Self::Open)
+        !matches!(self, Self::Closed)
     }
 
     pub(super) fn toggle(self) -> Self {
         match self {
-            Self::Open => Self::Closed,
+            Self::Open | Self::Selection => Self::Closed,
             Self::Closed => Self::Open,
         }
     }
@@ -142,9 +149,14 @@ impl Appearance {
 
     pub(super) fn console_text(self) -> String {
         match self {
-            Self::Window(window) => {
-                format!("appearance {}", crate::command::show_hide(window.is_open()))
-            }
+            Self::Window(window) => format!(
+                "appearance {}",
+                match window {
+                    AppearanceWindow::Open => "show",
+                    AppearanceWindow::Selection => "selection",
+                    AppearanceWindow::Closed => "hide",
+                }
+            ),
             Self::Lighting(preset) => format!("lighting {}", preset.name()),
             Self::Background(rgb) => format!("background {}", crate::command::rgb_text(rgb)),
             Self::ReportLighting => "lighting".into(),
@@ -160,6 +172,7 @@ impl Appearance {
         };
         match (action, words.next()) {
             (Some("show"), None) => Ok(Self::Window(AppearanceWindow::Open)),
+            (Some("selection"), None) => Ok(Self::Window(AppearanceWindow::Selection)),
             (Some("hide"), None) => Ok(Self::Window(AppearanceWindow::Closed)),
             _ => Err(format!("usage: {WINDOW_USAGE}")),
         }
@@ -208,7 +221,50 @@ impl Appearance {
 
 const APPEARANCE_WINDOW_ID: &str = "appearance_window";
 
+pub(super) struct ScopedLight {
+    pub value: f32,
+    pub mixed: bool,
+    pub overridden: bool,
+}
+
 impl AxmolApp {
+    pub(super) fn scoped_light(
+        &self,
+        field: Light,
+        scopes: &[(NodeId, Vec<bool>)],
+    ) -> Option<ScopedLight> {
+        let fallback = field.value(&self.style);
+        let mut values = self.displayed_objects().flat_map(|(file, view)| {
+            scopes
+                .iter()
+                .find(|(id, _)| *id == file.node)
+                .into_iter()
+                .flat_map(move |(_, mask)| {
+                    mask.iter()
+                        .enumerate()
+                        .filter(|(_, included)| **included)
+                        .map(move |(slot, _)| {
+                            view.molecule
+                                .lighting
+                                .get(&slot)
+                                .and_then(|row| row[field as usize])
+                        })
+                })
+        });
+        let first = values.next()?;
+        let value = first.unwrap_or(fallback);
+        let mut light = ScopedLight {
+            value,
+            mixed: false,
+            overridden: first.is_some(),
+        };
+        for item in values {
+            light.mixed |= item != first;
+            light.overridden |= item.is_some();
+        }
+        Some(light)
+    }
+
     pub(super) fn execute_appearance(&mut self, appearance: Appearance) {
         match appearance {
             Appearance::Window(window) => self.appearance_window = window,
@@ -251,6 +307,21 @@ impl AxmolApp {
     }
 
     fn appearance_controls(&mut self, ui: &mut egui::Ui) {
+        let selection = matches!(self.appearance_window, AppearanceWindow::Selection);
+        ui.horizontal(|ui| {
+            for (name, selected, window) in [
+                ("Viewport", !selection, AppearanceWindow::Open),
+                ("Selection", selection, AppearanceWindow::Selection),
+            ] {
+                if ui.selectable_label(selected, name).clicked() && !selected {
+                    self.submit(Command::Appearance(Appearance::Window(window)));
+                }
+            }
+        });
+        if selection {
+            self.selection_lighting_controls(ui);
+            return;
+        }
         ui.label("Lighting");
         ui.horizontal(|ui| {
             for preset in Lighting::ALL {
@@ -302,6 +373,51 @@ impl AxmolApp {
                 }
             }
         });
+    }
+
+    fn selection_lighting_controls(&mut self, ui: &mut egui::Ui) {
+        use crate::settings::{Setting, SettingCommand, Value};
+        let target = SceneTarget::Selected;
+        let Ok(scopes) = self.atom_style_targets(target) else {
+            return;
+        };
+        if scopes.iter().all(|(_, mask)| !mask.contains(&true)) {
+            ui.label("Select atoms to adjust their lighting.");
+            return;
+        }
+        for field in Light::ALL {
+            let Some(light) = self.scoped_light(field, &scopes) else {
+                continue;
+            };
+            ui.horizontal(|ui| {
+                let mut value = light.value;
+                let response = ui.add(
+                    egui::Slider::new(&mut value, field.range())
+                        .clamping(egui::SliderClamping::Edits)
+                        .update_while_editing(false)
+                        .text(field.name()),
+                );
+                if response.changed() {
+                    self.preview_targeted_setting(
+                        &response,
+                        Setting::light(field),
+                        Value::Number(value),
+                        Some(target),
+                    );
+                }
+                if light.mixed {
+                    ui.label("Mixed");
+                }
+                if ui
+                    .add_enabled(light.overridden, egui::Button::new("Inherit"))
+                    .clicked()
+                {
+                    self.submit(Command::Setting(SettingCommand::inherit_light(
+                        field, target,
+                    )));
+                }
+            });
+        }
     }
 }
 
@@ -442,5 +558,40 @@ mod tests {
             ),
         );
         assert_eq!(app.log.last().unwrap(), "> appearance hide");
+
+        app.load_text(
+            "2\npair\nC 0 0 0\nO 2 0 0\n",
+            axmol_io::ImportFormat::Xyz,
+            "pair",
+        );
+        app.run_command("select elem O");
+        app.run_command("appearance selection");
+        draw(&mut app, Vec::new());
+        let shapes = draw(&mut app, Vec::new());
+        let window = ctx
+            .memory(|memory| memory.area_rect(APPEARANCE_WINDOW_ID))
+            .unwrap();
+        let start = egui::pos2(window.left() + 45.0, locate(&shapes, "specular").unwrap().y);
+        let end = start + egui::vec2(65.0, 0.0);
+        let log_start = app.log.len();
+        draw(
+            &mut app,
+            vec![egui::Event::PointerMoved(start), button(start, true)],
+        );
+        draw(&mut app, vec![egui::Event::PointerMoved(end)]);
+        draw(&mut app, vec![button(end, false)]);
+        let overrides = &app.mol.as_ref().unwrap().lighting;
+        assert_eq!(overrides.len(), 1);
+        assert!(overrides[&1][Light::Specular as usize].is_some_and(|value| value > 0.5));
+        assert!(app.style.specular.abs() < f32::EPSILON);
+        assert_eq!(
+            app.log[log_start..]
+                .iter()
+                .filter(|line| line.starts_with("> set specular ") && line.ends_with(", sele"))
+                .count(),
+            1
+        );
+        app.run_command("undo");
+        assert!(app.mol.as_ref().unwrap().lighting.is_empty());
     }
 }

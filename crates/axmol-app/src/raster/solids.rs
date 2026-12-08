@@ -1,7 +1,7 @@
 //! Ray intersections for the cylinder walls and spherical joints.
 //! Ray depth is measured along camera Z in Å for both kinds of surface.
 
-use super::{Camera, Frame, Style, dot, shade, sub};
+use super::{Camera, Frame, dot, shade, sub};
 use crate::render_data::Material;
 
 type Vec3 = [f32; 3];
@@ -75,8 +75,7 @@ impl Projection {
         frame: &mut Frame,
         pixel_bounds: [f32; 4],
         light_direction: &Vec3,
-        style: &Style,
-        intersect: impl Fn(Vec3, Vec3) -> Option<(f32, Vec3, Material)>,
+        intersect: impl Fn(Vec3, Vec3) -> Option<(f32, Vec3, Material, [f32; 5])>,
     ) {
         let [left, top, right, bottom] = pixel_bounds;
         let end_x = (right.floor() as i64).min(frame.width as i64 - 1);
@@ -90,7 +89,7 @@ impl Projection {
                 } else {
                     ([0.0; 3], [point[0], point[1], 1.0])
                 };
-                if let Some((depth, normal, material)) = intersect(origin, ray)
+                if let Some((depth, normal, material, lighting)) = intersect(origin, ray)
                     && depth < self.far
                 {
                     let n = [normal[0], normal[1], -normal[2]];
@@ -98,7 +97,7 @@ impl Projection {
                         x,
                         y,
                         depth,
-                        shade(material.color, n, light_direction, style),
+                        shade(material.color, n, light_direction, lighting),
                         i64::try_from(material.slot).expect("atom slot fits in a signed pick ID"),
                     );
                 }
@@ -113,7 +112,7 @@ impl Projection {
         radius: f32,
         material: Material,
         light_direction: &Vec3,
-        style: &Style,
+        lighting: [f32; 5],
     ) {
         if center[2] + radius <= NEAR {
             return;
@@ -122,7 +121,6 @@ impl Projection {
             frame,
             self.bounds(center, radius),
             light_direction,
-            style,
             |origin, ray| {
                 let offset = offset_at_center(origin, ray, center);
                 let [front, back] = roots(offset, ray, radius)?;
@@ -133,7 +131,7 @@ impl Projection {
                 };
                 let depth = center[2] + distance;
                 let normal = along(offset, ray, distance).map(|component| component / radius);
-                (depth > NEAR).then_some((depth, normal, material))
+                (depth > NEAR).then_some((depth, normal, material, lighting))
             },
         );
     }
@@ -145,7 +143,7 @@ impl Projection {
         radius: f32,
         end_materials: [Material; 2],
         light_direction: &Vec3,
-        style: &Style,
+        lighting: [[f32; 5]; 2],
     ) {
         let axis = sub(end, start);
         let length = dot(axis, axis).sqrt();
@@ -161,30 +159,24 @@ impl Projection {
             start_bounds[2].max(end_bounds[2]),
             start_bounds[3].max(end_bounds[3]),
         ];
-        self.draw(
-            frame,
-            pixel_bounds,
-            light_direction,
-            style,
-            |origin, ray| {
-                let offset = offset_at_center(origin, ray, start);
-                let axial_origin = dot(offset, unit_axis);
-                let axial_direction = dot(ray, unit_axis);
-                let radial_origin = along(offset, unit_axis, -axial_origin);
-                let radial_direction = along(ray, unit_axis, -axial_direction);
-                for distance in roots(radial_origin, radial_direction, radius)? {
-                    let axial_position = axial_origin + distance * axial_direction;
-                    let depth = start[2] + distance;
-                    if depth > NEAR && (0.0..=length).contains(&axial_position) {
-                        let material = end_materials[usize::from(axial_position >= length * 0.5)];
-                        let normal = along(radial_origin, radial_direction, distance)
-                            .map(|component| component / radius);
-                        return Some((depth, normal, material));
-                    }
+        self.draw(frame, pixel_bounds, light_direction, |origin, ray| {
+            let offset = offset_at_center(origin, ray, start);
+            let axial_origin = dot(offset, unit_axis);
+            let axial_direction = dot(ray, unit_axis);
+            let radial_origin = along(offset, unit_axis, -axial_origin);
+            let radial_direction = along(ray, unit_axis, -axial_direction);
+            for distance in roots(radial_origin, radial_direction, radius)? {
+                let axial_position = axial_origin + distance * axial_direction;
+                let depth = start[2] + distance;
+                if depth > NEAR && (0.0..=length).contains(&axial_position) {
+                    let end = usize::from(axial_position >= length * 0.5);
+                    let normal = along(radial_origin, radial_direction, distance)
+                        .map(|component| component / radius);
+                    return Some((depth, normal, end_materials[end], lighting[end]));
                 }
-                None
-            },
-        );
+            }
+            None
+        });
     }
 }
 

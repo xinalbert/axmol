@@ -383,7 +383,7 @@ fn evaluate(
 }
 
 impl AxmolApp {
-    fn property_targets(&self, target: SceneTarget<'_>) -> Result<Scopes, String> {
+    pub(crate) fn atom_style_targets(&self, target: SceneTarget<'_>) -> Result<Scopes, String> {
         if matches!(target, SceneTarget::Selected) {
             return Ok(self
                 .displayed_objects()
@@ -418,7 +418,7 @@ impl AxmolApp {
             return Err("a property color calculation is already running".into());
         }
         let scopes: BTreeMap<_, _> = self
-            .property_targets(command.target)?
+            .atom_style_targets(command.target)?
             .into_iter()
             .filter(|(_, mask)| mask.contains(&true))
             .collect();

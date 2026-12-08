@@ -91,6 +91,8 @@ struct GpuViewport {
     surface_issues: Vec<String>,
     surface_work: Option<SurfaceWork>,
     show_surface_preview: bool,
+    lighting_dirty: bool,
+    viewport_light: [u32; 5],
     volume_key: Option<(Arc<axmol_io::DxGrid>, u32)>,
 }
 
@@ -159,6 +161,13 @@ impl GpuViewport {
         if upload_geometry || selection_changed {
             self.renderer
                 .upload_selection(&device, &frame.draw_data().selection_slots())?;
+        }
+        let viewport_light = frame.style.lighting().map(f32::to_bits);
+        if upload_geometry || self.lighting_dirty || self.viewport_light != viewport_light {
+            self.renderer
+                .upload_lighting(&device, frame.draw_data().lighting(frame.style))?;
+            self.lighting_dirty = false;
+            self.viewport_light = viewport_light;
         }
         if self
             .targets
@@ -601,6 +610,8 @@ impl Viewport {
                 surface_issues: Vec::new(),
                 surface_work: None,
                 show_surface_preview: false,
+                lighting_dirty: true,
+                viewport_light: [0; 5],
             }),
             ..Default::default()
         })
@@ -673,10 +684,10 @@ impl Viewport {
         } else {
             None
         };
-        let mut cpu = raster::render_primitives_with_clear(
+        let mut cpu = raster::render_lit_primitives(
             frame.molecule.center,
             frame.camera,
-            frame.style,
+            &frame.draw_data().lighting(frame.style),
             frame.size,
             frame
                 .draw_data()
@@ -718,6 +729,12 @@ impl Viewport {
     pub(super) fn invalidate_surfaces(&mut self) {
         if let Some(gpu) = &mut self.gpu {
             gpu.invalidate_surfaces();
+        }
+    }
+
+    pub(super) fn invalidate_lighting(&mut self) {
+        if let Some(gpu) = &mut self.gpu {
+            gpu.lighting_dirty = true;
         }
     }
 

@@ -111,6 +111,8 @@ impl Offscreen {
             self.renderer.upload_sweeps(device, queue, &sweeps)?;
             self.renderer
                 .upload_selection(device, &image.geometry.selection_slots())?;
+            self.renderer
+                .upload_lighting(device, image.geometry.lighting(image.style))?;
             self.renderer.upload_volume(device, image.volume)?;
 
             let mut offset = 0;

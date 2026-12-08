@@ -8,11 +8,13 @@ struct View {
     viewport: vec4f,
     // Screen origin in pixels, ambient, direct.
     projection: vec4f,
-    // Specular, reflect, shininess, unused.
-    lighting: vec4f,
+    // Specular, reflect, shininess.
+    lighting: vec3f,
+    last_lit_id: u32,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(4) var<storage, read> selection_lighting: array<u32>;
 
 const NEAR: f32 = 1e-3;
 const SPHERE: u32 = 0u;
@@ -130,14 +132,28 @@ fn roots(point: vec3f, direction: vec3f, radius: f32) -> vec3f {
     return vec3f(closest - half_chord, closest + half_chord, 1.0);
 }
 
-fn shade_lit(color: vec3f, normal: vec3f, surface: bool) -> vec3f {
+fn shade_lit(color: vec3f, normal: vec3f, surface: bool, id: u32) -> vec3f {
+    var ambient = view.projection.z;
+    var direct = view.projection.w;
+    var reflect = view.lighting.y;
+    var spec = view.lighting.x;
+    var shininess = view.lighting.z;
+    if id != 0u && id <= view.last_lit_id {
+        let row = selection_lighting[id];
+        if row != 0u {
+            ambient = bitcast<f32>(selection_lighting[row]);
+            direct = bitcast<f32>(selection_lighting[row + 1u]);
+            reflect = bitcast<f32>(selection_lighting[row + 2u]);
+            spec = bitcast<f32>(selection_lighting[row + 3u]);
+            shininess = bitcast<f32>(selection_lighting[row + 4u]);
+        }
+    }
     let n = normal * vec3f(1.0, 1.0, -1.0);
     let light = normalize(vec3f(0.4, 0.6, 0.7));
     let halfway = normalize(light + vec3f(0.0, 0.0, 1.0));
     let lambert = max(dot(n, light), 0.0);
-    var spec = view.lighting.x;
-    if view.lighting.z > 0.0 {
-        spec *= pow(max(dot(n, halfway), 0.0), view.lighting.z);
+    if shininess > 0.0 {
+        spec *= pow(max(dot(n, halfway), 0.0), shininess);
     }
     var diffuse = lambert;
     if surface {
@@ -145,11 +161,11 @@ fn shade_lit(color: vec3f, normal: vec3f, surface: bool) -> vec3f {
         diffuse = 0.25 + 0.60 * lambert + 0.35 * max(dot(n, fill), 0.0);
         spec *= 0.20;
     }
-    return color * (view.projection.z + view.projection.w * diffuse) + spec * view.lighting.y;
+    return color * (ambient + direct * diffuse) + spec * reflect;
 }
 
-fn shade(color: vec3f, normal: vec3f) -> vec3f {
-    return shade_lit(color, normal, false);
+fn shade(color: vec3f, normal: vec3f, id: u32) -> vec3f {
+    return shade_lit(color, normal, false, id);
 }
 
 struct Output {
@@ -210,7 +226,7 @@ fn shade_primitive(fragment: Fragment) -> Output {
             discard;
         }
         let normal = (offset + ray * distance) / radius;
-        return output(vec4f(shade(fragment.color_a.rgb, normal), fragment.color_a.a), fragment.ids.y, depth);
+        return output(vec4f(shade(fragment.color_a.rgb, normal, fragment.ids.y), fragment.color_a.a), fragment.ids.y, depth);
     }
 
     let axis = b - a;
@@ -236,7 +252,7 @@ fn shade_primitive(fragment: Fragment) -> Output {
             let color = select(fragment.color_a, fragment.color_b, near_b);
             let id = select(fragment.ids.y, fragment.ids.z, near_b);
             let normal = (radial + direction * distance) / radius;
-            return output(vec4f(shade(color.rgb, normal), color.a), id, depth);
+            return output(vec4f(shade(color.rgb, normal, id), color.a), id, depth);
         }
     }
     discard;
@@ -614,12 +630,12 @@ fn triangle_pick(fragment: TriangleFragment) -> vec4u {
 // Hardware clipping and interpolation use the same reversed depth as the solids.
 @fragment
 fn fs_triangles(fragment: TriangleFragment) -> TriangleOutput {
-    return TriangleOutput(quantized_rgba(shade(fragment.color, normalize(fragment.normal))), triangle_pick(fragment));
+    return TriangleOutput(quantized_rgba(shade(fragment.color, normalize(fragment.normal), fragment.id)), triangle_pick(fragment));
 }
 
 fn surface_triangle_color(fragment: TriangleFragment) -> vec3f {
     // Volume isosurfaces use the same mesh pipeline and their own color and lighting.
-    return shade_lit(fragment.color, normalize(fragment.normal), fragment.id != 0xffffffffu);
+    return shade_lit(fragment.color, normalize(fragment.normal), fragment.id != 0xffffffffu, fragment.id);
 }
 
 @fragment
@@ -701,7 +717,7 @@ fn fs_sweep_oit(fragment: TriangleFragment) -> OitOutput {
     if !sweep_front_facing(fragment, normal) {
         discard;
     }
-    return oit_output(shade(fragment.color, normal), fragment.position.z, fragment.opacity);
+    return oit_output(shade(fragment.color, normal, fragment.id), fragment.position.z, fragment.opacity);
 }
 
 @fragment
@@ -760,7 +776,7 @@ fn fs_surface_dot(fragment: SurfaceDotFragment) -> TriangleOutput {
     if dot(fragment.uv, fragment.uv) > 1.0 {
         discard;
     }
-    return TriangleOutput(quantized_rgba(shade_lit(fragment.color, vec3f(0.0, 0.0, -1.0), true)), dot_pick(fragment));
+    return TriangleOutput(quantized_rgba(shade_lit(fragment.color, vec3f(0.0, 0.0, -1.0), true, fragment.id)), dot_pick(fragment));
 }
 
 @fragment
@@ -776,7 +792,7 @@ fn fs_surface_dot_oit(fragment: SurfaceDotFragment) -> OitOutput {
     if dot(fragment.uv, fragment.uv) > 1.0 {
         discard;
     }
-    return oit_output(shade_lit(fragment.color, vec3f(0.0, 0.0, -1.0), true), fragment.position.z, surface_materials.opacity);
+    return oit_output(shade_lit(fragment.color, vec3f(0.0, 0.0, -1.0), true, fragment.id), fragment.position.z, surface_materials.opacity);
 }
 
 @group(0) @binding(1) var opaque_color: texture_2d<f32>;

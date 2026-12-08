@@ -817,6 +817,107 @@ fn desktop_binary_cif_matches_text_and_restores_without_the_original_file() {
 
 #[test]
 #[ignore = "opens a native desktop window"]
+fn selection_lighting_isolated_within_one_structure_and_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let protein = include_str!("../../axmol-io/tests/fixtures/rcsb/1crn.pdb");
+    let mut structure = String::new();
+    for line in protein.lines().filter(|line| !line.starts_with("END")) {
+        writeln!(structure, "{line}").unwrap();
+    }
+    structure.push_str(concat!(
+        "HETATM  901  C1  LIG B 101      38.000  11.000   7.000  1.00 10.00           C\n",
+        "HETATM  902  O1  LIG B 101      39.400  11.000   7.000  1.00 10.00           O\n",
+        "CONECT  901  902\n",
+        "END\n",
+    ));
+    std::fs::write(dir.path().join("complex.pdb"), structure).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command
+        .current_dir(dir.path())
+        .args(["--open", "complex.pdb"]);
+    for line in [
+        "hide everything, all",
+        "show cartoon, chain A",
+        "show sticks, chain B",
+        "view front",
+        "zoom all",
+        "save baseline.png",
+        "select ligand, chain B",
+        "select sele, ligand",
+        "appearance selection",
+        "set specular, 0.9, sele",
+        "set shininess, 12, ligand",
+        "select none",
+        "get specular, ligand",
+        "save scoped.png",
+        "save_session lighting.axmol",
+        "unset specular, ligand",
+        "save inherited.png",
+        "undo",
+        "save undone.png",
+        "open_session lighting.axmol",
+        "save reopened.png",
+        "hide sticks, ligand",
+        "surface_mode vdw",
+        "show surface, ligand",
+        "unset specular, ligand",
+        "save surface-base.png",
+        "set specular, 0.9, ligand",
+        "save surface-lit.png",
+    ] {
+        command.args(["--run", line]);
+    }
+    command.args(["--screenshot", "window.png"]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    assert!(log.contains("specular = 0.9 (\"ligand\")"), "{log}");
+    let read = |name| Image::read(&dir.path().join(name));
+    let baseline = read("baseline.png");
+    let scoped = read("scoped.png");
+    let mut protein_pixels = 0;
+    let mut ligand_changes = 0;
+    assert_eq!(
+        (baseline.width, baseline.height),
+        (scoped.width, scoped.height)
+    );
+    for y in 0..baseline.height {
+        for x in 0..baseline.width {
+            let original = baseline.pixel(x, y);
+            let lit = scoped.pixel(x, y);
+            assert_eq!(original[3], lit[3], "lighting changed coverage");
+            if x < baseline.width / 2 {
+                protein_pixels += usize::from(original[3] > 0);
+                assert_eq!(original, lit, "ligand lighting leaked onto protein");
+            } else {
+                ligand_changes += usize::from(original != lit);
+            }
+        }
+    }
+    assert!(protein_pixels > 100 && ligand_changes > 10, "{log}");
+    assert!(baseline.rgba.iter().eq(&read("inherited.png").rgba));
+    assert!(scoped.rgba.iter().eq(&read("undone.png").rgba));
+    assert!(scoped.rgba.iter().eq(&read("reopened.png").rgba));
+    let surface = read("surface-base.png");
+    let lit_surface = read("surface-lit.png");
+    let mut surface_changes = 0;
+    for y in 0..surface.height {
+        for x in 0..surface.width {
+            let before = surface.pixel(x, y);
+            let after = lit_surface.pixel(x, y);
+            if x < surface.width / 2 {
+                assert_eq!(before, after, "surface light leaked onto the cartoon");
+            } else {
+                surface_changes += usize::from(before != after);
+            }
+        }
+    }
+    assert!(surface_changes > 100, "surface ignored the selected light");
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
 fn desktop_append_draws_both_objects_and_focus_keeps_the_scene() {
     let dir = tempfile::tempdir().unwrap();
     let left = dir.path().join("left.pdb");
