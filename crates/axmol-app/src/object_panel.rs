@@ -452,7 +452,7 @@ enum ObjectPatch {
         id: NodeId,
         record: usize,
         previous: std::collections::BTreeMap<usize, crate::scene::PropertyColors>,
-        potential: Option<crate::scene::SurfacePotential>,
+        potential: Option<crate::scene::SurfaceField>,
     },
     Representation {
         id: NodeId,
@@ -509,7 +509,7 @@ impl ObjectPatch {
                     && *record == active
                 {
                     mem::swap(&mut view.molecule.property_colors, previous);
-                    mem::swap(&mut view.molecule.surface_potential, potential);
+                    mem::swap(&mut view.molecule.surface_field, potential);
                 }
             }
             Self::Color {
@@ -746,9 +746,9 @@ impl PatchSize for ScenePatch {
                         ..
                     } => {
                         previous.len() * mem::size_of::<(usize, crate::scene::PropertyColors)>()
-                            + potential.as_ref().map_or(0, |value| {
-                                mem::size_of_val(value.charges.as_slice()) + value.mask.len()
-                            })
+                            + potential
+                                .as_ref()
+                                .map_or(0, |value| value.source.bytes() + value.mask.len())
                     }
                 })
                 .sum::<usize>()

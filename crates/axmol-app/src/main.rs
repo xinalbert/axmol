@@ -504,7 +504,7 @@ impl AxmolApp {
                 molecule.color = previous.color;
                 molecule.explicit_color = previous.explicit_color;
                 molecule.property_colors = previous.property_colors;
-                molecule.surface_potential = previous.surface_potential;
+                molecule.surface_field = previous.surface_field;
                 molecule.visible = previous.visible;
                 molecule.selected = previous.selected;
                 molecule.representation_masks = previous.representation_masks;

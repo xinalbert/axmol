@@ -24,10 +24,11 @@ use crate::{
     jobs::Cancellation,
     measurement::{MEASUREMENT_LIMIT, Measurement, SceneEndpoint, SceneMeasurement, valid_name},
     object_tree::{NodeId, ObjectTree},
+    representation::surface_fields::{SpatialField, SurfaceFieldSource},
     saved_selection::SelectionState,
     scene::{
         BackboneSampling, BondAppearance, BondDisplay, Camera, CartoonArrows, CartoonStyle,
-        Molecule, ProjectionMode, Representation, RepresentationStyles, Style,
+        Molecule, ProjectionMode, Representation, RepresentationStyles, Style, SurfaceField,
     },
     selection::SelStore,
     surface::{SurfaceDrawMode, SurfaceKind},
@@ -52,8 +53,10 @@ const CARTOON_DASH_MINOR: u16 = 32;
 const PUTTY_MAPPING_MINOR: u16 = 33;
 const BACKBONE_SAMPLING_MINOR: u16 = 34;
 const PROPERTY_COLORS_MINOR: u16 = 35;
-const SOURCE_SCHEMA_MINOR: u16 = PROPERTY_COLORS_MINOR;
+const SURFACE_FIELDS_MINOR: u16 = 36;
+const SOURCE_SCHEMA_MINOR: u16 = SURFACE_FIELDS_MINOR;
 const PROPERTY_COLORS: &str = "property_colors";
+const SURFACE_FIELDS: &str = "surface_fields";
 const REPRESENTATION_STYLES: &str = "representation_styles";
 const BOND_APPEARANCE: &str = "bond_appearance";
 const HELIX_CYLINDER: &str = "helix_cylinder";
@@ -136,6 +139,10 @@ impl Version {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keep scene version feature rules together"
+    )]
     fn for_scene(
         tree: &ObjectTree,
         has_measurements: bool,
@@ -226,6 +233,13 @@ impl Version {
                 PROPERTY_COLORS,
                 PROPERTY_COLORS_MINOR,
             ),
+            (
+                sources
+                    .iter()
+                    .any(|source| source.state.view.surface_field.is_some()),
+                SURFACE_FIELDS,
+                SURFACE_FIELDS_MINOR,
+            ),
         ] {
             if enabled {
                 required_features.push(feature.into());
@@ -252,6 +266,11 @@ impl Version {
                         .is_some_and(axmol_io::XtcSource::is_indexed)
             });
         let features = [
+            (
+                view.surface_field.is_some(),
+                SURFACE_FIELDS_MINOR,
+                SURFACE_FIELDS,
+            ),
             (
                 view.has_property_colors(),
                 PROPERTY_COLORS_MINOR,
@@ -494,6 +513,7 @@ impl Version {
                 PUTTY_MAPPING => PUTTY_MAPPING_MINOR,
                 BACKBONE_SAMPLING => BACKBONE_SAMPLING_MINOR,
                 PROPERTY_COLORS => PROPERTY_COLORS_MINOR,
+                SURFACE_FIELDS => SURFACE_FIELDS_MINOR,
                 ORTHOGRAPHIC_CAMERA | XYZ_RECORDS => 4,
                 SURFACE_COLOR_OVERRIDES => 5,
                 WATER_DOTS => 7,
@@ -524,6 +544,12 @@ impl Version {
             || (self.schema_minor == PROPERTY_COLORS_MINOR && !has_property_colors)
         {
             return Err("session property colors do not match required features".into());
+        }
+        let has_surface_field = features.contains(SURFACE_FIELDS);
+        if has_surface_field != view.surface_field.is_some()
+            || (self.schema_minor == SURFACE_FIELDS_MINOR && !has_surface_field)
+        {
+            return Err("session surface field does not match required features".into());
         }
         let dash = features.contains(CARTOON_DASH);
         if dash == view.cartoon_dash.is_empty()
@@ -755,6 +781,8 @@ struct View {
     property_colors: BTreeMap<String, PropertyColorRow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     surface_potential: Option<SurfacePotentialRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    surface_field: Option<SpatialSurfaceRow>,
     atoms: Vec<AtomViewRow>,
     representations: BTreeMap<String, Option<Vec<String>>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -802,22 +830,16 @@ struct SurfacePotentialRow {
 }
 
 impl SurfacePotentialRow {
-    fn capture(potential: &crate::scene::SurfacePotential, ids: &[String]) -> Self {
-        Self {
-            charges: ids
-                .iter()
-                .cloned()
-                .zip(potential.charges.iter().copied())
-                .collect(),
-            targets: ids
-                .iter()
-                .zip(&potential.mask)
-                .filter(|(_, selected)| **selected)
-                .map(|(id, _)| id.clone())
-                .collect(),
-            values: potential.values,
-            colors: potential.colors,
-        }
+    fn capture(field: &SurfaceField, ids: &[String]) -> Option<Self> {
+        let SurfaceFieldSource::Coulombic(charges) = &field.source else {
+            return None;
+        };
+        Some(Self {
+            charges: ids.iter().cloned().zip(charges.iter().copied()).collect(),
+            targets: surface_field_targets(field, ids),
+            values: field.values,
+            colors: field.colors,
+        })
     }
 
     fn restore(
@@ -825,13 +847,12 @@ impl SurfacePotentialRow {
         count: usize,
         resolve: &impl Fn(&str) -> Result<usize, String>,
         load_mask: &impl Fn(&[String]) -> Result<Vec<bool>, String>,
-    ) -> Result<crate::scene::SurfacePotential, String> {
-        let [low, mid, high] = self.values;
-        if count > crate::scene::SurfacePotential::MAX_ATOMS
+    ) -> Result<SurfaceField, String> {
+        if count > SurfaceField::MAX_ATOMS
             || self.charges.len() != count
             || !self.charges.values().all(|value| value.is_finite())
             || self.targets.is_empty()
-            || !(self.values.into_iter().all(f32::is_finite) && low < mid && mid < high)
+            || !SurfaceField::valid_stops(self.values)
             || !self.colors.into_iter().all(valid_color)
         {
             return Err("invalid session Coulombic potential".into());
@@ -840,9 +861,90 @@ impl SurfacePotentialRow {
         for (id, value) in self.charges {
             charges[resolve(&id)?] = value;
         }
-        Ok(crate::scene::SurfacePotential {
-            charges,
+        Ok(SurfaceField {
+            source: SurfaceFieldSource::Coulombic(charges),
             mask: load_mask(&self.targets)?,
+            values: self.values,
+            colors: self.colors,
+        })
+    }
+}
+
+fn surface_field_targets(field: &SurfaceField, ids: &[String]) -> Vec<String> {
+    ids.iter()
+        .zip(&field.mask)
+        .filter(|(_, selected)| **selected)
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpatialSurfaceRow {
+    method: SpatialField,
+    targets: Vec<String>,
+    values: [f32; 3],
+    colors: [[f32; 3]; 3],
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    areas: BTreeMap<String, f32>,
+}
+
+impl SpatialSurfaceRow {
+    fn capture(field: &SurfaceField, ids: &[String]) -> Option<Self> {
+        Some(Self {
+            method: field.source.spatial_field()?,
+            targets: surface_field_targets(field, ids),
+            values: field.values,
+            colors: field.colors,
+            areas: match &field.source {
+                SurfaceFieldSource::SurfaceSasa(samples) => samples
+                    .iter()
+                    .map(|&(slot, area)| (ids[slot].clone(), area))
+                    .collect(),
+                _ => BTreeMap::new(),
+            },
+        })
+    }
+
+    fn restore(
+        self,
+        molecule: &Molecule,
+        resolve: &impl Fn(&str) -> Result<usize, String>,
+        load_mask: &impl Fn(&[String]) -> Result<Vec<bool>, String>,
+        cancel: &Cancellation,
+    ) -> Result<SurfaceField, String> {
+        if self.targets.is_empty()
+            || !SurfaceField::valid_stops(self.values)
+            || !self.colors.into_iter().all(valid_color)
+        {
+            return Err("invalid session spatial surface field".into());
+        }
+        let source = if matches!(self.method, SpatialField::SurfaceSasa) {
+            if self.areas.is_empty()
+                || self.areas.len() > SurfaceField::MAX_ATOMS
+                || !self
+                    .areas
+                    .values()
+                    .all(|area| area.is_finite() && *area >= 0.0)
+            {
+                return Err("invalid session surface SASA samples".into());
+            }
+            let mut samples: Vec<_> = self
+                .areas
+                .into_iter()
+                .map(|(id, area)| Ok((resolve(&id)?, area)))
+                .collect::<Result<_, String>>()?;
+            samples.sort_unstable_by_key(|&(slot, _)| slot);
+            SurfaceFieldSource::SurfaceSasa(samples)
+        } else {
+            if !self.areas.is_empty() {
+                return Err("unexpected session surface SASA samples".into());
+            }
+            self.method.prepare(molecule, cancel)?
+        };
+        Ok(SurfaceField {
+            mask: load_mask(&self.targets)?,
+            source,
             values: self.values,
             colors: self.colors,
         })
@@ -1199,9 +1301,14 @@ impl View {
                 .collect(),
             surface_potential: source
                 .molecule
-                .surface_potential
+                .surface_field
                 .as_ref()
-                .map(|potential| SurfacePotentialRow::capture(potential, ids)),
+                .and_then(|field| SurfacePotentialRow::capture(field, ids)),
+            surface_field: source
+                .molecule
+                .surface_field
+                .as_ref()
+                .and_then(|field| SpatialSurfaceRow::capture(field, ids)),
             cartoon_dash: source
                 .molecule
                 .cartoon_dash
@@ -1254,6 +1361,7 @@ impl View {
         molecule: &mut Molecule,
         ids: &[String],
         infer_legacy_colors: bool,
+        cancel: &Cancellation,
     ) -> Result<RestoredView, String> {
         self.camera.validate()?;
         validate_style(&self.style)?;
@@ -1296,10 +1404,12 @@ impl View {
             Ok(mask)
         };
         restore_property_colors(molecule, self.property_colors, &resolve)?;
-        molecule.surface_potential = self
-            .surface_potential
-            .map(|row| row.restore(ids.len(), &resolve, &load_mask))
-            .transpose()?;
+        molecule.surface_field = match (self.surface_potential, self.surface_field) {
+            (Some(row), None) => Some(row.restore(ids.len(), &resolve, &load_mask)?),
+            (None, Some(row)) => Some(row.restore(molecule, &resolve, &load_mask, cancel)?),
+            (None, None) => None,
+            (Some(_), Some(_)) => return Err("multiple surface fields in the same view".into()),
+        };
         Self::restore_representation_masks(
             molecule,
             &self.representations,
@@ -1833,9 +1943,12 @@ fn restore_source(
                 .map_err(|error| error.to_string())?
         }
     };
-    let mut view =
-        data.view
-            .restore(&mut molecule, ids[record].atoms(), version.schema_minor < 5)?;
+    let mut view = data.view.restore(
+        &mut molecule,
+        ids[record].atoms(),
+        version.schema_minor < 5,
+        cancel,
+    )?;
     view.style.bond_display = data.bond_display.unwrap_or_default();
     let frame_count = structure.frame_count();
     let record_count = ids.len();

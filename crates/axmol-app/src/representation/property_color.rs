@@ -3,9 +3,17 @@
 use axmol_core::BondOrder;
 use axmol_io::ImportedStructure;
 
-use crate::{jobs::Cancellation, scene::Molecule};
+use crate::{jobs::Cancellation, representation::surface_fields, scene::Molecule};
 
-mod sasa;
+#[cfg(feature = "desktop")]
+mod ff14sb;
+pub(super) mod sasa;
+
+#[cfg(feature = "desktop")]
+pub fn template_charges(structure: &ImportedStructure) -> (Vec<f32>, usize) {
+    let assignment = ff14sb::assign(structure.topology());
+    (assignment.charges, assignment.assigned)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Property {
@@ -17,17 +25,25 @@ pub enum Property {
     Ionizability,
     Sasa,
     Coulombic,
+    Mlp,
+    AromaticFaceEdge,
+    IonizableSurface,
+    SurfaceSasa,
 }
 
 impl Property {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 12] = [
         Self::Aromaticity,
+        Self::AromaticFaceEdge,
         Self::PartialCharge,
         Self::FormalCharge,
         Self::ResidueCharge,
         Self::Hydrophobicity,
+        Self::Mlp,
         Self::Ionizability,
+        Self::IonizableSurface,
         Self::Sasa,
+        Self::SurfaceSasa,
         Self::Coulombic,
     ];
 
@@ -41,6 +57,10 @@ impl Property {
             Self::Ionizability => "ionizability",
             Self::Sasa => "sasa",
             Self::Coulombic => "coulombic",
+            Self::Mlp => "mlp",
+            Self::AromaticFaceEdge => "aromatic_face_edge",
+            Self::IonizableSurface => "ionizable_surface",
+            Self::SurfaceSasa => "surface_sasa",
         }
     }
 
@@ -50,11 +70,26 @@ impl Property {
             Self::PartialCharge => "Partial charge (e)",
             Self::FormalCharge => "Formal charge (e)",
             Self::ResidueCharge => "Nominal residue charge (e)",
-            Self::Hydrophobicity => "Hydrophobicity (Kyte–Doolittle)",
+            Self::Hydrophobicity => "Residue hydrophobicity (Kyte–Doolittle)",
             Self::Ionizability => "Protein ionizable sites (acidic / basic)",
             Self::Sasa => "Atomic SASA (Å²)",
             Self::Coulombic => "Coulombic potential (kcal/mol·e)",
+            Self::Mlp => "Molecular lipophilicity potential (MLP)",
+            Self::AromaticFaceEdge => "Aromatic ring directions (Edge / Face)",
+            Self::IonizableSurface => "Ionizability (acidic / basic regions)",
+            Self::SurfaceSasa => "SASA (local surface exposure)",
         }
+    }
+
+    pub const fn surface_only(self) -> bool {
+        matches!(
+            self,
+            Self::Coulombic
+                | Self::Mlp
+                | Self::AromaticFaceEdge
+                | Self::IonizableSurface
+                | Self::SurfaceSasa
+        )
     }
 
     pub fn values(
@@ -79,23 +114,7 @@ impl Property {
         } else {
             Vec::new()
         };
-        let disulfide = if self == Self::Ionizability {
-            let mut occupied = vec![false; molecule.atoms.len()];
-            for bond in &molecule.bonds {
-                if bond.kind == axmol_core::BondKind::Covalent
-                    && [bond.a, bond.b].into_iter().all(|slot| {
-                        let atom = &molecule.atoms[slot];
-                        atom.name == "SG" && matches!(atom.residue_name.as_str(), "CYS" | "CYX")
-                    })
-                {
-                    occupied[bond.a] = true;
-                    occupied[bond.b] = true;
-                }
-            }
-            occupied
-        } else {
-            Vec::new()
-        };
+        let ionizability = (self == Self::Ionizability).then(|| ionizable_values(molecule));
         let source = structure.record();
         Ok(molecule
             .atoms
@@ -127,25 +146,47 @@ impl Property {
                         _ => 0.0,
                     }),
                     Self::Hydrophobicity => hydropathy(residue),
-                    Self::Ionizability => hydropathy(residue)
-                        .map(|_| ionizable_sidechain(residue, &atom.name, disulfide[slot])),
-                    Self::Sasa | Self::Coulombic => None,
+                    Self::Ionizability => ionizability.as_ref()?[slot],
+                    Self::Sasa
+                    | Self::Coulombic
+                    | Self::Mlp
+                    | Self::AromaticFaceEdge
+                    | Self::IonizableSurface
+                    | Self::SurfaceSasa => None,
                 }
             })
             .collect())
     }
 }
 
-fn aromatic_sidechain(residue: &str, atom: &str) -> bool {
-    match residue {
-        "PHE" | "TYR" => matches!(atom, "CG" | "CD1" | "CD2" | "CE1" | "CE2" | "CZ"),
-        "HIS" | "HID" | "HIE" | "HIP" => matches!(atom, "CG" | "ND1" | "CD2" | "CE1" | "NE2"),
-        "TRP" => matches!(
-            atom,
-            "CG" | "CD1" | "CD2" | "NE1" | "CE2" | "CE3" | "CZ2" | "CZ3" | "CH2"
-        ),
-        _ => false,
+pub(super) fn ionizable_values(molecule: &Molecule) -> Vec<Option<f64>> {
+    let mut occupied = vec![false; molecule.atoms.len()];
+    for bond in &molecule.bonds {
+        if bond.kind == axmol_core::BondKind::Covalent
+            && [bond.a, bond.b].into_iter().all(|slot| {
+                let atom = &molecule.atoms[slot];
+                atom.name == "SG" && matches!(atom.residue_name.as_str(), "CYS" | "CYX")
+            })
+        {
+            occupied[bond.a] = true;
+            occupied[bond.b] = true;
+        }
     }
+    molecule
+        .atoms
+        .iter()
+        .zip(occupied)
+        .map(|(atom, disulfide)| {
+            hydropathy(&atom.residue_name)
+                .map(|_| ionizable_sidechain(&atom.residue_name, &atom.name, disulfide))
+        })
+        .collect()
+}
+
+fn aromatic_sidechain(residue: &str, atom: &str) -> bool {
+    surface_fields::protein_rings(residue)
+        .iter()
+        .any(|ring| ring.contains(&atom))
 }
 
 fn ionizable_sidechain(residue: &str, atom: &str, in_disulfide: bool) -> f64 {

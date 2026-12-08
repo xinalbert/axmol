@@ -35,7 +35,7 @@ fn directions(samples: u32) -> Vec<[f64; 3]> {
         .collect()
 }
 
-pub(super) fn areas(
+pub(in crate::representation) fn areas(
     molecule: &Molecule,
     selected: &[bool],
     cancel: &Cancellation,

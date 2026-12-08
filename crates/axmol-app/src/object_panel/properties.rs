@@ -5,8 +5,11 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use axmol_app::{
     commands::Color,
     jobs::{Cancellation, Job},
-    representation::property_color::{Property, Ramp},
-    scene::{Molecule, SurfacePotential},
+    representation::{
+        property_color::{Property, Ramp, template_charges},
+        surface_fields::{SpatialField, SurfaceFieldSource},
+    },
+    scene::{Molecule, SurfaceField},
 };
 use axmol_core::{CoordinateFrame, ResidueKey};
 use axmol_io::ImportedStructure;
@@ -15,7 +18,8 @@ use super::{AxmolApp, Command, NodeId, ObjectPatch, ScenePatch, SceneTarget, fin
 
 pub(crate) const HELP: &[&str] = &[
     "color_property surface|all FIELD [LOW MID HIGH LOW_COLOR MID_COLOR HIGH_COLOR] [, TARGET]",
-    "Fields: aromaticity, partial_charge, formal_charge, residue_charge, hydrophobicity, ionizability, sasa. Coulombic is Surface-only and uses imported partial charges.",
+    "Fields: aromaticity, partial_charge, formal_charge, residue_charge, hydrophobicity, ionizability, sasa.",
+    "Surface fields: mlp, aromatic_face_edge, coulombic (imported charges or ff14SB), ionizable_surface, surface_sasa.",
     "Use three increasing values and three HEX or named colors, or omit all six to use the field preset.",
     "color_property surface|all clear [, TARGET]   restore ordinary colors",
     "Example: color_property surface hydrophobicity -4.5 0 4.5 #2563A6 #F5F5F5 #AA581F, #1",
@@ -36,7 +40,7 @@ impl Scope {
     }
 }
 
-const PALETTES: [(&str, [[u8; 3]; 3]); 4] = [
+const PALETTES: [(&str, [[u8; 3]; 3]); 5] = [
     (
         "Blue · White · Orange",
         [[37, 99, 166], [245, 245, 245], [170, 88, 31]],
@@ -53,18 +57,25 @@ const PALETTES: [(&str, [[u8; 3]; 3]); 4] = [
         "Navy · Teal · Yellow",
         [[35, 56, 118], [35, 166, 154], [250, 213, 67]],
     ),
+    (
+        "Blue · Gray · Orange",
+        [[41, 98, 182], [200, 202, 204], [224, 117, 27]],
+    ),
 ];
 
 fn defaults(field: Property) -> ([f64; 3], usize) {
     match field {
         Property::Aromaticity => ([0.0, 0.5, 1.0], 2),
         Property::PartialCharge => ([-0.5, 0.0, 0.5], 1),
-        Property::FormalCharge | Property::ResidueCharge | Property::Ionizability => {
-            ([-1.0, 0.0, 1.0], 1)
-        }
+        Property::FormalCharge
+        | Property::ResidueCharge
+        | Property::Ionizability
+        | Property::IonizableSurface => ([-1.0, 0.0, 1.0], 1),
         Property::Hydrophobicity => ([-4.5, 0.0, 4.5], 0),
-        Property::Sasa => ([0.0, 40.0, 100.0], 3),
+        Property::Sasa | Property::SurfaceSasa => ([0.0, 40.0, 100.0], 3),
         Property::Coulombic => ([-10.0, 0.0, 10.0], 1),
+        Property::Mlp => ([-20.0, 0.0, 20.0], 0),
+        Property::AromaticFaceEdge => ([-1.0, 0.0, 1.0], 4),
     }
 }
 
@@ -108,6 +119,7 @@ impl<'a> PropertyCommand<'a> {
         }
         let field_name = match *field {
             "aromatic" => "aromaticity",
+            "charge" if scope == Scope::Surface => "coulombic",
             "charge" => "partial_charge",
             "hydrophobic" => "hydrophobicity",
             "sas" => "sasa",
@@ -139,8 +151,8 @@ impl<'a> PropertyCommand<'a> {
             _ => return Err(HELP[0].into()),
         };
         ramp.validate()?;
-        if scope == Scope::All && field == Property::Coulombic {
-            return Err("Coulombic potential applies to Surface".into());
+        if scope == Scope::All && field.surface_only() {
+            return Err(format!("{} applies to Surface", field.label()));
         }
         Ok(Self {
             target,
@@ -188,7 +200,8 @@ struct ResultRow {
     frame: Arc<CoordinateFrame>,
     colors: Updates,
     backbone: BackboneUpdates,
-    potential: Option<SurfacePotential>,
+    potential: Option<SurfaceField>,
+    charge_note: Option<String>,
 }
 
 pub(crate) struct Pending {
@@ -206,36 +219,87 @@ impl Pending {
     clippy::cast_possible_truncation,
     reason = "validated finite values uploaded as f32"
 )]
-fn surface_potential(input: &Input, ramp: Ramp) -> Result<SurfacePotential, String> {
+fn coulombic_charges(input: &Input) -> Result<(Vec<f32>, String), String> {
     let count = input.molecule.atoms.len();
-    if count > SurfacePotential::MAX_ATOMS {
+    if count > SurfaceField::MAX_ATOMS {
         return Err(format!(
             "Coulombic potential supports up to {} atoms per object",
-            SurfacePotential::MAX_ATOMS
+            SurfaceField::MAX_ATOMS
         ));
     }
-    let source = input
-        .structure
-        .record()
-        .ok_or("Coulombic potential requires imported partial charges, for example PQR")?;
-    let charges = source.atoms.iter().map(|atom| {
-        atom.partial_charge.map(|charge| charge as f32).filter(|charge| charge.is_finite())
-            .ok_or("Coulombic potential requires partial charges for every atom in the object, for example PQR")
-    }).collect::<Result<Vec<_>, _>>()?;
-    let values = ramp.values.map(|value| value as f32);
-    if charges.len() != count
-        || !(values.into_iter().all(f32::is_finite)
-            && values[0] < values[1]
-            && values[1] < values[2])
+    if let Some(record) = input.structure.record()
+        && record
+            .atoms
+            .iter()
+            .any(|atom| atom.partial_charge.is_some())
     {
-        return Err("Coulombic input does not match the atoms or GPU ramp range".into());
+        let charges: Option<Vec<_>> = record
+            .atoms
+            .iter()
+            .map(|atom| {
+                atom.partial_charge
+                    .map(|charge| charge as f32)
+                    .filter(|charge| charge.is_finite())
+            })
+            .collect();
+        let charges = charges
+            .filter(|charges| charges.len() == count)
+            .ok_or("Coulombic requires a complete set of imported partial charges; use PQR")?;
+        return Ok((charges, "using imported partial charges".into()));
     }
-    Ok(SurfacePotential {
+    let (charges, assigned) = template_charges(&input.structure);
+    if assigned == 0 {
+        return Err(
+            "Coulombic needs a supported protein or imported partial charges (such as PQR)".into(),
+        );
+    }
+    Ok((
         charges,
-        mask: input.selected.clone(),
-        values,
-        colors: ramp.colors,
-    })
+        format!(
+            "using ff14SB template charges for {assigned}/{count} atoms; unsupported atoms contribute no charge"
+        ),
+    ))
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "GPU ramp uses finite f32 values"
+)]
+fn surface_field(
+    input: &Input,
+    field: Property,
+    ramp: Ramp,
+    cancel: &Cancellation,
+) -> Result<(SurfaceField, Option<String>), String> {
+    let values = ramp.values.map(|value| value as f32);
+    if !SurfaceField::valid_stops(values) {
+        return Err("surface field thresholds must remain distinct and finite on the GPU".into());
+    }
+    let (source, note) = if field == Property::Coulombic {
+        let (charges, note) = coulombic_charges(input)?;
+        (
+            SurfaceFieldSource::Coulombic(charges),
+            Some(format!("{}: {note}", input.molecule.name)),
+        )
+    } else {
+        let method = match field {
+            Property::Mlp => SpatialField::Mlp,
+            Property::AromaticFaceEdge => SpatialField::AromaticFaceEdge,
+            Property::IonizableSurface => SpatialField::IonizableSurface,
+            Property::SurfaceSasa => SpatialField::SurfaceSasa,
+            _ => return Err("expected a spatial surface field".into()),
+        };
+        (method.prepare(&input.molecule, cancel)?, None)
+    };
+    Ok((
+        SurfaceField {
+            source,
+            mask: input.selected.clone(),
+            values,
+            colors: ramp.colors,
+        },
+        note,
+    ))
 }
 
 fn evaluate(
@@ -249,49 +313,53 @@ fn evaluate(
         cancel.check()?;
         let mut backbone = BTreeMap::new();
         let mut potential = None;
-        let colors: Updates = if let Some((Property::Coulombic, ramp)) = assignment {
-            potential = Some(surface_potential(&input, ramp)?);
-            Vec::new()
-        } else if let Some((field, ramp)) = assignment {
-            let values =
-                field.values(&input.molecule, &input.structure, &input.selected, cancel)?;
-            if scope == Scope::All {
-                let mut averages = BTreeMap::<ResidueKey, (f64, u32)>::new();
-                for (atom, &value) in input.molecule.atoms.iter().zip(&values) {
-                    if let Some(value) = value {
-                        let (sum, count) = averages.entry(atom.residue_key).or_default();
-                        *sum += value;
-                        *count += 1;
+        let mut charge_note = None;
+        let colors: Updates =
+            if let Some((field, ramp)) = assignment.filter(|(field, _)| field.surface_only()) {
+                let (field, note) = surface_field(&input, field, ramp, cancel)?;
+                potential = Some(field);
+                charge_note = note;
+                Vec::new()
+            } else if let Some((field, ramp)) = assignment {
+                let values =
+                    field.values(&input.molecule, &input.structure, &input.selected, cancel)?;
+                if scope == Scope::All {
+                    let mut averages = BTreeMap::<ResidueKey, (f64, u32)>::new();
+                    for (atom, &value) in input.molecule.atoms.iter().zip(&values) {
+                        if let Some(value) = value {
+                            let (sum, count) = averages.entry(atom.residue_key).or_default();
+                            *sum += value;
+                            *count += 1;
+                        }
                     }
+                    backbone.extend(averages.into_iter().map(|(residue, (sum, count))| {
+                        (residue, Some(ramp.color(sum / f64::from(count))))
+                    }));
                 }
-                backbone.extend(averages.into_iter().map(|(residue, (sum, count))| {
-                    (residue, Some(ramp.color(sum / f64::from(count))))
-                }));
-            }
-            values
-                .into_iter()
-                .enumerate()
-                .filter_map(|(slot, value)| value.map(|value| (slot, Some(ramp.color(value)))))
-                .collect()
-        } else {
-            if scope == Scope::All {
-                backbone.extend(
-                    input
-                        .molecule
-                        .atoms
-                        .iter()
-                        .zip(&input.selected)
-                        .filter(|(_, included)| **included)
-                        .map(|(atom, _)| (atom.residue_key, None)),
-                );
-            }
-            input
-                .selected
-                .into_iter()
-                .enumerate()
-                .filter_map(|(slot, selected)| selected.then_some((slot, None)))
-                .collect()
-        };
+                values
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(slot, value)| value.map(|value| (slot, Some(ramp.color(value)))))
+                    .collect()
+            } else {
+                if scope == Scope::All {
+                    backbone.extend(
+                        input
+                            .molecule
+                            .atoms
+                            .iter()
+                            .zip(&input.selected)
+                            .filter(|(_, included)| **included)
+                            .map(|(atom, _)| (atom.residue_key, None)),
+                    );
+                }
+                input
+                    .selected
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(slot, selected)| selected.then_some((slot, None)))
+                    .collect()
+            };
         if !colors.is_empty() || potential.is_some() {
             result.push(ResultRow {
                 node: input.node,
@@ -301,10 +369,14 @@ fn evaluate(
                 colors,
                 backbone,
                 potential,
+                charge_note,
             });
         }
     }
     if result.is_empty() {
+        if assignment.is_some_and(|(field, _)| field == Property::FormalCharge) {
+            return Err("No explicit formal charges in the target. Use color_property surface coulombic for an electrostatic surface.".into());
+        }
         return Err("no values for this property on the target atoms".into());
     }
     Ok(result)
@@ -372,7 +444,7 @@ impl AxmolApp {
         }
         if command
             .assignment
-            .is_some_and(|(field, _)| field == Property::Sasa)
+            .is_some_and(|(field, _)| matches!(field, Property::Sasa | Property::SurfaceSasa))
         {
             let assignment = command.assignment;
             let scope = command.scope;
@@ -444,6 +516,7 @@ impl AxmolApp {
         }
         let mut patch = ScenePatch::default();
         let mut count = 0;
+        let mut charge_notes = Vec::new();
         for row in results {
             let view = find_object_view(
                 &mut self.loaded,
@@ -455,17 +528,18 @@ impl AxmolApp {
             )
             .ok_or("property color target was removed")?;
             let previous = view.molecule.property_colors.clone();
-            let potential = view.molecule.surface_potential.clone();
+            charge_notes.extend(row.charge_note);
+            let potential = view.molecule.surface_field.clone();
             count += row.colors.len();
             if let Some(next) = row.potential {
                 count += next.mask.iter().filter(|&&selected| selected).count();
-                view.molecule.surface_potential = Some(next);
-            } else if let Some(current) = &mut view.molecule.surface_potential {
+                view.molecule.surface_field = Some(next);
+            } else if let Some(current) = &mut view.molecule.surface_field {
                 for &(slot, _) in &row.colors {
                     current.mask[slot] = false;
                 }
                 if !current.mask.contains(&true) {
-                    view.molecule.surface_potential = None;
+                    view.molecule.surface_field = None;
                 }
             }
             let property_colors = &mut view.molecule.property_colors;
@@ -499,6 +573,9 @@ impl AxmolApp {
         self.record_scene_patch(patch);
         self.invalidate_geometry();
         self.say(format!("updated {} colors on {count} atoms", scope.name()));
+        for note in charge_notes {
+            self.say(note);
+        }
         Ok(())
     }
 }
@@ -544,7 +621,10 @@ impl AxmolApp {
                 values: [0.0; 3],
                 colors: [[0; 3]; 3],
             };
-            draft.select_field(Property::Hydrophobicity);
+            draft.select_field(match scope {
+                Scope::Surface => Property::Mlp,
+                Scope::All => Property::Hydrophobicity,
+            });
             self.object_panel.property_edit = Some(draft);
         }
     }
@@ -565,16 +645,21 @@ impl AxmolApp {
                     ui.selectable_value(&mut draft.scope, Scope::Surface, "Surface only");
                     ui.selectable_value(&mut draft.scope, Scope::All, "All representations");
                 });
-                if draft.scope == Scope::All && draft.field == Property::Coulombic {
-                    draft.select_field(Property::PartialCharge);
+                if draft.scope == Scope::All && draft.field.surface_only() {
+                    draft.select_field(match draft.field {
+                        Property::Mlp => Property::Hydrophobicity,
+                        Property::AromaticFaceEdge => Property::Aromaticity,
+                        _ => Property::PartialCharge,
+                    });
                 }
                 let scope = draft.scope;
                 egui::ComboBox::from_id_salt("property")
                     .selected_text(draft.field.label())
                     .show_ui(ui, |ui| {
-                        for field in Property::ALL.into_iter().filter(|&field| {
-                            scope == Scope::Surface || field != Property::Coulombic
-                        }) {
+                        for field in Property::ALL
+                            .into_iter()
+                            .filter(|&field| field.surface_only() == (scope == Scope::Surface))
+                        {
                             if ui
                                 .selectable_label(draft.field == field, field.label())
                                 .clicked()
@@ -595,7 +680,12 @@ impl AxmolApp {
                         }
                     }
                 });
-                for (index, label) in ["Low", "Middle", "High"].into_iter().enumerate() {
+                let stops = if draft.field == Property::AromaticFaceEdge {
+                    ["Edge", "Neutral", "Face"]
+                } else {
+                    ["Low", "Middle", "High"]
+                };
+                for (index, label) in stops.into_iter().enumerate() {
                     ui.horizontal(|ui| {
                         ui.label(label);
                         ui.add(egui::DragValue::new(&mut draft.values[index]).speed(0.05));

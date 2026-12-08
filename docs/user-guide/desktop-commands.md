@@ -698,7 +698,7 @@ AXMOL_CCD_DIR="$HOME/ccd" cargo run -p axmol-app --bin axmol-desktop-app -- --op
 
 ### 按分子属性着色
 
-打开对象、组或选区行的 **C** 菜单。**Surface → Color by property…** 只更新分子表面颜色。**Color all representations by property…** 同时更新表面、球棒、球体、线框、Cartoon、Ribbon 和 Putty。连续量在低、中、高三个节点各配置一个数值和颜色，区间内分段插值。**Presets** 可恢复属性默认范围，或选用疏水性蓝白橙、电荷红白蓝、芳香紫色和 SASA 顺序配色。**Clear property color** 移除所选范围内的属性着色。普通颜色作为未覆盖区域的底色。
+打开对象、组或选区行的 **C** 菜单。**Surface → Color by property…** 提供五种连续表面渐变，默认选择蛋白 MLP。**Color all representations by property…** 提供原子和残基属性，可同时更新表面、球棒、球体、线框、Cartoon、Ribbon 和 Putty。低、中、高三个节点各配置一个数值和颜色，区间内分段插值。**Presets** 可恢复属性默认范围或切换配色。**Clear property color** 移除所选范围内的属性着色。普通颜色作为未覆盖区域的底色。
 
 | 字段 | 取值规则 |
 | --- | --- |
@@ -706,14 +706,22 @@ AXMOL_CCD_DIR="$HOME/ccd" cargo run -p axmol-app --bin axmol-desktop-app -- --op
 | `partial_charge`、`formal_charge` | 读取输入文件记录的原子部分电荷或形式电荷，单位 e。缺失值沿用当前颜色。 |
 | `residue_charge` | 标准蛋白侧链的名义电荷，ASP／GLU 为 −1，ARG／LYS 和明确质子化的 HIP 为 +1。 |
 | `hydrophobicity` | 按氨基酸残基应用 Kyte–Doolittle 值，缺少标准残基定义的位置沿用当前颜色。 |
+| `mlp` | 仅 Surface。将同一对象内有系数的蛋白重原子对表面顶点的亲脂贡献按距离累加，默认 −20／0／+20，蓝／白／橙。 |
+| `aromatic_face_edge` | 仅 Surface。平滑混合附近芳香环的方向贡献，默认蓝色表示环平面边缘，橙色表示环的正面和背面，灰色表示过渡与远离环的位置。 |
 | `ionizability` | 标准蛋白侧链的酸性或碱性位点，值为 −1、0 或 +1。 |
+| `ionizable_surface` | 仅 Surface。混合表面附近酸性和碱性位点的距离权重，默认红／白／蓝。 |
 | `sasa` | 当前帧的原子可及面积，单位 Å²。1.4 Å 探针、每原子 960 点，同一对象所有存在且半径有效的原子参与遮挡，选区控制上色范围。后台计算完成后一次应用，`jobs cancel` 可取消。再次应用可按新帧重算。 |
-| `coulombic` | 仅 Surface。使用 PQR 等文件中导入的部分电荷，在表面顶点计算距离依赖介电的电势。SES 沿法向外移 1.4 Å，其他表面在绘制位置取值。每个对象最多 8192 个带部分电荷的原子。默认 −10／0／+10 kcal/(mol·e)。 |
+| `surface_sasa` | 仅 Surface。以原子 SASA 为样本，在表面混合附近原子的值，单位 Å²。再次应用可针对新帧计算面积。 |
+| `coulombic` | 仅 Surface。优先使用 PQR 等文件中导入的完整部分电荷，其余支持的蛋白可用 ff14SB 模板赋值。在表面顶点计算距离依赖介电的电势。SES 沿法向外移 1.4 Å，其他表面在绘制位置取值。默认 −10／0／+10 kcal/(mol·e)。 |
 
-Cartoon、Ribbon 和 Putty 将同一残基所选的有效原子值先求平均，再映射颜色。静态属性着色可随 1.35 会话保存。电势使用保存的电荷、范围和当前坐标绘制。可用 `undo` 撤销上一次着色。将以下命令中的 `active` 改为 `sele`、对象名或 `#ID` 可以指定作用域。
+Cartoon、Ribbon 和 Putty 将同一残基所选的有效原子值先求平均，再映射颜色。静态属性和 Coulombic 可随 1.35 会话保存，其他表面渐变使用 1.36。Surface 的采样位置跟随当前坐标，局部 SASA 使用应用时的原子面积。选区控制着色范围。每个对象一次使用一种表面渐变。可用 `undo` 撤销上一次着色。将以下命令中的 `active` 改为 `sele`、对象名或 `#ID` 可以指定作用域。
 
 ```text
 color_property surface hydrophobicity -4.5 0 4.5 #2563A6 #F5F5F5 #AA581F, active
+color_property surface mlp, active
+color_property surface aromatic_face_edge, active
+color_property surface ionizable_surface, active
+color_property surface surface_sasa, active
 color_property all sasa, active
 color_property surface coulombic, active
 ```

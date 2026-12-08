@@ -118,10 +118,13 @@ struct View {
 struct SurfaceParameters {
     pick_base: u32,
     opacity: f32,
-    charge_count: u32,
-    padding: u32,
-    potential_range_offset: [f32; 4],
-    potential_colors: [[f32; 4]; 3],
+    material_count: u32,
+    field_count: u32,
+    field_kind: u32,
+    geometry_stride: u32,
+    padding: [u32; 2],
+    field_range_offset: [f32; 4],
+    field_colors: [[f32; 4]; 3],
 }
 
 #[derive(Clone, Copy)]
@@ -134,8 +137,15 @@ pub struct SurfaceDrawOptions {
 struct SurfaceDraw {
     geometry: surface::SurfaceRenderer,
     material: Option<(wgpu::Buffer, wgpu::BindGroup)>,
+    field: Option<SurfaceScalarCache>,
     mode: SurfaceDrawMode,
     opacity: f32,
+}
+
+struct SurfaceScalarCache {
+    signature: u64,
+    samples: Option<wgpu::Buffer>,
+    dirty: bool,
 }
 
 impl SurfaceDraw {
@@ -425,6 +435,8 @@ pub struct Renderer {
     transparency_pipelines: Option<TransparencyPipelines>,
     transparency_issue: Option<String>,
     surface_material_layout: wgpu::BindGroupLayout,
+    surface_scalar_pipeline: wgpu::ComputePipeline,
+    empty_surface_scalars: wgpu::Buffer,
     surface_template: surface::SurfaceRenderer,
     surfaces: BTreeMap<u32, SurfaceDraw>,
     volume: Option<surface::SurfaceRenderer>,
@@ -519,6 +531,15 @@ impl Renderer {
             surface_material_layout,
             surface_wireframe_pick_pipeline,
         ) = create_surface_pipelines(device, &shader, &view_layout);
+        let surface_scalar_pipeline =
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("AXMol surface coloring"),
+                layout: None,
+                module: &shader,
+                entry_point: Some("sample_surface_colors"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                cache: None,
+            });
         let transparency_features = adapter.get_texture_format_features(OIT);
         let transparency_supported = transparency_features.allowed_usages.contains(
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
@@ -572,6 +593,8 @@ impl Renderer {
             transparency_pipelines,
             transparency_issue: None,
             surface_material_layout,
+            surface_scalar_pipeline,
+            empty_surface_scalars: surface_scalar_buffer(device, 4),
             surface_template: surface::SurfaceRenderer::new(device),
             surfaces: BTreeMap::new(),
             volume: None,
@@ -702,6 +725,7 @@ impl Renderer {
         self.surfaces.entry(id).or_insert_with(|| SurfaceDraw {
             geometry: self.surface_template.fresh(),
             material: None,
+            field: None,
             mode: SurfaceDrawMode::Solid,
             opacity: 1.0,
         })
@@ -713,7 +737,12 @@ impl Renderer {
         id: u32,
         prepared: &PreparedSurface,
     ) -> Result<(), SurfaceError> {
-        self.surface(id).geometry.prepare(device, prepared)
+        let draw = self.surface(id);
+        draw.geometry.prepare(device, prepared)?;
+        if let Some(field) = &mut draw.field {
+            field.dirty = true;
+        }
+        Ok(())
     }
 
     pub fn clear_surface(&mut self, id: u32) {
@@ -734,9 +763,12 @@ impl Renderer {
         id: u32,
         prepared: &PreparedSurfaceDots,
     ) -> Result<(), String> {
-        self.surface(id)
-            .geometry
-            .upload_dots(device, Some(prepared))
+        let draw = self.surface(id);
+        draw.geometry.upload_dots(device, Some(prepared))?;
+        if let Some(field) = &mut draw.field {
+            field.dirty = true;
+        }
+        Ok(())
     }
 
     pub fn upload_volume(
@@ -753,6 +785,7 @@ impl Renderer {
                     device,
                     &self.surface_material_layout,
                     SURFACE_MIN_MATERIAL_BYTES,
+                    &self.empty_surface_scalars,
                 );
                 drop(buffer);
                 group
@@ -803,28 +836,63 @@ impl Renderer {
             opacity: style.surface_opacity,
             ..SurfaceParameters::zeroed()
         };
-        if let Some(potential) = &molecule.surface_potential {
-            params.charge_count =
-                u32::try_from(potential.charges.len()).map_err(|e| e.to_string())?;
-            let [low, mid, high] = potential.values;
-            let offset = if style.surface_kind == crate::surface::SurfaceKind::Ses {
-                style.surface_kind.probe_radius()
+        if let Some(field) = &molecule.surface_field {
+            use crate::representation::surface_fields::{SurfaceFieldSource, ring_plane};
+
+            let material_count = materials.len();
+            params.material_count = u32::try_from(material_count).map_err(|e| e.to_string())?;
+            params.geometry_stride = if style.surface_draw_mode == SurfaceDrawMode::Dots {
+                u32::try_from(size_of::<surface::SurfaceDotVertex>() / 4).unwrap()
             } else {
-                0.0
+                u32::try_from(size_of::<surface::SurfaceVertex>() / 4).unwrap()
             };
-            params.potential_range_offset = [low, mid, high, offset];
-            params.potential_colors = potential
-                .colors
-                .map(|[red, green, blue]| [red, green, blue, 1.0]);
-            for (material, &selected) in materials.iter_mut().zip(&potential.mask) {
+            let [low, mid, high] = field.values;
+            params.field_range_offset = [low, mid, high, 0.0];
+            params.field_colors = field.colors.map(|color| vec4(color, 1.0));
+            for (material, &selected) in materials.iter_mut().zip(&field.mask) {
                 material[3] = f32::from(u8::from(selected));
             }
-            materials.extend(molecule.atoms.iter().zip(&potential.charges).map(
-                |(atom, &charge)| {
-                    let [x, y, z] = atom.pos;
-                    [x, y, z, if atom.present { charge } else { 0.0 }]
-                },
-            ));
+            let count = match &field.source {
+                SurfaceFieldSource::Coulombic(charges) => {
+                    params.field_kind = 1;
+                    if style.surface_kind == crate::surface::SurfaceKind::Ses {
+                        params.field_range_offset[3] = style.surface_kind.probe_radius();
+                    }
+                    materials.extend(
+                        molecule
+                            .atoms
+                            .iter()
+                            .zip(charges)
+                            .filter(|(atom, _)| atom.present)
+                            .map(|(atom, &value)| vec4(atom.pos, value)),
+                    );
+                    materials.len() - material_count
+                }
+                SurfaceFieldSource::Mlp(atoms)
+                | SurfaceFieldSource::IonizableSurface(atoms)
+                | SurfaceFieldSource::SurfaceSasa(atoms) => {
+                    params.field_kind = match field.source {
+                        SurfaceFieldSource::Mlp(_) => 2,
+                        SurfaceFieldSource::IonizableSurface(_) => 4,
+                        _ => 5,
+                    };
+                    materials.extend(atoms.iter().filter_map(|&(slot, coefficient)| {
+                        let atom = &molecule.atoms[slot];
+                        atom.present.then(|| vec4(atom.pos, coefficient))
+                    }));
+                    materials.len() - material_count
+                }
+                SurfaceFieldSource::AromaticFaceEdge(rings) => {
+                    params.field_kind = 3;
+                    for ring in rings {
+                        if let Some((center, normal)) = ring_plane(ring, &molecule.atoms) {
+                            materials.extend([vec4(center, 0.0), vec4(normal, 0.0)]);
+                        }
+                    }
+                    (materials.len() - material_count) / 2
+                }
+            };
+            params.field_count = u32::try_from(count).map_err(|e| e.to_string())?;
         }
         self.write_surface_materials(
             device,
@@ -856,6 +924,26 @@ impl Renderer {
         {
             return Err(format!("surface materials need {size} GPU bytes"));
         }
+        let reset_binding = if params.field_count == 0 {
+            draw.field.take().is_some()
+        } else {
+            let signature = surface_field_signature(params, colors);
+            let field = draw.field.get_or_insert(SurfaceScalarCache {
+                signature,
+                samples: None,
+                dirty: true,
+            });
+            if field.signature != signature {
+                field.signature = signature;
+                field.dirty = true;
+            }
+            false
+        };
+        let scalars = draw
+            .field
+            .as_ref()
+            .and_then(|field| field.samples.as_ref())
+            .unwrap_or(&self.empty_surface_scalars);
         if draw
             .material
             .as_ref()
@@ -865,7 +953,10 @@ impl Renderer {
                 device,
                 &self.surface_material_layout,
                 size,
+                scalars,
             ));
+        } else if reset_binding && let Some((buffer, group)) = draw.material.as_mut() {
+            *group = surface_material_group(device, &self.surface_material_layout, buffer, scalars);
         }
         let (buffer, _) = draw.material.as_ref().expect("surface materials allocated");
         queue.write_buffer(buffer, 0, bytemuck::bytes_of(&params));
@@ -895,10 +986,14 @@ impl Renderer {
         queue: &wgpu::Queue,
         id: u32,
     ) -> Option<Result<SurfaceProgress, SurfaceError>> {
-        self.surfaces
-            .get_mut(&id)?
-            .geometry
-            .poll_status(device, queue)
+        let draw = self.surfaces.get_mut(&id)?;
+        let status = draw.geometry.poll_status(device, queue);
+        if matches!(status, Some(Ok(SurfaceProgress::Resized)))
+            && let Some(field) = &mut draw.field
+        {
+            field.dirty = true;
+        }
+        status
     }
 
     pub fn take_render_issue(
@@ -1014,6 +1109,13 @@ impl Renderer {
     ) {
         for draw in self.surfaces.values_mut() {
             draw.geometry.encode_compute(encoder);
+            encode_surface_scalars(
+                device,
+                encoder,
+                &self.surface_scalar_pipeline,
+                &self.surface_material_layout,
+                draw,
+            );
         }
         if let Some(volume) = &mut self.volume {
             volume.encode_compute(encoder);
@@ -1376,6 +1478,7 @@ fn surface_material_binding(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     size: u64,
+    scalars: &wgpu::Buffer,
 ) -> (wgpu::Buffer, wgpu::BindGroup) {
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("AXMol surface atom materials"),
@@ -1383,15 +1486,127 @@ fn surface_material_binding(
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
-    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+    let group = surface_material_group(device, layout, &buffer, scalars);
+    (buffer, group)
+}
+
+fn surface_material_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    materials: &wgpu::Buffer,
+    scalars: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("AXMol surface atom materials"),
         layout,
-        entries: &[wgpu::BindGroupEntry {
-            binding: 0,
-            resource: buffer.as_entire_binding(),
-        }],
+        entries: &[
+            surface_buffer_entry(0, materials),
+            surface_buffer_entry(1, scalars),
+        ],
+    })
+}
+
+fn surface_buffer_entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
+    wgpu::BindGroupEntry {
+        binding,
+        resource: buffer.as_entire_binding(),
+    }
+}
+
+fn surface_scalar_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("AXMol cached surface scalars"),
+        size,
+        usage: wgpu::BufferUsages::STORAGE,
+        mapped_at_creation: false,
+    })
+}
+
+fn surface_field_signature(params: SurfaceParameters, materials: &[[f32; 4]]) -> u64 {
+    use std::hash::{Hash, Hasher};
+
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    params.field_kind.hash(&mut hash);
+    params.field_count.hash(&mut hash);
+    params.geometry_stride.hash(&mut hash);
+    params.field_range_offset[3].to_bits().hash(&mut hash);
+    let contributors = &materials[params.material_count as usize..];
+    bytemuck::cast_slice::<_, u8>(contributors).hash(&mut hash);
+    hash.finish()
+}
+
+fn encode_surface_scalars(
+    device: &wgpu::Device,
+    encoder: &mut wgpu::CommandEncoder,
+    pipeline: &wgpu::ComputePipeline,
+    material_layout: &wgpu::BindGroupLayout,
+    draw: &mut SurfaceDraw,
+) {
+    const WORKGROUP_SIZE: u64 = 128;
+    let Some(cache) = draw.field.as_mut().filter(|cache| cache.dirty) else {
+        return;
+    };
+    let Some((materials, group)) = &mut draw.material else {
+        return;
+    };
+    let geometry = if draw.mode == SurfaceDrawMode::Dots {
+        draw.geometry
+            .dot_buffer()
+            .map(|(buffer, count)| (buffer, buffer, u64::from(count)))
+    } else {
+        draw.geometry.draw_buffers().map(|(vertices, control)| {
+            (
+                vertices,
+                control,
+                vertices.size() / size_of::<surface::SurfaceVertex>() as u64,
+            )
+        })
+    };
+    let Some((geometry, control, capacity)) = geometry else {
+        return;
+    };
+    let bytes = capacity * size_of::<f32>() as u64;
+    if cache
+        .samples
+        .as_ref()
+        .is_none_or(|buffer| buffer.size() < bytes)
+    {
+        let scalars = surface_scalar_buffer(device, bytes);
+        *group = surface_material_group(device, material_layout, materials, &scalars);
+        cache.samples = Some(scalars);
+    }
+    let scalars = cache
+        .samples
+        .as_ref()
+        .expect("surface scalar buffer allocated");
+    let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("AXMol surface color samples"),
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[
+            surface_buffer_entry(1, geometry),
+            surface_buffer_entry(2, control),
+            surface_buffer_entry(3, scalars),
+        ],
     });
-    (buffer, group)
+    let inputs = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("AXMol surface color contributors"),
+        layout: &pipeline.get_bind_group_layout(1),
+        entries: &[surface_buffer_entry(0, materials)],
+    });
+    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+        label: Some("AXMol sample surface colors"),
+        timestamp_writes: None,
+    });
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, &bindings, &[]);
+    pass.set_bind_group(1, &inputs, &[]);
+    // The 128 MiB geometry budget bounds this below 65535 workgroups.
+    pass.dispatch_workgroups(
+        u32::try_from(capacity.div_ceil(WORKGROUP_SIZE)).unwrap(),
+        1,
+        1,
+    );
+    cache.dirty = false;
 }
 
 fn encode_surface(
@@ -1428,6 +1643,34 @@ fn encode_surface(
     }
 }
 
+fn surface_material_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("AXMol surface material layout"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: wgpu::BufferSize::new(SURFACE_MIN_MATERIAL_BYTES),
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: wgpu::BufferSize::new(size_of::<f32>() as u64),
+                },
+                count: None,
+            },
+        ],
+    })
+}
+
 fn create_surface_pipelines(
     device: &wgpu::Device,
     shader: &wgpu::ShaderModule,
@@ -1441,19 +1684,7 @@ fn create_surface_pipelines(
     wgpu::BindGroupLayout,
     wgpu::RenderPipeline,
 ) {
-    let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("AXMol surface material layout"),
-        entries: &[wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Storage { read_only: true },
-                has_dynamic_offset: false,
-                min_binding_size: wgpu::BufferSize::new(SURFACE_MIN_MATERIAL_BYTES),
-            },
-            count: None,
-        }],
-    });
+    let material_layout = surface_material_layout(device);
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("AXMol molecular surface layout"),
         bind_group_layouts: &[Some(view_layout), Some(&material_layout)],

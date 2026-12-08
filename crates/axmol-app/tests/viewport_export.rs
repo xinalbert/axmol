@@ -2530,6 +2530,146 @@ fn desktop_retries_large_surfaces_before_exporting_the_first_png() {
 
 #[test]
 #[ignore = "opens a native desktop window"]
+fn desktop_spatial_surface_fields_recolor_and_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../axmol-io/tests/fixtures/rcsb/1crn.pdb");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command.current_dir(dir.path()).arg("--open").arg(fixture);
+    for line in [
+        "hide everything",
+        "show surface",
+        "color_property surface hydrophobicity",
+        "save kd.png",
+        "color_property surface mlp",
+        "save mlp.png",
+        "save_session mlp.axmol",
+        "color_property surface aromatic_face_edge",
+        "save aromatic.png",
+        "save_session aromatic.axmol",
+        "undo",
+        "save undo.png",
+        "open_session mlp.axmol",
+        "save mlp-reopened.png",
+        "open_session aromatic.axmol",
+        "save aromatic-reopened.png",
+        "color_property surface coulombic",
+        "save charge.png",
+        "color_property surface ionizable_surface",
+        "save ionizability.png",
+        "color_property surface surface_sasa",
+        "save sasa.png",
+        "save_session sasa.axmol",
+        "open_session sasa.axmol",
+        "save sasa-reopened.png",
+        "surface_display wireframe",
+        "save wireframe-sasa.png",
+        "surface_display dots",
+        "save dots-sasa.png",
+        "color_property surface mlp",
+        "save dots-mlp.png",
+    ] {
+        command.args(["--run", line]);
+    }
+    command.args(["--screenshot", "window.png"]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    assert!(log.contains("using ff14SB template charges"), "{log}");
+    let read = |name| Image::read(&dir.path().join(name));
+    let kd = read("kd.png");
+    let mlp = read("mlp.png");
+    let aromatic = read("aromatic.png");
+    assert_ne!(kd.rgba, mlp.rgba);
+    assert_ne!(mlp.rgba, aromatic.rgba);
+    for (first, second) in [(0, 2), (2, 0)] {
+        assert!(
+            aromatic
+                .rgba
+                .chunks_exact(4)
+                .any(|pixel| { pixel[3] > 0 && pixel[first].saturating_sub(pixel[second]) > 30 })
+        );
+    }
+    for image in [&mlp, &aromatic] {
+        assert!(
+            kd.rgba
+                .iter()
+                .skip(3)
+                .step_by(4)
+                .eq(image.rgba.iter().skip(3).step_by(4))
+        );
+    }
+    assert_eq!(mlp.rgba, read("undo.png").rgba);
+    assert_eq!(mlp.rgba, read("mlp-reopened.png").rgba);
+    assert_eq!(aromatic.rgba, read("aromatic-reopened.png").rgba);
+    for file in ["charge.png", "ionizability.png", "sasa.png"] {
+        let image = read(file);
+        assert_ne!(kd.rgba, image.rgba);
+        assert!(
+            kd.rgba
+                .iter()
+                .skip(3)
+                .step_by(4)
+                .eq(image.rgba.iter().skip(3).step_by(4))
+        );
+    }
+    assert_eq!(read("sasa.png").rgba, read("sasa-reopened.png").rgba);
+    let wireframe = read("wireframe-sasa.png");
+    let dots = read("dots-sasa.png");
+    let mlp_dots = read("dots-mlp.png");
+    assert!(wireframe.rgba.chunks_exact(4).any(|pixel| pixel[3] > 0));
+    assert!(dots.rgba.chunks_exact(4).any(|pixel| pixel[3] > 0));
+    assert_ne!(dots.rgba, mlp_dots.rgba);
+    assert!(
+        dots.rgba
+            .iter()
+            .skip(3)
+            .step_by(4)
+            .eq(mlp_dots.rgba.iter().skip(3).step_by(4))
+    );
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_surface_color_follows_trajectory_coordinates() {
+    let dir = tempfile::tempdir().unwrap();
+    write_crambin_trajectory(&dir.path().join("frames.pdb"), |residue| {
+        if residue >= 23 { 4.0 } else { 0.0 }
+    });
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command
+        .current_dir(dir.path())
+        .args(["--open", "frames.pdb"]);
+    for line in [
+        "hide everything",
+        "show surface",
+        "color_property surface mlp",
+        "save first.png --width 640 --height 480",
+        "frame 2",
+        "save second.png --width 640 --height 480",
+        "color_property surface mlp",
+        "save second-reapplied.png --width 640 --height 480",
+        "frame 1",
+        "save first-restored.png --width 640 --height 480",
+    ] {
+        command.args(["--run", line]);
+    }
+    command.args(["--screenshot", "window.png"]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    let read = |name| Image::read(&dir.path().join(name)).rgba;
+    let first = read("first.png");
+    let second = read("second.png");
+    assert_ne!(first, second);
+    assert_eq!(first, read("first-restored.png"));
+    assert_eq!(second, read("second-reapplied.png"));
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
 fn desktop_renders_and_exports_sas_and_ses_surfaces() {
     let dir = tempfile::tempdir().unwrap();
     let fixture =

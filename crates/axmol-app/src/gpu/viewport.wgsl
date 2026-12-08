@@ -437,37 +437,138 @@ fn vs_sweep(sweep: Sweep, @builtin(vertex_index) vertex: u32) -> TriangleFragmen
 struct SurfaceMaterials {
     pick_base: u32,
     opacity: f32,
-    charge_count: u32,
-    padding: u32,
-    potential_range_offset: vec4f,
-    potential_colors: array<vec4f, 3>,
+    material_count: u32,
+    field_count: u32,
+    field_kind: u32,
+    geometry_stride: u32,
+    pad1: u32,
+    pad2: u32,
+    field_range_offset: vec4f,
+    field_colors: array<vec4f, 3>,
     colors: array<vec4f>,
 }
 
 @group(1) @binding(0)
 var<storage, read> surface_materials: SurfaceMaterials;
+@group(1) @binding(1)
+var<storage, read> surface_scalars: array<f32>;
 
-fn surface_color(owner: u32, position: vec3f, normal: vec3f) -> vec3f {
-    let material = surface_materials.colors[owner];
-    let count = surface_materials.charge_count;
-    if count == 0u || material.w == 0.0 {
-        return material.rgb;
-    }
-    let range = surface_materials.potential_range_offset;
-    let point = position + range.w * normal;
+@group(0) @binding(1) var<storage, read> scalar_geometry: array<u32>;
+@group(0) @binding(2) var<storage, read> scalar_draw_control: array<u32>;
+@group(0) @binding(3) var<storage, read_write> scalar_output: array<f32>;
+
+fn coulombic_field(point: vec3f) -> f32 {
     var sum = 0.0;
-    for (var index = 0u; index < count; index++) {
-        let atom = surface_materials.colors[count + index];
+    for (var index = 0u; index < surface_materials.field_count; index++) {
+        let atom = surface_materials.colors[surface_materials.material_count + index];
         let delta = point - atom.xyz;
         sum += atom.w / max(dot(delta, delta), 1e-6);
     }
     // Distance-dependent dielectric ε = 4r, in kcal/(mol·e).
-    let value = clamp(sum * (331.62 / 4.0), range.x, range.z);
+    return sum * (331.62 / 4.0);
+}
+
+fn lipophilicity_field(point: vec3f) -> f32 {
+    var sum = 0.0;
+    for (var index = 0u; index < surface_materials.field_count; index++) {
+        let atom = surface_materials.colors[surface_materials.material_count + index];
+        let delta = point - atom.xyz;
+        let distance_squared = dot(delta, delta);
+        if distance_squared <= 25.0 {
+            let distance = sqrt(distance_squared);
+            sum += atom.w * exp(-distance) * (1.0 - smoothstep(4.5, 5.0, distance));
+        }
+    }
+    return sum;
+}
+
+fn aromatic_direction(point: vec3f) -> f32 {
+    var sum = 0.0;
+    var total_weight = 0.0;
+    for (var index = 0u; index < surface_materials.field_count; index++) {
+        let start = surface_materials.material_count + 2u * index;
+        let delta = point - surface_materials.colors[start].xyz;
+        let distance_squared = dot(delta, delta);
+        if distance_squared < 25.0 && distance_squared > 1e-8 {
+            let height = dot(delta, surface_materials.colors[start + 1u].xyz);
+            let direction = clamp(2.0 * height * height / distance_squared - 1.0, -1.0, 1.0);
+            let distance = sqrt(distance_squared);
+            let weight = smoothstep(0.0, 0.5, distance) * (1.0 - smoothstep(2.0, 5.0, distance));
+            sum += weight * direction;
+            total_weight += weight;
+        }
+    }
+    return sum / max(total_weight, 1.0);
+}
+
+fn local_surface_field(point: vec3f, exposure: bool) -> f32 {
+    var sum = 0.0;
+    var total_weight = 0.0;
+    for (var index = 0u; index < surface_materials.field_count; index++) {
+        let atom = surface_materials.colors[surface_materials.material_count + index];
+        let delta = point - atom.xyz;
+        let distance_squared = dot(delta, delta);
+        if distance_squared < 25.0 {
+            let distance = sqrt(distance_squared);
+            let weight = 1.0 - smoothstep(1.5, 5.0, distance);
+            sum += weight * atom.w;
+            total_weight += weight;
+        }
+    }
+    if exposure {
+        return sum / max(total_weight, 0.05);
+    }
+    return sum / max(total_weight, 1.0);
+}
+
+fn surface_field_at(position: vec3f, normal: vec3f) -> f32 {
+    switch surface_materials.field_kind {
+        case 1u: { return coulombic_field(position + surface_materials.field_range_offset.w * normal); }
+        case 2u: { return lipophilicity_field(position); }
+        case 3u: { return aromatic_direction(position); }
+        case 4u: { return local_surface_field(position, false); }
+        case 5u: { return local_surface_field(position, true); }
+        default: { return 0.0; }
+    }
+}
+
+@compute @workgroup_size(128)
+fn sample_surface_colors(@builtin(global_invocation_id) invocation: vec3u) {
+    let index = invocation.x;
+    let stride = surface_materials.geometry_stride;
+    let dots = stride == 8u;
+    // Mesh extraction writes the actual vertex count into its indirect draw arguments.
+    let count = select(scalar_draw_control[0], arrayLength(&scalar_geometry) / stride, dots);
+    if index >= count {
+        return;
+    }
+    let start = stride * index;
+    let position = vec3f(
+        bitcast<f32>(scalar_geometry[start]),
+        bitcast<f32>(scalar_geometry[start + 1u]),
+        bitcast<f32>(scalar_geometry[start + 2u]),
+    );
+    var normal = vec3f(0.0);
+    if !dots && surface_materials.field_kind == 1u {
+        let xy = unpack2x16snorm(scalar_geometry[start + 3u]);
+        let z = unpack2x16snorm(scalar_geometry[start + 4u]).x;
+        normal = normalize(vec3f(xy, z));
+    }
+    scalar_output[index] = surface_field_at(position, normal);
+}
+
+fn surface_color(owner: u32, sample_index: u32) -> vec3f {
+    let material = surface_materials.colors[owner];
+    if surface_materials.field_count == 0u || material.w == 0.0 {
+        return material.rgb;
+    }
+    let range = surface_materials.field_range_offset;
+    let value = clamp(surface_scalars[sample_index], range.x, range.z);
     let lower = value <= range.y;
     let start_value = select(range.y, range.x, lower);
     let end_value = select(range.z, range.y, lower);
     let fraction = (0.5 * value - 0.5 * start_value) / (0.5 * end_value - 0.5 * start_value);
-    let colors = surface_materials.potential_colors;
+    let colors = surface_materials.field_colors;
     return mix(select(colors[1].rgb, colors[0].rgb, lower),
         select(colors[2].rgb, colors[1].rgb, lower), fraction);
 }
@@ -484,7 +585,7 @@ fn vs_surface(input: SurfaceVertexInput, @builtin(vertex_index) index: u32) -> T
     if input.owner == 0xffffffffu {
         return triangle_vertex(input.position, input.normal.xyz, vec3f(0.39, 0.73, 0.89), 0xffffffffu);
     }
-    let color = surface_color(input.color_owner, input.position, normalize(input.normal.xyz));
+    let color = surface_color(input.color_owner, index);
     var fragment = triangle_vertex(
         input.position,
         input.normal.xyz,
@@ -637,7 +738,7 @@ fn vs_surface_dot(input: SurfaceDotInput, @builtin(vertex_index) vertex: u32, @b
         vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0),
     );
     let center = to_view(input.center.xyz);
-    let color = surface_color(input.owner, input.center.xyz, vec3f(0.0));
+    let color = surface_color(input.owner, instance);
     let base = triangle_vertex(input.center.xyz, vec3f(0.0, 0.0, -1.0), color, surface_materials.pick_base + input.owner + 1u);
     if center.z <= NEAR {
         return SurfaceDotFragment(vec4f(2.0, 2.0, 0.0, 1.0), corners[vertex % 6u], color, surface_materials.pick_base + input.owner + 1u, instance + 1u, center.z);

@@ -16,7 +16,7 @@
 - **空间场。** 在 Surface 区提供独立的 Coulombic ESP 和蛋白 MLP，明确显示方法、单位、输入和取样面的偏移。部分电荷、形式电荷和残基名义电荷各自命名。ESP 可先支持带已知部分电荷的输入，并记录每份电荷的来源。芳香环方向投影需要定义并验证角度和距离，可用平面环的正上方、侧面和远处作为基准。
 - **色阶与预设。** 连续量使用低、中、高三个显式数值和三个颜色。可先配 ESP 红白蓝、Kyte–Doolittle 蓝白橙、SASA 顺序色阶。酸性／中性／碱性和芳香 Edge／无类别／Face 使用分类色卡。分类规则及判定阈值单独定义。
 - **面积基准。** 用单球、两球相交及包含情况验证面积和遮挡规则。再用 1CRN、一个多链复合物与 FreeSASA 或 ChimeraX 比较，固定原子集合、元素半径、探针、氢原子、配体与水策略，分原子和残基比较误差。已对 256、512 和 960 点做收敛对照。 [Shrake–Rupley 1973](https://doi.org/10.1016/0022-2836(73)90011-9) · [FreeSASA](https://pmc.ncbi.nlm.nih.gov/articles/PMC4776673/)
-- **发布范围。** AXMol 已接入原子与残基三点色阶、Cartoon 残基平均、标准蛋白侧链电离位点及 Surface Coulombic。Coulombic 使用导入部分电荷，每对象的直接求和上限为 8192 个原子。蛋白 MLP、按芳香环方向投影的 Face／Edge，以及 pKa 相关质子化仍列为后续选项。
+- **发布范围。** AXMol 提供原子与残基三点色阶，以及五种连续表面着色。Cartoon 使用残基内有效原子值的平均。pKa 相关质子化列为后续选项。
 
 尚未找到将 Discovery Studio 原生五种表面与 ChimeraX 在相同输入及参数下逐点比较的公开基准。上述方法对照使用各自文档、ChimeraX 固定提交与原始论文。
 
@@ -31,3 +31,23 @@
 | 1TII | 5684 | 26513.775 | 26501.630 | 0.061 | 0.201 |
 
 1CRN 在 256、512、960 点下的原子 MAE 分别为 0.278、0.158、0.103 Å²，1TII 分别为 0.168、0.099、0.061 Å²。首版采用 960 点。在 Metal 上核对了表面疏水性、原子 SASA、Cartoon 及正负电荷 PQR 的 Coulombic 输出。相同取景和几何下重新着色改变 RGB，alpha 逐像素一致。1.35 会话重开后的 Cartoon 与 Coulombic PNG 均逐 RGBA 字节一致。
+
+## 表面空间着色
+
+- **蛋白 MLP。** 使用 Ghose 原子片段系数，氢的贡献合并到重原子。系数对照 ChimeraX 固定提交中的残基和原子名表。HID／HIE／HIP 对应 HIS，CYX 对应 CYS。表面网格顶点直接累加 `100 × fᵢ × exp(−dᵢ)`，距离用 Å，4.5–5 Å 平滑衰减至零。ChimeraX 默认采用 1 Å 网格及插值。默认色阶 −20／0／+20。 [Ghose 等，1998](https://doi.org/10.1021/jp980230o) · [ChimeraX 系数](https://github.com/RBVI/ChimeraX/blob/ce6f2b3fe31388d98a76a9a435da8a91a61179bb/src/bundles/mlp/src/mlp.py) · [ChimeraX 距离加权](https://github.com/RBVI/ChimeraX/blob/ce6f2b3fe31388d98a76a9a435da8a91a61179bb/src/bundles/mlp/_mlp/mlp.cpp)
+- **芳香环 Face／Edge。** 标准芳香蛋白侧链以模板识别，TRP 的两个环各自计算方向。其他分子识别带芳香键的五元或六元无弦环。每帧按环原子的质心和面积法向计算 `2cos²(θ)−1`，θ 为环法向与质心到采样点的夹角。混合 5 Å 内的贡献，权重在 2–5 Å 平滑衰减，并在质心处平滑趋零。方向与距离规则由 AXMol 定义。 [Discovery Studio 公开图例](https://pmc.ncbi.nlm.nih.gov/articles/PMC10951604/pdf/#page=6)
+- **Coulombic 电势。** 有完整导入电荷时直接使用。普通蛋白按 ff14SB 残基和原子名赋值，缺失氢的电荷并入相连的重原子。链首尾使用可用的端基模板，未标记质子化且缺少环氢的 HIS 取 HIE。未匹配原子不贡献电荷，控制台报告覆盖数。 [ChimeraX 电荷赋值](https://github.com/RBVI/ChimeraX/blob/ce6f2b3fe31388d98a76a9a435da8a91a61179bb/src/bundles/coulombic/src/coulombic.py) · [ff14SB 模板](https://github.com/openmm/openmmforcefields/blob/0edd3bb8111b400db01f0a9666091bf8a9247baf/openmmforcefields/ffxml/amber/ff14SB.xml)
+- **电离位点和局部 SASA。** 酸性和碱性位点分别为 −1 和 +1。SASA 的输入是应用时的逐原子面积，单位 Å²。两种方法均在 1.5–5 Å 用平滑衰减权重混合空间邻居。目前各方法的直接计算上限为每对象 8192 个贡献项。
+
+## 表面采样缓存与旋转实测
+
+表面顶点或点样本的标量由 GPU 在模型坐标中计算，缓存每个样本一个 `f32`。旋转、平移、缩放和色阶调整复用标量。几何或贡献项变化时，缓存随当前表面更新。轨迹切帧保留电荷、MLP 系数和芳香环拓扑，用新坐标重新采样当前表面。局部 SASA 沿用应用时的面积样本。
+
+Apple M4 Metal、Rust 1.99、Release、1TII（5684 个原子）、1280 × 720、默认 SES，显示表面并关闭棒。先准备网格，再对每种模式以相同的 24 个相机角度重绘，前 4 帧预热。下表时间包括 CPU 编码、GPU 提交和等待完成，不包含 egui、系统窗口呈现或轨迹切帧。
+
+| 模式 | 改动前 p50／p95（ms） | 缓存后 p50／p95（ms） |
+| --- | --- | --- |
+| MLP | 386.93／395.51 | 3.89／4.40 |
+| 芳香环 Face／Edge | 8.32／8.63 | 3.77／4.61 |
+
+同一条件下，MLP 首次采样与绘制用时 217.39 ms。另用 1CRN 核对五种模式的 720 × 720 PNG。缓存改动前后 alpha 完全一致，四种模式的 RGBA 完全一致，Coulombic 有一个像素相差 1 个 RGB 级。 [旋转基准](../../../crates/axmol-app/src/gpu/tests.rs)

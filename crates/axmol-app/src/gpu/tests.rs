@@ -80,6 +80,78 @@ fn surface_build_benchmark() {
     }
 }
 
+#[test]
+#[ignore = "measures surface camera redraws on a native wgpu adapter"]
+fn surface_color_rotation_benchmark() {
+    use crate::representation::surface_fields::SpatialField;
+    use crate::scene::SurfaceField;
+
+    let (adapter, device, queue) = device();
+    eprintln!("{:?}", adapter.get_info());
+    let mut renderer = Renderer::new(&adapter, &device).unwrap();
+    let mut molecule = molecule(include_str!("../../assets/1tii.pdb"));
+    let style = Style {
+        sticks: false,
+        surface: true,
+        ..Style::default()
+    };
+    let surface = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
+    let mut camera = Camera::default();
+    camera.fit(molecule.radius);
+    let mut targets = Targets::new(&device, [1280, 720]).unwrap();
+    renderer.upload_surface(&device, 0, &surface).unwrap();
+    let mut draw = |renderer: &mut Renderer, camera: &Camera| {
+        let start = Instant::now();
+        renderer
+            .prepare_frame(&queue, &targets, camera, molecule.center, &style, None)
+            .unwrap();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer.encode(&device, &mut encoder, &mut targets, &style, None);
+        queue.submit([encoder.finish()]);
+        wait(&device);
+        start.elapsed().as_secs_f64() * 1_000.0
+    };
+    renderer
+        .upload_object_surface_materials(&device, &queue, 0, 0, &molecule, &style)
+        .unwrap();
+    loop {
+        draw(&mut renderer, &camera);
+        if matches!(
+            renderer.poll_surface(&device, &queue, 0).unwrap().unwrap(),
+            SurfaceProgress::Ready(_)
+        ) {
+            break;
+        }
+    }
+    for field in [SpatialField::Mlp, SpatialField::AromaticFaceEdge] {
+        molecule.surface_field = Some(SurfaceField {
+            source: field
+                .prepare(&molecule, &crate::jobs::Cancellation::default())
+                .unwrap(),
+            mask: vec![true; molecule.atoms.len()],
+            values: [-20.0, 0.0, 20.0],
+            colors: [[0.02, 0.12, 0.45], [0.9; 3], [0.4, 0.10, 0.02]],
+        });
+        renderer
+            .upload_object_surface_materials(&device, &queue, 0, 0, &molecule, &style)
+            .unwrap();
+        let first = draw(&mut renderer, &camera);
+        let mut times = Vec::new();
+        for angle in 0..24u16 {
+            camera.set_angles(f32::from(angle) * 0.031, 0.2);
+            let elapsed = draw(&mut renderer, &camera);
+            if angle >= 4 {
+                times.push(elapsed);
+            }
+        }
+        times.sort_by(f64::total_cmp);
+        eprintln!(
+            "1TII {field:?} first {first:.2} ms, rotation p50/p95 {:.2}/{:.2} ms",
+            times[9], times[18]
+        );
+    }
+}
+
 const JUNCTION: &str = include_str!("../../tests/fixtures/stick_junction.pdb");
 const CRAMBIN: &str = include_str!("../../../axmol-io/tests/fixtures/rcsb/1crn.pdb");
 const DNA: &str = include_str!("../../tests/fixtures/1bna.pdb");

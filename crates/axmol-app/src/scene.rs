@@ -16,6 +16,7 @@ use axmol_io::{ImportFormat, ImportedStructure};
 
 use crate::{
     elements,
+    representation::surface_fields::SurfaceFieldSource,
     surface::{SurfaceDrawMode, SurfaceKind},
 };
 
@@ -112,16 +113,20 @@ pub struct PropertyColors {
 
 /// A surface field for the current molecular record, in atom slot order.
 #[derive(Clone, Debug)]
-pub struct SurfacePotential {
-    pub charges: Vec<f32>,
+pub struct SurfaceField {
+    pub source: SurfaceFieldSource,
     pub mask: Vec<bool>,
     pub values: [f32; 3],
     pub colors: [[f32; 3]; 3],
 }
 
-impl SurfacePotential {
+impl SurfaceField {
     /// Bounds the direct sum per surface vertex on the default render path.
     pub const MAX_ATOMS: usize = 8192;
+
+    pub fn valid_stops([low, middle, high]: [f32; 3]) -> bool {
+        low.is_finite() && middle.is_finite() && high.is_finite() && low < middle && middle < high
+    }
 }
 
 /// A loaded molecule plus its per-atom render state.
@@ -141,7 +146,7 @@ pub struct Molecule {
     pub color: Vec<[f32; 3]>,
     pub explicit_color: Vec<bool>,
     pub property_colors: std::collections::BTreeMap<usize, PropertyColors>,
-    pub surface_potential: Option<SurfacePotential>,
+    pub surface_field: Option<SurfaceField>,
     pub center: [f32; 3],
     pub radius: f32,
 }
@@ -353,7 +358,7 @@ impl Molecule {
             color: Vec::new(),
             explicit_color: vec![false; n],
             property_colors: std::collections::BTreeMap::new(),
-            surface_potential: None,
+            surface_field: None,
             center: [0.0; 3],
             radius: 10.0,
         };

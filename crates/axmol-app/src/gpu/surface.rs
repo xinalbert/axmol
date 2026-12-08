@@ -230,7 +230,7 @@ impl SurfaceRenderer {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("AXMol visible surface sample points"),
                 contents: bytes,
-                usage: wgpu::BufferUsages::VERTEX,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE,
             }),
         );
         self.dot_count = count;
