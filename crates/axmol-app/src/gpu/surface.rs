@@ -1764,6 +1764,139 @@ mod tests {
 
     #[test]
     #[ignore = "requires a native wgpu adapter"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "compare every field on the same GPU and mesh"
+    )]
+    fn neighborhood_and_shared_samples_match_direct_surface_scalars() {
+        use crate::gpu::SurfaceParameters;
+        use wgpu::util::DeviceExt as _;
+
+        let (adapter, device, queue) = crate::gpu::tests::device();
+        let mut renderer = Renderer::new(&adapter, &device).unwrap();
+        let molecule = one_atom_molecule();
+        let center = molecule.atoms[0].pos;
+        let style = Style {
+            surface: true,
+            surface_kind: SurfaceKind::Ses,
+            ..Style::default()
+        };
+        let prepared = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
+        renderer.upload_surface(&device, 1, &prepared).unwrap();
+        let mut targets = Targets::new(&device, [64, 64]).unwrap();
+        renderer
+            .prepare_frame(&queue, &targets, &Camera::default(), center, &style, None)
+            .unwrap();
+        let mut draw = |renderer: &mut Renderer| {
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            renderer.encode(&device, &mut encoder, &mut targets, &style, None);
+            queue.submit([encoder.finish()]);
+            wait(&device);
+        };
+        let contributors: Vec<_> = (0..128_u16)
+            .map(|i| {
+                let x = (f32::from(i % 16) - 8.0) * 1.8;
+                let y = (f32::from(i / 16) - 4.0) * 2.1;
+                [
+                    center[0] + x,
+                    center[1] + y,
+                    center[2] + 0.3,
+                    f32::from(i % 7) - 3.0,
+                ]
+            })
+            .collect();
+        for kind in 1..=5 {
+            let mut materials = vec![[1.0; 4]; molecule.atoms.len()];
+            for &row in &contributors {
+                materials.push(row);
+                if kind == 3 {
+                    materials.push([0.0, 0.0, 1.0, 0.0]);
+                }
+            }
+            let params = SurfaceParameters {
+                opacity: 1.0,
+                field_kind: kind,
+                field_count: u32::try_from(contributors.len()).unwrap(),
+                material_count: u32::try_from(molecule.atoms.len()).unwrap(),
+                geometry_stride: u32::try_from(VERTEX_STRIDE / 4).unwrap(),
+                field_range_offset: [-20.0, 0.0, 20.0, if kind == 1 { 1.4 } else { 0.0 }],
+                field_colors: [[1.0; 4]; 3],
+                ..bytemuck::Zeroable::zeroed()
+            };
+            renderer
+                .write_surface_materials(
+                    &device,
+                    &queue,
+                    1,
+                    SurfaceDrawMode::Solid,
+                    params,
+                    &materials,
+                )
+                .unwrap();
+            draw(&mut renderer);
+            let entry = &mut renderer.surfaces.get_mut(&1).unwrap();
+            let (vertices, control) = entry.geometry.draw_buffers().unwrap();
+            let count =
+                u32::from_le_bytes(read_buffer(&device, &queue, control, 4).try_into().unwrap());
+            assert!(count > 32);
+            let capacity = u32::try_from(vertices.size() / VERTEX_STRIDE as u64).unwrap();
+            let field = entry.field.as_mut().unwrap();
+            let bytes = u64::from(count) * 4;
+            let optimized = read_buffer(&device, &queue, field.samples.as_ref().unwrap(), bytes);
+            let indices = read_buffer(
+                &device,
+                &queue,
+                field.sample_indices.as_ref().unwrap(),
+                bytes,
+            );
+            let unique_count = indices
+                .chunks_exact(4)
+                .enumerate()
+                .filter(|(index, word)| {
+                    u32::from_le_bytes((*word).try_into().unwrap()) as usize == *index
+                })
+                .count();
+            assert!(
+                unique_count < count as usize / 2,
+                "{unique_count} of {count}"
+            );
+            if kind != 1 {
+                assert!(field.local_index.is_some());
+            }
+            field.local_index = None;
+            let identity: Vec<_> = (0..capacity).collect();
+            field.sample_indices = Some(device.create_buffer_init(
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some("direct scalar reference"),
+                    contents: bytemuck::cast_slice(&identity),
+                    usage: wgpu::BufferUsages::STORAGE,
+                },
+            ));
+            field.dirty = true;
+            draw(&mut renderer);
+            let field = renderer
+                .surfaces
+                .get_mut(&1)
+                .unwrap()
+                .field
+                .as_mut()
+                .unwrap();
+            let direct = read_buffer(&device, &queue, field.samples.as_ref().unwrap(), bytes);
+            for (a, b) in optimized.chunks_exact(4).zip(direct.chunks_exact(4)) {
+                let a = f32::from_le_bytes(a.try_into().unwrap());
+                let b = f32::from_le_bytes(b.try_into().unwrap());
+                assert!(
+                    (a - b).abs() <= 1e-5 * b.abs().max(1.0),
+                    "field {kind}: {a} vs {b}"
+                );
+            }
+            field.sample_indices = None;
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a native wgpu adapter"]
     fn scalar_recolor_updates_surface_pixels_without_replacing_geometry_or_ids() {
         let (adapter, device, queue) = crate::gpu::tests::device();
         let mut renderer = Renderer::new(&adapter, &device).unwrap();

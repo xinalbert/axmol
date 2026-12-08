@@ -475,6 +475,57 @@ var<storage, read> surface_scalars: array<f32>;
 // First contributor, exclusive end, final-batch flag, padding.
 @group(0) @binding(5) var<uniform> contributor_batch: vec4u;
 @group(0) @binding(6) var<storage, read_write> scalar_weights: array<f32>;
+@group(0) @binding(7) var<storage, read_write> sample_indices: array<u32>;
+@group(0) @binding(8) var<storage, read_write> sample_hash: array<atomic<u32>>;
+@group(0) @binding(9) var<storage, read> field_neighborhood: array<u32>;
+
+// Return a range of original contributor IDs, or a range in the neighborhood
+// table. Original order preserves the direct summation's floating point order.
+fn neighborhood_lower_bound(lo_in: u32, hi_in: u32, value: u32) -> u32 {
+    var lo = lo_in;
+    var hi = hi_in;
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2u;
+        if field_neighborhood[mid] < value {
+            lo = mid + 1u;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+fn field_candidates(point: vec3f) -> vec3u {
+    if field_neighborhood[0] == 0u {
+        return vec3u(contributor_batch.xy, 0u);
+    }
+    let dims = vec3u(field_neighborhood[0], field_neighborhood[1], field_neighborhood[2]);
+    let origin = bitcast<vec3i>(vec3u(field_neighborhood[4], field_neighborhood[5], field_neighborhood[6]));
+    if any(abs(point) > vec3f(1000012.0)) {
+        return vec3u(0u, 0u, 1u);
+    }
+    let cell = vec3i(floor(point / 6.0)) - origin;
+    if any(cell < vec3i(0)) || any(cell >= vec3i(dims)) {
+        return vec3u(0u, 0u, 1u);
+    }
+    let c = vec3u(cell);
+    let index = 8u + (c.z * dims.y + c.y) * dims.x + c.x;
+    let lo = field_neighborhood[index];
+    let hi = field_neighborhood[index + 1u];
+    if contributor_batch.x == 0u && contributor_batch.y == surface_materials.field_count {
+        return vec3u(lo, hi, 1u);
+    }
+    return vec3u(neighborhood_lower_bound(lo, hi, contributor_batch.x),
+        neighborhood_lower_bound(lo, hi, contributor_batch.y), 1u);
+}
+
+fn field_candidate(range: vec3u, slot: u32) -> u32 {
+    if range.z != 0u {
+        return field_neighborhood[slot];
+    }
+    return slot;
+}
+
 
 fn coulombic_field(point: vec3f, sum_before: f32) -> f32 {
     var sum = sum_before;
@@ -490,7 +541,9 @@ fn coulombic_field(point: vec3f, sum_before: f32) -> f32 {
 
 fn lipophilicity_field(point: vec3f) -> f32 {
     var sum = 0.0;
-    for (var index = 0u; index < surface_materials.field_count; index++) {
+    let range = field_candidates(point);
+    for (var slot = range.x; slot < range.y; slot++) {
+        let index = field_candidate(range, slot);
         let atom = surface_materials.colors[surface_materials.material_count + index];
         let delta = point - atom.xyz;
         let distance_squared = dot(delta, delta);
@@ -505,7 +558,9 @@ fn lipophilicity_field(point: vec3f) -> f32 {
 fn aromatic_direction(point: vec3f) -> f32 {
     var sum = 0.0;
     var total_weight = 0.0;
-    for (var index = 0u; index < surface_materials.field_count; index++) {
+    let range = field_candidates(point);
+    for (var slot = range.x; slot < range.y; slot++) {
+        let index = field_candidate(range, slot);
         let start = surface_materials.material_count + 2u * index;
         let delta = point - surface_materials.colors[start].xyz;
         let distance_squared = dot(delta, delta);
@@ -524,7 +579,9 @@ fn aromatic_direction(point: vec3f) -> f32 {
 fn local_surface_field(point: vec3f, previous: vec2f) -> vec2f {
     var sum = previous.x;
     var total_weight = previous.y;
-    for (var index = contributor_batch.x; index < contributor_batch.y; index++) {
+    let range = field_candidates(point);
+    for (var slot = range.x; slot < range.y; slot++) {
+        let index = field_candidate(range, slot);
         let atom = surface_materials.colors[surface_materials.material_count + index];
         let delta = point - atom.xyz;
         let distance_squared = dot(delta, delta);
@@ -572,6 +629,56 @@ fn surface_field_at(position: vec3f, normal: vec3f, sample: u32) -> f32 {
     }
 }
 
+// Mesh vertices repeat between triangles. Use their exact stored position and
+// normal as the identity, independent of the triangle's pick/color owner.
+fn same_surface_sample(first: u32, second: u32) -> bool {
+    for (var word = 0u; word < 5u; word++) {
+        if scalar_geometry[7u * first + word] != scalar_geometry[7u * second + word] {
+            return false;
+        }
+    }
+    return true;
+}
+
+@compute @workgroup_size(128)
+fn index_surface_samples(@builtin(global_invocation_id) invocation: vec3u) {
+    let index = invocation.x;
+    if index >= scalar_draw_control[0] {
+        return;
+    }
+    var hash = 2166136261u;
+    for (var word = 0u; word < 5u; word++) {
+        hash = (hash ^ scalar_geometry[7u * index + word]) * 16777619u;
+    }
+    // Mix upper bits before using the power-of-two table mask.
+    hash = (hash ^ (hash >> 16u)) * 0x7feb352du;
+    hash = (hash ^ (hash >> 15u)) * 0x846ca68bu;
+    hash ^= hash >> 16u;
+    let mask = arrayLength(&sample_hash) - 1u;
+    for (var probe = 0u; probe < 32u; probe++) {
+        let slot = (hash + probe) & mask;
+        let insert = atomicCompareExchangeWeak(&sample_hash[slot], 0u, index + 1u);
+        if insert.exchanged {
+            sample_indices[index] = index;
+            return;
+        }
+        if insert.old_value != 0u && same_surface_sample(index, insert.old_value - 1u) {
+            sample_indices[index] = insert.old_value - 1u;
+            return;
+        }
+    }
+    // Bounded probing never drops a sample, even on pathological collisions.
+    sample_indices[index] = index;
+}
+
+@compute @workgroup_size(128)
+fn expand_surface_samples(@builtin(global_invocation_id) invocation: vec3u) {
+    let index = invocation.x;
+    if index < scalar_draw_control[0] && sample_indices[index] != index {
+        scalar_output[index] = scalar_output[sample_indices[index]];
+    }
+}
+
 @compute @workgroup_size(128)
 fn sample_surface_colors(@builtin(global_invocation_id) invocation: vec3u) {
     let index = invocation.x;
@@ -580,6 +687,9 @@ fn sample_surface_colors(@builtin(global_invocation_id) invocation: vec3u) {
     // Mesh extraction writes the actual vertex count into its indirect draw arguments.
     let count = select(scalar_draw_control[0], arrayLength(&scalar_geometry) / stride, dots);
     if index >= count {
+        return;
+    }
+    if !dots && sample_indices[index] != index {
         return;
     }
     let start = stride * index;

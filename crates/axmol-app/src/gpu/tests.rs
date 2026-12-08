@@ -132,9 +132,11 @@ fn surface_color_rotation_benchmark() {
             values: [-20.0, 0.0, 20.0],
             colors: [[0.02, 0.12, 0.45], [0.9; 3], [0.4, 0.10, 0.02]],
         });
+        let upload_start = Instant::now();
         renderer
             .upload_object_surface_materials(&device, &queue, 0, 0, &molecule, &style)
             .unwrap();
+        let upload_ms = upload_start.elapsed().as_secs_f64() * 1000.0;
         let first = draw(&mut renderer, &camera);
         let mut times = Vec::new();
         for angle in 0..24u16 {
@@ -146,7 +148,7 @@ fn surface_color_rotation_benchmark() {
         }
         times.sort_by(f64::total_cmp);
         eprintln!(
-            "1TII {field:?} first {first:.2} ms, rotation p50/p95 {:.2}/{:.2} ms",
+            "1TII {field:?} material/index upload {upload_ms:.2} ms, first {first:.2} ms, rotation p50/p95 {:.2}/{:.2} ms",
             times[9], times[18]
         );
     }
