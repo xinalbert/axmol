@@ -146,7 +146,7 @@ Putty 提供对象级的 Cα 属性、最小和最大半径及幂指数。沿用
 
 5b、5c 已使用 1UBQ、1TTA 和 1FHA 验证。AXMol 用 `mkdssp 4.6.1` 复算，500 个残基的原码、3/4/5-turn 标记及 104 个 β 配对的伙伴与方向和公开结果一致。另用 `TER` 断链变体验证 α 螺旋在断点截断，并确认下一段首个残基仍正常赋值。缺失主链与只有 Cα 的情况由独立测试覆盖。 [样本和复跑命令](../../../crates/axmol-app/tests/fixtures/dssp/README.md)
 
-桌面默认按记录选择来源。存在文件注释时直接使用，蛋白记录没有注释时由内置 Rust DSSP 按活动帧计算。`dssp on`、`dssp file` 和 `dssp auto` 可切换来源。内置实现直接使用 Å 坐标，覆盖螺旋、β 桥与 β 链、turn、bend 和 PPII 的逐残基赋值。
+桌面默认按记录选择来源。存在文件注释时直接使用，蛋白记录没有注释时由内置 Rust DSSP 计算一个参考帧。多帧记录在播放和跳帧时复用赋值，几何使用各自帧的坐标。`dssp on` 用当前帧重新赋值，`dssp list` 报告参考帧。内置实现直接使用 Å 坐标，覆盖螺旋、β 桥与 β 链、turn、bend 和 PPII 的逐残基赋值。
 
 2026-12-07 的自动识别补全（DSSP-AUTO）：核查 PyMOL `auto_dss` 的加载触发和 `dss` 主链几何／氢键规则。AXMol 保留已经逐残基对照验证的 Rust DSSP，修复后台调度只覆盖活动对象的问题。按活动对象优先、再处理其他可见对象，各自保留当前帧结果；隐藏的非活动对象延后计算。单个在途任务使用不可变坐标快照，切换焦点仍接收到原对象，删除、换帧和坐标编辑时拒绝旧结果。脚本及出图等待所有当前需要的赋值，以无注释蛋白、多对象和 Metal 窗口验收。
 
@@ -192,7 +192,7 @@ AMBER NetCDF（`.nc`）使用经典 CDF-1 或 CDF-2 容器及 AMBER 1.0 轨迹�
 
 AMBER ASCII（`.mdcrd`）在标题行后使用每行最多十个八列坐标字段，坐标单位为 Å。支持无盒、三值盒长和六值盒长与盒角，盒角使用度。三值盒沿用原始 GRO/PDB 的盒角。原结构缺少晶胞时会提示采用 90°。帧索引通过行布局定位，时间和模拟步号留空。文件不带原子数，用户需提供原子顺序一致的结构。桌面默认自动判定盒布局。若多种布局都可成立，可用 `attach_mdcrd --box none "trajectory.mdcrd"`、`--box lengths` 或 `--box lengths-angles` 指定。首版支持普通坐标轨迹，REMD 扩展、合并为一行的自由格式和 AMBER restart 不在支持范围内。 [cpptraj 读写实现](https://raw.githubusercontent.com/Amber-MD/cpptraj/master/src/Traj_AmberCoord.cpp) · [MDTraj 读写实现](https://raw.githubusercontent.com/mdtraj/mdtraj/master/mdtraj/formats/mdcrd.py) · [AMBER ASCII 回归](../../../crates/axmol-io/src/trajectory/mdcrd/tests.rs)
 
-多帧 XTC、TRR、DCD、AMBER NetCDF 和 AMBER ASCII 可用侧栏播放按钮或 `play [FPS]` 顺序播放，初始默认 30 FPS，可设 1–60 FPS，省略 FPS 时沿用上次设定。显示速率为上限，遇到较慢的读帧或绘制时等待。播放到末帧停止，再次播放从首帧开始。后台工作线程与手动切帧共用解码缓存，同时只预读下一帧。暂停、手动切帧或切换对象时废弃在途结果，读帧失败时停在已显示的帧。`--run` 脚本会等播放结束再执行下一条命令。 [播放与预读](../../../crates/axmol-app/src/playback.rs)
+多帧 XTC、TRR、DCD、AMBER NetCDF 和 AMBER ASCII 可用侧栏播放按钮或 `play [FPS]` 顺序播放。初始目标为每秒 30 个坐标帧，支持小数和实时改速，0 使用以毫秒为单位的 `movie_delay`，负数尽可能快播放。播放到末帧停止，再次播放从首帧开始。后台工作线程与手动切帧共用解码缓存，同时只预读下一帧。提前读完时等到换帧期限，错过期限时由读帧完成事件触发更新。暂停、手动切帧或切换对象时废弃在途结果，读帧失败时停在已显示的帧。`--run` 脚本会等播放结束再执行下一条命令。 [播放与预读](../../../crates/axmol-app/src/playback.rs) · [前台换帧间隔](playback-performance.md#前台换帧间隔2026-12-08)
 
 2026-12-07 播放性能跟进已完成：对 326,525 原子、1001 帧实测 Release 原生程序并采样，缓存水分类、合并坐标／边界遍历、去除残基散列和单对象几何复制、复用 GPU 实例数组，并从单帧切片解码 smooth 磁盘坐标。原始 XTC 约 44 → 60 帧/s，smooth 会话约 18 → 28–36 帧/s；不同表示分别与自身基线比较。373 项工作区、79 项无桌面及三项 Metal 回归通过，两类同帧 PNG 均逐像素一致。窗口被系统遮挡，速率不代表屏幕实际呈现 FPS，smooth 仍有波动。 [测量条件、阶段基准与限制](playback-performance.md)
 

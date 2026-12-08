@@ -62,3 +62,17 @@ cargo test --release -p axmol-app --lib trajectory_frame_benchmark -- --ignored 
 新的几何回归检查隐藏键与真正无键残基的区别、多对象拾取偏移、缺失／空／重新出现的帧及超出视口范围的坐标。CPU 和 GPU 共用同一绘制数据。具体测试结果记录在[当前进度](../../project-implementation-tracker/current.md)与[月度记录](../../project-implementation-tracker/changes/2026/12.md)。
 
 smooth 的无损坐标文件仍明显大于 XTC，每帧解码、内存访问和系统调度仍会影响速率。更复杂表示或放大视图可增加 GPU 开销；未完成未遮挡窗口的实际呈现帧时间验收。
+
+## 前台换帧间隔（2026-12-08）
+
+在同一 Apple M4、macOS 15.7.7、Release Metal 环境中，使用 60 Hz 显示器打开前台窗口。沿用上面的原始 XTC 与 smooth 会话及各自的表示，从第 821 帧播放到第 1001 帧。每种条件各测一轮，记录应用坐标帧后输出的日志到达时间，统计 179 个相邻间隔。读帧和绘制路径均运行，测量点在应用坐标后、提交下一次绘制前。
+
+| 输入和目标 | 修复前实际 FPS | 修复后实际 FPS | 修复前帧间隔 p50／p95 | 修复后帧间隔 p50／p95 |
+| --- | ---: | ---: | ---: | ---: |
+| 原始 XTC，30 FPS | 29.93 | 30.07 | 32.52／40.41 ms | 33.31／33.96 ms |
+| smooth 会话，30 FPS | 29.85 | 30.01 | 32.76／39.69 ms | 33.40／34.33 ms |
+| 原始 XTC，60 FPS | 59.59 | 59.60 | 16.87／21.54 ms | 16.46／22.61 ms |
+
+egui 会从延迟重绘时间减去一个预估刷新周期。播放使用绝对换帧期限，因此在请求重绘时补回这个周期。提前完成的预读等到期限再应用，读帧晚于期限时由读取线程唤醒界面。30 FPS 下换帧间隔更接近 33.3 ms，60 FPS 下仍有可见于日志的间隔波动。
+
+PyMOL 的轨迹插件在加载时把读出的坐标写入对象的内存状态，播放计时还补偿小幅迟到。AXMol 对大型索引轨迹按需解码并限制内存，同时在换帧后准备绘制数据。本次前台测试覆盖 AXMol 的坐标提交时序，屏幕逐帧呈现及同设置下的 PyMOL 帧率仍待测量。 [PyMOL 轨迹加载](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer3/PlugIOManager.cpp#L221) · [PyMOL 播放调度](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer1/Scene.cpp#L2452)

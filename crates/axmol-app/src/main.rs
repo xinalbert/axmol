@@ -1251,7 +1251,7 @@ impl AxmolApp {
                     "attach_dcd PATH   bind a DCD to the current GRO/PDB by source atom order",
                     "attach_netcdf PATH   bind an AMBER .nc to the current GRO/PDB by source atom order",
                     "attach_mdcrd [--box none|lengths|lengths-angles] PATH",
-                    "play [FPS] | pause [FRAME]   play the trajectory or stop on a frame",
+                    "play [FPS] | pause [FRAME]   target wall-clock FPS; 0 uses movie_delay, negative is full speed",
                     "smooth [selection, passes, window]   average coordinate states; help smooth for parameters",
                     appearance::WINDOW_HELP,
                     sequence_panel::HELP,
@@ -1415,9 +1415,9 @@ impl AxmolApp {
             "dssp" => {
                 self.say("dssp [auto|on|file|list]");
                 self.say(
-                    "auto calculates DSSP when the structure has no secondary-structure annotation",
+                    "auto uses imported annotations or calculates one reference assignment for a trajectory",
                 );
-                self.say("on requests calculation for the active frame; file uses imported annotations; list prints residue assignments");
+                self.say("on recalculates from the displayed frame. file uses imported annotations. list prints the reference frame and residue assignments.");
             }
             "open_gromacs" => {
                 self.say(command::GROMACS_HELP);
@@ -1611,9 +1611,11 @@ impl AxmolApp {
                 "Example: smooth all, 2, 5, pbc=0; then play 12.",
             ],
             "play" | "pause" => &[
-                "play [FPS]   play the active trajectory at FPS (initial: 30; then current playback rate)",
+                "play [FPS]   target coordinate frames per wall-clock second (initial: 30; fractional values accepted)",
+                "movie_fps > 0 sets FPS; movie_fps = 0 uses movie_delay in ms; movie_fps < 0 runs full speed",
+                "Use set movie_fps, 29.97 and set movie_delay, 100. These are targets, not measured render Hz or simulation time.",
                 "pause [FRAME]   stop playback, optionally selecting a 1-based frame",
-                "Examples: play 12, or pause 40",
+                "Examples: play 12, play fps -1, or pause 40",
             ],
             _ => return None,
         };
@@ -2563,6 +2565,9 @@ impl AxmolApp {
                     active_node,
                     molecule: active.molecule,
                     active_visible,
+                    active_has_multiple_frames: self
+                        .active_structure()
+                        .is_some_and(|structure| structure.frame_count() > 1),
                     camera: &self.cam,
                     style: &self.style,
                     size: layout.size,

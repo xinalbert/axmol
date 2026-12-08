@@ -329,6 +329,8 @@ impl AxmolApp {
             .set_object_frame(object, Arc::new(data.clone()))
             .map_err(|error| error.to_string())?;
         file.result.replace_inline_frame(record, frame, data)?;
+        file.dssp
+            .invalidate_record(record, file.result.structures()[record].frame_count());
         self.document = document;
         molecule.highlight_selection = previous.highlight_selection;
         mem::swap(&mut molecule.color, &mut previous.color);

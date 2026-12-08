@@ -944,6 +944,80 @@ impl RenderObject<'_> {
     pub fn pick_slots(self) -> usize {
         self.first_bond_slot() + self.molecule.bonds.len()
     }
+
+    /// Keep a trajectory's protein visible at current atom positions while its selected
+    /// backbone or surface geometry is unavailable. The active object has pick offset zero.
+    #[cfg(feature = "desktop")]
+    pub fn append_protein_preview(
+        self,
+        primitives: &mut Vec<Primitive>,
+        sweeps: &[Sweep],
+        show_surface_preview: bool,
+    ) {
+        let mol = self.molecule;
+        let style = self.style;
+        let cartoon = style.representation_styles.cartoon_material;
+        let backbone_enabled = [Representation::Ribbon, Representation::Putty]
+            .into_iter()
+            .any(|kind| mol.has_representation(style, kind))
+            || (cartoon.opacity() > 0.0 && mol.has_representation(style, Representation::Cartoon));
+        if !backbone_enabled && !show_surface_preview {
+            return;
+        }
+
+        let mut residues_drawn = vec![false; self.residue_slots()];
+        for sweep in sweeps {
+            let slot = (sweep.id as usize).saturating_sub(1);
+            if let Some(residue) = slot
+                .checked_sub(mol.atoms.len())
+                .and_then(|index| residues_drawn.get_mut(index))
+            {
+                *residue = true;
+            }
+        }
+
+        for (slot, atom) in mol.atoms.iter().enumerate() {
+            if !atom.present || !mol.visible[slot] {
+                continue;
+            }
+            let shows = |kind| mol.representation_at(style, kind, slot);
+            let surface = style.surface_opacity > 0.0 && shows(Representation::Surface);
+            if residues_drawn
+                .get(representation::index(atom.residue_key))
+                .copied()
+                .unwrap_or(false)
+                || (surface && !show_surface_preview)
+                || (shows(Representation::Sticks)
+                    && style.representation_styles.stick_material.opacity() > 0.0)
+                || (shows(Representation::Spheres)
+                    && style.representation_styles.sphere_material.opacity() > 0.0)
+                || shows(Representation::Lines)
+                || !crate::residue_class::is_protein_residue(&atom.residue_name)
+            {
+                continue;
+            }
+            let color = mol.color[slot];
+            let (color, opacity) = if shows(Representation::Ribbon) || shows(Representation::Putty)
+            {
+                (color, 1.0)
+            } else if shows(Representation::Cartoon) && cartoon.opacity() > 0.0 {
+                (cartoon.color.unwrap_or(color), cartoon.opacity())
+            } else if surface {
+                (style.surface_color.unwrap_or(color), style.surface_opacity)
+            } else {
+                continue;
+            };
+            primitives.push(Primitive::Sphere {
+                center: atom.pos,
+                radius: style.stick_radius.max(0.02),
+                material: Material {
+                    color,
+                    opacity,
+                    slot,
+                },
+            });
+        }
+    }
 }
 
 /// An ordered set of draw objects with scene-wide pick slot offsets.

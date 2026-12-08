@@ -19,6 +19,18 @@ fn protein_app() -> AxmolApp {
     app
 }
 
+fn active_target(app: &AxmolApp) -> Target {
+    let file = app.loaded.as_ref().unwrap();
+    let (record, index) = file.active.unwrap();
+    let object = file.identity().unwrap().0;
+    Target {
+        object,
+        frame: app.document.object(object).unwrap().shared_frame(),
+        index,
+        generation: Arc::clone(&file.dssp.records[record].generation),
+    }
+}
+
 #[test]
 fn switching_focus_keeps_the_previous_objects_result_and_schedules_the_next() {
     let mut app = protein_app();
@@ -34,7 +46,7 @@ fn switching_focus_keeps_the_previous_objects_result_and_schedules_the_next() {
     let cancel = Arc::new(AtomicBool::new(false));
     let (sender, result) = mpsc::channel();
     app.dssp_job = Some(Job {
-        target: Target { object, frame },
+        target: active_target(&app),
         cancel: Arc::clone(&cancel),
         result,
     });
@@ -99,16 +111,11 @@ fn visible_protein_is_computed_even_when_the_active_object_is_a_ligand() {
 #[test]
 fn hidden_sources_are_deferred_and_deleted_jobs_are_cancelled() {
     let mut app = protein_app();
-    let first = app.loaded.as_ref().unwrap().identity().unwrap().0;
     let node = app.loaded.as_ref().unwrap().node;
-    let frame = app.document.object(first).unwrap().shared_frame();
     let (sender, result) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
     app.dssp_job = Some(Job {
-        target: Target {
-            object: first,
-            frame,
-        },
+        target: active_target(&app),
         cancel: Arc::clone(&cancel),
         result,
     });
@@ -132,7 +139,11 @@ fn hidden_sources_are_deferred_and_deleted_jobs_are_cancelled() {
     assert!(cancel.load(Ordering::Relaxed));
     assert!(app.dssp_job.is_none());
     assert!(!app.dssp_pending());
-    assert!(app.loaded.as_ref().unwrap().dssp.cached.is_none());
+    assert!(
+        app.loaded.as_ref().unwrap().dssp.records[0]
+            .cached
+            .is_none()
+    );
 }
 
 #[test]
@@ -144,7 +155,7 @@ fn editing_an_inactive_objects_coordinates_rejects_its_old_snapshot() {
     let (sender, result) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
     app.dssp_job = Some(Job {
-        target: Target { object, frame },
+        target: active_target(&app),
         cancel: Arc::clone(&cancel),
         result,
     });
@@ -160,7 +171,7 @@ fn editing_an_inactive_objects_coordinates_rejects_its_old_snapshot() {
     sender.send(Err("old snapshot".into())).unwrap();
     app.update_dssp();
     assert!(cancel.load(Ordering::Relaxed));
-    assert!(app.other_objects[0].file.dssp.cached.is_none());
+    assert!(app.other_objects[0].file.dssp.records[0].cached.is_none());
     assert!(Arc::ptr_eq(
         &app.dssp_job.as_ref().unwrap().target.frame,
         &replacement
@@ -197,7 +208,7 @@ fn auto_uses_file_annotations_and_skips_nonprotein_records() {
 }
 
 #[test]
-fn result_from_previous_frame_cannot_replace_current_result() {
+fn reference_result_survives_frame_changes_and_rejects_an_explicitly_replaced_reference() {
     let mut app = AxmolApp::new(None, Vec::new(), None, Arc::new(AtomicUsize::new(0)));
     app.load_text(
         concat!(
@@ -211,28 +222,40 @@ fn result_from_previous_frame_cannot_replace_current_result() {
         "frames.pdb",
     );
     assert!(app.dssp_pending());
-    let object = app.loaded.as_ref().unwrap().identity().unwrap().0;
-    let frame = app.document.object(object).unwrap().shared_frame();
+    let first = active_target(&app);
     let cancel = Arc::new(AtomicBool::new(false));
     let (sender, result) = mpsc::channel();
     app.dssp_job = Some(Job {
-        target: Target { object, frame },
+        target: first.clone(),
         cancel: Arc::clone(&cancel),
         result,
     });
 
     app.activate_record(0, 1).unwrap();
+    let assignment = dssp::calculate(
+        app.document.object(first.object).unwrap().topology(),
+        &first.frame,
+        &[],
+        &cancel,
+    )
+    .unwrap();
+    sender.send(Ok(assignment)).unwrap();
+    app.update_dssp();
+    assert_eq!(app.dssp_current().unwrap().target.index, 0);
+    assert!(!app.dssp_pending());
+    assert!(app.dssp_job.is_none());
+
+    app.run_command("dssp on");
+    assert!(app.dssp_pending());
     app.store_dssp(Completed {
-        target: Target {
-            object,
-            frame: app.document.object(object).unwrap().shared_frame(),
-        },
+        target: active_target(&app),
         result: Err("current frame result".into()),
     });
-    sender.send(Err("stale frame result".into())).unwrap();
-    app.update_dssp();
-
-    assert!(cancel.load(Ordering::Relaxed));
+    app.store_dssp(Completed {
+        target: first,
+        result: Err("stale frame result".into()),
+    });
+    assert_eq!(app.dssp_current().unwrap().target.index, 1);
     assert_eq!(
         app.dssp_current().unwrap().result.as_ref().err().unwrap(),
         "current frame result"

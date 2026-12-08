@@ -259,6 +259,9 @@ fn frame<'a>(app: &'a AxmolApp, additional: &'a [RenderObject<'a>]) -> viewport:
     viewport::Frame {
         active_node: app.loaded.as_ref().unwrap().node,
         active_visible: true,
+        active_has_multiple_frames: app
+            .active_structure()
+            .is_some_and(|structure| structure.frame_count() > 1),
         molecule: app.mol.as_ref().unwrap(),
         camera: &app.cam,
         style: &app.style,
@@ -556,7 +559,6 @@ fn metal_pick_readback_resolves_both_objects_with_serial_seven() {
 #[test]
 #[ignore = "requires a native wgpu adapter with float blending"]
 fn surface_picks_follow_the_source_after_focus_and_visibility_changes() {
-    use eframe::egui_wgpu::{RenderState, Renderer, RendererOptions, SurfaceConfig};
     use egui::{Pos2, Rect, pos2};
 
     let mut app = two_objects();
@@ -568,24 +570,7 @@ fn surface_picks_follow_the_source_after_focus_and_visibility_changes() {
     left.spheres = false;
     left.sticks = false;
     left.surface = true;
-    let (adapter, device, queue) =
-        gpu::offscreen::request_device(eframe::wgpu::Features::empty()).unwrap();
-    let target_format = wgpu::TextureFormat::Rgba8Unorm;
-    let mut view = viewport::Viewport::with_gpu(RenderState {
-        available_adapters: vec![adapter.clone()],
-        adapter,
-        instance: wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle()),
-        device: device.clone(),
-        queue,
-        target_format,
-        renderer: Arc::new(egui::mutex::RwLock::new(Renderer::new(
-            &device,
-            target_format,
-            RendererOptions::default(),
-        ))),
-        surface_config: SurfaceConfig::LOW_LATENCY,
-    })
-    .unwrap();
+    let (mut view, device) = gpu_viewport();
     assert_eq!(view.supports_transparency(), Some(true));
     let layout = viewport::Layout::new(Rect::from_min_max(Pos2::ZERO, pos2(256.0, 192.0)), 1.0);
     view.set_layout(layout);
@@ -642,6 +627,81 @@ fn surface_picks_follow_the_source_after_focus_and_visibility_changes() {
             source
         );
     }
+}
+
+#[test]
+#[ignore = "requires a native wgpu adapter"]
+fn protein_surface_preview_uses_the_current_frame_until_the_surface_is_ready() {
+    let mut app = app();
+    app.load_text(
+        concat!(
+            "MODEL        1\n",
+            "ATOM      1  CA  ALA A   1      -2.000   0.000   0.000  1.00  0.00           C\n",
+            "ENDMDL\nMODEL        2\n",
+            "ATOM      1  CA  ALA A   1       2.000   0.000   0.000  1.00  0.00           C\n",
+            "ENDMDL\nEND\n",
+        ),
+        ImportFormat::Pdb,
+        "protein.pdb",
+    );
+    app.run_command("hide everything");
+    app.style.surface = true;
+    app.cam.target = Some([0.0; 3]);
+    app.cam.distance = 20.0;
+    app.cam.set_angles(0.0, 0.0);
+    let (mut view, device) = gpu_viewport();
+    let ctx = egui::Context::default();
+    let layout = viewport::Layout::new(
+        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(256.0, 192.0)),
+        1.0,
+    );
+    view.set_layout(layout);
+    draw_finished_surfaces(&mut view, &ctx, &device, &frame(&app, &[]));
+
+    app.run_command("frame 2");
+    let frame = frame(&app, &[]);
+    let pick = |view: &mut viewport::Viewport, x| {
+        let point = frame
+            .camera
+            .project([x, 0.0, 0.0], frame.molecule.center, 256.0, 192.0)
+            .unwrap();
+        assert!(view.click(layout, egui::pos2(point.x, point.y)).is_none());
+        gpu::offscreen::wait(&device, None).unwrap();
+        view.poll_pick(&ctx).unwrap()
+    };
+    assert_eq!(view.render(&ctx, &frame, true, false, true), None);
+    let preview = pick(&mut view, 2.0);
+    assert_eq!(preview.result.unwrap(), Some(0));
+    assert!(preview.surface.is_none());
+    assert_eq!(pick(&mut view, -2.0).result.unwrap(), None);
+
+    draw_finished_surfaces(&mut view, &ctx, &device, &frame);
+    let surface = pick(&mut view, 2.0);
+    assert_eq!(surface.result.unwrap(), Some(0));
+    assert!(surface.surface.is_some());
+}
+
+fn gpu_viewport() -> (viewport::Viewport, wgpu::Device) {
+    use eframe::egui_wgpu::{RenderState, Renderer, RendererOptions, SurfaceConfig};
+
+    let (adapter, device, queue) = gpu::offscreen::request_device(wgpu::Features::empty()).unwrap();
+    let target_format = wgpu::TextureFormat::Rgba8Unorm;
+    let view = viewport::Viewport::with_gpu(RenderState {
+        available_adapters: vec![adapter.clone()],
+        adapter,
+        instance: wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle()),
+        device: device.clone(),
+        queue,
+        target_format,
+        renderer: Arc::new(egui::mutex::RwLock::new(Renderer::new(
+            &device,
+            target_format,
+            RendererOptions::default(),
+        ))),
+        surface_config: SurfaceConfig::LOW_LATENCY,
+    })
+    .unwrap();
+    (view, device)
 }
 
 fn draw_finished_surfaces(

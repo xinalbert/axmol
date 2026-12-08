@@ -90,6 +90,7 @@ struct GpuViewport {
     surfaces: BTreeMap<NodeId, SurfaceState>,
     surface_issues: Vec<String>,
     surface_work: Option<SurfaceWork>,
+    show_surface_preview: bool,
     volume_key: Option<(Arc<axmol_io::DxGrid>, u32)>,
 }
 
@@ -134,12 +135,22 @@ impl GpuViewport {
         let device = self.state.device.clone();
         let queue = self.state.queue.clone();
         let upload_geometry = geometry_changed || self.texture.is_none();
-        if upload_geometry {
-            self.upload_geometry(&device, &queue, frame)?;
-            self.upload_volume_geometry(&device, frame.volume);
-        }
         if upload_geometry || self.surface_work_ready() || self.surface_has_retry() {
             self.upload_surfaces(&device, &queue, frame)?;
+        }
+        let show_surface_preview = frame.active_has_multiple_frames
+            && frame.active_visible
+            && frame
+                .molecule
+                .has_representation(frame.style, Representation::Surface)
+            && (!self.renderer.surface_exists(frame.active_node)
+                || self.renderer.surface_pending(frame.active_node));
+        if upload_geometry || show_surface_preview != self.show_surface_preview {
+            self.upload_geometry(&device, &queue, frame, show_surface_preview)?;
+            self.show_surface_preview = show_surface_preview;
+        }
+        if upload_geometry {
+            self.upload_volume_geometry(&device, frame.volume);
         }
         for view in frame.objects() {
             self.renderer
@@ -195,8 +206,9 @@ impl GpuViewport {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         frame: &Frame<'_>,
+        show_surface_preview: bool,
     ) -> Result<(), String> {
-        let (primitives, sweeps) = frame.geometry()?;
+        let (primitives, sweeps) = frame.geometry_with_preview(show_surface_preview)?;
         self.renderer.upload(device, queue, &primitives)?;
         self.renderer.upload_sweeps(device, queue, &sweeps)
     }
@@ -487,6 +499,7 @@ pub struct Frame<'a> {
     pub active_node: NodeId,
     pub molecule: &'a Molecule,
     pub active_visible: bool,
+    pub active_has_multiple_frames: bool,
     pub camera: &'a Camera,
     pub style: &'a Style,
     pub size: [u32; 2],
@@ -513,8 +526,26 @@ impl Frame<'_> {
         render_data::Geometry(self.objects())
     }
 
+    #[cfg(test)]
     pub(super) fn geometry(&self) -> Result<(Vec<Primitive>, Vec<Sweep>), String> {
-        self.draw_data().geometry()
+        self.geometry_with_preview(false)
+    }
+
+    fn geometry_with_preview(
+        &self,
+        show_surface_preview: bool,
+    ) -> Result<(Vec<Primitive>, Vec<Sweep>), String> {
+        let (mut primitives, sweeps) = self.draw_data().geometry()?;
+        if self.active_visible && self.active_has_multiple_frames {
+            let active = RenderObject {
+                node: self.active_node,
+                molecule: self.molecule,
+                style: self.style,
+                backbone: self.backbone,
+            };
+            active.append_protein_preview(&mut primitives, &sweeps, show_surface_preview);
+        }
+        Ok((primitives, sweeps))
     }
 }
 
@@ -572,6 +603,7 @@ impl Viewport {
                 surfaces: BTreeMap::new(),
                 surface_issues: Vec::new(),
                 surface_work: None,
+                show_surface_preview: false,
             }),
             ..Default::default()
         })

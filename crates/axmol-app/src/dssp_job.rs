@@ -1,4 +1,4 @@
-//! Desktop lifecycle for secondary structure derived from each displayed frame.
+//! Desktop lifecycle for secondary structure derived from a reference frame.
 
 use std::{
     sync::{
@@ -67,27 +67,42 @@ impl Mode {
 
 pub(super) struct State {
     mode: Mode,
-    auto_records: Vec<bool>,
+    records: Vec<Record>,
+}
+
+struct Record {
+    auto: bool,
+    trajectory: bool,
+    generation: Arc<()>,
     cached: Option<Completed>,
+}
+
+impl Record {
+    fn invalidate(&mut self) {
+        self.generation = Arc::new(());
+        self.cached = None;
+    }
 }
 
 impl State {
     pub(super) fn new(result: &ImportResult) -> Self {
         Self {
             mode: Mode::Auto,
-            auto_records: result
+            records: result
                 .structures()
                 .iter()
-                .map(|structure| {
-                    structure.secondary_structure().is_empty()
+                .map(|structure| Record {
+                    auto: structure.secondary_structure().is_empty()
                         && structure
                             .topology()
                             .residues()
                             .iter()
-                            .any(|residue| is_protein_residue(residue.name()))
+                            .any(|residue| is_protein_residue(residue.name())),
+                    trajectory: structure.frame_count() > 1,
+                    generation: Arc::new(()),
+                    cached: None,
                 })
                 .collect(),
-            cached: None,
         }
     }
 
@@ -105,10 +120,15 @@ impl State {
 
     fn enabled(&self, record: usize) -> bool {
         match self.mode {
-            Mode::Auto => self.auto_records[record],
+            Mode::Auto => self.records[record].auto,
             Mode::File => false,
             Mode::Calculate => true,
         }
+    }
+
+    pub(super) fn invalidate_record(&mut self, record: usize, frame_count: usize) {
+        self.records[record].invalidate();
+        self.records[record].trajectory = frame_count > 1;
     }
 
     pub(super) fn assignment(
@@ -118,20 +138,30 @@ impl State {
         frame: &CoordinateFrame,
     ) -> Option<&Assignment> {
         self.enabled(record)
-            .then(|| self.current(object, frame)?.result.as_ref().ok())
+            .then(|| self.current(record, object, frame)?.result.as_ref().ok())
             .flatten()
     }
 
-    fn current(&self, object: ObjectKey, frame: &CoordinateFrame) -> Option<&Completed> {
-        self.cached.as_ref().filter(|cached| {
-            cached.target.object == object && std::ptr::eq(frame, cached.target.frame.as_ref())
+    fn current(
+        &self,
+        index: usize,
+        object: ObjectKey,
+        frame: &CoordinateFrame,
+    ) -> Option<&Completed> {
+        let record = &self.records[index];
+        record.cached.as_ref().filter(|cached| {
+            cached.target.object == object
+                && (record.trajectory || std::ptr::eq(frame, cached.target.frame.as_ref()))
         })
     }
 }
 
+#[derive(Clone)]
 struct Target {
     object: ObjectKey,
     frame: Arc<CoordinateFrame>,
+    index: usize,
+    generation: Arc<()>,
 }
 
 impl Target {
@@ -143,11 +173,19 @@ impl Target {
     }
 
     fn is_current(&self, app: &AxmolApp) -> bool {
-        self.file(app).is_some()
-            && app
-                .document
-                .object(self.object)
-                .is_ok_and(|object| std::ptr::eq(object.frame(), self.frame.as_ref()))
+        let Some(file) = self.file(app) else {
+            return false;
+        };
+        let Some((record, _)) = file.active else {
+            return false;
+        };
+        let record = &file.dssp.records[record];
+        Arc::ptr_eq(&record.generation, &self.generation)
+            && (record.trajectory
+                || app
+                    .document
+                    .object(self.object)
+                    .is_ok_and(|object| std::ptr::eq(object.frame(), self.frame.as_ref())))
     }
 
     fn is_needed(&self, app: &AxmolApp) -> bool {
@@ -210,16 +248,18 @@ impl AxmolApp {
             };
             self.needs_dssp(file)
                 && file.dssp.enabled(record)
-                && self
-                    .document
-                    .object(object)
-                    .is_ok_and(|object| file.dssp.current(object.key(), object.frame()).is_none())
+                && self.document.object(object).is_ok_and(|object| {
+                    file.dssp
+                        .current(record, object.key(), object.frame())
+                        .is_none()
+                })
         })
     }
 
     fn dssp_current(&self) -> Option<&Completed> {
         let file = self.loaded.as_ref()?;
-        file.dssp.current(file.identity()?.0, self.active_frame()?)
+        file.dssp
+            .current(file.active?.0, file.identity()?.0, self.active_frame()?)
     }
 
     pub(super) fn dssp_assignment(&self) -> Option<&Assignment> {
@@ -234,16 +274,18 @@ impl AxmolApp {
         };
         let file = self.loaded.as_mut().ok_or("load a molecule first")?;
         file.dssp.mode = mode;
-        if file
-            .active
-            .is_some_and(|(record, _)| file.dssp.enabled(record))
-            && file
-                .dssp
-                .cached
-                .as_ref()
-                .is_some_and(|cached| cached.result.is_err())
+        if let Some((index, _)) = file.active
+            && file.dssp.enabled(index)
         {
-            file.dssp.cached = None;
+            let record = &mut file.dssp.records[index];
+            if mode == Mode::Calculate
+                || record
+                    .cached
+                    .as_ref()
+                    .is_some_and(|cached| cached.result.is_err())
+            {
+                record.invalidate();
+            }
         }
         self.backbone = None;
         self.invalidate_geometry();
@@ -269,7 +311,7 @@ impl AxmolApp {
                 }
             })
             .response
-            .on_hover_text("Auto calculates DSSP for protein records without file annotations.");
+            .on_hover_text("Auto uses file annotations or calculates DSSP once per trajectory. Choose Calculate DSSP to use the displayed frame as the new reference.");
         if mode != current {
             self.submit(crate::Command::Dssp(Action::Set(mode)));
             ui.ctx().request_repaint();
@@ -277,9 +319,12 @@ impl AxmolApp {
     }
 
     fn list_dssp(&mut self) -> Result<(), String> {
-        let assignment = self
-            .dssp_assignment()
-            .ok_or("no DSSP result for the active frame")?;
+        let answer = self
+            .dssp_current()
+            .filter(|_| self.dssp_enabled())
+            .ok_or("no DSSP assignment for the active record")?;
+        let assignment = answer.result.as_ref().map_err(String::as_str)?;
+        let reference_frame = answer.target.index + 1;
         let topology = self
             .active_structure()
             .ok_or("load a molecule first")?
@@ -308,6 +353,7 @@ impl AxmolApp {
                 ))
             })
             .collect();
+        self.say(format!("DSSP reference frame {reference_frame}"));
         for line in lines {
             self.say(line);
         }
@@ -330,11 +376,10 @@ impl AxmolApp {
             if let Some(job) = self.dssp_job.take()
                 && accept
             {
-                let target = Target {
-                    object: job.target.object,
-                    frame: Arc::clone(&job.target.frame),
-                };
-                self.store_dssp(Completed { target, result });
+                self.store_dssp(Completed {
+                    target: job.target.clone(),
+                    result,
+                });
             }
         }
         if let Some(file) = self.pending_dssp_file()
@@ -344,6 +389,8 @@ impl AxmolApp {
             let target = Target {
                 object,
                 frame: document_object.shared_frame(),
+                index,
+                generation: Arc::clone(&file.dssp.records[record].generation),
             };
             let topology = document_object.shared_topology();
             let frame = Arc::clone(&target.frame);
@@ -399,9 +446,10 @@ impl AxmolApp {
         } else {
             return;
         };
-        let Some((record, frame)) = file.active else {
+        let Some((record, _)) = file.active else {
             return;
         };
+        let frame = answer.target.index;
         let message = match &answer.result {
             Ok(assignment) => format!(
                 "DSSP {}: record {}, frame {}, {} assigned residues (object {}, {:?})",
@@ -420,7 +468,7 @@ impl AxmolApp {
                 file.name
             ),
         };
-        file.dssp.cached = Some(answer);
+        file.dssp.records[record].cached = Some(answer);
         *backbone = None;
         self.invalidate_geometry();
         self.say(message);

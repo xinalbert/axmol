@@ -20,6 +20,7 @@
 | P8 | 一手源码 | `layer2/RepSurface.cpp:3756`、`:3787`、`:5016` | 定向检索探针、溶剂点和裁剪相关实现 | 表面构造并非仅有网格提取；未复现算法或精度 |
 | P9 | 一手源码目录 | `layer2/RepCartoon.cpp`、`layer2/RepCylBond.cpp`、`layer2/RepSphere.cpp` | 路径已确认，未详细审计 | 后续表示开发参考入口；不据此声称性能或具体算法验证 |
 | P10 | 一手源码 | `layer3/PlugIOManager.cpp:192–285`，本地基础版本同上 | 2026-12-07 核对插件轨迹读取、原子数校验与新建 CoordSet | 逐帧复制坐标并使表示失效，连接保存在原对象。此处没有 PyMOL 帧率实测 |
+| P11 | 一手源码 | `/Volumes/albert_xin/2026/soft/github/pymol-open-source`，提交 `580fce6523f51860661a26d502c1883d53c20535`；`layer1/Scene.cpp:2452–2498`、`layer1/SettingInfo.h:100,650` | 2026-12-08 核对播放调度及默认设置 | 正 `movie_fps` 为墙钟目标间隔，0 使用毫秒 `movie_delay`，负值 full-speed；初始值分别为 30 FPS 与 30 ms。源码还用上一帧微调修正轻微抖动。 |
 
 ## 2. 远程一手来源
 

@@ -10,6 +10,7 @@ use crate::{
     appearance::{Appearance, Light, Lighting},
     command::{Command, SceneTarget, rgb_text},
     object_tree::{LabelStyle, NodeId},
+    playback::{PlaybackRate, RateSetting},
     scalar_color::ScalarField,
     scene::RepresentationStyles,
     scene::{
@@ -38,6 +39,7 @@ enum Property {
     Fov,
     Orthoscopic,
     Background,
+    Playback(RateSetting),
     SurfaceColor,
     Transparency,
     LabelColor,
@@ -118,6 +120,18 @@ macro_rules! light {
 }
 
 pub(super) static SETTINGS: &[Setting] = &[
+    Setting {
+        name: "movie_fps",
+        property: Property::Playback(RateSetting::Fps),
+        description: "Target coordinate frames per wall-clock second. Positive values accept fractions; negative means full speed; 0 uses movie_delay. Applies during playback. This is not measured rendering Hz or simulation time.",
+        example: "set movie_fps, 29.97",
+    },
+    Setting {
+        name: "movie_delay",
+        property: Property::Playback(RateSetting::Delay),
+        description: "Target milliseconds per frame when movie_fps is 0. Nonpositive values mean full speed. Positive movie_fps overrides this setting.",
+        example: "set movie_delay, 100",
+    },
     Setting {
         name: "orthoscopic",
         property: Property::Orthoscopic,
@@ -613,7 +627,11 @@ impl Setting {
     pub(super) fn is_viewport(&self) -> bool {
         matches!(
             self.property,
-            Property::Fov | Property::Orthoscopic | Property::Light(_) | Property::Background
+            Property::Fov
+                | Property::Orthoscopic
+                | Property::Light(_)
+                | Property::Background
+                | Property::Playback(_)
         )
     }
 
@@ -674,7 +692,7 @@ impl Setting {
             Property::Number { range, .. } => bounded(range),
             Property::Fov => Ok(Value::Number(number()?.clamp(1.0, 120.0))),
             Property::Light(Light::Shininess) => Ok(Value::Number(number()?.max(0.0))),
-            Property::Light(_) => Ok(Value::Number(number()?)),
+            Property::Playback(_) | Property::Light(_) => Ok(Value::Number(number()?)),
             Property::Transparency => bounded(&(0.0..=1.0)),
             Property::LabelSize | Property::SurfaceColor | Property::MaterialColor { .. }
                 if input.eq_ignore_ascii_case("auto") =>
@@ -745,11 +763,23 @@ impl Setting {
     fn default_value(&self) -> Value {
         let mut style = Style::default();
         Lighting::Soft.apply(&mut style);
-        self.read(&Camera::default(), &style, LabelStyle::default())
+        self.read(
+            &Camera::default(),
+            &style,
+            LabelStyle::default(),
+            PlaybackRate::default(),
+        )
     }
 
-    fn read(&self, camera: &Camera, style: &Style, labels: LabelStyle) -> Value {
+    fn read(
+        &self,
+        camera: &Camera,
+        style: &Style,
+        labels: LabelStyle,
+        rate: PlaybackRate,
+    ) -> Value {
         match self.property {
+            Property::Playback(setting) => Value::Number(rate.value(setting)),
             Property::Number { read, .. } => Value::Number(read(style)),
             Property::Toggle { read, .. } => Value::Bool(read(style)),
             Property::MaterialColor { read, .. } => read(style).map_or(Value::Auto, Value::Color),
@@ -838,6 +868,9 @@ impl Setting {
     }
 
     fn invalidate(&self, app: &mut AxmolApp) {
+        if matches!(self.property, Property::Playback(_)) {
+            return;
+        }
         if self.is_viewport()
             || matches!(self.property, Property::LabelColor | Property::LabelSize)
             || matches!(self.name, "surface_opacity" | "power")
@@ -1177,7 +1210,7 @@ impl AxmolApp {
         } else {
             (&self.style, LabelStyle::default())
         };
-        Ok(setting.read(&self.cam, style, labels))
+        Ok(setting.read(&self.cam, style, labels, self.playback.rate))
     }
 
     fn write_setting(
@@ -1186,6 +1219,9 @@ impl AxmolApp {
         target: Option<NodeId>,
         value: Value,
     ) -> Result<(), String> {
+        if let (Property::Playback(field), Value::Number(value)) = (&setting.property, value) {
+            return self.playback.set_rate(*field, value);
+        }
         let mut unused_labels = LabelStyle::default();
         if let Some(id) = target {
             let labels = &mut self.object_tree.node_mut(id)?.label_style;
@@ -1246,7 +1282,9 @@ impl AxmolApp {
                 return;
             };
             self.say(format!("{}   {}", setting.name, setting.description));
-            let scope = if setting.is_viewport() {
+            let scope = if matches!(setting.property, Property::Playback(_)) {
+                "Global playback scope for this desktop run. Omit the target."
+            } else if setting.is_viewport() {
                 "Viewport scope. Omit the target."
             } else {
                 "Object scope. Defaults to active. Targets include active, #ID, an object or group name, and all. State 0 is optional."
@@ -1269,6 +1307,7 @@ impl AxmolApp {
             _ => "set NAME [, VALUE [, TARGET [, STATE]]]   set NAME VALUE also works",
         });
         self.say("Viewport: orthoscopic, fov, bg_rgb and lighting. Object settings default to the active object.");
+        self.say("Playback: movie_fps and movie_delay are global for this desktop run, with no object target.");
         self.say("Object targets: active, #ID, an object or group name, or all (current objects, including hidden objects). Quote names with spaces.");
         self.say("State 0 uses the object setting. Per-state, per-atom and per-bond settings are unsupported.");
         self.say(

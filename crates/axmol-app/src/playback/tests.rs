@@ -123,6 +123,33 @@ fn reopening_a_gro_trajectory_uses_first_frame_connectivity() {
 }
 
 #[test]
+fn a_read_only_requests_a_repaint_if_playback_is_waiting_for_it() {
+    let (mut app, _dir, requests) = attached();
+    let ctx = egui::Context::default();
+    let worker_ctx = egui::Context::default();
+    let (send, repaints) = mpsc::channel();
+    worker_ctx.set_request_repaint_callback(move |info| send.send(info.delay).unwrap());
+    app.run_command("play 20");
+    app.tick_playback(&ctx);
+
+    let mut early = requests.try_recv().unwrap();
+    early.repaint = worker_ctx.clone();
+    early.run();
+    assert_eq!(repaints.try_recv(), Err(mpsc::TryRecvError::Empty));
+    due(&mut app, &ctx);
+    assert_eq!(frame(&app), 1);
+
+    let mut late = requests.try_recv().unwrap();
+    late.repaint = worker_ctx;
+    due(&mut app, &ctx);
+    assert_eq!(frame(&app), 1);
+    late.run();
+    assert_eq!(repaints.try_recv(), Ok(Duration::ZERO));
+    app.tick_playback(&ctx);
+    assert_eq!(frame(&app), 2);
+}
+
+#[test]
 fn a_late_frame_keeps_the_next_scheduled_deadline() {
     let (mut app, _dir, requests) = attached();
     let ctx = egui::Context::default();
@@ -141,6 +168,189 @@ fn a_late_frame_keeps_the_next_scheduled_deadline() {
     assert_eq!(
         app.playback.playing.as_ref().unwrap().due,
         scheduled + Duration::from_millis(50)
+    );
+}
+
+#[test]
+fn a_slow_read_does_not_add_another_interval_or_skip_coordinates() {
+    let (mut app, _dir, requests) = attached();
+    let ctx = egui::Context::default();
+    let (object, _) = app.loaded.as_ref().unwrap().identity().unwrap();
+    app.run_command("play 20");
+    app.tick_playback(&ctx);
+    requests.try_recv().unwrap().run();
+    let stalled = app.playback.playing.as_ref().unwrap().due + Duration::from_secs(2);
+    let ready = app
+        .playback
+        .poll(&ctx, stalled, Some((object, 0)))
+        .unwrap()
+        .unwrap();
+    assert_eq!(ready.index, 1);
+    assert_eq!(app.playback.playing.as_ref().unwrap().due, stalled);
+    requests.try_recv().unwrap().run();
+    // The following frame can be committed by the next UI update immediately.
+    let ready = app
+        .playback
+        .poll(&ctx, stalled, Some((object, 0)))
+        .unwrap()
+        .unwrap();
+    assert_eq!(ready.index, 2);
+    assert!(!app.playback.is_playing());
+}
+
+#[test]
+fn pymol_rates_use_wall_clock_fps_or_milliseconds_and_reject_invalid_input() {
+    let default = PlaybackRate::default();
+    assert_eq!(
+        default.interval().unwrap(),
+        Duration::from_secs_f64(1.0 / 30.0)
+    );
+    let fractional = default.with(RateSetting::Fps, 29.97).unwrap();
+    assert_eq!(
+        fractional.interval().unwrap(),
+        Duration::from_secs_f64(1.0 / f64::from(29.97_f32))
+    );
+    let fast = default.with(RateSetting::Fps, 120.0).unwrap();
+    assert_eq!(
+        fast.interval().unwrap(),
+        Duration::from_secs_f64(1.0 / 120.0)
+    );
+    let delay = default.with(RateSetting::Delay, 125.0).unwrap();
+    assert_eq!(delay.interval().unwrap(), default.interval().unwrap());
+    assert_eq!(
+        delay
+            .with(RateSetting::Fps, 0.0)
+            .unwrap()
+            .interval()
+            .unwrap(),
+        Duration::from_millis(125)
+    );
+    assert_eq!(
+        delay
+            .with(RateSetting::Fps, -1.0)
+            .unwrap()
+            .interval()
+            .unwrap(),
+        Duration::ZERO
+    );
+    assert_eq!(
+        delay
+            .with(RateSetting::Delay, 0.0)
+            .unwrap()
+            .with(RateSetting::Fps, 0.0)
+            .unwrap()
+            .interval()
+            .unwrap(),
+        Duration::ZERO
+    );
+    for value in [
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::MIN_POSITIVE,
+    ] {
+        assert!(default.with(RateSetting::Fps, value).is_err());
+    }
+}
+
+#[test]
+fn applied_rate_measures_committed_coordinate_frames_over_a_bounded_window() {
+    let mut playback = Playback::default();
+    let start = Instant::now();
+    for frame in 0..20 {
+        playback.record_applied_frame(start + Duration::from_millis(frame * 50));
+    }
+    assert_eq!(playback.applied_fps(), Some(20.0));
+
+    playback.reset_applied_rate();
+    assert_eq!(playback.applied_fps(), None);
+    playback.record_applied_frame(start + Duration::from_secs(2));
+    assert_eq!(playback.applied_fps(), None);
+}
+
+#[test]
+fn changing_rate_during_playback_keeps_the_pending_frame_and_can_be_undone() {
+    let (mut app, _dir, requests) = attached();
+    let ctx = egui::Context::default();
+    app.run_command("play");
+    app.tick_playback(&ctx);
+    let pending = requests.try_recv().unwrap();
+    let original_due = app.playback.playing.as_ref().unwrap().due;
+    app.run_command("set movie_delay, 125");
+    assert_eq!(app.playback.playing.as_ref().unwrap().due, original_due);
+    app.run_command("set movie_fps, 0");
+    assert_eq!(
+        app.playback.playing.as_ref().unwrap().interval,
+        Duration::from_millis(125)
+    );
+    assert!(!app.playback.pending.as_ref().unwrap().obsolete);
+    app.run_command("undo");
+    assert_eq!(
+        app.playback.playing.as_ref().unwrap().interval,
+        Duration::from_secs_f64(1.0 / 30.0)
+    );
+    app.run_command("redo");
+    assert_eq!(
+        app.playback.playing.as_ref().unwrap().interval,
+        Duration::from_millis(125)
+    );
+    app.run_command("play fps 12.5");
+    assert_eq!(
+        app.playback.playing.as_ref().unwrap().interval,
+        Duration::from_millis(80)
+    );
+    assert_eq!(frame(&app), 0);
+    assert!(requests.try_recv().is_err());
+    app.run_command("play fps NaN");
+    assert_eq!(
+        app.playback.playing.as_ref().unwrap().interval,
+        Duration::from_millis(80)
+    );
+    assert!(!app.playback.pending.as_ref().unwrap().obsolete);
+    app.run_command("play fps -1");
+    pending.run();
+    app.tick_playback(&ctx);
+    assert_eq!(frame(&app), 1);
+    let last = requests.try_recv().unwrap();
+    assert_eq!(last.frame, 2);
+    last.run();
+    app.tick_playback(&ctx);
+    assert_eq!(frame(&app), 2);
+    assert!(!app.playback.is_playing());
+}
+
+#[test]
+fn playback_settings_work_without_a_structure_and_report_their_scope() {
+    let mut app = AxmolApp::new(None, Vec::new(), None, Arc::default());
+    for command in [
+        "set movie_fps, 29.97",
+        "get movie_fps",
+        "set movie_delay 125",
+        "get movie_delay",
+    ] {
+        app.run_command(command);
+    }
+    assert!(app.log.iter().any(|line| line == "movie_fps = 29.97"));
+    assert!(app.log.iter().any(|line| line == "movie_delay = 125"));
+    for command in [
+        "set movie_fps, inf",
+        "set movie_fps, 1e-38",
+        "set movie_fps, 10, all",
+        "set movie_delay, NaN",
+    ] {
+        app.run_command(command);
+    }
+    assert_eq!(app.playback.rate.fps.to_bits(), 29.97_f32.to_bits());
+    assert_eq!(app.playback.rate.delay_ms.to_bits(), 125.0_f32.to_bits());
+    app.run_command("unset movie_fps");
+    app.run_command("unset movie_delay");
+    assert_eq!(app.playback.rate.fps.to_bits(), 30.0_f32.to_bits());
+    assert_eq!(app.playback.rate.delay_ms.to_bits(), 30.0_f32.to_bits());
+    app.run_command("help set movie_fps");
+    assert!(
+        app.log
+            .iter()
+            .any(|line| line.contains("Global playback scope"))
     );
 }
 

@@ -1495,18 +1495,16 @@ fn cpu_viewport_matches_the_displayed_frame() {
     check_viewport(&["--cpu-viewport"], false);
 }
 
-#[test]
-#[ignore = "opens a native desktop window"]
-fn desktop_auto_dssp_recalculates_after_switching_frames_and_updates_png() {
-    let dir = tempfile::tempdir().unwrap();
+fn write_crambin_trajectory(path: &Path, second_frame_z_offset: impl Fn(u32) -> f64) {
     let source = include_str!("../../axmol-io/tests/fixtures/rcsb/1crn.pdb");
     let mut trajectory = String::new();
     for frame in 1..=2 {
         writeln!(trajectory, "MODEL     {frame:>4}").unwrap();
         for atom in source.lines().filter(|line| line.starts_with("ATOM  ")) {
             let residue: u32 = atom[22..26].trim().parse().unwrap();
-            if frame == 2 && residue >= 23 {
-                let z = atom[46..54].trim().parse::<f64>().unwrap() + 100.0;
+            if frame == 2 {
+                let z =
+                    atom[46..54].trim().parse::<f64>().unwrap() + second_frame_z_offset(residue);
                 writeln!(trajectory, "{}{z:8.3}{}", &atom[..46], &atom[54..]).unwrap();
             } else {
                 writeln!(trajectory, "{atom}").unwrap();
@@ -1515,8 +1513,16 @@ fn desktop_auto_dssp_recalculates_after_switching_frames_and_updates_png() {
         trajectory.push_str("ENDMDL\n");
     }
     trajectory.push_str("END\n");
-    std::fs::write(dir.path().join("frames.pdb"), trajectory).unwrap();
+    std::fs::write(path, trajectory).unwrap();
+}
 
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_dssp_reuses_the_reference_during_playback_and_can_be_recalculated() {
+    let dir = tempfile::tempdir().unwrap();
+    write_crambin_trajectory(&dir.path().join("frames.pdb"), |residue| {
+        if residue >= 23 { 100.0 } else { 0.0 }
+    });
     let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
     command.current_dir(dir.path()).args([
         "--open",
@@ -1536,7 +1542,11 @@ fn desktop_auto_dssp_recalculates_after_switching_frames_and_updates_png() {
         "--run",
         "dssp auto",
         "--run",
-        "frame 2",
+        "play 30",
+        "--run",
+        "dssp list",
+        "--run",
+        "dssp on",
         "--run",
         "dssp list",
         "--run",
@@ -1564,6 +1574,16 @@ fn desktop_auto_dssp_recalculates_after_switching_frames_and_updates_png() {
     let (first, second) = log
         .split_once("DSSP Rust: record 1, frame 2, 46 assigned residues")
         .unwrap_or_else(|| panic!("{log}"));
+    assert_eq!(log.matches("DSSP Rust:").count(), 2, "{log}");
+    let reused = first
+        .split_once("coordinate playback finished at frame 2")
+        .unwrap()
+        .1;
+    assert!(
+        reused.contains("DSSP reference frame 1") && reused.contains("DSSP A 2 THR E"),
+        "{log}"
+    );
+    assert!(second.contains("DSSP reference frame 2"), "{log}");
     assert!(
         first
             .split_once("> dssp file")
@@ -1934,6 +1954,53 @@ fn desktop_attaches_xtc_and_restores_the_active_frame() {
         "linked session changed viewport pixels"
     );
     assert_viewport_crop(&restored, &Image::read(&dir.path().join("window.png")));
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
+fn desktop_keeps_protein_visible_when_a_played_frame_has_no_cartoon_spans() {
+    let dir = tempfile::tempdir().unwrap();
+    // Separate neighboring residues while preserving their internal geometry.
+    write_crambin_trajectory(&dir.path().join("trajectory.pdb"), |residue| {
+        if residue.is_multiple_of(2) { 15.0 } else { 0.0 }
+    });
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command.current_dir(dir.path()).args([
+        "--open",
+        "trajectory.pdb",
+        "--run",
+        "dssp file",
+        "--run",
+        "hide everything",
+        "--run",
+        "show cartoon",
+        "--run",
+        "save first.png",
+        "--run",
+        "play 30",
+        "--run",
+        "save played.png",
+        "--run",
+        "hide cartoon",
+        "--run",
+        "save hidden.png",
+        "--screenshot",
+        "window.png",
+    ]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    assert!(
+        log.contains("coordinate playback finished at frame 2"),
+        "{log}"
+    );
+    let first = Image::read(&dir.path().join("first.png"));
+    let played = Image::read(&dir.path().join("played.png"));
+    let hidden = Image::read(&dir.path().join("hidden.png"));
+    assert_ne!(first.rgba, played.rgba);
+    assert!(played.rgba.chunks_exact(4).any(|pixel| pixel[3] > 0));
+    assert!(hidden.rgba.chunks_exact(4).all(|pixel| pixel[3] == 0));
 }
 
 #[test]

@@ -517,6 +517,7 @@ impl AxmolApp {
         let notes = structure
             .trajectory_source()
             .map_or_else(Vec::new, |source| source.notes().to_vec());
+        file.dssp.invalidate_record(record, count);
         self.playback.pause();
         self.apply_record_frame(record, 0, &first, crate::FrameChange::AttachTrajectory)?;
         self.say(format!(
