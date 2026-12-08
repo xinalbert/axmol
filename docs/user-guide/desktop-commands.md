@@ -421,8 +421,9 @@ help set surface_color
 | --- | --- |
 | 整个视口 | `orthoscopic`、`fov`、`bg_rgb`、`ambient`、`direct`、`reflect`、`specular`、`shininess`。省略目标。 |
 | 整个对象 | `line_width`、`stick_radius`、`sphere_scale`、Cartoon、Sticks、Spheres、表面、键显示和标签样式。默认作用于活动对象，也可指定 `active`、对象名、`#ID`、组名或 `all`。组和 `all` 包含当前已载入的隐藏对象。 |
+| 选区光照 | `ambient`、`direct`、`reflect`、`specular`、`shininess`。指定 `sele`、命名选区或对象目标。 |
 
-对象设置跨帧保留。显式 `state` 支持 0，表示对象级设置。按帧、按原子和按键的设置会返回诊断。控制台 `undo` 和 `redo` 与 Edit 菜单使用相同的编辑顺序，一次命令修改多个对象只占一步。用 `help set NAME` 查看参数范围、默认值和示例。
+对象设置跨帧保留。对象级设置支持显式 `state 0`。选区光照作用于当前记录的所有帧。控制台 `undo` 和 `redo` 与 Edit 菜单使用相同的编辑顺序，一次命令修改多个对象只占一步。用 `help set NAME` 查看参数范围、默认值和示例。
 
 `surface_color` 只改变表面材质。设为 `auto` 或执行 `unset surface_color` 可恢复按链或显式原子颜色。表面参数通过 GPU 分子视口生效。`transparency` 和 `surface_opacity` 互为补数，例如透明度 0.25 等于不透明度 0.75。`bg_rgb` 只影响应用内预览，分子 PNG 的空白区域保持透明。
 
@@ -443,6 +444,14 @@ help set surface_color
 | Lines | `line_width` 控制屏幕线宽，`line_color` 可指定颜色或用 `auto` 恢复底层配色。`valence_mode` 选择多重键线的位置，`valence_size` 控制分子空间偏移。 |
 | Spheres | `sphere_scale` 为相对于原子半径的倍率。 |
 | 三种表示的颜色与透明度 | 分别用 `cartoon_color`、`stick_color`、`sphere_color` 设置颜色。用 `auto` 恢复底层配色。`cartoon_transparency`、`stick_transparency`、`sphere_transparency` 的范围均为 0–1。0 为不透明，1 为不可见。 |
+
+选中原子后，从对象、`(sele)` 或命名选区的 **C → Sticks** 设置棒颜色。**By element (CPK)** 按元素配色。**Custom stick color / cards…** 可输入 HEX、RGB 或从 **Elements (CPK)** 选取常用元素色卡。选区覆盖优先于对象的 `stick_color`，同一根棒的两端分别取对应原子的颜色。**Use inherited color** 清除局部覆盖。配色随当前记录的轨迹帧和会话保留。
+
+```text
+color_sticks by element, ligand
+color_sticks #33AADD, sele
+color_sticks auto, sele
+```
 
 ```text
 show cartoon
@@ -488,7 +497,7 @@ set cartoon_helix_radius, 1.8
 
 Cartoon 的尺寸与样式参数作用于蛋白，颜色与透明度同时适用于蛋白和核酸 cartoon。开启部分透明需要支持浮点混合的 GPU。透明度进入分子 PNG 的 alpha 通道。低于 1 的透明表示仍可拾取。表示设置随 `.axmol` 会话保存。
 
-## 视口光照与背景
+## 视口、选区光照与背景
 
 从 **View → Appearance** 打开实时调节浮窗。没有原生菜单时，入口是 **Panels → Appearance**。浮窗可移动，可与场景设置同时打开。选择预设或拖动光照滑块时，视口即时更新；背景颜色在公共颜色窗口点击 **Apply color** 后生效。控制台和启动参数 `--run` 可调同一组设置，已打开的浮窗会同步显示当前值。
 
@@ -496,7 +505,7 @@ Cartoon 的尺寸与样式参数作用于蛋白，颜色与透明度同时适用
 
 | 操作 | 命令 |
 | --- | --- |
-| 打开或关闭调节窗口 | `appearance show`、`appearance hide` |
+| 打开或关闭调节窗口 | `appearance show`、`appearance selection`、`appearance hide` |
 | 切换光照 | `lighting soft` 使用柔光，`lighting classic` 恢复原有高光，`lighting flat` 使用均匀的环境光。 |
 | 查询当前光照 | `lighting` |
 | 微调光照 | `set ambient 0.65`、`set direct 0.35`、`set reflect 0.45`、`set specular 0.15`、`set shininess 32`。镜面强度由 `specular` 调整，光斑集中程度由 `shininess` 调整。 |
@@ -504,6 +513,18 @@ Cartoon 的尺寸与样式参数作用于蛋白，颜色与透明度同时适用
 | 查询当前背景 | `background` |
 
 光照影响预览和分子 PNG。背景色用于 AXMol 窗口预览，两项设置随 `.axmol` 会话保存。输入 `help appearance` 可查看速查，按 Tab 可补全窗口开关及光照和背景参数。
+
+在视口选中配体后，打开 **(sele) → A → Lighting…**，也可在 **Appearance → Selection** 调节。每个参数可通过 **Inherit** 恢复为当前视口值。下面的命令把有机小分子保存为命名选区，并单独增加其高光。
+
+```text
+select ligand, organic
+set specular, 0.8, ligand
+set shininess, 24, ligand
+get specular, ligand
+unset specular, ligand
+```
+
+数值写入命令执行时的目标原子，清除选区后仍然生效，并随会话保存。球、棒和 Surface 按原子归属取光照值，Cartoon、Ribbon 和 Putty 每个参数取该残基已覆盖原子的平均值。Lines 采用恒定颜色。
 
 ## 轨迹播放与 Smooth
 
@@ -714,6 +735,8 @@ AXMOL_CCD_DIR="$HOME/ccd" cargo run -p axmol-app --bin axmol-desktop-app -- --op
 | `surface_sasa` | 仅 Surface。以原子 SASA 为样本，在表面混合附近原子的值，单位 Å²。再次应用可针对新帧计算面积。 |
 | `coulombic` | 仅 Surface。优先使用 PQR 等文件中导入的完整部分电荷，其余支持的蛋白可用 ff14SB 模板赋值。在表面顶点计算距离依赖介电的电势。SES 沿法向外移 1.4 Å，其他表面在绘制位置取值。默认 −10／0／+10 kcal/(mol·e)。 |
 
+`surface_sasa` 和 `coulombic` 可给超过 8192 个原子的对象配色。GPU 分批累加同一对象的贡献，保持原来的取值规则。对象较大时，首次采样时间仍随顶点和原子数增长。相机转动和色阶调整复用缓存。超过旧上限的颜色场随 1.39 会话保存。
+
 Cartoon、Ribbon 和 Putty 将同一残基所选的有效原子值先求平均，再映射颜色。静态属性和 Coulombic 可随 1.35 会话保存，其他表面渐变使用 1.36。Surface 的采样位置跟随当前坐标，局部 SASA 使用应用时的原子面积。选区控制着色范围。每个对象一次使用一种表面渐变。可用 `undo` 撤销上一次着色。将以下命令中的 `active` 改为 `sele`、对象名或 `#ID` 可以指定作用域。
 
 ```text
@@ -739,6 +762,8 @@ color_property surface coulombic, active
 ## 多对象表面和测量
 
 用 `scene list` 查看对象节点 ID。以节点 1 和 2 为例，两次 `show surface` 分别开启各自的表面，两张表面在同一视口显示。
+
+每个对象仅用自身的原子建网，分别管理表面颜色、透明度和拾取归属。坐标接近的两张网格可能相交或互相遮挡。同一对象内对多个命名选区执行 `show surface` 会把它们加入同一个建网范围。
 
 ```text
 scene focus 1

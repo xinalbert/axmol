@@ -37,7 +37,9 @@
 - **蛋白 MLP。** 使用 Ghose 原子片段系数，氢的贡献合并到重原子。系数对照 ChimeraX 固定提交中的残基和原子名表。HID／HIE／HIP 对应 HIS，CYX 对应 CYS。表面网格顶点直接累加 `100 × fᵢ × exp(−dᵢ)`，距离用 Å，4.5–5 Å 平滑衰减至零。ChimeraX 默认采用 1 Å 网格及插值。默认色阶 −20／0／+20。 [Ghose 等，1998](https://doi.org/10.1021/jp980230o) · [ChimeraX 系数](https://github.com/RBVI/ChimeraX/blob/ce6f2b3fe31388d98a76a9a435da8a91a61179bb/src/bundles/mlp/src/mlp.py) · [ChimeraX 距离加权](https://github.com/RBVI/ChimeraX/blob/ce6f2b3fe31388d98a76a9a435da8a91a61179bb/src/bundles/mlp/_mlp/mlp.cpp)
 - **芳香环 Face／Edge。** 标准芳香蛋白侧链以模板识别，TRP 的两个环各自计算方向。其他分子识别带芳香键的五元或六元无弦环。每帧按环原子的质心和面积法向计算 `2cos²(θ)−1`，θ 为环法向与质心到采样点的夹角。混合 5 Å 内的贡献，权重在 2–5 Å 平滑衰减，并在质心处平滑趋零。方向与距离规则由 AXMol 定义。 [Discovery Studio 公开图例](https://pmc.ncbi.nlm.nih.gov/articles/PMC10951604/pdf/#page=6)
 - **Coulombic 电势。** 有完整导入电荷时直接使用。普通蛋白按 ff14SB 残基和原子名赋值，缺失氢的电荷并入相连的重原子。链首尾使用可用的端基模板，未标记质子化且缺少环氢的 HIS 取 HIE。未匹配原子不贡献电荷，控制台报告覆盖数。 [ChimeraX 电荷赋值](https://github.com/RBVI/ChimeraX/blob/ce6f2b3fe31388d98a76a9a435da8a91a61179bb/src/bundles/coulombic/src/coulombic.py) · [ff14SB 模板](https://github.com/openmm/openmmforcefields/blob/0edd3bb8111b400db01f0a9666091bf8a9247baf/openmmforcefields/ffxml/amber/ff14SB.xml)
-- **电离位点和局部 SASA。** 酸性和碱性位点分别为 −1 和 +1。SASA 的输入是应用时的逐原子面积，单位 Å²。两种方法均在 1.5–5 Å 用平滑衰减权重混合空间邻居。目前各方法的直接计算上限为每对象 8192 个贡献项。
+- **电离位点和局部 SASA。** 酸性和碱性位点分别为 −1 和 +1。SASA 的输入是应用时的逐原子面积，单位 Å²。两种方法均在 1.5–5 Å 用平滑衰减权重混合空间邻居。
+
+局部 SASA 和 Coulombic 在 GPU 上按每批最多 4,096 个贡献项计算。SASA 的原子面积仍由 CPU 对整对象建立邻域，跨批原子照常参与遮挡。着色时各批累加面积乘权重与权重，最后归一化。Coulombic 沿用全范围距离依赖介电式，所有批次都贡献同一表面顶点，最后换算单位。色阶映射和相机变化复用已缓存的标量。这两种方法解除 8,192 项的固定上限，几何和 GPU 缓冲继续受设备容量约束。MLP、芳香环方向与电离位点仍使用各自的原单批上限。
 
 ## 表面采样缓存与旋转实测
 

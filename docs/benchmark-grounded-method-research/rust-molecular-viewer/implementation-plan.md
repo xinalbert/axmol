@@ -103,13 +103,17 @@ M2 的 `SET1` 用同一设置表处理桌面 `set`、`get`、`unset`、帮助和
 
 视口上方的序列条按稳定残基身份选取活动记录中的链、残基和非水配体。单击、拖选和修饰键多选复用 `(sele)`，控制台与启动脚本使用同一套 `sequence` 命令。 [序列条用法](../../user-guide/desktop-commands.md#视口上方的序列条)
 
-第 7 项的桌面 cartoon 默认使用柔光，保留原有螺旋、β 链和 loop 几何。**View → Appearance** 打开独立浮窗，其实时光照与背景控件和控制台共用命令，沿用会话视图字段。浮窗显隐也可通过控制台和启动参数 `--run` 操作。第 9 项的控制台支持 `help COMMAND` 与 `COMMAND --help` 查询参数和示例，Tab 补全常用命令、选择语法与出图尺寸；命名选区和 `scene group` 支持命名及后续复用，`save` 可指定 PNG 像素尺寸。输入、命令回显和帮助示例使用语法着色。 [桌面命令帮助与选择](../../user-guide/desktop-commands.md#视口点选与-sele) · [视口光照与背景](../../user-guide/desktop-commands.md#视口光照与背景)
+第 7 项的桌面 cartoon 默认使用柔光，保留原有螺旋、β 链和 loop 几何。**View → Appearance** 打开独立浮窗，其实时光照与背景控件和控制台共用命令，沿用会话视图字段。浮窗显隐也可通过控制台和启动参数 `--run` 操作。第 9 项的控制台支持 `help COMMAND` 与 `COMMAND --help` 查询参数和示例，Tab 补全常用命令、选择语法与出图尺寸；命名选区和 `scene group` 支持命名及后续复用，`save` 可指定 PNG 像素尺寸。输入、命令回显和帮助示例使用语法着色。 [桌面命令帮助与选择](../../user-guide/desktop-commands.md#视口点选与-sele) · [视口、选区光照与背景](../../user-guide/desktop-commands.md#视口选区光照与背景)
 
 #### 后续 GPU 表示
 
 蛋白和核酸 cartoon、ribbon、Putty、VdW、SAS、SES 和 Gaussian 已接入共用 GPU 深度与拾取路径。10a–10c 的分子表面以及 7c 的 Putty 和标准核酸 cartoon 已通过 Metal 与 macOS 原生 PNG 验收。10d 的 Gaussian、原子标量着色和规则 OpenDX 等值面已通过 Metal 离屏验收。Gaussian 与 OpenDX 的原生 PNG 待解锁复验。 [实现分工、依赖与验收](gpu-representation-plan.md) · [当前进度](../../project-implementation-tracker/current.md)
 
 #### 对象级表示参数
+
+Sticks 可按原子覆盖键端和球头颜色。**C → Sticks** 支持 CPK 和自定义颜色，优先级高于对象的统一棒色。会话 1.38 按稳定原子 ID 保存覆盖。Apple M4 Metal 对照 C–O 键，氧端单独变色，碳端与重开后的结果逐像素复现。 [桌面命令](../../user-guide/desktop-commands.md#cartoonsticks-与-spheres-参数)
+
+选区光照支持同一结构内的蛋白与配体分别设置 `ambient`、`direct`、`reflect`、`specular` 和 `shininess`。参数随原子保存并逐项继承视口默认值，调整时复用已上传的几何。应用面板、控制台、会话 1.37 和 GPU PNG 使用相同的设置。 [桌面命令](../../user-guide/desktop-commands.md#视口选区光照与背景)
 
 Cartoon 支持螺旋截面朝向、β 链中心线平滑、β 链截面形状、截面半宽与半厚度、loop 半径和箭头。Sticks 的原子球半径按棒半径缩放。三种表示分别使用对象级颜色和透明度，并复用 GPU 加权透明合成与拾取。参数名称参考 PyMOL 设置，默认外观和取样沿用 AXMol。Apple M1 Pro Metal 已验证三种表示的透明 PNG、透明几何拾取与单对象会话重开的像素一致性。 [桌面命令](../../user-guide/desktop-commands.md#cartoonsticks-与-spheres-参数) · [PyMOL 源码核对](source-tracking.md#cartoon-参数核对)
 

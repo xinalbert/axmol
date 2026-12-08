@@ -24,7 +24,7 @@
 | [PyMOL `.pse`](https://github.com/schrodinger/pymol-open-source/blob/46530027e68dcda561c2126c8e65be8e3102ccc5/modules/pymol/exporting.py) 与 Mol* `.molj` / `.molx` | 各自应用的原生状态格式。PyMOL 提供 `pse_export_version` 处理旧版写出。Mol* 文档区分状态快照与包含资源的 ZIP 会话。 | 参考显式版本转换和自包含资源设计。原生会话的编辑状态和版本迁移以 `.axmol` 规格为准。[Mol* 查看器文档](https://molstar.org/viewer-docs/common-actions/) · [Mol* 会话文件格式](https://molstar.org/me-docs/fileformat/) |
 | [ChimeraX `.cxs`](https://chimerax.readthedocs.io/en/latest/modules/core/session.html) | ChimeraX 原生会话，应用对象分别实现快照与恢复接口 | 参考各类状态对象的保存和恢复边界。 |
 
-`.axmol` 1.0 至 1.36 已接入桌面和控制台。MolViewSpec 场景交换待实施。 [来源记录](source-tracking.md#session-format-sources)
+`.axmol` 1.0 至 1.39 已接入桌面和控制台。MolViewSpec 场景交换待实施。 [来源记录](source-tracking.md#session-format-sources)
 
 ## 文件封装
 
@@ -110,6 +110,12 @@ JSON 根文档包含 `schema_major`、`schema_minor`、`required_features`、结
 属性着色的来源和上层对象树写出 1.35，声明 `property_colors`。来源按稳定原子 ID 保存 Surface、全表示和主链的线性 RGB 覆盖。Coulombic 模式保存对位电荷、目标 ID、三个阈值及其颜色，恢复后用当前帧位置重新求取表面电势。 [Schema 1.35](session-1.35.schema.json)
 
 使用 MLP、芳香环 Face／Edge、电离位点渐变或局部 SASA 时写出 1.36，声明 `surface_fields`。来源按稳定原子 ID 保存目标范围及 SASA 样本，并保存方法、阈值和线性 RGB 色阶。恢复从来源拓扑重建原子系数或环成员，取当前帧坐标求值。 [Schema 1.36](session-1.36.schema.json)
+
+存在选区光照时写出 1.37，声明 `selection_lighting`。来源视图按稳定原子 ID 保存 `[ambient, direct, reflect, specular, shininess]`，每项为数值或表示继承当前视口设置的 `null`。 [Schema 1.37](session-1.37.schema.json)
+
+存在 Sticks 原子颜色覆盖时写出 1.38，声明 `stick_colors`。来源视图按稳定原子 ID 保存线性 RGB。其余原子沿用对象的棒颜色设置及通用配色。 [Schema 1.38](session-1.38.schema.json)
+
+当单个对象的 Coulombic 电荷表或局部 SASA 面积表超过 8,192 项时，写出 1.39，声明 `large_surface_fields`。字段结构和原子 ID 对应规则延续 1.35 和 1.36。 [Schema 1.39](session-1.39.schema.json)
 
 至少一个对象节点具有自定义标签样式时，场景使用 1.16 或更高版本，声明 `object_tree`、`label_style`，有场景测量时再声明 `scene_measurements`。`label_style` 保存字体族 `font`，字号 `size`，文字色 `color`，引线开关 `leader`、颜色 `leader_color`、宽度 `leader_width`，以及视口偏移 `offset`。字号、线宽和偏移以逻辑点计，颜色是 0–1 的线性 RGB。`size: null` 使用对象名称 12 点和分子标签 11 点的默认字号。缺少 `label_style` 时使用原有的白色无衬线文字。 [Schema 1.16](session-1.16.schema.json)
 

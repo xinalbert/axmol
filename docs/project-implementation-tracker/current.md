@@ -8,10 +8,10 @@
 
 ## 当前会话的实施范围
 
-- 目标 ID：20261208-surface-fields
-- 目标：将 Surface 的芳香性、疏水性、电荷、可电离位点和 SASA 预设按表面位置着色。
-- 交付物：C → Surface 预设、可重放命令、撤销与会话恢复、计算定义及 Metal 验证。
-- 本会话状态：五种 Surface 渐变已交付，通过 1CRN 的 Metal 渲染与会话验证。
+- 目标 ID：20261208-large-surface-fields
+- 目标：让局部 SASA 和 Coulombic 支持超过 8192 个贡献项的单对象。
+- 交付物：GPU 分批累加、会话 1.39、Metal 数值与 9S60 验证。
+- 本会话状态：原始 9S60 作为第二个对象，14,655 原子的两条命令成功执行。
 
 ## 项目边界
 
@@ -31,6 +31,9 @@
 
 | Step | Status | Deliverable | Verification | Notes |
 | --- | --- | --- | --- | --- |
+| LARGE-SURFACE-FIELDS | completed | Surface SASA 和 Coulombic 去除 8192 拒绝并分批累加 | 9S60 原始对象、8,193 项 GPU 数值、会话重开通过 | SASA 累加加权面积和权重，电势保留远场 |
+| STICK-ATOM-COLOR | completed | Sticks 选区颜色、CPK 和常用元素色卡 | Apple M4 Metal 像素隔离、菜单命令回显、撤销及会话往返通过 | 棒的球头与键端共用覆盖值 |
+| SELECTION-LIGHTING | completed | 当前选区、命名选区和对象的五项光照覆盖 | 同一 PDB 的配体棒及表面与蛋白 Cartoon 像素隔离，撤销、会话往返通过 | 切帧沿用原子样式，调光复用表示几何 |
 | SURFACE-LOCAL-UPDATE | completed | 分段测量首次 SES，优化 CPU 探针场与外部连通扫描 | 1TII Release Metal、体素连通对照、SES 数值与桌面切帧通过 | 稀疏网格和帧间增量另按轨迹预算验证 |
 | SURFACE-FIELD-CACHE | completed | GPU 缓存表面顶点标量，相机操作复用 | 1TII Metal 旋转和 1CRN 五种渐变 PNG 对照 | 几何及贡献项变化时重新采样 |
 | SURFACE-FIELDS | completed | Face／Edge、MLP、Coulombic、局部可电离位点及 SASA 表面着色 | 应用、无桌面、Metal PNG 与会话往返通过 | 导入电荷优先，蛋白 PDB 提供 ff14SB 模板 |
@@ -188,7 +191,7 @@
 - 桌面载入、选择、着色与投影共用类型化命令。透视为默认，可从 View 菜单或 `projection orthographic` 切换正交。正交相机和 XYZ 使用会话 1.4。 [命令速查](../user-guide/desktop-commands.md) · [JSON Schema 1.4](../benchmark-grounded-method-research/rust-molecular-viewer/session-1.4.schema.json)
 - macOS 在系统菜单栏显示 AXMol 菜单，Windows 在窗口顶部显示菜单。文件、选择、投影和表示开关由菜单提供。场景、表示参数、测量和导入面板按需打开。 [桌面菜单](../user-guide/desktop-commands.md#桌面菜单)
 - 桌面设置支持 PyMOL 逗号语法和原有空格语法。视口参数包括投影、光照与背景。对象参数覆盖表示、表面和标签，默认作用于活动对象，也可指定对象、组或 `all`。独立表面颜色随 1.24 会话恢复。 [桌面设置命令](../user-guide/desktop-commands.md#setget-与-unset)
-- **View → Appearance** 独立打开光照与背景浮窗。浮窗控件即时应用设置，与控制台和启动脚本共用命令。用 `appearance show` 或 `appearance hide` 控制浮窗，原生菜单勾选随窗口同步。 [视口光照与背景](../user-guide/desktop-commands.md#视口光照与背景)
+- **View → Appearance** 独立打开光照与背景浮窗。浮窗控件即时应用设置，与控制台和启动脚本共用命令。用 `appearance show` 或 `appearance hide` 控制浮窗，原生菜单勾选随窗口同步。 [视口、选区光照与背景](../user-guide/desktop-commands.md#视口选区光照与背景)
 - 线框按键级显示，支持端点分色、单端可见的半键与键拾取。拾取日志标明来源、键级、两端原子及对象和实例。
 - 桌面默认用文件注释绘制蛋白 Cartoon。缺少注释时，内置 Rust DSSP 在后台计算参考帧，各轨迹帧复用二级结构赋值并按当前坐标更新几何。`dssp on` 用显示帧重新赋值，`dssp list` 报告参考帧、残基原码和可用的 altloc。脚本和出图等待所需赋值。 [使用方法](../user-guide/desktop-commands.md#按帧计算蛋白二级结构)
 - 分子表面 GPU 拾取返回三角形或点编号和 Å 坐标，并另外报告关联原子。实体、线框、点和透明表面使用相同的命中契约。 [GPU 表示计划](../benchmark-grounded-method-research/rust-molecular-viewer/gpu-representation-plan.md)
@@ -229,6 +232,12 @@
 - 含命名测量的会话按持久原子 ID 写为 1.1。[JSON Schema 1.1](../benchmark-grounded-method-research/rust-molecular-viewer/session-1.1.schema.json) · [固定样本](../../crates/axmol-app/tests/fixtures/session-1.1.axmol)
 
 ## 验证
+
+- 大对象属性着色：Apple M4 Metal，8,193 项三批样例与解析求和值一致。14,655 原子的原始 9S60 在 `#2` 导出 800 × 800 的两种配色，alpha 一致。单对象和多对象的 1.39 会话通过 Schema，单对象会话重开导出逐像素一致。
+
+- Sticks 原子配色：Apple M4 Metal 渲染 C–O 键时，氧端从 CPK 红色改蓝，碳端像素保持一致。撤销及会话重开后 PNG 逐像素一致。1.38 单源与场景会话通过 Schema，含选区光照的 1.37 会话可恢复。
+
+- 选区光照：原生 Metal 验证 1CRN 加配体的单 PDB。调光只改变配体棒或表面像素，蛋白 Cartoon 保持一致。重开会话和撤销后棒的 PNG 逐像素一致。单来源与多来源会话通过 1.37 Schema 校验。 [桌面命令](../user-guide/desktop-commands.md#视口选区光照与背景)
 
 - Surface 首显：1TII 0.5 Å 的 SES 约 399 万格点。Apple M4 Release 的 CPU 准备、GPU 完成中位数分别由 95.45／69.63 ms 变为 87.13／68.00 ms。12 个非规则格点体素的连通分类与逐体素参考一致。 [分段测量和轨迹方案](../benchmark-grounded-method-research/rust-molecular-viewer/gpu-representation-plan.md#首次显示和轨迹中的表面更新)
 
@@ -366,4 +375,4 @@
 
 ## 最后更新时间
 
-- 2026-12-08 14:22 +0800
+- 2026-12-08 17:24 +0800
