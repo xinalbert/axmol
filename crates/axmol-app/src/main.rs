@@ -33,6 +33,7 @@ mod import_jobs;
 mod labels;
 mod measurement;
 mod mouse_mode;
+mod movie;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod native_menu;
 mod object_panel;
@@ -186,6 +187,8 @@ struct AxmolApp {
     backbone: Option<Result<Backbone, String>>,
     cam: Camera,
     offscreen: Option<gpu::offscreen::Offscreen>,
+    video_export: Option<movie::Export>,
+    video_controls: movie::Controls,
     log: Vec<String>,
     console: console::Console,
     input_path: String,
@@ -276,6 +279,8 @@ impl AxmolApp {
             backbone: None,
             cam: Camera::default(),
             offscreen: None,
+            video_export: None,
+            video_controls: movie::Controls::default(),
             log: vec!["AXMol ready — type a command, press Enter (help for the list)".to_string()],
             console: console::Console::default(),
             input_path: String::new(),
@@ -1150,6 +1155,27 @@ impl AxmolApp {
                     self.say(error);
                 }
             }
+            "export_video" => {
+                let arguments = line[cmd.len()..].trim();
+                if arguments.is_empty() {
+                    self.open_video_controls();
+                } else if arguments == "cancel" {
+                    if let Some(video) = &self.video_export {
+                        video.cancel();
+                    }
+                } else if let Err(error) = self.export_video(arguments) {
+                    self.say(format!("video export failed: {error}"));
+                    if let Some(sender) = self.batch_result.take() {
+                        let _ = sender.send(Err(error));
+                        self.commands.clear();
+                    }
+                }
+            }
+            "movie" => {
+                if let Err(error) = self.movie_command(line[cmd.len()..].trim()) {
+                    self.say(error);
+                }
+            }
             "properties" => {
                 if let Some(record) = self.active_structure().and_then(ImportedStructure::record)
                     && !record.properties.is_empty()
@@ -1252,6 +1278,7 @@ impl AxmolApp {
                     "attach_netcdf PATH   bind an AMBER .nc to the current GRO/PDB by source atom order",
                     "attach_mdcrd [--box none|lengths|lengths-angles] PATH",
                     "play [FPS] | pause [FRAME]   target wall-clock FPS; 0 uses movie_delay, negative is full speed",
+                    movie::HELP,
                     "smooth [selection, passes, window]   average coordinate states; help smooth for parameters",
                     appearance::WINDOW_HELP,
                     sequence_panel::HELP,
@@ -1616,6 +1643,14 @@ impl AxmolApp {
                 "Use set movie_fps, 29.97 and set movie_delay, 100. These are targets, not measured render Hz or simulation time.",
                 "pause [FRAME]   stop playback, optionally selecting a 1-based frame",
                 "Examples: play 12, play fps -1, or pause 40",
+            ],
+            "export_video" => &[
+                movie::HELP,
+                "Stream the 3D scene to FFmpeg as an H.264 MP4. Source frames start at 1. Defaults: all frames, 30 FPS, 1920 × 1080.",
+            ],
+            "movie" => &[
+                "movie camera N [POSE] | movie remove N | movie preview N [SOURCE_FRAME] | movie list",
+                "N is a 1-based video frame. Record viewport poses, then export with --keyframes on.",
             ],
             _ => return None,
         };
@@ -2683,6 +2718,7 @@ impl AxmolApp {
                 ));
             } else if self.scene_export.is_none()
                 && self.commands.is_empty()
+                && self.video_export.is_none()
                 && !self.playback.is_playing()
                 && let Some(path) = self.shot.take()
             {
@@ -2947,6 +2983,7 @@ impl AxmolApp {
         while self.capture.is_none()
             && self.scene_export.is_none()
             && self.viewport_exports.is_empty()
+            && self.video_export.is_none()
             && !self.playback.is_playing()
             && !self.dssp_pending()
             && !self.imports_pending()
@@ -2972,7 +3009,13 @@ impl AxmolApp {
             let Some(command) = self.commands.pop_front() else {
                 break;
             };
+            let batch_open = self.batch_result.is_some();
             self.run_command(&command);
+            if batch_open && self.batch_result.is_none() {
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+                self.shot = None;
+                break;
+            }
             self.update_dssp();
             if self.playback.is_playing() {
                 ctx.request_repaint();
@@ -3120,6 +3163,7 @@ impl eframe::App for AxmolApp {
         }
         self.update_dssp();
         self.update_smoothing();
+        self.update_video_export(ctx);
         self.run_script_commands(ctx);
         if self.dssp_job.is_some() || self.imports_busy() {
             ctx.request_repaint_after(std::time::Duration::from_millis(20));
@@ -3130,6 +3174,7 @@ impl eframe::App for AxmolApp {
                 && (!self.viewport_exports.is_empty()
                     || (self.shot.is_some()
                         && self.commands.is_empty()
+                        && self.video_export.is_none()
                         && !self.playback.is_playing())))
         {
             self.start_capture_deadline();
@@ -3145,6 +3190,7 @@ impl eframe::App for AxmolApp {
         }
         self.draw_sidebar(ui);
         self.draw_viewport_side_panels(ui);
+        self.draw_video_controls(ui.ctx());
 
         self.draw_appearance_window(ui.ctx());
         self.draw_sequence_panel(ui);
@@ -3159,10 +3205,15 @@ impl eframe::App for AxmolApp {
         }
     }
 
-    #[cfg(target_os = "windows")]
     fn on_exit(&mut self) {
+        if let Some(export) = self.video_export.take() {
+            export.cancel_and_wait();
+        }
         // Drop the Win32 menu and detach its subclass while eframe still owns the window.
-        self.native_menu = None;
+        #[cfg(target_os = "windows")]
+        {
+            self.native_menu = None;
+        }
     }
 }
 

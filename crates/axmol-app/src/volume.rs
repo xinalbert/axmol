@@ -4,6 +4,7 @@ use std::{path::Path, sync::Arc};
 
 use axmol_io::{DxGrid, import_dx_file};
 
+#[derive(Clone)]
 pub struct Volume {
     pub grid: Arc<DxGrid>,
     pub name: String,

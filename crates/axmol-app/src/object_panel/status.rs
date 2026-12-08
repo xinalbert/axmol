@@ -92,6 +92,10 @@ impl AxmolApp {
             }
         });
         self.playback_controls(ui);
+        if ui.button("Export video…").clicked() {
+            self.run_command("export_video");
+            ui.ctx().request_repaint();
+        }
     }
 
     fn pending_job_caption(&self) -> Option<&'static str> {

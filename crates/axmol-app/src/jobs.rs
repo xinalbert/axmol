@@ -11,6 +11,10 @@ use std::{
 pub struct Cancellation(Arc<AtomicBool>);
 
 impl Cancellation {
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
     pub fn is_cancelled(&self) -> bool {
         self.0.load(Ordering::Relaxed)
     }
@@ -64,11 +68,18 @@ impl<T: Send + 'static> Job<T> {
 
 impl<T> Job<T> {
     pub fn cancel(&self) {
-        self.cancel.0.store(true, Ordering::Relaxed);
+        self.cancel.cancel();
     }
 
     pub fn is_cancelled(&self) -> bool {
         self.cancel.is_cancelled()
+    }
+
+    pub fn cancel_and_wait(mut self) {
+        self.cancel();
+        if let Some(worker) = self.thread.take() {
+            let _ = worker.join();
+        }
     }
 }
 

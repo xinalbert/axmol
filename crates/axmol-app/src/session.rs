@@ -830,7 +830,7 @@ enum SurfaceDrawModeRow {
 }
 
 #[derive(Serialize, Deserialize)]
-struct CameraRow {
+pub(super) struct CameraRow {
     axes: [[f32; 3]; 3],
     target_angstrom: Option<[f32; 3]>,
     distance_angstrom: f32,
@@ -856,7 +856,7 @@ impl From<&Camera> for CameraRow {
 }
 
 impl CameraRow {
-    fn validate(&self) -> Result<(), String> {
+    pub(super) fn validate(&self) -> Result<(), String> {
         let [right, up, back] = self.axes;
         let dot = |a: [f32; 3], b: [f32; 3]| a.into_iter().zip(b).map(|(a, b)| a * b).sum::<f32>();
         let cross = [
@@ -888,7 +888,7 @@ impl CameraRow {
         Ok(())
     }
 
-    fn restore(self) -> Camera {
+    pub(super) fn restore(self) -> Camera {
         Camera {
             axes: self.axes,
             target: self.target_angstrom,

@@ -393,3 +393,14 @@ Apple M4 Metal 的两项原生窗口回归通过：切换双帧后重新赋值�
 采用 [MDTraj iterload](https://mdtraj.readthedocs.io/en/latest/api/generated/mdtraj.iterload.html) 的分块读取思路，以及 [MDAnalysis 2.9.0](https://userguide.mdanalysis.org/2.9.0/reading_and_writing.html) 区分逐帧读取与显式 MemoryReader 的存储边界；未引入这两个工具为依赖。AXMol 仍执行已验过的 PyMOL 窗口平均，128 MiB 平滑缓存与既有索引读取缓存均独立于总帧数。PBC 展开和包回分别顺序遍历，平均轮次读旧文件写新文件，保留 f64 坐标、缺失状态、标量、晶胞和时间。67 组既有 PyMOL 对照现在同时核对流式路径与内存路径，逐帧结果完全相同。 [实现](../../../crates/axmol-app/src/smooth/streaming.rs) · [磁盘契约](../../../crates/axmol-io/src/coordinate_store.rs) · [参数](../../user-guide/desktop-commands.md#轨迹播放与-smooth)
 
 真实大样本、耗时、RSS、输出大小及导出失败范围记录于[研究记录](../../project-implementation-tracker/research.md#2026-12-07-大轨迹-smooth-的内存与结果存储)。可复跑 `cargo build --locked --release -p axmol-app --example smooth_trajectory` 后，用 `/usr/bin/time -l target/release/examples/smooth_trajectory topology.gro trajectory.xtc` 测量。测试环境为 Apple M4、macOS 15.7.7 arm64、Rust 1.99.0，Cargo Release 的 app opt-level=2；临时目录在同一外置卷，通过 `AXMOL_SCRATCH_DIR` 指定。两次运行含其他测试／原生窗口的并发负载，不提供泛化帧率或加速结论。
+
+## 视频编码后端（2026-12-08）
+
+| 来源 | 类型 | 访问日期 | 状态 | 纳入原因与证据用途 |
+| --- | --- | --- | --- | --- |
+| [FFmpeg 命令和 rawvideo](https://ffmpeg.org/ffmpeg.html) · [格式文档](https://ffmpeg.org/ffmpeg-formats.html#rawvideo) · [许可说明](https://ffmpeg.org/legal.html) | 官方文档 | 2026-12-08 | 已读，7.1.1 独立实测 | 固定像素格式、尺寸、帧率和管道参数。分发需要按所选构建核对。 |
+| [OxideAV 工作区与发行](https://github.com/OxideAV/oxideav-workspace/releases) · [项目主页](https://oxideav.github.io/) | 官方说明 | 2026-12-08 | 已查，发行清单未安装 | 确认项目及模块划分。主页的覆盖概述与 crate 发布文档粒度不同，选型以固定版本的源码及输出为准。 |
+| [OxideAV H.264 0.2.0](https://docs.rs/oxideav-h264/0.2.0/oxideav_h264/h264_encoder/) · [OxideAV MP4 0.0.11 muxer](https://docs.rs/crate/oxideav-mp4/0.0.11/source/src/muxer.rs) | 已发布源码及 API | 2026-12-08 | 已构建并实测 | 核对 AVCC、`output_params`、1000 Hz 视频时间基和包时间戳截断。 |
+| [Remade 固定提交 72c8284](https://github.com/Remade-With-Rust/remade_ffmpeg_rs/tree/72c82849850a78f4794c03a09dbc46a8f67739bc) | 官方源码与说明 | 2026-12-08 | 已构建 `rff-cli 0.4.39` 并实测 | 核对程序名、H.264/MP4 和 Y4M 输入。采用实际帧率结果，主页基准因设置和工作负载不同未用于排序。 |
+
+实测条件、对照结果及待验证项见[视频方案](movie-plan.md#编码后端评估2026-12-08)。

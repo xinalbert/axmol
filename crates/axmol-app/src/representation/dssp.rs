@@ -22,13 +22,14 @@ impl Code {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum ResidueState {
     NonProtein,
     MissingBackbone,
     Complete { alt: Option<String>, code: Code },
 }
 
+#[derive(Clone)]
 pub struct Assignment {
     pub version: &'static str,
     states: Vec<ResidueState>,

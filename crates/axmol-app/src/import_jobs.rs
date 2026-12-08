@@ -311,6 +311,10 @@ impl AxmolApp {
         if let Some((done, total)) = self.smooth_progress() {
             self.say(format!("smooth: {done}/{total} frame writes"));
         }
+        if let Some(export) = &self.video_export {
+            let (done, total) = export.status();
+            self.say(format!("video: {done}/{total} frames"));
+        }
     }
 
     pub(super) fn cancel_imports(&mut self) {
@@ -323,6 +327,9 @@ impl AxmolApp {
     pub(super) fn cancel_jobs(&mut self) {
         self.cancel_imports();
         self.cancel_smoothing();
+        if let Some(export) = &self.video_export {
+            export.cancel();
+        }
         if self.viewport.cancel_surfaces() {
             self.say("cancelled surface preparation; hide and show the surface to rebuild it");
             self.dirty = true;

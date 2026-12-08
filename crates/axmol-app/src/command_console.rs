@@ -232,10 +232,6 @@ impl AxmolApp {
         })
     }
 
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "image dimensions are validated before use"
-    )]
     fn ax_png(&mut self, path: &Path, size: [u32; 2]) -> Result<commands::PngReport, String> {
         use crate::{
             gpu::offscreen::{Image, Offscreen, validate_size},
@@ -249,14 +245,7 @@ impl AxmolApp {
                 object.prepare_backbone(&self.document);
             }
         }
-        let mut camera = self.cam.clone();
-        let aspect = size[0] as f32 / size[1] as f32;
-        let source_aspect = self.viewport.aspect_ratio().unwrap_or(1.0);
-        camera.zoom *= source_aspect.min(1.0) / aspect.min(1.0);
-        if let Some(height) = self.viewport.pixel_height() {
-            let scale = size[1] as f32 / height * self.cam.zoom / camera.zoom;
-            camera.pan = camera.pan.map(|offset| offset * scale);
-        }
+        let camera = self.export_camera(size);
         let mut renderer = match self.offscreen.take() {
             Some(renderer) => renderer,
             None => Offscreen::new()?,
@@ -291,6 +280,22 @@ impl AxmolApp {
             height: size[1],
             backend,
         })
+    }
+
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "export sizes are validated before use"
+    )]
+    pub(super) fn export_camera(&self, size: [u32; 2]) -> crate::Camera {
+        let mut camera = self.cam.clone();
+        let aspect = size[0] as f32 / size[1] as f32;
+        let source_aspect = self.viewport.aspect_ratio().unwrap_or(1.0);
+        camera.zoom *= source_aspect.min(1.0) / aspect.min(1.0);
+        if let Some(height) = self.viewport.pixel_height() {
+            let scale = size[1] as f32 / height * self.cam.zoom / camera.zoom;
+            camera.pan = camera.pan.map(|offset| offset * scale);
+        }
+        camera
     }
 
     fn ax_load(

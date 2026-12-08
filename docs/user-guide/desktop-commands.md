@@ -627,6 +627,7 @@ save "crambin 1200.png" --width 1200 --height 900
 | 表示与颜色 | `show sticks, ligand`、`hide everything`、`color cyan` | 可给表示指定表达式。`color cyan` 应用于当前选区，空选区时应用到整个活动结构。 |
 | 测量 | `dist 0 1`、`measure bend angle 0 1 2`、`measure gap distance #1:0 #2:0` | 索引从 0 起计。距离以 Å 显示，角度以度显示。用 `help measure` 查看点选和撤销命令。 |
 | 轨迹 | `attach_xtc "trajectory.xtc"`、`play 12`、`pause` | 先加载与轨迹原子顺序一致的 GRO、PDB 或配套拓扑。 [其他轨迹与支持范围](../benchmark-grounded-method-research/rust-molecular-viewer/implementation-plan.md#file-format-expansion) |
+| 轨迹视频 | `export_video trajectory.mp4 --first 379 --last 438 --fps 30` | 按当前 3D 场景导出 H.264 MP4。 |
 | 结构与会话 | `save model.pdb`、`save "work.axmol"`、`open_session "work.axmol"` | `save` 按后缀写出结构或保存会话，`export_structure` 与 `save_session` 保留原有用途。 [保存格式与压缩](#保存结构会话与压缩) |
 | 投影、视角与 PNG | `projection orthographic`、`projection perspective`、`view top`、`save molecule.png` | 切换投影或视角，并保存当前分子视口。 |
 
@@ -639,6 +640,22 @@ XTC 保存坐标、时间、模拟步号和晶胞，绑定需要与轨迹原子�
 `open "molecule.xyz"` 可加载普通 XYZ，多个数据块用 `record N` 切换。`show lines` 显示键级和端点颜色，点击线框中的键可在日志查看键级、来源和端点。
 
 载入结构时，有 cartoon 的聚合物默认显示 cartoon，小分子和配体默认显示 sticks，水在氧原子位置显示一个半径 0.20 Å 的红点。使用 `hide water_dots`、`show water_dots` 或 **Representation → Water Dots** 切换水点。
+
+### 导出轨迹视频和相机关键帧
+
+在播放控件下方点击 **Export video…**，也可在控制台输入 `export_video` 打开面板。填写 MP4 路径、源帧起止、步长、输出尺寸和 FPS。默认导出全部帧、1920 × 1080、30 FPS。宽和高取偶数，FPS 可填 `29.97` 或 `30000/1001`。面板的 **FFmpeg** 输入框留空时从 PATH 查找，也可指定支持 `libx264` 的本机 FFmpeg 可执行文件。
+
+源帧和视频帧均从 1 开始。起点大于终点时倒放，步长决定实际采样的源帧。**Hold start** 和 **Hold end** 分别在两端增加指定数量的视频帧。两端设为同一个源帧，配合定格即可制作静态结构的转动镜头。
+
+选定 **Video frame** 后点击 **Preview** 跳到对应的轨迹位置。调整视口方向、中心、缩放或平移，再点 **Record camera**。再次记录同一帧即覆盖该关键帧。记录第二个关键帧后，AXMol 在两者之间平滑过渡，首尾采用最近的关键帧。勾选 **Include camera keyframes in export** 后将相机轨加入成片。关键帧可用控制台回显的完整 `movie camera` 命令重放，当前支持单一轨迹区间和一条相机轨。
+
+```text
+movie camera 15
+movie camera 75
+export_video trajectory.mp4 --first 379 --last 438 --hold-start 15 --hold-end 15 --keyframes on --fps 30 --width 960 --height 540
+```
+
+两次 `movie camera` 之间在视口调整镜头。此例包含 60 个轨迹帧和 30 个定格帧，时长为 3 秒。导出在后台把 RGBA 像素直接写入 FFmpeg 管道，磁盘仅暂存正在编码的 MP4，完成后再移到目标路径。用 `jobs` 查看进度，或用 `export_video cancel` 取消。
 
 ### 键级与配位键
 

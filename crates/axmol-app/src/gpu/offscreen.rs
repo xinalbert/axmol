@@ -23,6 +23,7 @@ pub struct Offscreen {
     device: wgpu::Device,
     queue: wgpu::Queue,
     renderer: Renderer,
+    targets: Option<Targets>,
     backend: wgpu::Backend,
 }
 
@@ -53,6 +54,7 @@ impl Offscreen {
             device,
             queue,
             renderer,
+            targets: None,
             backend,
         })
     }
@@ -62,13 +64,21 @@ impl Offscreen {
         path: &Path,
         image: Image<'_, impl Iterator<Item = RenderObject<'a>> + Clone>,
     ) -> Result<&'static str, String> {
-        validate_size(image.size)?;
         let size = image.size;
-        let device = self.device.clone();
-        let mut pixels = checked_gpu(&device, || self.render(image))?;
+        let mut pixels = self.render_rgba(image)?;
         straight_alpha(&mut pixels);
         write_rgba_png(path, size, &pixels).map_err(|error| error.to_string())?;
         Ok(self.backend.to_str())
+    }
+
+    /// Returns tightly packed, premultiplied RGBA from the molecular color target.
+    pub fn render_rgba<'a>(
+        &mut self,
+        image: Image<'_, impl Iterator<Item = RenderObject<'a>> + Clone>,
+    ) -> Result<Vec<u8>, String> {
+        validate_size(image.size)?;
+        let device = self.device.clone();
+        checked_gpu(&device, || self.render(image))
     }
 
     fn render<'a>(
@@ -89,7 +99,14 @@ impl Offscreen {
             {
                 return Err("scene has no visible molecular geometry to export".into());
             }
-            let mut targets = Targets::new(device, image.size)?;
+            if self
+                .targets
+                .as_ref()
+                .is_none_or(|target| target.size != image.size)
+            {
+                self.targets = Some(Targets::new(device, image.size)?);
+            }
+            let targets = self.targets.as_mut().ok_or("missing offscreen target")?;
             self.renderer.upload(device, queue, &primitives)?;
             self.renderer.upload_sweeps(device, queue, &sweeps)?;
             self.renderer
@@ -110,18 +127,18 @@ impl Offscreen {
             }
             self.renderer.prepare_frame(
                 queue,
-                &targets,
+                targets,
                 image.camera,
                 image.center,
                 image.style,
                 None,
             )?;
-            Self::finish_surfaces(&mut self.renderer, device, queue, &mut targets, surfaces)?;
+            Self::finish_surfaces(&mut self.renderer, device, queue, targets, surfaces)?;
 
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             self.renderer
-                .encode_transparent(device, &mut encoder, &mut targets);
+                .encode_transparent(device, &mut encoder, targets);
             let pixels = read_pixels(device, queue, encoder, targets.color())?;
             if let Some(issue) = self.renderer.take_render_issue(device, queue) {
                 return Err(issue);
