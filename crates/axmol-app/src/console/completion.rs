@@ -33,6 +33,7 @@ pub(super) const COMMANDS: &[&str] = &[
     "clear",
     "color",
     "color_property",
+    "color_sticks",
     "console",
     "create",
     "delete",
@@ -184,7 +185,8 @@ fn candidates(before: &str) -> Vec<&'static str> {
             .chain(ScalarField::ALL.map(ScalarField::name))
             .chain(colors())
             .collect(),
-        ("color", ["by"]) => vec!["element", "chain"],
+        ("color_sticks", []) => ["auto", "by"].into_iter().chain(colors()).collect(),
+        ("color" | "color_sticks", ["by"]) => vec!["element", "chain"],
         ("show" | "hide", []) => representations()
             .chain(["hydrogens", "water", "labels"])
             .chain((*command == "hide").then_some("everything"))
@@ -385,6 +387,7 @@ impl Completion {
         if let Some((name, argument)) = command.split_once(char::is_whitespace)
             && let Some((_, target)) = argument.split_once(',')
             && (name.eq_ignore_ascii_case("label")
+                || name.eq_ignore_ascii_case("color_sticks")
                 || (matches!(
                     name.to_ascii_lowercase().as_str(),
                     "show" | "hide" | "color"

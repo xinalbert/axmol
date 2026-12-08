@@ -817,6 +817,86 @@ fn desktop_binary_cif_matches_text_and_restores_without_the_original_file() {
 
 #[test]
 #[ignore = "opens a native desktop window"]
+fn stick_atom_colors_change_only_the_selected_bond_end() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("bond.pdb"),
+        concat!(
+            "HETATM    1  C1  LIG A   1      -1.000   0.000   0.000  1.00  0.00           C\n",
+            "HETATM    2  O1  LIG A   1       1.000   0.000   0.000  1.00  0.00           O\n",
+            "CONECT    1    2\n",
+            "END\n",
+        ),
+    )
+    .unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_axmol-desktop-app"));
+    command.current_dir(dir.path()).args(["--open", "bond.pdb"]);
+    for line in [
+        "hide everything",
+        "show sticks",
+        "lighting flat",
+        "view front",
+        "zoom all",
+        "set stick_color, white",
+        "color_sticks by element",
+        "save cpk.png",
+        "select oxygen, elem O",
+        "color_sticks #0033FF, oxygen",
+        "save custom.png",
+        "save_session sticks.axmol",
+        "undo",
+        "save undone.png",
+        "redo",
+        "color_sticks auto, all",
+        "save inherited.png",
+        "open_session sticks.axmol",
+        "save reopened.png",
+    ] {
+        command.args(["--run", line]);
+    }
+    command.args(["--screenshot", "window.png"]);
+    let output = run_desktop(command, dir.path());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("molecular viewport: wgpu"), "{log}");
+    let read = |name| Image::read(&dir.path().join(name));
+    let cpk = read("cpk.png");
+    let custom = read("custom.png");
+    let inherited = read("inherited.png");
+    let is_green = |rgb: &[u8]| rgb[1] > rgb[0].saturating_add(50);
+    let is_red = |rgb: &[u8]| rgb[0] > rgb[2].saturating_add(50);
+    let is_blue = |rgb: &[u8]| rgb[2] > rgb[0].saturating_add(50);
+    assert_eq!(cpk.rgba.len(), custom.rgba.len());
+    assert_eq!(cpk.rgba.len(), inherited.rgba.len());
+    let mut carbon = 0;
+    let mut oxygen = 0;
+    for ((before, after), white) in cpk
+        .rgba
+        .chunks_exact(4)
+        .zip(custom.rgba.chunks_exact(4))
+        .zip(inherited.rgba.chunks_exact(4))
+    {
+        if before[3] == 255 && is_green(before) {
+            assert_eq!(before, after);
+            assert_eq!(white, [255; 4]);
+            carbon += 1;
+        }
+        if before[3] == 255 && is_red(before) {
+            assert!(is_blue(after), "{before:?} became {after:?}");
+            assert_eq!(white, [255; 4]);
+            oxygen += 1;
+        }
+    }
+    assert!(
+        carbon > 100 && oxygen > 100,
+        "{carbon} carbon and {oxygen} oxygen pixels\n{log}"
+    );
+    assert!(cpk.rgba.iter().eq(&read("undone.png").rgba));
+    assert!(custom.rgba.iter().eq(&read("reopened.png").rgba));
+}
+
+#[test]
+#[ignore = "opens a native desktop window"]
 fn selection_lighting_isolated_within_one_structure_and_saved() {
     let dir = tempfile::tempdir().unwrap();
     let protein = include_str!("../../axmol-io/tests/fixtures/rcsb/1crn.pdb");

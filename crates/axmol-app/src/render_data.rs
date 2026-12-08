@@ -129,6 +129,14 @@ fn atom_color(molecule: &Molecule, slot: usize, uniform: Option<Point>) -> Point
         .unwrap_or(molecule.color[slot])
 }
 
+fn stick_color(molecule: &Molecule, slot: usize, uniform: Option<Point>) -> Point {
+    molecule
+        .stick_colors
+        .get(&slot)
+        .copied()
+        .unwrap_or_else(|| atom_color(molecule, slot, uniform))
+}
+
 /// Append flags in the same atom, residue, and bond order as the pick slots.
 pub fn append_selection_slots(slots: &mut Vec<u32>, mol: &Molecule, residue_slots: usize) {
     let start = slots.len();
@@ -422,7 +430,7 @@ pub fn primitives(mol: &Molecule, style: &Style, residue_slots: usize) -> Vec<Pr
             }
             let slots = [bond.a, bond.b];
             let materials = slots.map(|slot| Material {
-                color: atom_color(mol, slot, stick_material.color),
+                color: stick_color(mol, slot, stick_material.color),
                 opacity: stick_opacity,
                 slot,
             });
@@ -479,7 +487,7 @@ fn append_atom_spheres(
         let draw_stick_ball = || {
             draw_sphere(
                 stick_ball_radius,
-                atom_color(mol, slot, rep.stick_material.color),
+                stick_color(mol, slot, rep.stick_material.color),
                 stick_opacity,
             )
         };

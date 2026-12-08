@@ -4,6 +4,7 @@ use super::{AxmolApp, Command, Palette, SceneCommand, SceneTarget, color_menu};
 
 pub(super) struct ColorEdit {
     target: String,
+    sticks: bool,
     input: crate::color_input::ColorInput,
 }
 
@@ -11,6 +12,7 @@ impl ColorEdit {
     fn new(target: SceneTarget<'_>, linear: [f32; 3]) -> Self {
         Self {
             target: target.console_text(),
+            sticks: false,
             input: crate::color_input::ColorInput::new(linear),
         }
     }
@@ -37,6 +39,25 @@ impl AxmolApp {
                 .unwrap_or([1.0; 3]);
             self.object_panel.color_edit = Some(ColorEdit::new(target, rgb));
         }
+        ui.menu_button("Sticks", |ui| {
+            if ui.button("Use inherited color").clicked() {
+                self.submit(Command::Scene(SceneCommand::StickColor(target, None)));
+                ui.close();
+            }
+            if ui.button("By element (CPK)").clicked() {
+                self.submit(Command::Scene(SceneCommand::StickColor(
+                    target,
+                    Some(Palette::Element),
+                )));
+                ui.close();
+            }
+            if ui.button("Custom stick color / cards…").clicked() {
+                let mut draft = ColorEdit::new(target, [1.0; 3]);
+                draft.sticks = true;
+                self.object_panel.color_edit = Some(draft);
+                ui.close();
+            }
+        });
         self.property_color_menu(ui, target);
     }
 
@@ -47,7 +68,12 @@ impl AxmolApp {
         let mut open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Custom color")
+        let title = if edit.sticks {
+            "Sticks color"
+        } else {
+            "Custom color"
+        };
+        egui::Window::new(title)
             .id(egui::Id::new("atom_color"))
             .open(&mut open)
             .collapsible(false)
@@ -61,10 +87,15 @@ impl AxmolApp {
         if open && !cancel {
             if apply {
                 match SceneTarget::parse(&edit.target) {
-                    Ok(target) => self.submit(Command::Scene(SceneCommand::Color(
-                        target,
-                        Palette::Solid(edit.input.linear),
-                    ))),
+                    Ok(target) => {
+                        let color = Palette::Solid(edit.input.linear);
+                        let command = if edit.sticks {
+                            SceneCommand::StickColor(target, Some(color))
+                        } else {
+                            SceneCommand::Color(target, color)
+                        };
+                        self.submit(Command::Scene(command));
+                    }
                     Err(error) => self.say(error),
                 }
             } else {
@@ -197,6 +228,47 @@ mod tests {
             replay.run_command(&command);
             assert_eq!(colors(&replay), after, "{row}");
         }
+    }
+
+    #[test]
+    fn stick_color_menu_targets_saved_atoms_and_preserves_their_base_colors() {
+        let mut app = scene();
+        let before = colors(&app);
+        let context = egui::Context::default();
+        context.all_styles_mut(|style| style.animation_time = 0.0);
+        draw_tree(&context, &mut app, Vec::new());
+        let shapes = draw_tree(&context, &mut app, Vec::new());
+        let shapes = click_tree(
+            &context,
+            &mut app,
+            row_action_center(&shapes, "pocket", "C"),
+        );
+        let shapes = click_tree(
+            &context,
+            &mut app,
+            label_bounds(&shapes, "Sticks").unwrap().center(),
+        );
+        click_tree(
+            &context,
+            &mut app,
+            label_bounds(&shapes, "By element (CPK)").unwrap().center(),
+        );
+        let node = app.displayed_objects().next().unwrap().1;
+        assert_eq!(
+            node.molecule.stick_colors[&0].map(f32::to_bits),
+            crate::elements::cpk_color("C").map(f32::to_bits)
+        );
+        assert_eq!(node.molecule.stick_colors.len(), 2);
+        assert_eq!(colors(&app), before);
+        assert_eq!(
+            app.log.last().unwrap(),
+            "> color_sticks by element, \"pocket\""
+        );
+        app.run_command("undo");
+        assert!(
+            app.displayed_objects()
+                .all(|(_, view)| view.molecule.stick_colors.is_empty())
+        );
     }
 
     #[test]

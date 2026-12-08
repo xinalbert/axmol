@@ -255,6 +255,25 @@ pub(super) const CARDS: &[(&str, &[&str])] = &[
             "black",
         ],
     ),
+    (
+        "Elements (CPK)",
+        &[
+            "hydrogen",
+            "carbon",
+            "nitrogen",
+            "oxygen",
+            "fluorine",
+            "phosphorus",
+            "sulfur",
+            "chlorine",
+            "bromine",
+            "iodine",
+            "magnesium",
+            "calcium",
+            "iron",
+            "zinc",
+        ],
+    ),
     ("All named colors", &[]),
 ];
 

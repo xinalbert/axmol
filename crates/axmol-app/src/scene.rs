@@ -146,6 +146,7 @@ pub struct Molecule {
     pub color: Vec<[f32; 3]>,
     pub explicit_color: Vec<bool>,
     pub property_colors: std::collections::BTreeMap<usize, PropertyColors>,
+    pub stick_colors: std::collections::BTreeMap<usize, [f32; 3]>,
     pub lighting: std::collections::BTreeMap<usize, [Option<f32>; 5]>,
     pub surface_field: Option<SurfaceField>,
     pub center: [f32; 3],
@@ -157,6 +158,9 @@ impl Molecule {
     pub fn copy_atom_overrides(&mut self, slot: usize, previous: &Self, old_slot: usize) {
         if let Some(&color) = previous.property_colors.get(&old_slot) {
             self.property_colors.insert(slot, color);
+        }
+        if let Some(&color) = previous.stick_colors.get(&old_slot) {
+            self.stick_colors.insert(slot, color);
         }
         if let Some(&lighting) = previous.lighting.get(&old_slot) {
             self.lighting.insert(slot, lighting);
@@ -369,6 +373,7 @@ impl Molecule {
             color: Vec::new(),
             explicit_color: vec![false; n],
             property_colors: std::collections::BTreeMap::new(),
+            stick_colors: std::collections::BTreeMap::new(),
             lighting: std::collections::BTreeMap::new(),
             surface_field: None,
             center: [0.0; 3],

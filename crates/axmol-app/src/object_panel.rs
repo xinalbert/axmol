@@ -85,6 +85,7 @@ pub(super) enum SceneCommand<'a> {
     LabelClear(NodeId),
     LabelStyle(NodeId, LabelStyleProperty),
     Color(SceneTarget<'a>, Palette),
+    StickColor(SceneTarget<'a>, Option<Palette>),
     Representation(NodeId, Representation, bool),
     AtomVisibility(NodeId, AtomCategory, bool),
     Fit,
@@ -149,6 +150,15 @@ impl<'a> SceneCommand<'a> {
             }
             Self::Color(target, palette) => {
                 return format!("color {}, {}", palette_text(palette), target.console_text());
+            }
+            Self::StickColor(target, palette) => {
+                let color = match palette {
+                    Some(Palette::Element) => "by element".into(),
+                    Some(Palette::Chain) => "by chain".into(),
+                    Some(palette) => palette_text(palette),
+                    None => "auto".into(),
+                };
+                return format!("color_sticks {color}, {}", target.console_text());
             }
             Self::Representation(id, kind, show) => {
                 return DisplayCommand::representation(SceneTarget::Node(id), kind, show)
@@ -460,6 +470,11 @@ enum ObjectPatch {
         field: usize,
         values: Vec<(usize, Option<f32>)>,
     },
+    StickColors {
+        id: NodeId,
+        record: usize,
+        values: Vec<(usize, Option<[f32; 3]>)>,
+    },
     Representation {
         id: NodeId,
         record: usize,
@@ -493,7 +508,8 @@ impl ObjectPatch {
             Self::AtomVisibility { id, record, .. }
             | Self::CartoonMode { id, record, .. }
             | Self::PropertyColors { id, record, .. }
-            | Self::Lighting { id, record, .. } => (*id, *record, true),
+            | Self::Lighting { id, record, .. }
+            | Self::StickColors { id, record, .. } => (*id, *record, true),
         }
     }
 
@@ -510,6 +526,15 @@ impl ObjectPatch {
     ) {
         let view = view.and_then(|view| view.file.active.map(|(record, _)| (view, record)));
         match self {
+            Self::StickColors { record, values, .. } => {
+                if let Some((view, active)) = view
+                    && *record == active
+                {
+                    for (slot, color) in values {
+                        *color = exchange_stick_color(view.molecule, *slot, *color);
+                    }
+                }
+            }
             Self::Lighting {
                 record,
                 field,
@@ -673,6 +698,17 @@ fn exchange_atom_light(
     previous
 }
 
+fn exchange_stick_color(
+    molecule: &mut Molecule,
+    slot: usize,
+    color: Option<[f32; 3]>,
+) -> Option<[f32; 3]> {
+    match color {
+        Some(color) => molecule.stick_colors.insert(slot, color),
+        None => molecule.stick_colors.remove(&slot),
+    }
+}
+
 fn selection_color(
     node: &Node,
     molecule: &mut Molecule,
@@ -780,6 +816,7 @@ impl PatchSize for ScenePatch {
                     | ObjectPatch::CartoonMode { mask, .. } => mask.as_ref().map_or(0, Vec::len),
                     ObjectPatch::AtomVisibility { visible, .. } => visible.len(),
                     ObjectPatch::Lighting { values, .. } => mem::size_of_val(values.as_slice()),
+                    ObjectPatch::StickColors { values, .. } => mem::size_of_val(values.as_slice()),
                     ObjectPatch::PropertyColors {
                         previous,
                         potential,
@@ -932,6 +969,7 @@ impl AxmolApp {
             S::Undo => self.apply_scene_history(HistoryAction::Undo)?,
             S::Redo => self.apply_scene_history(HistoryAction::Redo)?,
             S::Color(target, palette) => self.color_target(target, palette)?,
+            S::StickColor(target, palette) => self.color_stick_target(target, palette)?,
             S::Representation(id, kind, show) => {
                 self.change_scene_display(id, DisplayAction::Representation(kind, show))?;
             }
@@ -1028,6 +1066,61 @@ impl AxmolApp {
             .scene_target_node(target)?
             .ok_or("color requires an object, group or named selection target")?;
         self.color_scene_objects(id, palette)
+    }
+
+    fn color_stick_target(
+        &mut self,
+        target: SceneTarget<'_>,
+        palette: Option<Palette>,
+    ) -> Result<(), String> {
+        let scopes = self.atom_style_targets(target)?;
+        if scopes.iter().all(|(_, mask)| !mask.contains(&true)) {
+            return Err("stick color target has no atoms".into());
+        }
+        let mut patch = ScenePatch::default();
+        for (id, scope) in scopes {
+            let Some(view) = find_object_view(
+                &mut self.loaded,
+                &mut self.mol,
+                &mut self.style,
+                &mut self.backbone,
+                &mut self.other_objects,
+                id,
+            ) else {
+                continue;
+            };
+            let record = view.file.active.ok_or("object has no active record")?.0;
+            let molecule = view.molecule;
+            let chain_colors = (palette == Some(Palette::Chain)).then(|| molecule.chain_colors());
+            let mut values = Vec::new();
+            for (slot, _) in scope
+                .into_iter()
+                .enumerate()
+                .filter(|(_, included)| *included)
+            {
+                let color = match palette {
+                    Some(Palette::Solid(rgb)) => Some(rgb),
+                    Some(Palette::Element) => {
+                        Some(crate::elements::cpk_color(&molecule.atoms[slot].symbol))
+                    }
+                    Some(Palette::Chain) => chain_colors.as_ref().map(|colors| colors[slot]),
+                    None => None,
+                };
+                if molecule.stick_colors.get(&slot).copied() != color {
+                    values.push((slot, exchange_stick_color(molecule, slot, color)));
+                }
+            }
+            if !values.is_empty() {
+                patch
+                    .objects
+                    .push(ObjectPatch::StickColors { id, record, values });
+            }
+        }
+        if !patch.objects.is_empty() {
+            self.record_scene_patch(patch);
+            self.invalidate_geometry();
+        }
+        Ok(())
     }
 
     fn color_scene_objects(&mut self, id: NodeId, palette: Palette) -> Result<(), String> {

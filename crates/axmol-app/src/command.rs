@@ -202,6 +202,7 @@ impl<'a> Command<'a> {
             "unselect" => Ok(Self::Select(Selection::Clear)),
             "invert" => Ok(Self::Select(Selection::Invert)),
             "color" => parse_color_command(arguments),
+            "color_sticks" => parse_stick_color(arguments),
             "color_property" => crate::object_panel::properties::PropertyCommand::parse(arguments)
                 .map(Self::PropertyColor),
             "cartoon" => parse_cartoon_mode(arguments),
@@ -272,6 +273,27 @@ fn parse_cartoon_mode(arguments: &str) -> Result<Command<'_>, String> {
         return Err("specify a selection after the comma".into());
     }
     Ok(Command::CartoonMode { dashed, selection })
+}
+
+fn parse_stick_color(arguments: &str) -> Result<Command<'_>, String> {
+    use crate::object_panel::{SceneCommand, parse_palette};
+    let mut fields = crate::settings::arguments(arguments);
+    let usage = "usage: color_sticks COLOR|by element|by chain|auto [, TARGET]";
+    let value = fields
+        .next()
+        .filter(|value| !value.is_empty())
+        .ok_or(usage)?;
+    let target = match fields.next() {
+        Some(scope) if !scope.is_empty() && fields.next().is_none() => SceneTarget::parse(scope)?,
+        Some(_) => return Err(usage.into()),
+        None => SceneTarget::Active,
+    };
+    let palette = if value.eq_ignore_ascii_case("auto") {
+        None
+    } else {
+        Some(parse_palette(Color::parse(value)?)?)
+    };
+    Ok(Command::Scene(SceneCommand::StickColor(target, palette)))
 }
 
 fn parse_color_command(arguments: &str) -> Result<Command<'_>, String> {

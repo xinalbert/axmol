@@ -55,10 +55,12 @@ const BACKBONE_SAMPLING_MINOR: u16 = 34;
 const PROPERTY_COLORS_MINOR: u16 = 35;
 const SURFACE_FIELDS_MINOR: u16 = 36;
 const SELECTION_LIGHTING_MINOR: u16 = 37;
-const SOURCE_SCHEMA_MINOR: u16 = SELECTION_LIGHTING_MINOR;
+const STICK_COLORS_MINOR: u16 = 38;
+const SOURCE_SCHEMA_MINOR: u16 = STICK_COLORS_MINOR;
 const PROPERTY_COLORS: &str = "property_colors";
 const SURFACE_FIELDS: &str = "surface_fields";
 const SELECTION_LIGHTING: &str = "selection_lighting";
+const STICK_COLORS: &str = "stick_colors";
 const REPRESENTATION_STYLES: &str = "representation_styles";
 const BOND_APPEARANCE: &str = "bond_appearance";
 const HELIX_CYLINDER: &str = "helix_cylinder";
@@ -249,6 +251,13 @@ impl Version {
                 SELECTION_LIGHTING,
                 SELECTION_LIGHTING_MINOR,
             ),
+            (
+                sources
+                    .iter()
+                    .any(|source| !source.state.view.stick_colors.is_empty()),
+                STICK_COLORS,
+                STICK_COLORS_MINOR,
+            ),
         ] {
             if enabled {
                 required_features.push(feature.into());
@@ -275,6 +284,11 @@ impl Version {
                         .is_some_and(axmol_io::XtcSource::is_indexed)
             });
         let features = [
+            (
+                !view.stick_colors.is_empty(),
+                STICK_COLORS_MINOR,
+                STICK_COLORS,
+            ),
             (
                 !view.selection_lighting.is_empty(),
                 SELECTION_LIGHTING_MINOR,
@@ -472,6 +486,11 @@ impl Version {
                 SELECTION_LIGHTING_MINOR,
                 !view.selection_lighting.is_empty(),
             ),
+            (
+                STICK_COLORS,
+                STICK_COLORS_MINOR,
+                !view.stick_colors.is_empty(),
+            ),
         ] {
             let required = features.contains(feature);
             if required != present || (self.schema_minor == minor && !required) {
@@ -561,6 +580,7 @@ impl Version {
                 PROPERTY_COLORS => PROPERTY_COLORS_MINOR,
                 SURFACE_FIELDS => SURFACE_FIELDS_MINOR,
                 SELECTION_LIGHTING => SELECTION_LIGHTING_MINOR,
+                STICK_COLORS => STICK_COLORS_MINOR,
                 ORTHOGRAPHIC_CAMERA | XYZ_RECORDS => 4,
                 SURFACE_COLOR_OVERRIDES => 5,
                 WATER_DOTS => 7,
@@ -817,6 +837,8 @@ struct View {
     property_colors: BTreeMap<String, PropertyColorRow>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     selection_lighting: BTreeMap<String, [Option<f32>; 5]>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    stick_colors: BTreeMap<String, [f32; 3]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     surface_potential: Option<SurfacePotentialRow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1231,6 +1253,20 @@ fn restore_selection_lighting(
     Ok(())
 }
 
+fn restore_stick_colors(
+    rows: BTreeMap<String, [f32; 3]>,
+    resolve: &impl Fn(&str) -> Result<usize, String>,
+) -> Result<BTreeMap<usize, [f32; 3]>, String> {
+    rows.into_iter()
+        .map(|(id, rgb)| {
+            if !valid_color(rgb) {
+                return Err(format!("invalid stick color for atom {id:?}"));
+            }
+            Ok((resolve(&id)?, rgb))
+        })
+        .collect()
+}
+
 fn restore_property_colors(
     molecule: &mut Molecule,
     rows: BTreeMap<String, PropertyColorRow>,
@@ -1343,6 +1379,12 @@ impl View {
             style: source.style.clone(),
             atoms,
             representations,
+            stick_colors: source
+                .molecule
+                .stick_colors
+                .iter()
+                .map(|(&slot, &rgb)| (ids[slot].clone(), rgb))
+                .collect(),
             selection_lighting: source
                 .molecule
                 .lighting
@@ -1470,6 +1512,7 @@ impl View {
         };
         restore_property_colors(molecule, self.property_colors, &resolve)?;
         restore_selection_lighting(molecule, self.selection_lighting, &resolve)?;
+        molecule.stick_colors = restore_stick_colors(self.stick_colors, &resolve)?;
         molecule.surface_field = match (self.surface_potential, self.surface_field) {
             (Some(row), None) => Some(row.restore(ids.len(), &resolve, &load_mask)?),
             (None, Some(row)) => Some(row.restore(molecule, &resolve, &load_mask, cancel)?),

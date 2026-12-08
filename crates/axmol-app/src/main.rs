@@ -504,6 +504,7 @@ impl AxmolApp {
                 molecule.color = previous.color;
                 molecule.explicit_color = previous.explicit_color;
                 molecule.property_colors = previous.property_colors;
+                molecule.stick_colors = previous.stick_colors;
                 molecule.lighting = previous.lighting;
                 molecule.surface_field = previous.surface_field;
                 molecule.visible = previous.visible;
@@ -1548,6 +1549,12 @@ impl AxmolApp {
     fn representation_command_help(name: &str) -> Option<&'static [&'static str]> {
         let lines: &[&str] = match name {
             "color_property" => object_panel::properties::HELP,
+            "color_sticks" => &[
+                "color_sticks COLOR|by element|by chain|auto [, TARGET]",
+                "Colors the stick ball and its end of each bond. Use auto to inherit.",
+                "Targets: active (default), sele, a named selection, #ID, object, group or all.",
+                "color_sticks by element, sele",
+            ],
             "cartoon" => &[
                 "cartoon dash|automatic [, SELECTION]   change the Cartoon style at protein residues",
                 "Without a selection, apply to the active record. Explicit selections can match multiple objects.",
