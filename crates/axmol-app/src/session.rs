@@ -56,11 +56,13 @@ const PROPERTY_COLORS_MINOR: u16 = 35;
 const SURFACE_FIELDS_MINOR: u16 = 36;
 const SELECTION_LIGHTING_MINOR: u16 = 37;
 const STICK_COLORS_MINOR: u16 = 38;
-const SOURCE_SCHEMA_MINOR: u16 = STICK_COLORS_MINOR;
+const LARGE_SURFACE_FIELDS_MINOR: u16 = 39;
+const SOURCE_SCHEMA_MINOR: u16 = LARGE_SURFACE_FIELDS_MINOR;
 const PROPERTY_COLORS: &str = "property_colors";
 const SURFACE_FIELDS: &str = "surface_fields";
 const SELECTION_LIGHTING: &str = "selection_lighting";
 const STICK_COLORS: &str = "stick_colors";
+const LARGE_SURFACE_FIELDS: &str = "large_surface_fields";
 const REPRESENTATION_STYLES: &str = "representation_styles";
 const BOND_APPEARANCE: &str = "bond_appearance";
 const HELIX_CYLINDER: &str = "helix_cylinder";
@@ -258,6 +260,13 @@ impl Version {
                 STICK_COLORS,
                 STICK_COLORS_MINOR,
             ),
+            (
+                sources
+                    .iter()
+                    .any(|source| source.state.view.has_large_surface_field()),
+                LARGE_SURFACE_FIELDS,
+                LARGE_SURFACE_FIELDS_MINOR,
+            ),
         ] {
             if enabled {
                 required_features.push(feature.into());
@@ -284,6 +293,11 @@ impl Version {
                         .is_some_and(axmol_io::XtcSource::is_indexed)
             });
         let features = [
+            (
+                view.has_large_surface_field(),
+                LARGE_SURFACE_FIELDS_MINOR,
+                LARGE_SURFACE_FIELDS,
+            ),
             (
                 !view.stick_colors.is_empty(),
                 STICK_COLORS_MINOR,
@@ -491,6 +505,11 @@ impl Version {
                 STICK_COLORS_MINOR,
                 !view.stick_colors.is_empty(),
             ),
+            (
+                LARGE_SURFACE_FIELDS,
+                LARGE_SURFACE_FIELDS_MINOR,
+                view.has_large_surface_field(),
+            ),
         ] {
             let required = features.contains(feature);
             if required != present || (self.schema_minor == minor && !required) {
@@ -581,6 +600,7 @@ impl Version {
                 SURFACE_FIELDS => SURFACE_FIELDS_MINOR,
                 SELECTION_LIGHTING => SELECTION_LIGHTING_MINOR,
                 STICK_COLORS => STICK_COLORS_MINOR,
+                LARGE_SURFACE_FIELDS => LARGE_SURFACE_FIELDS_MINOR,
                 ORTHOGRAPHIC_CAMERA | XYZ_RECORDS => 4,
                 SURFACE_COLOR_OVERRIDES => 5,
                 WATER_DOTS => 7,
@@ -908,8 +928,7 @@ impl SurfacePotentialRow {
         resolve: &impl Fn(&str) -> Result<usize, String>,
         load_mask: &impl Fn(&[String]) -> Result<Vec<bool>, String>,
     ) -> Result<SurfaceField, String> {
-        if count > SurfaceField::MAX_ATOMS
-            || self.charges.len() != count
+        if self.charges.len() != count
             || !self.charges.values().all(|value| value.is_finite())
             || self.targets.is_empty()
             || !SurfaceField::valid_stops(self.values)
@@ -981,7 +1000,6 @@ impl SpatialSurfaceRow {
         }
         let source = if matches!(self.method, SpatialField::SurfaceSasa) {
             if self.areas.is_empty()
-                || self.areas.len() > SurfaceField::MAX_ATOMS
                 || !self
                     .areas
                     .values()
@@ -1297,6 +1315,17 @@ fn restore_property_colors(
 }
 
 impl View {
+    fn has_large_surface_field(&self) -> bool {
+        const LEGACY_SURFACE_ATOMS: usize = 8192;
+        self.surface_potential
+            .as_ref()
+            .is_some_and(|row| row.charges.len() > LEGACY_SURFACE_ATOMS)
+            || self
+                .surface_field
+                .as_ref()
+                .is_some_and(|row| row.areas.len() > LEGACY_SURFACE_ATOMS)
+    }
+
     fn has_property_colors(&self) -> bool {
         !self.property_colors.is_empty() || self.surface_potential.is_some()
     }

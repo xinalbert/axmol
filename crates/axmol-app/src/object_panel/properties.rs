@@ -221,12 +221,6 @@ impl Pending {
 )]
 fn coulombic_charges(input: &Input) -> Result<(Vec<f32>, String), String> {
     let count = input.molecule.atoms.len();
-    if count > SurfaceField::MAX_ATOMS {
-        return Err(format!(
-            "Coulombic potential supports up to {} atoms per object",
-            SurfaceField::MAX_ATOMS
-        ));
-    }
     if let Some(record) = input.structure.record()
         && record
             .atoms

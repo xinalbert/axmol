@@ -121,7 +121,7 @@ pub struct SurfaceField {
 }
 
 impl SurfaceField {
-    /// Bounds the direct sum per surface vertex on the default render path.
+    /// Bounds the unbatched MLP, ionizability and aromatic ring fields.
     pub const MAX_ATOMS: usize = 8192;
 
     pub fn valid_stops([low, middle, high]: [f32; 3]) -> bool {

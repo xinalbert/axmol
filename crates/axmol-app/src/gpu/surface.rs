@@ -1689,6 +1689,81 @@ mod tests {
 
     #[test]
     #[ignore = "requires a native wgpu adapter"]
+    fn surface_scalars_preserve_contributions_across_batches() {
+        use crate::{gpu::SurfaceParameters, surface::SurfaceDot};
+
+        let (adapter, device, queue) = crate::gpu::tests::device();
+        let mut renderer = Renderer::new(&adapter, &device).unwrap();
+        let dots = PreparedSurfaceDots {
+            dots: vec![SurfaceDot {
+                center: [0.0; 3],
+                atom_slot: 0,
+            }],
+        };
+        renderer.upload_surface_dots(&device, 1, &dots).unwrap();
+        let mut targets = Targets::new(&device, [64, 64]).unwrap();
+        let style = Style::default();
+        renderer
+            .prepare_frame(&queue, &targets, &Camera::default(), [0.0; 3], &style, None)
+            .unwrap();
+        // Each case has 8193 contributors, with distinct totals in the three batches.
+        let charges = std::iter::repeat_n([16.0, 0.0, 0.0, 1.0], 4096)
+            .chain(std::iter::repeat_n([16.0, 0.0, 0.0, -0.5], 4096))
+            .chain([[4.0, 0.0, 0.0, 8.0]]);
+        let areas = std::iter::repeat_n([1.0, 0.0, 0.0, 0.0], 4096)
+            .chain(std::iter::repeat_n([1.0, 0.0, 0.0, 10.0], 4096))
+            .chain([[1.0, 0.0, 0.0, 30.0]]);
+        for (kind, contributors, expected) in [
+            (1, charges.collect::<Vec<_>>(), 8.5 * (331.62 / 4.0)),
+            (
+                5,
+                areas.collect::<Vec<_>>(),
+                (4096.0 * 10.0 + 30.0) / 8193.0,
+            ),
+        ] {
+            let params = SurfaceParameters {
+                opacity: 1.0,
+                field_kind: kind,
+                field_count: u32::try_from(contributors.len()).unwrap(),
+                material_count: 1,
+                geometry_stride: 8,
+                field_range_offset: [0.0, 500.0, 1000.0, 0.0],
+                field_colors: [[1.0; 4]; 3],
+                ..bytemuck::Zeroable::zeroed()
+            };
+            let materials: Vec<_> = std::iter::once([1.0; 4]).chain(contributors).collect();
+            renderer
+                .write_surface_materials(
+                    &device,
+                    &queue,
+                    1,
+                    SurfaceDrawMode::Dots,
+                    params,
+                    &materials,
+                )
+                .unwrap();
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            renderer.encode(&device, &mut encoder, &mut targets, &style, None);
+            queue.submit([encoder.finish()]);
+            let scalars = renderer.surfaces[&1]
+                .field
+                .as_ref()
+                .unwrap()
+                .samples
+                .as_ref()
+                .unwrap();
+            let actual =
+                f32::from_le_bytes(read_buffer(&device, &queue, scalars, 4).try_into().unwrap());
+            assert!(
+                (actual - expected).abs() < 1e-4,
+                "{kind}: {actual} vs {expected}"
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a native wgpu adapter"]
     fn scalar_recolor_updates_surface_pixels_without_replacing_geometry_or_ids() {
         let (adapter, device, queue) = crate::gpu::tests::device();
         let mut renderer = Renderer::new(&adapter, &device).unwrap();

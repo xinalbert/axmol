@@ -146,6 +146,9 @@ struct SurfaceDraw {
 struct SurfaceScalarCache {
     signature: u64,
     samples: Option<wgpu::Buffer>,
+    weights: Option<wgpu::Buffer>,
+    field_count: u32,
+    field_kind: u32,
     dirty: bool,
 }
 
@@ -971,10 +974,15 @@ impl Renderer {
             let field = draw.field.get_or_insert(SurfaceScalarCache {
                 signature,
                 samples: None,
+                weights: None,
+                field_count: params.field_count,
+                field_kind: params.field_kind,
                 dirty: true,
             });
             if field.signature != signature {
                 field.signature = signature;
+                field.field_count = params.field_count;
+                field.field_kind = params.field_kind;
                 field.dirty = true;
             }
             false
@@ -1206,6 +1214,7 @@ impl Renderer {
                 encoder,
                 &self.surface_scalar_pipeline,
                 &self.surface_material_layout,
+                &self.empty_surface_scalars,
                 draw,
             );
         }
@@ -1606,10 +1615,14 @@ fn surface_buffer_entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupE
 }
 
 fn surface_scalar_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
+    let mut usage = wgpu::BufferUsages::STORAGE;
+    if cfg!(test) {
+        usage |= wgpu::BufferUsages::COPY_SRC;
+    }
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("AXMol cached surface scalars"),
         size,
-        usage: wgpu::BufferUsages::STORAGE,
+        usage,
         mapped_at_creation: false,
     })
 }
@@ -1632,6 +1645,7 @@ fn encode_surface_scalars(
     encoder: &mut wgpu::CommandEncoder,
     pipeline: &wgpu::ComputePipeline,
     material_layout: &wgpu::BindGroupLayout,
+    empty_weights: &wgpu::Buffer,
     draw: &mut SurfaceDraw,
 ) {
     const WORKGROUP_SIZE: u64 = 128;
@@ -1671,33 +1685,60 @@ fn encode_surface_scalars(
         .samples
         .as_ref()
         .expect("surface scalar buffer allocated");
-    let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("AXMol surface color samples"),
-        layout: &pipeline.get_bind_group_layout(0),
-        entries: &[
-            surface_buffer_entry(1, geometry),
-            surface_buffer_entry(2, control),
-            surface_buffer_entry(3, scalars),
-        ],
-    });
+    let batch_size = if matches!(cache.field_kind, 1 | 5) {
+        4096
+    } else {
+        cache.field_count
+    };
+    let needs_weights = cache.field_kind == 5 && cache.field_count > batch_size;
+    if needs_weights {
+        if cache
+            .weights
+            .as_ref()
+            .is_none_or(|buffer| buffer.size() < bytes)
+        {
+            cache.weights = Some(surface_scalar_buffer(device, bytes));
+        }
+    } else {
+        cache.weights = None;
+    }
+    let weights = cache.weights.as_ref().unwrap_or(empty_weights);
     let inputs = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("AXMol surface color contributors"),
         layout: &pipeline.get_bind_group_layout(1),
         entries: &[surface_buffer_entry(0, materials)],
     });
-    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-        label: Some("AXMol sample surface colors"),
-        timestamp_writes: None,
-    });
-    pass.set_pipeline(pipeline);
-    pass.set_bind_group(0, &bindings, &[]);
-    pass.set_bind_group(1, &inputs, &[]);
     // The 128 MiB geometry budget bounds this below 65535 workgroups.
-    pass.dispatch_workgroups(
-        u32::try_from(capacity.div_ceil(WORKGROUP_SIZE)).unwrap(),
-        1,
-        1,
-    );
+    let groups = u32::try_from(capacity.div_ceil(WORKGROUP_SIZE)).unwrap();
+    let layout = pipeline.get_bind_group_layout(0);
+    for first in (0..cache.field_count).step_by(batch_size as usize) {
+        let end = first.saturating_add(batch_size).min(cache.field_count);
+        let batch = [first, end, u32::from(end == cache.field_count), 0];
+        let range = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("AXMol surface contributor range"),
+            contents: bytemuck::bytes_of(&batch),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("AXMol surface color samples"),
+            layout: &layout,
+            entries: &[
+                surface_buffer_entry(1, geometry),
+                surface_buffer_entry(2, control),
+                surface_buffer_entry(3, scalars),
+                surface_buffer_entry(5, &range),
+                surface_buffer_entry(6, weights),
+            ],
+        });
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("AXMol sample surface colors"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &bindings, &[]);
+        pass.set_bind_group(1, &inputs, &[]);
+        pass.dispatch_workgroups(groups, 1, 1);
+    }
     cache.dirty = false;
 }
 

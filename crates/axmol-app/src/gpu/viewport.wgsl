@@ -472,16 +472,20 @@ var<storage, read> surface_scalars: array<f32>;
 @group(0) @binding(1) var<storage, read> scalar_geometry: array<u32>;
 @group(0) @binding(2) var<storage, read> scalar_draw_control: array<u32>;
 @group(0) @binding(3) var<storage, read_write> scalar_output: array<f32>;
+// First contributor, exclusive end, final-batch flag, padding.
+@group(0) @binding(5) var<uniform> contributor_batch: vec4u;
+@group(0) @binding(6) var<storage, read_write> scalar_weights: array<f32>;
 
-fn coulombic_field(point: vec3f) -> f32 {
-    var sum = 0.0;
-    for (var index = 0u; index < surface_materials.field_count; index++) {
+fn coulombic_field(point: vec3f, sum_before: f32) -> f32 {
+    var sum = sum_before;
+    for (var index = contributor_batch.x; index < contributor_batch.y; index++) {
         let atom = surface_materials.colors[surface_materials.material_count + index];
-        let delta = point - atom.xyz;
-        sum += atom.w / max(dot(delta, delta), 1e-6);
+        if atom.w != 0.0 {
+            let delta = point - atom.xyz;
+            sum += atom.w / max(dot(delta, delta), 1e-6);
+        }
     }
-    // Distance-dependent dielectric ε = 4r, in kcal/(mol·e).
-    return sum * (331.62 / 4.0);
+    return sum;
 }
 
 fn lipophilicity_field(point: vec3f) -> f32 {
@@ -517,10 +521,10 @@ fn aromatic_direction(point: vec3f) -> f32 {
     return sum / max(total_weight, 1.0);
 }
 
-fn local_surface_field(point: vec3f, exposure: bool) -> f32 {
-    var sum = 0.0;
-    var total_weight = 0.0;
-    for (var index = 0u; index < surface_materials.field_count; index++) {
+fn local_surface_field(point: vec3f, previous: vec2f) -> vec2f {
+    var sum = previous.x;
+    var total_weight = previous.y;
+    for (var index = contributor_batch.x; index < contributor_batch.y; index++) {
         let atom = surface_materials.colors[surface_materials.material_count + index];
         let delta = point - atom.xyz;
         let distance_squared = dot(delta, delta);
@@ -531,19 +535,39 @@ fn local_surface_field(point: vec3f, exposure: bool) -> f32 {
             total_weight += weight;
         }
     }
-    if exposure {
-        return sum / max(total_weight, 0.05);
-    }
-    return sum / max(total_weight, 1.0);
+    return vec2f(sum, total_weight);
 }
 
-fn surface_field_at(position: vec3f, normal: vec3f) -> f32 {
+fn surface_field_at(position: vec3f, normal: vec3f, sample: u32) -> f32 {
+    let final_batch = contributor_batch.z != 0u;
     switch surface_materials.field_kind {
-        case 1u: { return coulombic_field(position + surface_materials.field_range_offset.w * normal); }
+        case 1u: {
+            var previous = 0.0;
+            if contributor_batch.x != 0u {
+                previous = scalar_output[sample];
+            }
+            let sum = coulombic_field(position + surface_materials.field_range_offset.w * normal, previous);
+            // Distance-dependent dielectric ε = 4r, in kcal/(mol·e).
+            return select(sum, sum * (331.62 / 4.0), final_batch);
+        }
         case 2u: { return lipophilicity_field(position); }
         case 3u: { return aromatic_direction(position); }
-        case 4u: { return local_surface_field(position, false); }
-        case 5u: { return local_surface_field(position, true); }
+        case 4u: {
+            let accum = local_surface_field(position, vec2f(0.0));
+            return accum.x / max(accum.y, 1.0);
+        }
+        case 5u: {
+            var previous = vec2f(0.0);
+            if contributor_batch.x != 0u {
+                previous = vec2f(scalar_output[sample], scalar_weights[sample]);
+            }
+            let accum = local_surface_field(position, previous);
+            if final_batch {
+                return accum.x / max(accum.y, 0.05);
+            }
+            scalar_weights[sample] = accum.y;
+            return accum.x;
+        }
         default: { return 0.0; }
     }
 }
@@ -570,7 +594,7 @@ fn sample_surface_colors(@builtin(global_invocation_id) invocation: vec3u) {
         let z = unpack2x16snorm(scalar_geometry[start + 4u]).x;
         normal = normalize(vec3f(xy, z));
     }
-    scalar_output[index] = surface_field_at(position, normal);
+    scalar_output[index] = surface_field_at(position, normal, index);
 }
 
 fn surface_color(owner: u32, sample_index: u32) -> vec3f {

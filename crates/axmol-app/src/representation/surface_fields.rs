@@ -96,7 +96,9 @@ impl SpatialField {
                         Some((slot, area))
                     })
                     .collect();
-                bounded_samples(&samples, "Surface SASA")?;
+                if samples.is_empty() {
+                    return Err("Surface SASA has no supported contributors in this object".into());
+                }
                 Ok(SurfaceFieldSource::SurfaceSasa(samples))
             }
         }
