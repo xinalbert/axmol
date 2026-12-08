@@ -70,22 +70,33 @@ fn expanded_field(
     for z in 0..dims[2] {
         cancel.check()?;
         for y in 0..dims[1] {
-            for x in 0..dims[0] {
-                let coord = [x, y, z];
-                let bin = flatten(coord.map(|axis| axis / BIN_CELLS), grid.bins);
+            let point_y = grid.origin[1] + y as f32 * grid.spacing;
+            let point_z = grid.origin[2] + z as f32 * grid.spacing;
+            for first_x in (0..dims[0]).step_by(BIN_CELLS as usize) {
+                let end_x = (first_x + BIN_CELLS).min(dims[0]);
+                let bin = flatten(
+                    [first_x / BIN_CELLS, y / BIN_CELLS, z / BIN_CELLS],
+                    grid.bins,
+                );
                 let start = surface.bin_offsets[bin] as usize;
                 let end = surface.bin_offsets[bin + 1] as usize;
-                let point = std::array::from_fn(|axis| {
-                    grid.origin[axis] + coord[axis] as f32 * grid.spacing
-                });
-                let signed = surface.bin_atom_indices[start..end]
-                    .iter()
-                    .map(|&index| {
-                        let atom = surface.atoms[index as usize];
-                        super::distance_squared(point, atom.center).sqrt() - atom.radius
-                    })
-                    .fold(2.0 * grid.spacing, f32::min);
-                field.push(signed);
+                let upper_distance = 2.0 * grid.spacing;
+                let atoms = &surface.bin_atom_indices[start..end];
+                if atoms.is_empty() {
+                    field.resize(field.len() + (end_x - first_x) as usize, upper_distance);
+                    continue;
+                }
+                for x in first_x..end_x {
+                    let point = [grid.origin[0] + x as f32 * grid.spacing, point_y, point_z];
+                    let signed = atoms
+                        .iter()
+                        .map(|&index| {
+                            let atom = surface.atoms[index as usize];
+                            super::distance_squared(point, atom.center).sqrt() - atom.radius
+                        })
+                        .fold(upper_distance, f32::min);
+                    field.push(signed);
+                }
             }
         }
     }
@@ -100,30 +111,53 @@ fn mark_exterior(
     if state[0] != VACANT {
         return Ok(());
     }
-    let strides = [1, dims[0] as usize, dims[0] as usize * dims[1] as usize];
-    let mut pending = Vec::new();
-    state[0] = EXTERIOR;
-    pending.push(0_usize);
-    let mut visited = 0_usize;
-    while let Some(index) = pending.pop() {
-        if visited.is_multiple_of(4096) {
+    let width = dims[0] as usize;
+    let height = dims[1] as usize;
+    let plane = width * height;
+    let mut pending = vec![(0, mark_vacant_run(&mut state[..width], 0))];
+    let mut runs = 0_usize;
+    while let Some((row_start, run)) = pending.pop() {
+        if runs.is_multiple_of(1024) {
             cancel.check()?;
         }
-        visited += 1;
-        for axis in 0..3 {
-            let stride = strides[axis];
-            let coordinate = index / stride % dims[axis] as usize;
-            if coordinate > 0 && state[index - stride] == VACANT {
-                state[index - stride] = EXTERIOR;
-                pending.push(index - stride);
-            }
-            if coordinate + 1 < dims[axis] as usize && state[index + stride] == VACANT {
-                state[index + stride] = EXTERIOR;
-                pending.push(index + stride);
+        runs += 1;
+        let y = row_start / width % height;
+        let neighbors = [
+            (y > 0).then(|| row_start - width),
+            (y + 1 < height).then_some(row_start + width),
+            row_start.checked_sub(plane),
+            (row_start + plane < state.len()).then_some(row_start + plane),
+        ];
+        for neighbor in neighbors.into_iter().flatten() {
+            let row = &mut state[neighbor..neighbor + width];
+            let mut x = run.start;
+            while x < run.end {
+                if row[x] == VACANT {
+                    let next = mark_vacant_run(row, x);
+                    x = next.end;
+                    pending.push((neighbor, next));
+                } else {
+                    x += 1;
+                }
             }
         }
     }
     Ok(())
+}
+
+// Mark a maximal x run. Adjacent rows can reach it only through a shared x
+// coordinate, which preserves face connectivity around corners and cavities.
+fn mark_vacant_run(row: &mut [u8], x: usize) -> std::ops::Range<usize> {
+    let start = row[..x]
+        .iter()
+        .rposition(|&cell| cell != VACANT)
+        .map_or(0, |i| i + 1);
+    let end = row[x..]
+        .iter()
+        .position(|&cell| cell != VACANT)
+        .map_or(row.len(), |i| x + i);
+    row[start..end].fill(EXTERIOR);
+    start..end
 }
 
 type SeedBins = Vec<Vec<[f32; 4]>>;
@@ -214,6 +248,49 @@ mod tests {
         }
         mark_exterior(&mut state, dims, &Cancellation::default()).unwrap();
         assert_eq!(state[cavity], EXTERIOR);
+    }
+
+    #[test]
+    fn exterior_scan_matches_voxel_connectivity_on_irregular_grids() {
+        let dims = [11, 7, 5];
+        let [width, height, depth] = dims.map(|dimension| dimension as usize);
+        let plane = width * height;
+        let steps = [1, width, plane];
+        for salt in 1_usize..=12 {
+            let mut state: Vec<_> = (0..plane * depth)
+                .map(|i| {
+                    let value = (i + salt * 5077).wrapping_mul(0x9e37_79b9);
+                    if (value ^ (value >> 17)) % 9 < salt.min(8) {
+                        OCCUPIED
+                    } else {
+                        VACANT
+                    }
+                })
+                .collect();
+            state[0] = VACANT;
+            let mut expected = state.clone();
+            let mut pending = vec![0_usize];
+            expected[0] = EXTERIOR;
+            while let Some(index) = pending.pop() {
+                for (length, step) in [width, height, depth].into_iter().zip(steps) {
+                    let coordinate = index / step % length;
+                    for next in [
+                        (coordinate > 0).then(|| index - step),
+                        (coordinate + 1 < length).then_some(index + step),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    {
+                        if expected[next] == VACANT {
+                            expected[next] = EXTERIOR;
+                            pending.push(next);
+                        }
+                    }
+                }
+            }
+            mark_exterior(&mut state, dims, &Cancellation::default()).unwrap();
+            assert_eq!(state, expected, "grid {salt}");
+        }
     }
 
     #[test]

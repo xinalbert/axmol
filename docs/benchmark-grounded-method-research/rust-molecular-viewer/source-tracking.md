@@ -258,6 +258,16 @@ PyMOL 的 `stick_valence_scale` 默认 1.0。在 `stick_fixed_radius` 关闭时�
 
 核查到的 ChimeraX 路径在 CPU 准备 ribbon 网格和表面。AXMol 的 10c 在 CPU 准备外部连通域与亚体素探针样本，在 GPU 计算有限欧氏距离并提取网格。两边对照时需对齐采样间距、原子集合、半径、探针和空腔策略。当前核查范围是源码与原论文，量化验收使用解析构型和 AXMol 的 CPU 参考搜索。 [专项计划](gpu-representation-plan.md#10c-数值结果) · [EDTSurf 原论文](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0008140)
 
+<a id="molstar-exact-surface"></a>
+
+### 2026-12-08 首次显示与轨迹表面
+
+| 来源 | 类型 | 固定版本及阅读范围 | 状态与用途 |
+| --- | --- | --- | --- |
+| [PyMOL SurfaceJob](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer2/RepSurface.cpp#L4555) | 一手源码 | `580fce6` 的 `RepSurfaceNew`、`SurfaceJobRun` 和 `SolventDotNew` | 纳入。CPU 采样、空间邻域、构网格，按坐标状态创建表示并可复用已有结果。 |
+| [ChimeraX 网格提取](https://github.com/RBVI/ChimeraX/blob/1d862c609de6a7de8779e75046783bd896e034f6/src/bundles/surface/src/gridsurf.py#L27) · [分链与线程](https://github.com/RBVI/ChimeraX/blob/1d862c609de6a7de8779e75046783bd896e034f6/src/bundles/surface/src/surfacecmds.py#L105) | 一手源码 | `1d862c6` 中的两次等值面提取及并行分链 | 纳入。确认 CPU SES 路径和显示选择与计算范围的分离。 |
+| [Mol* 新版 Molecular Surface](https://github.com/molstar/molstar/blob/edf9a5668bf2d389672c724308119a24373072a6/.v6/changelogs/exact-molecular-surface.md) · [表示入口](https://github.com/molstar/molstar/blob/edf9a5668bf2d389672c724308119a24373072a6/packages/graphics/src/repr/structure/visual/molecular-surface-mesh.ts#L90) | 一手源码和开发记录 | `edf9a56` 中的 WebGPU、稀疏块、回退条件及项目方轨迹时延 | 纳入。开发记录报告 Chrome／RTX 4070 Ti 上约 10k 原子轨迹、0.5 Å、18 ms/帧。该测量与 AXMol 的 Metal 首次生成采用不同硬件、数据及算法。 |
+
 <a id="tetrahedral-isosurface-sources"></a>
 
 ## 12. 六四面体等值面提取

@@ -7,6 +7,79 @@ use std::time::Instant;
 
 mod trajectory;
 
+#[test]
+#[ignore = "measures first surface construction on a native wgpu adapter"]
+fn surface_build_benchmark() {
+    use crate::surface::SurfaceKind;
+
+    let (adapter, device, queue) = device();
+    eprintln!("{:?}", adapter.get_info());
+    let mol = molecule(include_str!("../../assets/1tii.pdb"));
+    let mut surface = surface::SurfaceRenderer::new(&device);
+    for kind in [SurfaceKind::Ses, SurfaceKind::Sas, SurfaceKind::Gaussian] {
+        let mut style = Style {
+            sticks: false,
+            surface: true,
+            surface_kind: kind,
+            ..Style::default()
+        };
+        let mut results = Vec::new();
+        for _ in 0..5 {
+            let start = Instant::now();
+            let prepared = loop {
+                match PreparedSurface::build(&mol, &style) {
+                    Ok(prepared) => break prepared.unwrap(),
+                    Err(SurfaceError::Budget(_)) => {
+                        style.surface_spacing =
+                            crate::surface::coarser_surface_spacing(style.surface_spacing).unwrap();
+                    }
+                    Err(error) => panic!("{error}"),
+                }
+            };
+            let cpu_ms = start.elapsed().as_secs_f64() * 1000.0;
+            let start = Instant::now();
+            surface.prepare(&device, &prepared).unwrap();
+            let upload_ms = start.elapsed().as_secs_f64() * 1000.0;
+            let start = Instant::now();
+            loop {
+                let mut encoder =
+                    device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                surface.encode_compute(&mut encoder);
+                queue.submit([encoder.finish()]);
+                wait(&device);
+                if matches!(
+                    surface.poll_status(&device, &queue).unwrap().unwrap(),
+                    SurfaceProgress::Ready(_)
+                ) {
+                    break;
+                }
+            }
+            results.push([cpu_ms, upload_ms, start.elapsed().as_secs_f64() * 1000.0]);
+            if results.len() == 1 {
+                eprintln!(
+                    "{kind:?} {} atoms, {} cells, {} points, {:.2} angstrom spacing",
+                    prepared.atoms.len(),
+                    prepared.cell_count(),
+                    prepared.point_count(),
+                    prepared.grid.spacing
+                );
+            }
+        }
+        let median = |stage| {
+            let mut timings: Vec<f64> =
+                results.iter().skip(1).map(|result| result[stage]).collect();
+            timings.sort_by(f64::total_cmp);
+            f64::midpoint(timings[1], timings[2])
+        };
+        eprintln!(
+            "{kind:?} median CPU {:.2}, upload {:.2}, GPU wait {:.2} ms",
+            median(0),
+            median(1),
+            median(2)
+        );
+    }
+}
+
 const JUNCTION: &str = include_str!("../../tests/fixtures/stick_junction.pdb");
 const CRAMBIN: &str = include_str!("../../../axmol-io/tests/fixtures/rcsb/1crn.pdb");
 const DNA: &str = include_str!("../../tests/fixtures/1bna.pdb");
