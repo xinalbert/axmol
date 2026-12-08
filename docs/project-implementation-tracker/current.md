@@ -8,10 +8,10 @@
 
 ## 当前会话的实施范围
 
-- 目标 ID：20261208-large-surface-fields
-- 目标：让局部 SASA 和 Coulombic 支持超过 8192 个贡献项的单对象。
-- 交付物：GPU 分批累加、会话 1.39、Metal 数值与 9S60 验证。
-- 本会话状态：原始 9S60 作为第二个对象，14,655 原子的两条命令成功执行。
+- 目标 ID：20261208-surface-color-acceleration
+- 目标：复用 SES 外部连通过滤，减少局部属性扫描与重复顶点采样。
+- 交付物：保留现有属性定义的 GPU 邻域索引、重复样本复用、Metal 数值与性能验证。
+- 本会话状态：局部属性索引与重复顶点标量复用完成，Metal 数值及 Release 基准通过。
 
 ## 项目边界
 
@@ -31,6 +31,7 @@
 
 | Step | Status | Deliverable | Verification | Notes |
 | --- | --- | --- | --- | --- |
+| SURFACE-COLOR-ACCELERATION | completed | 局部属性邻域索引与重复顶点标量复用 | 285 项应用、88 项无桌面、14 项 Metal 表面回归，1CRN 两种离屏 PNG 会话往返 | 1TII MLP 首次着色 226.60 → 15.12 ms；整窗遮挡超时 |
 | LARGE-SURFACE-FIELDS | completed | Surface SASA 和 Coulombic 去除 8192 拒绝并分批累加 | 9S60 原始对象、8,193 项 GPU 数值、会话重开通过 | SASA 累加加权面积和权重，电势保留远场 |
 | STICK-ATOM-COLOR | completed | Sticks 选区颜色、CPK 和常用元素色卡 | Apple M4 Metal 像素隔离、菜单命令回显、撤销及会话往返通过 | 棒的球头与键端共用覆盖值 |
 | SELECTION-LIGHTING | completed | 当前选区、命名选区和对象的五项光照覆盖 | 同一 PDB 的配体棒及表面与蛋白 Cartoon 像素隔离，撤销、会话往返通过 | 切帧沿用原子样式，调光复用表示几何 |

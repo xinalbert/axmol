@@ -359,6 +359,8 @@ cartoon 的二级结构来源写入 provenance；外部文件注释与算法推�
 
 surface 的构建模式、分辨率、probe、半径表、空腔规则、平滑和算法版本进入会话及缓存键。SAS 完成不等于 SES 完成。
 
+默认 SES 保留外部连通区域。GPU 表面属性采样已复用共享顶点标量，并为有限范围属性增加空间候选索引。数值对照及首次着色 Release 基准见 [表面属性着色研究](property-color-research.md#外部表面与属性采样加速2026-12-08)。
+
 trajectory 的 FrameSource 提供帧数（可未知）、读取/seek 能力和帧身份验证。帧缓存按字节预算而非仅按帧数限制；可 seek 与仅顺序读取分别报告能力。播放跳帧策略不影响指定帧科学分析；不同 topology 必须拆分或显式映射。
 
 MVP 的格式读取不包含结构修复、质子化、力场计算、MD 模拟或 docking；后续可通过独立工具/API 接入，避免把计算工作流放入 UI 事件或 render pass。
