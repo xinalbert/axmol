@@ -86,10 +86,11 @@
 | `crates/axmol-app/src/graph_view.rs` | 二维分子图和三维视口切换 | `open_smiles`、`open_inchi`、`graph`、PNG 导出 | 使用后台导入结果绘图，保留来源和当前记录 |
 | `crates/axmol-app/src/sequence_panel.rs`、`sequence_panel/fasta.rs` | 视口上方可调高度的序列面板 | 结构链、残基编号、鼠标选区、FASTA 参考记录、`sequence` 命令 | 按稳定残基身份更新共用选区，FASTA 支持切换记录和折行 |
 | `crates/axmol-app/src/playback.rs` | 轨迹及内嵌多帧播放 | `Playback`、`play`、`pause`、单个在途读帧 | 按统一帧入口读取权威坐标，暂停或切换后废弃过期结果 |
+| `crates/axmol-app/src/movie.rs`、`movie/` | 桌面 MP4 导出及相机关键帧 | `export_video`、`movie`、视频帧采样、相机插值 | 复用离屏 wgpu，按顺序向 FFmpeg 写 RGBA，成功后提交临时 MP4 |
 | `crates/axmol-app/src/gpu/tests/trajectory.rs`、`docs/benchmark-grounded-method-research/rust-molecular-viewer/playback-performance.md` | 大轨迹播放基准与实测 | 可选 GRO/XTC／磁盘坐标逐阶段基准、原生程序对照 | 区分处理速率、阶段等待和屏幕呈现；保留样本及表示条件 |
 | `crates/axmol-app/src/smooth.rs`、`smooth/pbc.rs`、`smooth/streaming.rs`、`trajectory_smooth.rs` | PyMOL 式坐标窗口平均 | `SmoothOptions`、`smooth_structure`、`smooth` 类型化命令及场景撤销 | 同拓扑帧替换、PBC、有界缓存、后台取消／提交及磁盘撤销 |
 | `crates/axmol-io/src/coordinate_store.rs`、`crates/axmol-app/src/session/trajectory/coordinates.rs` | 无损磁盘坐标与会话附属文件 | `CoordinateStore`、`CoordinateStoreWriter`、1.26 外链坐标 | 私有临时文件、逐帧读取、删减投影及 SHA-256 恢复 |
-| `crates/axmol-app/src/dssp_job.rs`、`dssp_job/tests.rs` | 桌面 DSSP 计算调度 | 自动判定、`dssp auto\|on\|file\|list`、帧匹配和取消 | 单个在途计算覆盖活动及其余可见对象，结果按源缓存；切焦点不失效 |
+| `crates/axmol-app/src/dssp_job.rs`、`dssp_job/tests.rs` | 桌面 DSSP 计算调度 | 自动判定、`dssp auto\|on\|file\|list`、参考帧和任务取消 | 单个在途计算覆盖活动及其余可见对象，多帧记录复用一次参考赋值 |
 | `crates/axmol-app/src/deletion.rs`、`deletion/` | 对象与选区删除、全帧原子删减 | `remove`、`delete`、A 菜单、批量提交与历史交换 | 同步原子身份、显示、选区、标签与测量，保留未涉及对象 |
 | `crates/axmol-io/src/trajectory/projection.rs` | 索引轨迹的固定原子投影 | 删除映射组合、按需解码、外链恢复验证 | 保留原始轨迹和索引，逐帧裁剪坐标与属性 |
 | `crates/axmol-app/src/export_structure.rs` | 桌面结构导出命令 | `export_structure`、`--selected`、`--frame`、`--all-frames` | 活动记录、原子选择和用户帧号 |
@@ -110,6 +111,7 @@
 | `crates/axmol-app/src/jobs.rs`、`crates/axmol-app/src/import_jobs.rs` | 桌面后台执行 | 可取消 worker、导入 FIFO、主线程提交 | 导入顺序、取消和过期结果隔离 |
 | `crates/axmol-app/src/render_data.rs` | 桌面与离屏绘制数据 | 球体、圆柱、线段、截面、分段 Cartoon、材料和选区拾取槽 | 多重键、分段端盖、显示掩码、着色和拾取归属 |
 | `crates/axmol-app/src/scalar_color.rs` | 原子标量取值与归一化 | `ScalarField`、选区极值、缺值和色阶 | 着色与 Putty 共用 B-factor、占有率与部分电荷读取 |
+| `crates/axmol-app/src/object_panel/properties.rs`、`representation/property_color.rs` | Surface 和全部表示的分子属性着色 | `color_property`、三点色阶、SASA 与残基平均 | SASA 后台计算，表面与主链消费独立颜色 |
 | `crates/axmol-app/src/volume.rs` | 独立体数据状态 | `Volume`、地图范围、名称、单位、等值与面板输入回归 | OpenDX 地图及桌面交互 |
 | `crates/axmol-app/src/gpu.rs` | wgpu 分子渲染器 | 离屏附件、绘制、按对象提交表面、WBOIT、ID 读回 | 分子颜色、球棒、Cartoon 与表面遮挡、浮点混合和整数拾取 |
 | `crates/axmol-app/src/gpu/offscreen.rs` | 无窗口 wgpu 和 PNG | 设备初始化、像素读回、行对齐、临时文件替换 | 首次导出失败、尺寸上限及重复导出 |
@@ -121,6 +123,7 @@
 | `crates/README.md` | 源码布局 | crate 目录、测试、shader | 创建 Cargo 成员 |
 | `docs/benchmark-grounded-method-research/rust-molecular-viewer/architecture.md` | 完整设计 | 数据、表示、命令、任务 | 模块边界 |
 | `docs/benchmark-grounded-method-research/rust-molecular-viewer/implementation-plan.md` | 长期路线 | M0-M5 | 安排实现与验收 |
+| `docs/benchmark-grounded-method-research/rust-molecular-viewer/movie-plan.md` | 轨迹视频与相机关键帧计划 | 导出、轨迹区段、相机关键帧 | PyMOL 对照、实现顺序与 Metal 样片验证 |
 | `docs/benchmark-grounded-method-research/rust-molecular-viewer/python-api-plan.md` | M5 Python 包与命令路线 | 独立会话、`.axm`、无窗口 GPU、wheel | 审查本地预览和公开发行范围 |
 | `docs/benchmark-grounded-method-research/rust-molecular-viewer/python-release.md` | Python 分发构建与验收 | 共用 sdist、平台 wheel、依赖审计和干净安装验证 | 发行前按目标平台复跑 |
 | `docs/user-guide/desktop-commands.md` | 当前桌面使用指南 | `help`、`--run`、使用示例 | 查找已交付的命令及入口 |

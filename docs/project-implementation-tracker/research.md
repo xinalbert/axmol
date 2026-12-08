@@ -297,3 +297,23 @@
 - 完整窗口复核：Apple M4 Metal 中对同一全原子轨迹执行 smooth，切至第 501 帧，关联保存、撤销重做和重开后实际播放至第 1001 帧。处理后、重做和重开的 644 × 677 分子 PNG 逐像素相同，撤销画面不同，均非空白。会话压缩容器为 7,958,858 bytes，解压元数据为 147,717,484 bytes，坐标附属文件为 9,151,924,814 bytes。整个进程耗时 685.48 s、峰值 RSS 2,130,198,528 bytes，包含平滑、保存校验、恢复复制、500 帧播放与末尾截图等待，不能当作纯平滑耗时。最后的整窗截图因系统窗口遮挡失败；此前分子 PNG 与完整功能流程均已完成。退出后私有临时坐标文件清理完毕。
 - 会话契约复核：27 个 Schema 定义合法。实际大会话的来源按 1.26 完整验证，再验证外层 1.22 场景；核对其余来源分支的版本常量均不匹配，避免为不兼容版本构造海量错误明细。两层验证通过，未抽样或删减实际元数据。
 - 未解决问题：不声称与 PyMOL/MDTraj/MDAnalysis 同机加速比；大窗口缓存容量不足时增加磁盘重读。GRO → PDB/mmCIF 的格式兼容边界沿用原实现。
+
+## 2026-12-08 轨迹视频和双轨关键帧
+
+- 时间：2026-12-08 10:17 +0800
+- 检索问题：如何把坐标状态、相机方向及固定 FPS 视频导出放进同一制作工作流。
+- 检索原因：用户要求核查类似 PyMOL 的轨迹导出、视频制作及方向打帧。
+- 来源列表：PyMOL 开源提交 `580fce6523f51860661a26d502c1883d53c20535` 的 [moving.py](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pymol/moving.py#L160)、[movie.py](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pymol/movie.py#L846)，以及 [FFmpeg 格式文档](https://ffmpeg.org/ffmpeg-formats.html)。
+- 关键结论：PyMOL 将坐标状态映射和矩阵关键帧分开，再逐帧输出供编码器使用。AXMol 已具备按编号读取坐标、设置三维方向与指定分辨率的 Metal 出图。实际样片通过 `ffprobe` 核对 90 帧、30 FPS、3 秒。
+- 对实施计划的影响：第一阶段交付轨迹区间导出，第二阶段增加两条可独立编辑并共用预览与导出求值的轨道。 [视频方案](../benchmark-grounded-method-research/rust-molecular-viewer/movie-plan.md)
+- 未解决问题：应用内长视频吞吐量、跨平台编码能力、会话持久化及标注的合成范围待实现与验收。
+
+## 2026-12-08 Discovery Studio 与 ChimeraX 的属性着色
+
+- 时间：2026-12-08 11:44 +0800
+- 检索问题：芳香性、电荷、疏水性、可电离性及 SASA 的计算对象、公式和表面着色方法。
+- 检索原因：用户要求先核对 Discovery Studio、ChimeraX 等的计算方式。
+- 来源列表：BIOVIA 产品和社区、应用论文图例、ChimeraX 命令文档及固定提交、Kyte–Doolittle、RDKit、PROPKA3、Shrake–Rupley 与 FreeSASA。 [方法对照](../benchmark-grounded-method-research/rust-molecular-viewer/property-color-research.md)
+- 关键结论：ChimeraX 分别支持原子及残基属性、表面空间场和球并集 SASA。BIOVIA 资料说明两种疏水操作及 SASA 输出，受体表面的内部赋值和投影尚无公开证据。
+- 对实施计划的影响：保留三点色阶和表示作用域。Cartoon 使用残基值或原子值的残基平均。明确区分部分电荷、Coulombic ESP、残基疏水性和 MLP。SASA 与参考工具在一致输入下验证。
+- 未解决问题：未取得 BIOVIA 客户端 Theory 与受体表面的数值样本，未完成跨软件数值对照。

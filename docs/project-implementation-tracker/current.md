@@ -8,10 +8,10 @@
 
 ## 当前会话的实施范围
 
-- 目标 ID：20261208-backbone-quality
-- 目标：提供独立的主链纵向采样和截面精度设置。
-- 交付物：对象级命令、面板、可拾取的 wgpu 放样、预算校验与会话恢复。
-- 本会话状态：纵向与截面设置、对象面板和会话 1.34 已交付。原生 PNG 验证两项设置可分别生效，默认输出与之前一致。
+- 目标 ID：20261208-property-color
+- 目标：分子属性三点色阶着色。
+- 交付物：C 菜单、Surface 与全部表示范围、预设及可回放命令。
+- 本会话状态：已完成属性着色、三点色阶和 Surface Coulombic，已做 FreeSASA、Metal 和会话对照。
 
 ## 项目边界
 
@@ -31,6 +31,14 @@
 
 | Step | Status | Deliverable | Verification | Notes |
 | --- | --- | --- | --- | --- |
+| PROPERTY-COLOR-METHODS | completed | Discovery Studio、ChimeraX 和可复现方法对照 | 核对公开资料及 ChimeraX 固定提交 | [计算定义与参考](../benchmark-grounded-method-research/rust-molecular-viewer/property-color-research.md) |
+| PROPERTY-COLOR | completed | Surface 与全部表示的属性三点色阶、残基平均和独立表面电势 | FreeSASA 对照、Metal 像素及 1.35 会话重开验证通过 | [数值、范围与后续方法](../benchmark-grounded-method-research/rust-molecular-viewer/property-color-research.md#sasa-与-metal-实测) |
+| MOVIE-PLAN | completed | 对照 PyMOL 时间线及编码，验证现有 AXMol 逐帧路径 | 实际 XTC 生成 90 帧 H.264 样片，`ffprobe` 核对 960 × 540、30 FPS 和 3 秒 | [方案及验收](../benchmark-grounded-method-research/rust-molecular-viewer/movie-plan.md) |
+| MOVIE-ENCODER-EVAL | completed | 本机对照 FFmpeg、OxideAV crates 和 `remade_ffmpeg_rs` | 三种输出均完整解码，发现 OxideAV 30 FPS 时长误差和 Remade 分数 FPS 的 CLI 输出异常 | [版本、条件和结果](../benchmark-grounded-method-research/rust-molecular-viewer/movie-plan.md#编码后端评估2026-12-08) |
+| MOVIE-EXPORT | completed | 流式导出 H.264 MP4，支持单区间、步长和两端定格 | Metal 上实际 XTC 核对 24、30、60 和 30000/1001 FPS 的帧数、PTS 和时长，另验证编码器缺失和管道取消 | 调用本机 FFmpeg，磁盘只暂存编码容器 |
+| MOVIE-TIMELINE | pending | 预览单个轨迹区间，记录、删除和插值相机关键帧 | 固定轨迹转动、轨迹和相机同步变化、短弧方向和关键帧命中已验证 | 下一阶段支持多区段、会话保存和场景事件 |
+| PLAYBACK-PROTEIN | completed | 二级结构参考赋值按多帧记录复用，主链或表面暂不可用时用当前帧原子预览 | 270 项应用默认测试及 3 项 Metal 回归通过；10,001 帧 XTC 从 9950 播放到末帧，期间没有触发 DSSP | `dssp on` 从显示帧重新赋值，`dssp list` 报告参考帧 |
+| PLAYBACK-RATE | completed | 目标 FPS、实时改速、延迟与不限速语义，按换帧期限请求重绘 | 270 项应用默认测试和 5 项原生 Metal 播放回归通过。大轨迹前台 `play 30` 的坐标换帧 p95 为 34.0 ms（XTC）和 34.3 ms（smooth） | 逐帧播放到末帧，前台测量覆盖坐标更新。 [测量条件](../benchmark-grounded-method-research/rust-molecular-viewer/playback-performance.md#前台换帧间隔2026-12-08) |
 | BACKBONE-QUALITY | completed | 蛋白主链的纵向采样与 8／16 边截面 | 387 项工作区、84 项无桌面和 23 项 Metal 测试通过，原生 PNG 与会话往返一致 | 沿用共用主链供 Cartoon、Ribbon 和 Putty；核酸采样独立 |
 | PUTTY-MAPPING | completed | Putty 属性、最小和最大半径及幂指数 | 385 项工作区、83 项无桌面、23 项 Metal 测试通过，原生会话 PNG 往返一致 | B-factor 和占有率读取当前帧，部分电荷来自导入记录 |
 | CARTOON-DASH | completed | 残基级分段 Cartoon 与恢复自动样式 | 383 项工作区、82 项无桌面、23 项 Metal 测试通过。覆盖间隙、选区、撤销及原生会话 PNG 往返 | 分段沿蛋白主链，继承 Cartoon 的显隐、颜色及透明度 |
@@ -179,7 +187,7 @@
 - 桌面设置支持 PyMOL 逗号语法和原有空格语法。视口参数包括投影、光照与背景。对象参数覆盖表示、表面和标签，默认作用于活动对象，也可指定对象、组或 `all`。独立表面颜色随 1.24 会话恢复。 [桌面设置命令](../user-guide/desktop-commands.md#setget-与-unset)
 - **View → Appearance** 独立打开光照与背景浮窗。浮窗控件即时应用设置，与控制台和启动脚本共用命令。用 `appearance show` 或 `appearance hide` 控制浮窗，原生菜单勾选随窗口同步。 [视口光照与背景](../user-guide/desktop-commands.md#视口光照与背景)
 - 线框按键级显示，支持端点分色、单端可见的半键与键拾取。拾取日志标明来源、键级、两端原子及对象和实例。
-- 桌面默认用文件注释绘制蛋白 cartoon。蛋白记录缺少注释时，内置 Rust DSSP 在后台计算各可见对象的当前帧，活动对象优先；非活动隐藏对象延后计算。切焦点保留有效结果，换帧、编辑和删除拒收旧快照。`dssp on` 强制计算，`dssp file` 只用文件注释，`dssp auto` 恢复默认。`dssp list` 显示残基编号、原码和可用的 altloc。脚本和出图等待全部所需赋值。 [使用方法](../user-guide/desktop-commands.md#按帧计算蛋白二级结构)
+- 桌面默认用文件注释绘制蛋白 Cartoon。缺少注释时，内置 Rust DSSP 在后台计算参考帧，各轨迹帧复用二级结构赋值并按当前坐标更新几何。`dssp on` 用显示帧重新赋值，`dssp list` 报告参考帧、残基原码和可用的 altloc。脚本和出图等待所需赋值。 [使用方法](../user-guide/desktop-commands.md#按帧计算蛋白二级结构)
 - 分子表面 GPU 拾取返回三角形或点编号和 Å 坐标，并另外报告关联原子。实体、线框、点和透明表面使用相同的命中契约。 [GPU 表示计划](../benchmark-grounded-method-research/rust-molecular-viewer/gpu-representation-plan.md)
 - 新视图的 `show surface` 默认生成 SES 并按链着色。混有水和其他原子的结构默认排除水。VdW 和 SAS 使用场梯度插值法线。 [桌面命令速查](../user-guide/desktop-commands.md)
 - 普通 `.xyz`、`.xyz.gz` 和 XYZ 文本粘贴已接入。按块载入独立记录，保持元素、标题和 Å 坐标。
@@ -190,7 +198,7 @@
 - 左栏命令框固定在底部，日志占用其余空间并独立滚动。启动时命令框自动聚焦，回车提交后可继续输入，上下方向键浏览当前运行期间的命令历史。
 - 旋转、滚动缩放和鼠标拾取限定在未被浮窗遮挡的分子视口内。旋转拖出视口时暂停，移入时从当前指针位置继续。
 - `Save linked session` 或 `save_session --external-xtc` 保存链接 XTC 的会话 1.3。会话内嵌拓扑与首帧，重开使用相对路径和 SHA-256 恢复活动帧、模拟步号及持久原子引用。 [JSON Schema 1.3](../benchmark-grounded-method-research/rust-molecular-viewer/session-1.3.schema.json)
-- 多帧结构及绑定的 XTC、TRR、DCD、AMBER NetCDF 和 AMBER ASCII 支持通过场景面板播放和暂停，也可使用 `play [FPS]` 与 `pause`。默认 10 FPS，在 1–60 FPS 内逐帧播放到末帧。后台仅保留一个在途读取。暂停、跳帧和切换对象后，过期结果不会覆盖显示。
+- 多帧结构及绑定的 XTC、TRR、DCD、AMBER NetCDF 和 AMBER ASCII 支持通过场景面板播放和暂停，也可使用 `play [FPS]` 与 `pause`。默认目标为 30 FPS；正值支持小数，0 使用 `movie_delay` 毫秒间隔，负值尽可能快播放。`movie_fps` 和 `movie_delay` 可在播放时修改。右栏分别显示目标 FPS 与最近坐标帧应用速率；目标是墙钟坐标帧速率，不是模拟时间或 GPU/显示刷新率。后台仅保留一个在途读取，逐帧不跳过，播放到末帧停止；暂停、跳帧和切换对象后，过期结果不会覆盖显示。 [播放与 smooth](../user-guide/desktop-commands.md#轨迹播放与-smooth)
 - `smooth` 按选区执行 PyMOL 式多帧坐标窗口平均，支持重复次数、窗口、帧区间、端点模式、cutoff 及 PBC。修改当前会话的权威坐标，支持批量撤销；播放、测量、导出和会话统一使用处理结果。小记录内嵌，大索引轨迹后台逐帧计算并保存不可变无损磁盘结果；原始轨迹文件保持不变，关联 XTC 会话 1.26 保存结果附属文件。 [参数与限制](../user-guide/desktop-commands.md#轨迹播放与-smooth)
 - A 菜单提供去水、去氢、删除成员原子和删除选区定义；`all` 行提供删除全部选区及清空场景。`remove` 把同一拓扑删减映射到全部帧，索引轨迹保持按需读取，关联 XTC 会话以 1.25 保存原始绑定与保留索引。撤销保留未涉及对象的帧和后加入的来源，超出 32 MiB 历史预算会提示无法撤销。 [操作与限制](../user-guide/desktop-commands.md#编辑结构) · [会话契约](../benchmark-grounded-method-research/rust-molecular-viewer/session-format.md)
 - XTC、TRR、DCD、AMBER NetCDF 和 AMBER ASCII 的受支持变体可显式绑定到 GRO 或 PDB 的活动记录。桌面使用 `Attach trajectory`，控制台使用 `attach_xtc`、`attach_trr`、`attach_dcd`、`attach_netcdf` 或 `attach_mdcrd`。切帧、导出和保存会话共用磁盘偏移索引及按需解码缓存。TRR 保留单、双精度坐标和晶胞、时间及步号，跳过无坐标帧，并报告省略的速度、力、virial 和压力。
@@ -218,6 +226,8 @@
 - 含命名测量的会话按持久原子 ID 写为 1.1。[JSON Schema 1.1](../benchmark-grounded-method-research/rust-molecular-viewer/session-1.1.schema.json) · [固定样本](../../crates/axmol-app/tests/fixtures/session-1.1.axmol)
 
 ## 验证
+
+- 轨迹播放 FPS：73 项库、186 项桌面、5 项脚本命令及 6 项会话命令测试通过。5 项原生 Metal 播放回归复跑均通过，首轮 NetCDF 在写出末帧截图后遇到 winit 的 macOS 窗口关闭 panic。格式和差异检查通过。严格 Clippy 被既有 core `manual_midpoint` 阻断，排除已知 lint 后应用全部目标通过。
 
 - 蛋白主链采样：387 项工作区、84 项无桌面、23 项 Metal 测试通过。验证 4–24 偶数纵向细分、连续段边界、每段残基归属及混合截面绘制与拾取。1CRN 原生 800 × 650 默认 PNG 与改动前逐像素一致，单独调整两项设置均改变渲染，重开会话后的自定义 PNG 一致。35 个 Schema 定义和实际 1.34 单对象、叠加 Putty 与分段、混合 1.33／1.34 会话通过校验。排除已有 `float_cmp` 后应用全部目标 Clippy 通过。
 
@@ -320,7 +330,7 @@
 - 本地 CCD 适用于文件方式导入的 mmCIF 和 BinaryCIF。需要事先放置每个组件的字典文件。配位虚线使用输入拓扑显式提供的配位类型。 [使用说明](../user-guide/desktop-commands.md#键级与配位键)
 - 无窗口 PNG 覆盖 sticks、spheres、蛋白与核酸 cartoon 和默认水点。输出尺寸由像素数和 adapter 纹理上限约束。取景使用当前帧选区，显式取景后可在切帧时重新取景或沿用该相机。 [Python 快速开始](../user-guide/python-quickstart.md)
 - Python `distance` 以当前帧的场景坐标计算笛卡尔距离并返回 Å。每个端点必须唯一匹配一个有坐标的原子。当前 wheel 验证覆盖 macOS arm64 的常规 CPython 3.11 和 3.14。Linux 和 Windows wheel 尚未验收。
-- 内置 DSSP 使用当前帧 N、Cα、C、O 的双精度笛卡尔 Å 坐标，不使用周期镜像。缺失主链、TER 和肽键断点切段，跨链 β 桥可正常识别。每个载入源缓存最近一次活动记录与帧的结果，所有可见来源共享一个在途任务。计算模式和派生结果在当前桌面会话内生效。兼容对照固定为 4.6.1，覆盖二级结构赋值，溶剂可及性未纳入；不承诺与 PyMOL 的启发式标签完全一致。
+- 内置 DSSP 使用参考帧 N、Cα、C、O 的双精度笛卡尔 Å 坐标。缺失主链、TER 和肽键断点切段，支持跨链 β 桥。所有可见来源共享一个在途任务，每个多帧记录缓存参考赋值。计算模式和派生结果在当前桌面会话内生效。兼容对照固定为 4.6.1 的二级结构赋值。
 - 周期距离搜索遇到极端斜晶胞的遍历超限或数值问题时返回错误。替代构象的成键校验限同一残基。
 - 分子网格自动回退最多至 1.0 Å，仍超过预算时提示缩小目标集合。OpenDX 固定网格保留原顶点上限。
 - 轨迹按用户提供的原子行序绑定，校验轨迹记录长度以及可用的原子数；`.mdcrd` 按配套结构的原子数检查行宽。轨迹索引上限为 100 万源帧，解码缓存上限为 256 MiB 和 64 帧。建索引和播放读帧在后台执行，手动跳帧同步读取。TRR、DCD、AMBER NetCDF 和 AMBER ASCII 会话使用内嵌保存，在 128 MiB 解压 JSON 预算内保存坐标、晶胞、可用时间和活动帧。
@@ -347,4 +357,4 @@
 
 ## 最后更新时间
 
-- 2026-12-08 07:32 +0800
+- 2026-12-08 12:06 +0800
