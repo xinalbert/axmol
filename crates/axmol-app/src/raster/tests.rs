@@ -380,12 +380,16 @@ fn wireframe_keeps_bond_order_colours_and_the_visible_half() {
         mol.bonds[0].order = order;
         let strokes = lines(&mol);
         assert_eq!(strokes.len(), 2 * expected_offsets.len());
-        for (half, strokes) in strokes.chunks_exact(expected_offsets.len()).enumerate() {
+        for strokes in strokes.chunks_exact(expected_offsets.len()) {
             for (stroke, offset) in strokes.iter().zip(expected_offsets) {
                 assert_eq!(stroke.offset_px.to_bits(), offset.to_bits());
                 assert_eq!(
-                    stroke.color.map(f32::to_bits),
-                    mol.color[half].map(f32::to_bits)
+                    stroke.colors.map(|color| color.map(f32::to_bits)),
+                    stroke.ends.map(|point| crate::render_data::bond_color(
+                        [mol.color[0], mol.color[1]],
+                        point[0] * 0.5
+                    )
+                    .map(f32::to_bits))
                 );
                 assert_eq!(stroke.pick_slot, Some(mol.atoms.len() + 2));
             }
@@ -492,7 +496,7 @@ fn both_halves_have_their_atoms_colour_and_pick_id() {
     let end = cam
         .project(mol.atoms[1].pos, mol.center, 320., 320.)
         .unwrap();
-    for (t, id, rgb) in [(0.4, 0, [255, 0, 0]), (0.6, 1, [0, 0, 255])] {
+    for (t, id, rgb) in [(0.2, 0, [255, 0, 0]), (0.8, 1, [0, 0, 255])] {
         let pixel_x = (start.x + t * (end.x - start.x)).round() as usize;
         let pixel_y = (start.y + t * (end.y - start.y)).round() as usize;
         let pixel_index = pixel_y * frame.width + pixel_x;

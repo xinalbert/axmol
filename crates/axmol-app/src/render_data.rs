@@ -14,6 +14,16 @@ use crate::{
 
 pub type Point = [f32; 3];
 
+pub fn mix_color([a, b]: [Point; 2], t: f32) -> Point {
+    std::array::from_fn(|axis| a[axis] + (b[axis] - a[axis]) * t)
+}
+
+pub fn bond_color(colors: [Point; 2], t: f32) -> Point {
+    // Match the wgpu cylinder shading in viewport.wgsl.
+    let t = ((t - 0.3) / 0.4).clamp(0.0, 1.0);
+    mix_color(colors, t * t * (3.0 - 2.0 * t))
+}
+
 #[derive(Clone, Copy)]
 pub struct Material {
     pub color: Point,
@@ -25,7 +35,7 @@ pub struct Material {
 pub struct Line {
     pub ends: [Point; 2],
     pub width: f32,
-    pub color: Point,
+    pub colors: [Point; 2],
     pub offset_px: f32,
     pub pick_slot: Option<usize>,
 }
@@ -83,7 +93,7 @@ pub struct Overlay {
 
 pub struct Sweep {
     pub rings: [Ring; 2],
-    pub color: Point,
+    pub colors: [Point; 2],
     pub opacity: f32,
     pub id: u32,
     pub caps: u32,
@@ -107,34 +117,57 @@ pub fn surface_materials(molecule: &Molecule) -> Vec<[f32; 4]> {
 }
 
 pub fn object_surface_materials(molecule: &Molecule, style: &Style) -> Vec<[f32; 4]> {
-    let mut materials = if let Some([r, g, b]) = style.surface_color {
-        vec![[r, g, b, 1.0]; molecule.atoms.len()]
-    } else {
-        surface_materials(molecule)
-    };
-    for (&slot, color) in &molecule.property_colors {
-        if let Some([r, g, b]) = color.surface.or(color.all) {
-            materials[slot] = [r, g, b, 1.0];
-        }
+    if molecule.property_colors.is_empty() {
+        return style.surface_color.map_or_else(
+            || surface_materials(molecule),
+            |[r, g, b]| vec![[r, g, b, 1.0]; molecule.atoms.len()],
+        );
+    }
+    let mut materials = surface_materials(molecule);
+    for (slot, material) in materials.iter_mut().enumerate() {
+        let [r, g, b, _] = *material;
+        let color = surface_color(molecule, slot, style, [r, g, b]);
+        *material = [color[0], color[1], color[2], 1.0];
     }
     materials
 }
 
-fn atom_color(molecule: &Molecule, slot: usize, uniform: Option<Point>) -> Point {
-    molecule
+fn surface_color(molecule: &Molecule, slot: usize, style: &Style, inherited: Point) -> Point {
+    let paint = molecule
         .property_colors
         .get(&slot)
-        .and_then(|color| color.all)
-        .or(uniform)
-        .unwrap_or(molecule.color[slot])
+        .copied()
+        .unwrap_or_default();
+    paint.surface.unwrap_or_else(|| {
+        paint.resolve(
+            Representation::Surface,
+            inherited,
+            style.surface_color,
+            paint.all,
+        )
+    })
 }
 
-fn stick_color(molecule: &Molecule, slot: usize, uniform: Option<Point>) -> Point {
+fn atom_color(molecule: &Molecule, slot: usize, style: &Style, kind: Representation) -> Point {
+    let paint = molecule
+        .property_colors
+        .get(&slot)
+        .copied()
+        .unwrap_or_default();
+    paint.resolve(
+        kind,
+        molecule.color[slot],
+        style.representation_color(kind),
+        paint.all,
+    )
+}
+
+fn stick_color(molecule: &Molecule, slot: usize, style: &Style) -> Point {
     molecule
         .stick_colors
         .get(&slot)
         .copied()
-        .unwrap_or_else(|| atom_color(molecule, slot, uniform))
+        .unwrap_or_else(|| atom_color(molecule, slot, style, Representation::Sticks))
 }
 
 /// Append flags in the same atom, residue, and bond order as the pick slots.
@@ -170,10 +203,7 @@ pub fn sweeps(backbone: &Backbone, mol: &Molecule, style: &Style) -> Result<Vec<
     let visibility = backbone_visibility(backbone.anchors.len(), mol, style);
     let mut sweeps: Vec<Sweep> = Vec::new();
     let mut previous = None;
-    let residue_color = |index: usize| {
-        let slot = backbone.anchors[index]?;
-        mol.property_colors.get(&slot)?.backbone
-    };
+
     let sampling = style.representation_styles.cartoon.sampling;
     let mut dash_run = 0..0;
     for (span_index, span) in backbone.spans.iter().enumerate() {
@@ -207,9 +237,6 @@ pub fn sweeps(backbone: &Backbone, mol: &Molecule, style: &Style) -> Result<Vec<
         let first = span.first_ring;
         let dash_owner = dash.then_some(span.owner);
         let contiguous = previous == Some((first, kind, dash_owner));
-        if contiguous && let Some(prior) = sweeps.last_mut() {
-            prior.caps &= !2;
-        }
         let rings = sweep_rings(
             backbone,
             span,
@@ -217,20 +244,22 @@ pub fn sweeps(backbone: &Backbone, mol: &Molecule, style: &Style) -> Result<Vec<
             clip,
             style.representation_styles.cartoon.loop_radius,
         );
-        let (color, id) = residue_sweep_material(backbone, mol, span.owner)?;
-        let (color, opacity) = if kind == Representation::Cartoon {
-            (
-                residue_color(index)
-                    .or(cartoon_material.color)
-                    .unwrap_or(color),
-                cartoon_material.opacity(),
-            )
+        let (color, id) = residue_sweep_material(backbone, mol, style, kind, span.owner)?;
+        let mut colors = [color; 2];
+        if contiguous && let Some(prior) = sweeps.last_mut() {
+            prior.caps &= !2;
+            let common = mix_color([prior.colors[1], color], 0.5);
+            prior.colors[1] = common;
+            colors[0] = common;
+        }
+        let opacity = if kind == Representation::Cartoon {
+            cartoon_material.opacity()
         } else {
-            (residue_color(index).unwrap_or(color), 1.0)
+            1.0
         };
         sweeps.push(Sweep {
             rings,
-            color,
+            colors,
             opacity,
             id,
             caps: if contiguous { 2 } else { 3 },
@@ -240,13 +269,12 @@ pub fn sweeps(backbone: &Backbone, mol: &Molecule, style: &Style) -> Result<Vec<
     }
     for base in &backbone.bases {
         if visibility[representation::index(base.owner)].cartoon != CartoonDraw::Hidden {
-            let (color, id) = residue_sweep_material(backbone, mol, base.owner)?;
+            let (color, id) =
+                residue_sweep_material(backbone, mol, style, Representation::Cartoon, base.owner)?;
             for rings in [base.stem, base.plate].into_iter().flatten() {
                 sweeps.push(Sweep {
                     rings,
-                    color: residue_color(representation::index(base.owner))
-                        .or(cartoon_material.color)
-                        .unwrap_or(color),
+                    colors: [color; 2],
                     opacity: cartoon_material.opacity(),
                     id,
                     caps: 3,
@@ -261,6 +289,8 @@ pub fn sweeps(backbone: &Backbone, mol: &Molecule, style: &Style) -> Result<Vec<
 fn residue_sweep_material(
     backbone: &Backbone,
     mol: &Molecule,
+    style: &Style,
+    kind: Representation,
     owner: axmol_core::ResidueKey,
 ) -> Result<(Point, u32), &'static str> {
     let anchor = backbone.anchors[representation::index(owner)]
@@ -269,7 +299,20 @@ fn residue_sweep_material(
         .ok()
         .and_then(|offset| offset.checked_add(owner.get()))
         .ok_or("residue exceeds the GPU pick ID range")?;
-    Ok((mol.color[anchor], id))
+    let paint = mol
+        .property_colors
+        .get(&anchor)
+        .copied()
+        .unwrap_or_default();
+    Ok((
+        paint.resolve(
+            kind,
+            mol.color[anchor],
+            style.representation_color(kind),
+            paint.backbone,
+        ),
+        id,
+    ))
 }
 
 #[derive(Clone, Copy, Default)]
@@ -379,7 +422,7 @@ impl Overlay {
         Primitive::Line(Line {
             ends: [self.a, self.b],
             width: self.width.max(1.0),
-            color: self.color,
+            colors: [self.color; 2],
             offset_px: 0.0,
             pick_slot: None,
         })
@@ -430,7 +473,7 @@ pub fn primitives(mol: &Molecule, style: &Style, residue_slots: usize) -> Vec<Pr
             }
             let slots = [bond.a, bond.b];
             let materials = slots.map(|slot| Material {
-                color: stick_color(mol, slot, stick_material.color),
+                color: stick_color(mol, slot, style),
                 opacity: stick_opacity,
                 slot,
             });
@@ -468,7 +511,7 @@ fn append_atom_spheres(
         if !mol.visible[slot] || !atom.present {
             continue;
         }
-        let color = atom_color(mol, slot, None);
+        let color = atom_color(mol, slot, style, Representation::WaterDots);
         let stick_ball_radius = stick_radius
             * if rep.stick_ball {
                 rep.stick_ball_ratio
@@ -487,7 +530,7 @@ fn append_atom_spheres(
         let draw_stick_ball = || {
             draw_sphere(
                 stick_ball_radius,
-                stick_color(mol, slot, rep.stick_material.color),
+                stick_color(mol, slot, style),
                 stick_opacity,
             )
         };
@@ -500,7 +543,7 @@ fn append_atom_spheres(
                 sphere_opacity,
                 draw_sphere(
                     radius,
-                    atom_color(mol, slot, rep.sphere_material.color),
+                    atom_color(mol, slot, style, Representation::Spheres),
                     sphere_opacity,
                 ),
             ))
@@ -514,7 +557,7 @@ fn append_atom_spheres(
             && mol.bonds.is_empty()
             && mol.representation_at(style, Representation::Lines, slot)
         {
-            let line_color = atom_color(mol, slot, style.bond_appearance.line_color);
+            let line_color = atom_color(mol, slot, style, Representation::Lines);
             Some((
                 stick_radius,
                 1.0,
@@ -872,11 +915,21 @@ fn append_bond_lines(
             (BondOrder::Triple, _) => &[-1.0, 0.0, 1.0],
             _ => &[0.0],
         };
-        for (half, slot) in slots.into_iter().enumerate() {
-            if !mol.visible[slot] || !mol.representation_at(style, Representation::Lines, slot) {
+        let visible = slots.map(|slot| {
+            mol.visible[slot] && mol.representation_at(style, Representation::Lines, slot)
+        });
+        let colors = slots.map(|slot| atom_color(mol, slot, style, Representation::Lines));
+        for half in 0..2 {
+            if !visible[half] {
                 continue;
             }
-            let color = atom_color(mol, slot, style.bond_appearance.line_color);
+            let color_at = |t| {
+                if visible[1 - half] {
+                    bond_color(colors, t)
+                } else {
+                    colors[half]
+                }
+            };
             let [start, end] = if half == 0 { [0.0, 0.5] } else { [0.5, 1.0] };
             for &offset in offsets {
                 let mut draw = |range: [f32; 2]| {
@@ -886,7 +939,7 @@ fn append_bond_lines(
                             std::array::from_fn(|axis| position[axis] + offset * world_offset[axis])
                         }),
                         width: style.line_width,
-                        color,
+                        colors: range.map(color_at),
                         offset_px: if mode == LineValenceMode::Screen {
                             offset * spacing
                         } else {
@@ -1027,19 +1080,18 @@ impl RenderObject<'_> {
             {
                 continue;
             }
-            let color = atom_color(mol, slot, None);
+            let color = atom_color(mol, slot, style, Representation::WaterDots);
             let (color, opacity) = if shows(Representation::Ribbon) || shows(Representation::Putty)
             {
                 (color, 1.0)
             } else if shows(Representation::Cartoon) && cartoon.opacity() > 0.0 {
-                (atom_color(mol, slot, cartoon.color), cartoon.opacity())
+                (
+                    atom_color(mol, slot, style, Representation::Cartoon),
+                    cartoon.opacity(),
+                )
             } else if surface {
                 (
-                    mol.property_colors
-                        .get(&slot)
-                        .and_then(|color| color.surface.or(color.all))
-                        .or(style.surface_color)
-                        .unwrap_or(color),
+                    surface_color(mol, slot, style, mol.color[slot]),
                     style.surface_opacity,
                 )
             } else {

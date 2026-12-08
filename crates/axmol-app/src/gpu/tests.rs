@@ -124,14 +124,14 @@ fn surface_color_rotation_benchmark() {
         }
     }
     for field in [SpatialField::Mlp, SpatialField::AromaticFaceEdge] {
-        molecule.surface_field = Some(SurfaceField {
+        molecule.surface_fields = vec![SurfaceField {
             source: field
                 .prepare(&molecule, &crate::jobs::Cancellation::default())
                 .unwrap(),
             mask: vec![true; molecule.atoms.len()],
             values: [-20.0, 0.0, 20.0],
             colors: [[0.02, 0.12, 0.45], [0.9; 3], [0.4, 0.10, 0.02]],
-        });
+        }];
         let upload_start = Instant::now();
         renderer
             .upload_object_surface_materials(&device, &queue, 0, 0, &molecule, &style)
@@ -511,19 +511,28 @@ fn molecular_pixels_and_async_pick_match_cpu() {
         eprintln!("case {case}: {mismatches} color/ID mismatches, {covered} covered pixels");
         let mut checks = vec![([0, 0], None)];
         if case == 0 || case == 3 {
-            let [a, b] = [0, 1].map(|slot| {
+            let [start, end] = [0, 1].map(|slot| {
                 cam.project(mol.atoms[slot].pos, mol.center, w as f32, h as f32)
                     .unwrap()
             });
-            for (t, slot, rgb) in [(0.4, 0, [255, 0, 0]), (0.6, 1, [0, 0, 255])] {
+            for (t, slot, rgb) in [(0.2, 0, [255, 0, 0]), (0.8, 1, [0, 0, 255])] {
                 let pixel = [
-                    (a.x + (b.x - a.x) * t).round() as u32,
-                    (a.y + (b.y - a.y) * t).round() as u32,
+                    (start.x + (end.x - start.x) * t).round() as u32,
+                    (start.y + (end.y - start.y) * t).round() as u32,
                 ];
                 let index = (pixel[1] * w + pixel[0]) as usize * 4;
-                assert_eq!(&color[index..index + 3], &rgb);
+                if case == 0 {
+                    assert_eq!(&color[index..index + 3], &rgb);
+                } else {
+                    let value = &color[index..index + 3];
+                    assert!(value[2 * slot] > value[2 * (1 - slot)]);
+                }
                 checks.push((pixel, Some(if case == 3 { mol.atoms.len() } else { slot })));
             }
+            let middle_x = f32::midpoint(start.x, end.x).round() as u32;
+            let middle_y = f32::midpoint(start.y, end.y).round() as u32;
+            let midpoint = ((middle_y * w + middle_x) * 4) as usize;
+            assert!(color[midpoint] > 80 && color[midpoint + 2] > 80);
         }
         if case == 2 {
             checks.push(([w / 2, h / 2], Some(1)));
@@ -536,6 +545,99 @@ fn molecular_pixels_and_async_pick_match_cpu() {
         for (pick, expected) in readbacks {
             assert_eq!(pick.try_get().unwrap().unwrap(), expected);
         }
+    }
+}
+
+#[test]
+#[ignore = "requires a native wgpu adapter"]
+fn connected_backbone_spans_interpolate_colors_and_keep_pick_owners() {
+    use crate::representation::{Backbone, Ring, Span};
+
+    let (adapter, device, queue) = device();
+    let mut renderer = Renderer::new(&adapter, &device).unwrap();
+    let mut mol = molecule(CRAMBIN);
+    let first = 0;
+    let first_key = mol.atoms[first].residue_key;
+    let second = mol
+        .atoms
+        .iter()
+        .position(|atom| atom.residue_key != first_key)
+        .unwrap();
+    let second_key = mol.atoms[second].residue_key;
+    mol.color[first] = [1.0, 0.0, 0.0];
+    mol.color[second] = [0.0, 0.0, 1.0];
+    let residue_count = mol
+        .atoms
+        .iter()
+        .map(|atom| crate::representation::index(atom.residue_key))
+        .max()
+        .unwrap()
+        + 1;
+    let mut anchors = vec![None; residue_count];
+    anchors[crate::representation::index(first_key)] = Some(first);
+    anchors[crate::representation::index(second_key)] = Some(second);
+    let backbone = Backbone {
+        rings: [-2.0, 0.0, 2.0]
+            .map(|x| Ring {
+                center: [x, 0.0, 0.0],
+                right: [0.0, 1.0, 0.0],
+                up: [0.0, 0.0, 1.0],
+                radii: [0.35; 2],
+                ..Ring::default()
+            })
+            .into(),
+        spans: [first_key, second_key]
+            .into_iter()
+            .enumerate()
+            .map(|(first_ring, owner)| Span {
+                first_ring,
+                owner,
+                trace_only: false,
+                nucleic: false,
+            })
+            .collect(),
+        anchors,
+        ..Backbone::default()
+    };
+    let style = Style {
+        cartoon: true,
+        ambient: 1.0,
+        direct: 0.0,
+        specular: 0.0,
+        ..Style::default()
+    };
+    let sweeps = render_data::sweeps(&backbone, &mol, &style).unwrap();
+    assert_eq!(sweeps.len(), 2);
+    assert_ne!(sweeps[0].id, sweeps[1].id);
+    assert_eq!(
+        sweeps[0].colors[1].map(f32::to_bits),
+        sweeps[1].colors[0].map(f32::to_bits)
+    );
+    renderer.upload_sweeps(&device, &queue, &sweeps).unwrap();
+    let mut camera = Camera {
+        distance: 8.0,
+        ..Camera::default()
+    };
+    camera.set_angles(0.0, 0.0);
+    let mut targets = Targets::new(&device, [128, 80]).unwrap();
+    renderer
+        .prepare_frame(&queue, &targets, &camera, [0.0; 3], &style, None)
+        .unwrap();
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    renderer.encode(&device, &mut encoder, &mut targets, &style, None);
+    queue.submit([encoder.finish()]);
+    let rgba = pixels(&device, &queue, targets.color(), targets.size);
+    let ids = pixels(&device, &queue, &targets.id, targets.size);
+    for sweep in &sweeps {
+        assert!(
+            rgba.chunks_exact(4)
+                .zip(ids.chunks_exact(4))
+                .any(|(color, id)| {
+                    u32::from_le_bytes(id.try_into().unwrap()) == sweep.id
+                        && color[0] > 70
+                        && color[2] > 70
+                })
+        );
     }
 }
 
@@ -779,7 +881,7 @@ fn swept_triangles_and_atom_solids_share_depth_and_pick_ids() {
                 &queue,
                 &[Sweep {
                     rings: [ring(-1.0), ring(1.0)],
-                    color: [0.0, 1.0, 0.0],
+                    colors: [[0.0, 1.0, 0.0]; 2],
                     opacity: 1.0,
                     id: 2,
                     caps: 3,
@@ -1046,7 +1148,7 @@ fn dumbbell_end_cap_keeps_the_waist_clear() {
             &queue,
             &[Sweep {
                 rings: [ring(-1.0), ring(1.0)],
-                color: [0.8, 0.3, 0.2],
+                colors: [[0.8, 0.3, 0.2]; 2],
                 opacity: 1.0,
                 id: 7,
                 caps: 2,
@@ -1285,7 +1387,7 @@ fn transparent_molecular_geometry_exports_alpha_and_preserves_pick_ids() {
         };
         let sweep = Sweep {
             rings: [ring(-1.0), ring(1.0)],
-            color: material.color,
+            colors: [material.color; 2],
             opacity: material.opacity,
             id: 3,
             caps: 3,

@@ -205,6 +205,7 @@ struct ResultRow {
 }
 
 pub(crate) struct Pending {
+    targets: Vec<NodeId>,
     scope: Scope,
     job: Job<Result<Vec<ResultRow>, String>>,
 }
@@ -376,7 +377,234 @@ fn evaluate(
     Ok(result)
 }
 
+fn replace_property_surface(
+    molecule: &mut Molecule,
+    potential: Option<SurfaceField>,
+    colors: &[(usize, Option<[f32; 3]>)],
+) -> usize {
+    if let Some(next) = potential {
+        let count = next.mask.iter().filter(|&&selected| selected).count();
+        super::remove_surface_field_targets(
+            molecule,
+            next.mask
+                .iter()
+                .enumerate()
+                .filter_map(|(slot, &selected)| selected.then_some(slot)),
+        );
+        for (slot, entry) in &mut molecule.property_colors {
+            if next.mask[*slot] {
+                entry.surface = None;
+            }
+        }
+        molecule.surface_fields.push(next);
+        count
+    } else {
+        super::remove_surface_field_targets(molecule, colors.iter().map(|&(slot, _)| slot));
+        0
+    }
+}
+
 impl AxmolApp {
+    pub(super) fn cancel_property_colors_for(&self, ids: impl IntoIterator<Item = NodeId>) {
+        if let Some(pending) = &self.property_job
+            && ids.into_iter().any(|id| pending.targets.contains(&id))
+        {
+            pending.cancel();
+        }
+    }
+
+    pub(super) fn cancel_all_representation_property_colors_for(
+        &self,
+        ids: impl IntoIterator<Item = NodeId>,
+    ) {
+        if self
+            .property_job
+            .as_ref()
+            .is_some_and(|pending| pending.scope == Scope::All)
+        {
+            self.cancel_property_colors_for(ids);
+        }
+    }
+
+    pub(crate) fn report_surface_selection_color(
+        &mut self,
+        target: SceneTarget<'_>,
+    ) -> Result<(), String> {
+        let scopes: BTreeMap<_, _> = self.atom_style_targets(target)?.into_iter().collect();
+        let mut color = None;
+        let mut mixed = false;
+        'objects: for (file, view) in self.displayed_objects() {
+            let Some(scope) = scopes.get(&file.node).filter(|scope| scope.contains(&true)) else {
+                continue;
+            };
+            let materials = crate::render_data::object_surface_materials(view.molecule, view.style);
+            for (slot, _) in scope.iter().enumerate().filter(|(_, selected)| **selected) {
+                let [r, g, b, _] = materials[slot];
+                let rgb = [r, g, b];
+                if view
+                    .molecule
+                    .surface_fields
+                    .iter()
+                    .any(|field| field.mask[slot])
+                    || color.is_some_and(|current| current != rgb)
+                {
+                    mixed = true;
+                    break 'objects;
+                }
+                color = Some(rgb);
+            }
+        }
+        let value = if mixed {
+            "mixed or gradient".into()
+        } else {
+            crate::command::rgb_text(color.ok_or("surface color target has no atoms")?)
+        };
+        self.say(format!(
+            "surface_color = {value} ({})",
+            target.console_text()
+        ));
+        Ok(())
+    }
+
+    pub(crate) fn paint_surface_selection(
+        &mut self,
+        target: SceneTarget<'_>,
+        color: Option<[f32; 3]>,
+    ) -> Result<(), String> {
+        let scopes = self.atom_style_targets(target)?;
+        if scopes.iter().all(|(_, mask)| !mask.contains(&true)) {
+            return Err("surface color target has no atoms".into());
+        }
+        self.cancel_property_colors_for(
+            scopes
+                .iter()
+                .filter(|(_, scope)| scope.contains(&true))
+                .map(|(id, _)| *id),
+        );
+        let mut patch = ScenePatch::default();
+        for (id, scope) in scopes {
+            if !scope.contains(&true) {
+                continue;
+            }
+            let Some(view) = find_object_view(
+                &mut self.loaded,
+                &mut self.mol,
+                &mut self.style,
+                &mut self.backbone,
+                &mut self.other_objects,
+                id,
+            ) else {
+                continue;
+            };
+            let record = view.file.active.ok_or("object has no active record")?.0;
+            let molecule = view.molecule;
+            let previous = molecule.property_colors.clone();
+            let potential = molecule.surface_fields.clone();
+            let slots = || {
+                scope
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(slot, &selected)| selected.then_some(slot))
+            };
+            for slot in slots() {
+                molecule.property_colors.entry(slot).or_default().surface = color;
+            }
+            molecule
+                .property_colors
+                .retain(|_, entry| !entry.is_empty());
+            super::remove_surface_field_targets(molecule, slots());
+            patch.objects.push(ObjectPatch::PropertyColors {
+                id,
+                record,
+                previous,
+                potential,
+            });
+        }
+        self.record_scene_patch(patch);
+        self.invalidate_geometry();
+        Ok(())
+    }
+
+    pub(crate) fn replace_material_colors(
+        &mut self,
+        patch: &mut ScenePatch,
+        targets: &[Option<NodeId>],
+        kind: crate::Representation,
+        color: Option<[f32; 3]>,
+    ) {
+        use crate::Representation;
+
+        if kind == Representation::Surface {
+            self.cancel_property_colors_for(targets.iter().copied().flatten());
+        } else {
+            self.cancel_all_representation_property_colors_for(targets.iter().copied().flatten());
+        }
+        for id in targets.iter().copied().flatten() {
+            let Some(view) = find_object_view(
+                &mut self.loaded,
+                &mut self.mol,
+                &mut self.style,
+                &mut self.backbone,
+                &mut self.other_objects,
+                id,
+            ) else {
+                continue;
+            };
+            let Some((record, _)) = view.file.active else {
+                continue;
+            };
+            let molecule = view.molecule;
+            let previous = molecule.property_colors.clone();
+            let mut changed = false;
+            molecule.property_colors.retain(|_, entry| {
+                let priority = entry.priority;
+                let property = if kind == Representation::Cartoon {
+                    entry.backbone
+                } else {
+                    entry.all
+                };
+                if color.is_some() && property.is_some() {
+                    entry.prefer_material(kind);
+                } else {
+                    entry.clear_priority(kind);
+                }
+                changed |= priority != entry.priority;
+                if kind == Representation::Surface {
+                    changed |= entry.surface.take().is_some();
+                }
+                !entry.is_empty()
+            });
+            if changed || (kind == Representation::Surface && !molecule.surface_fields.is_empty()) {
+                let potential = if kind == Representation::Surface {
+                    std::mem::take(&mut molecule.surface_fields)
+                } else {
+                    molecule.surface_fields.clone()
+                };
+                patch.objects.push(ObjectPatch::PropertyColors {
+                    id,
+                    record,
+                    previous,
+                    potential,
+                });
+            }
+            if kind == Representation::Sticks
+                && !molecule.stick_colors.is_empty()
+                && color.is_some()
+            {
+                let values = std::mem::take(&mut molecule.stick_colors)
+                    .into_iter()
+                    .map(|(slot, rgb)| (slot, Some(rgb)))
+                    .collect();
+                patch
+                    .objects
+                    .push(ObjectPatch::StickColors { id, record, values });
+            }
+        }
+        if !patch.objects.is_empty() {
+            self.invalidate_geometry();
+        }
+    }
+
     pub(crate) fn atom_style_targets(&self, target: SceneTarget<'_>) -> Result<Scopes, String> {
         if matches!(target, SceneTarget::Selected) {
             return Ok(self
@@ -440,6 +668,7 @@ impl AxmolApp {
             .assignment
             .is_some_and(|(field, _)| matches!(field, Property::Sasa | Property::SurfaceSasa))
         {
+            let targets = inputs.iter().map(|input| input.node).collect();
             let assignment = command.assignment;
             let scope = command.scope;
             let job = Job::spawn("axmol-sasa-color", move |cancel| {
@@ -448,6 +677,7 @@ impl AxmolApp {
             .map_err(|error| error.to_string())?;
             self.property_job = Some(Pending {
                 scope: command.scope,
+                targets,
                 job,
             });
             self.say("calculating atomic SASA for property colors");
@@ -523,25 +753,29 @@ impl AxmolApp {
             .ok_or("property color target was removed")?;
             let previous = view.molecule.property_colors.clone();
             charge_notes.extend(row.charge_note);
-            let potential = view.molecule.surface_field.clone();
+            let potential = view.molecule.surface_fields.clone();
             count += row.colors.len();
-            if let Some(next) = row.potential {
-                count += next.mask.iter().filter(|&&selected| selected).count();
-                view.molecule.surface_field = Some(next);
-            } else if let Some(current) = &mut view.molecule.surface_field {
-                for &(slot, _) in &row.colors {
-                    current.mask[slot] = false;
-                }
-                if !current.mask.contains(&true) {
-                    view.molecule.surface_field = None;
-                }
-            }
+            count += replace_property_surface(view.molecule, row.potential, &row.colors);
+            let mut sticks = Vec::new();
             let property_colors = &mut view.molecule.property_colors;
             for (slot, color) in row.colors {
                 let entry = property_colors.entry(slot).or_default();
                 match scope {
-                    Scope::Surface => entry.surface = color,
+                    Scope::Surface => {
+                        entry.surface = color;
+                    }
                     Scope::All => {
+                        if color.is_some() {
+                            for kind in crate::Representation::ALL
+                                .into_iter()
+                                .filter(|kind| !kind.is_backbone())
+                            {
+                                entry.clear_priority(kind);
+                            }
+                            if let Some(value) = view.molecule.stick_colors.remove(&slot) {
+                                sticks.push((slot, Some(value)));
+                            }
+                        }
                         entry.all = color;
                         entry.surface = None;
                     }
@@ -550,13 +784,22 @@ impl AxmolApp {
             if !row.backbone.is_empty() {
                 for (slot, atom) in view.molecule.atoms.iter().enumerate() {
                     if let Some(&color) = row.backbone.get(&atom.residue_key) {
-                        property_colors.entry(slot).or_default().backbone = color;
+                        let entry = property_colors.entry(slot).or_default();
+                        if color.is_some() {
+                            entry.clear_priority(crate::Representation::Cartoon);
+                        }
+                        entry.backbone = color;
                     }
                 }
             }
-            property_colors.retain(|_, entry| {
-                entry.all.is_some() || entry.surface.is_some() || entry.backbone.is_some()
-            });
+            property_colors.retain(|_, entry| !entry.is_empty());
+            if !sticks.is_empty() {
+                patch.objects.push(ObjectPatch::StickColors {
+                    id: row.node,
+                    record: row.record,
+                    values: sticks,
+                });
+            }
             patch.objects.push(ObjectPatch::PropertyColors {
                 id: row.node,
                 record: row.record,
@@ -595,6 +838,10 @@ impl AxmolApp {
     pub(super) fn property_color_menu(&mut self, ui: &mut egui::Ui, target: SceneTarget<'_>) {
         let mut open = None;
         ui.menu_button("Surface", |ui| {
+            if ui.button("Custom surface color / cards…").clicked() {
+                self.open_surface_color(target);
+                ui.close();
+            }
             if ui.button("Color by property…").clicked() {
                 open = Some(Scope::Surface);
                 ui.close();
@@ -777,6 +1024,160 @@ mod tests {
         assert_eq!(molecule.property_colors[&0].all, crate::named_color("red"));
         assert_eq!(molecule.property_colors[&0].backbone, blue);
         assert_eq!(molecule.property_colors[&1].backbone, blue);
+    }
+
+    #[test]
+    fn later_colors_replace_only_their_representations_and_selection() {
+        let mut app = app();
+        app.run_command("set sphere_color, yellow, active");
+        app.run_command("color_property all residue_charge -1 0 1 red white blue, active");
+        app.run_command("color_sticks orange, active");
+        app.run_command("color_property surface mlp, active");
+        app.run_command("select (resn ASP)");
+        app.run_command("set surface_color, cyan, sele");
+        let surface = |app: &AxmolApp| {
+            render_data::object_surface_materials(app.mol.as_ref().unwrap(), &app.style)
+        };
+        let rgba = |name| {
+            let [r, g, b] = crate::named_color(name).unwrap();
+            [r, g, b, 1.0]
+        };
+        let molecule = app.mol.as_ref().unwrap();
+        assert_eq!(surface(&app)[0], rgba("cyan"));
+        assert_eq!(molecule.surface_fields[0].mask, [false, true, true]);
+        assert_eq!(molecule.stick_colors.len(), 3);
+
+        app.run_command("color magenta, sele");
+        let molecule = app.mol.as_ref().unwrap();
+        assert_eq!(surface(&app)[0], rgba("magenta"));
+        assert_eq!(molecule.surface_fields[0].mask, [false, true, true]);
+        assert!(!molecule.stick_colors.contains_key(&0));
+        assert_eq!(molecule.stick_colors.len(), 2);
+        let sphere_colors = |app: &AxmolApp| {
+            let style = crate::scene::Style {
+                spheres: true,
+                sticks: false,
+                ..app.style
+            };
+            render_data::primitives(app.mol.as_ref().unwrap(), &style, 0)
+                .into_iter()
+                .filter_map(|primitive| {
+                    if let render_data::Primitive::Sphere { material, .. } = primitive {
+                        Some(material.color.map(f32::to_bits))
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        let rgb = |name| crate::named_color(name).unwrap().map(f32::to_bits);
+        assert_eq!(
+            sphere_colors(&app),
+            [rgb("magenta"), rgb("white"), rgb("blue")]
+        );
+        app.run_command("undo");
+        assert_eq!(surface(&app)[0], rgba("cyan"));
+        assert_eq!(sphere_colors(&app), [rgb("red"), rgb("white"), rgb("blue")]);
+        app.run_command("redo");
+        app.run_command("set sphere_color, yellow, active");
+        assert_eq!(surface(&app)[0], rgba("magenta"));
+        assert_eq!(sphere_colors(&app), [rgb("yellow"); 3]);
+        app.run_command("color_property all residue_charge -1 0 1 red white blue, sele");
+        assert_eq!(surface(&app)[0], rgba("red"));
+        assert_eq!(
+            sphere_colors(&app),
+            [rgb("red"), rgb("yellow"), rgb("yellow")]
+        );
+    }
+
+    #[test]
+    fn spatial_surface_colors_replace_only_the_requested_patches() {
+        let mut app = app();
+        app.run_command("color_property surface mlp, active");
+        app.run_command("select patch, resn ASP");
+        app.run_command("color_property surface mlp -1 0 1 red white blue, patch");
+        let masks = |app: &AxmolApp| {
+            app.mol
+                .as_ref()
+                .unwrap()
+                .surface_fields
+                .iter()
+                .map(|field| field.mask.clone())
+                .collect::<Vec<_>>()
+        };
+        let split = vec![vec![false, true, true], vec![true, false, false]];
+        assert_eq!(masks(&app), split);
+        app.run_command("undo");
+        assert_eq!(masks(&app), [vec![true; 3]]);
+        app.run_command("redo");
+        assert_eq!(masks(&app), split);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("surface-layers.axmol");
+        app.run_command(&format!("save_session \"{}\"", path.display()));
+        assert!(path.is_file());
+        app.run_command(&format!("open_session \"{}\"", path.display()));
+        assert_eq!(masks(&app), split);
+        app.run_command("set surface_color, cyan, patch");
+        assert_eq!(masks(&app), [vec![false, true, true]]);
+        app.run_command("undo");
+        assert_eq!(masks(&app), split);
+    }
+
+    #[test]
+    fn fixed_surface_color_overrides_gradients_and_is_undoable() {
+        let mut app = app();
+        app.run_command("show surface");
+        app.run_command("set surface_color, yellow, active");
+        app.run_command("color_property all residue_charge -1 0 1 red white blue, active");
+        app.run_command("color_property surface mlp, active");
+        let surface = |app: &AxmolApp| {
+            render_data::object_surface_materials(app.mol.as_ref().unwrap(), &app.style)
+        };
+        let color = |slot| app.mol.as_ref().unwrap().property_colors[&slot].all;
+        let original_all = [color(0), color(1), color(2)];
+        let before = surface(&app);
+        let geometry =
+            crate::surface::PreparedSurface::cache_key(app.mol.as_ref().unwrap(), &app.style);
+        assert!(!app.mol.as_ref().unwrap().surface_fields.is_empty());
+
+        // Reapplying the existing base color is still a meaningful style edit.
+        app.run_command("set surface_color, yellow, active");
+        let [r, g, b] = crate::named_color("yellow").unwrap();
+        let yellow = vec![[r, g, b, 1.0]; 3];
+        assert_eq!(surface(&app), yellow);
+        let molecule = app.mol.as_ref().unwrap();
+        assert!(molecule.surface_fields.is_empty());
+        assert_eq!(
+            std::array::from_fn(|slot| molecule.property_colors[&slot].all),
+            original_all
+        );
+        assert_eq!(
+            crate::surface::PreparedSurface::cache_key(molecule, &app.style),
+            geometry
+        );
+        app.run_command("undo");
+        assert_eq!(surface(&app), before);
+        assert!(!app.mol.as_ref().unwrap().surface_fields.is_empty());
+        app.run_command("redo");
+        assert_eq!(surface(&app), yellow);
+        assert!(app.mol.as_ref().unwrap().surface_fields.is_empty());
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("surface-color.axmol");
+        app.run_command(&format!("save_session \"{}\"", path.display()));
+        assert!(path.is_file());
+        app.run_command(&format!("open_session \"{}\"", path.display()));
+        assert_eq!(surface(&app), yellow);
+
+        app.run_command("color_property surface residue_charge -1 0 1 red white blue, active");
+        assert_eq!(surface(&app), before);
+        app.run_command("color_property surface clear, active");
+        assert_eq!(surface(&app), yellow);
+        app.run_command("unset surface_color, active");
+        assert_eq!(surface(&app), before);
+        app.run_command("undo");
+        assert_eq!(surface(&app), yellow);
+        assert_eq!(app.style.surface_color, crate::named_color("yellow"));
     }
 
     #[test]

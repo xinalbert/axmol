@@ -2,7 +2,7 @@
 //! Ray depth is measured along camera Z in Å for both kinds of surface.
 
 use super::{Camera, Frame, dot, shade, sub};
-use crate::render_data::Material;
+use crate::render_data::{Material, bond_color};
 
 type Vec3 = [f32; 3];
 use crate::scene::NEAR;
@@ -172,7 +172,14 @@ impl Projection {
                     let end = usize::from(axial_position >= length * 0.5);
                     let normal = along(radial_origin, radial_direction, distance)
                         .map(|component| component / radius);
-                    return Some((depth, normal, end_materials[end], lighting[end]));
+                    let material = Material {
+                        color: bond_color(
+                            end_materials.map(|material| material.color),
+                            axial_position / length,
+                        ),
+                        ..end_materials[end]
+                    };
+                    return Some((depth, normal, material, lighting[end]));
                 }
             }
             None

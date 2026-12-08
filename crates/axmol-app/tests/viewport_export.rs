@@ -817,7 +817,7 @@ fn desktop_binary_cif_matches_text_and_restores_without_the_original_file() {
 
 #[test]
 #[ignore = "opens a native desktop window"]
-fn stick_atom_colors_change_only_the_selected_bond_end() {
+fn stick_atom_colors_preserve_the_other_end_and_blend_the_transition() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("bond.pdb"),
@@ -870,26 +870,23 @@ fn stick_atom_colors_change_only_the_selected_bond_end() {
     assert_eq!(cpk.rgba.len(), inherited.rgba.len());
     let mut carbon = 0;
     let mut oxygen = 0;
+    let mut transition = 0;
     for ((before, after), white) in cpk
         .rgba
         .chunks_exact(4)
         .zip(custom.rgba.chunks_exact(4))
         .zip(inherited.rgba.chunks_exact(4))
     {
-        if before[3] == 255 && is_green(before) {
-            assert_eq!(before, after);
+        if before[3] == 255 {
             assert_eq!(white, [255; 4]);
-            carbon += 1;
-        }
-        if before[3] == 255 && is_red(before) {
-            assert!(is_blue(after), "{before:?} became {after:?}");
-            assert_eq!(white, [255; 4]);
-            oxygen += 1;
+            carbon += usize::from(is_green(before) && before == after);
+            oxygen += usize::from(is_red(before) && is_blue(after));
+            transition += usize::from(is_green(before) && before != after);
         }
     }
     assert!(
-        carbon > 100 && oxygen > 100,
-        "{carbon} carbon and {oxygen} oxygen pixels\n{log}"
+        carbon > 100 && oxygen > 100 && transition > 10,
+        "{carbon} carbon, {oxygen} oxygen and {transition} transition pixels\n{log}"
     );
     assert!(cpk.rgba.iter().eq(&read("undone.png").rgba));
     assert!(custom.rgba.iter().eq(&read("reopened.png").rgba));

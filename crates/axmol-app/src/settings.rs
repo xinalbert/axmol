@@ -9,6 +9,7 @@ use crate::{
     AxmolApp,
     appearance::{Appearance, Light, Lighting},
     command::{Command, SceneTarget, rgb_text},
+    object_panel::ScenePatch,
     object_tree::{LabelStyle, NodeId},
     playback::{PlaybackRate, RateSetting},
     scalar_color::ScalarField,
@@ -430,7 +431,7 @@ pub(super) static SETTINGS: &[Setting] = &[
     Setting {
         name: "surface_color",
         property: Property::SurfaceColor,
-        description: "Uniform surface color. Accepts a named color, HEX, rgb(R,G,B) in 0..255, or linear RGB in 0..1. auto restores chain or explicit atom colors.",
+        description: "Uniform surface color replaces property coloring on the surface. Accepts a named color, HEX, rgb(R,G,B) in 0..255, or linear RGB in 0..1. auto restores inherited surface colors.",
         example: "set surface_color, white, ligand",
     },
     Setting {
@@ -640,7 +641,7 @@ impl Setting {
     }
 
     pub(super) fn takes_selection(&self) -> bool {
-        matches!(self.property, Property::Light(_))
+        matches!(self.property, Property::Light(_) | Property::SurfaceColor)
     }
 
     fn needs_object(&self) -> bool {
@@ -1028,6 +1029,14 @@ impl<'a> SettingCommand<'a> {
         }
     }
 
+    pub(super) fn surface_color(target: SceneTarget<'a>, color: [f32; 3]) -> Self {
+        Self {
+            setting: Setting::find("surface_color").expect("surface color setting"),
+            action: Action::Set(Value::Color(color)),
+            target: Some(target),
+        }
+    }
+
     pub(super) fn inherit_light(field: Light, target: SceneTarget<'a>) -> Self {
         Self {
             setting: Setting::light(field),
@@ -1103,6 +1112,21 @@ impl<'a> SettingCommand<'a> {
             }
             return Ok(());
         }
+        if matches!(self.setting.property, Property::SurfaceColor)
+            && let Some(target) = self.target
+            && (matches!(target, SceneTarget::Selected)
+                || matches!(target, SceneTarget::Name(name) if app.named_selection_masks(name).is_some()))
+        {
+            if matches!(self.action, Action::Get) {
+                return app.report_surface_selection_color(target);
+            }
+            let color = match self.action {
+                Action::Set(Value::Color(color)) => Some(color),
+                Action::Set(Value::Auto) | Action::Unset => None,
+                _ => unreachable!("surface color accepts a color or auto"),
+            };
+            return app.paint_surface_selection(target, color);
+        }
         let targets = self.targets(app)?;
         if matches!(self.action, Action::Get) {
             let multiple = targets.len() > 1 || self.target.is_some();
@@ -1121,8 +1145,8 @@ impl<'a> SettingCommand<'a> {
                 Action::Unset => self.setting.default_value(),
                 Action::Get => unreachable!(),
             };
-            if let Some(patch) = self.apply(app, targets, value)? {
-                app.record_scene_patch(crate::object_panel::ScenePatch::setting(patch));
+            if let Some(patch) = self.apply(app, &targets, value)? {
+                app.record_scene_patch(patch);
             }
             app.say(format!(
                 "{} {} = {value}",
@@ -1153,9 +1177,9 @@ impl<'a> SettingCommand<'a> {
     fn apply(
         self,
         app: &mut AxmolApp,
-        targets: Vec<Option<NodeId>>,
+        targets: &[Option<NodeId>],
         value: Value,
-    ) -> Result<Option<SettingPatch>, String> {
+    ) -> Result<Option<ScenePatch>, String> {
         if let Value::Number(number) = value
             && (self.setting.name == "surface_opacity"
                 || matches!(self.setting.property, Property::Transparency))
@@ -1193,16 +1217,34 @@ impl<'a> SettingCommand<'a> {
             setting,
             values: Vec::new(),
         };
-        for target in targets {
+        for &target in targets {
             if app.setting_value(setting, target)? != value {
                 pending.values.push((target, value));
             }
         }
-        if pending.values.is_empty() {
-            return Ok(None);
+        let mut patch = if pending.values.is_empty() {
+            ScenePatch::default()
+        } else {
+            pending.exchange(app)?;
+            ScenePatch::setting(pending)
+        };
+        let representation = match setting.name {
+            "surface_color" => Some(crate::Representation::Surface),
+            "stick_color" => Some(crate::Representation::Sticks),
+            "line_color" => Some(crate::Representation::Lines),
+            "sphere_color" => Some(crate::Representation::Spheres),
+            "cartoon_color" => Some(crate::Representation::Cartoon),
+            _ => None,
+        };
+        if let Some(kind) = representation {
+            let color = match value {
+                Value::Color(color) => Some(color),
+                Value::Auto => None,
+                _ => unreachable!("surface color accepts a color or auto"),
+            };
+            app.replace_material_colors(&mut patch, targets, kind, color);
         }
-        pending.exchange(app)?;
-        Ok(Some(pending))
+        Ok(patch.has_setting_or_objects().then_some(patch))
     }
 }
 
@@ -1330,8 +1372,7 @@ impl AxmolApp {
         } else {
             command
                 .targets(self)
-                .and_then(|targets| command.apply(self, targets, value))
-                .map(|patch| patch.map(crate::object_panel::ScenePatch::setting))
+                .and_then(|targets| command.apply(self, &targets, value))
         };
         match result {
             Ok(Some(patch)) => {

@@ -868,30 +868,29 @@ impl AxmolApp {
     }
 
     fn apply_color(&mut self, color: Color<'_>) -> Result<(), String> {
-        let mol = self.mol.as_mut().ok_or("load a molecule first")?;
-        match color {
-            Color::Element => mol.color_cpk(),
-            Color::Chain => mol.color_chain(),
-            Color::Grey => {
-                mol.color_all([0.75; 3]);
-                self.say("coloured all atoms grey");
-            }
-            Color::Solid { rgb, label } => {
-                let count = mol.selected.iter().filter(|&&selected| selected).count();
-                if count == 0 {
-                    mol.color_all(rgb);
-                    self.say(format!("coloured all atoms {label}"));
-                } else {
-                    mol.color_selected(rgb);
-                    self.say(format!(
-                        "coloured {count} selected atoms {label} [{}] [{}] [{}]",
-                        rgb[0], rgb[1], rgb[2]
-                    ));
-                }
-            }
-            Color::Scalar(field, limits) => return self.apply_scalar_color(field, limits),
+        if let Color::Scalar(field, limits) = color {
+            return self.apply_scalar_color(field, limits);
         }
-        self.invalidate_geometry();
+        let palette = crate::object_panel::parse_palette(color)?;
+        let mol = self.mol.as_ref().ok_or("load a molecule first")?;
+        let id = self.loaded.as_ref().ok_or("load a molecule first")?.node;
+        let count = mol.selected.iter().filter(|&&selected| selected).count();
+        let selected = count != 0 && matches!(color, Color::Solid { .. });
+        let scope = if selected {
+            mol.selected.clone()
+        } else {
+            vec![true; mol.atoms.len()]
+        };
+        self.style_selection(SelectionStyle::Color(palette), &[(id, scope)])?;
+        match color {
+            Color::Grey => self.say("coloured all atoms grey"),
+            Color::Solid { rgb, label } if selected => self.say(format!(
+                "coloured {count} selected atoms {label} [{}] [{}] [{}]",
+                rgb[0], rgb[1], rgb[2]
+            )),
+            Color::Solid { label, .. } => self.say(format!("coloured all atoms {label}")),
+            _ => {}
+        }
         Ok(())
     }
 }

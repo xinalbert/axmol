@@ -506,7 +506,7 @@ impl AxmolApp {
                 molecule.property_colors = previous.property_colors;
                 molecule.stick_colors = previous.stick_colors;
                 molecule.lighting = previous.lighting;
-                molecule.surface_field = previous.surface_field;
+                molecule.surface_fields = previous.surface_fields;
                 molecule.visible = previous.visible;
                 molecule.selected = previous.selected;
                 molecule.representation_masks = previous.representation_masks;
@@ -1888,11 +1888,18 @@ impl AxmolApp {
         }) else {
             return Err("load a molecule first".into());
         };
+        let id = file.node;
         let molecule = self.mol.as_mut().ok_or("load a molecule first")?;
+        let colors = molecule.color.clone();
+        let explicit = molecule.explicit_color.clone();
         let applied = field
             .apply_frame(molecule, &file.result.structures()[record], data, limits)
             .map_err(|error| format!("color {}: {error}", field.name()))?;
-        self.invalidate_geometry();
+        let mut scoped = vec![false; molecule.atoms.len()];
+        for slot in applied.slots {
+            scoped[slot] = true;
+        }
+        self.record_scalar_color(id, record, &scoped, colors, explicit);
         self.say(format!(
             "colored {} atoms by {} ({} to {})",
             applied.count,
@@ -1993,8 +2000,15 @@ impl AxmolApp {
         }
         if ui
             .add_enabled(
-                self.style.surface_color.is_some(),
-                egui::Button::new("Use atom colors"),
+                self.style.surface_color.is_some()
+                    || self.mol.as_ref().is_some_and(|mol| {
+                        !mol.surface_fields.is_empty()
+                            || mol
+                                .property_colors
+                                .values()
+                                .any(|color| color.surface.is_some())
+                    }),
+                egui::Button::new("Use inherited colors"),
             )
             .clicked()
         {

@@ -20,15 +20,15 @@ pub struct SurfaceVertex {
     normal: [i16; 4],
     owner: u32,
     color_owner: u32,
+    color_neighbor: u32,
 }
 
 impl SurfaceVertex {
-    pub const ATTRIBUTES: [wgpu::VertexAttribute; 4] =
-        wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm16x4, 2 => Uint32, 3 => Uint32];
+    pub const ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm16x4, 2 => Uint32, 3 => Uint32, 4 => Uint32];
 }
 
 // Keep the vertex count allowed by the surface memory budget.
-const _: () = assert!(size_of::<SurfaceVertex>() == 28);
+const _: () = assert!(size_of::<SurfaceVertex>() == 32);
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -391,7 +391,12 @@ impl SurfaceRenderer {
         let bins = grid.bins;
         let params = GpuParams {
             origin_spacing: [grid.origin[0], grid.origin[1], grid.origin[2], grid.spacing],
-            cells: [grid.cells[0], grid.cells[1], grid.cells[2], 0],
+            cells: [
+                grid.cells[0],
+                grid.cells[1],
+                grid.cells[2],
+                u32::from(atoms.len() <= 65_536),
+            ],
             bins: [bins[0], bins[1], bins[2], BIN_CELLS],
             ses: [ses.map_or(0.0, |ses| ses.probe), 0.0, 0.0, 0.0],
             gaussian: prepared
@@ -1484,7 +1489,7 @@ mod tests {
                 "{coordinate:?}: {value} != {expected}"
             );
             if (contributions[0] - contributions[1]).abs() > 1e-5 {
-                let owner = u32::from_le_bytes(sample[4..].try_into().unwrap());
+                let owner = u32::from_le_bytes(sample[4..].try_into().unwrap()) & 0xffff;
                 assert_eq!(owner, u32::from(contributions[1] > contributions[0]));
             }
         }
@@ -1685,6 +1690,23 @@ mod tests {
             mixed_pixels > 8,
             "found {mixed_pixels} blended surface pixels"
         );
+        let (vertices, control) = renderer.surfaces[&1].geometry.draw_buffers().unwrap();
+        let count =
+            u32::from_le_bytes(read_buffer(&device, &queue, control, 4).try_into().unwrap());
+        let bytes = read_buffer(
+            &device,
+            &queue,
+            vertices,
+            u64::from(count) * VERTEX_STRIDE as u64,
+        );
+        let weights = bytes
+            .chunks_exact(VERTEX_STRIDE)
+            .map(bytemuck::pod_read_unaligned::<super::SurfaceVertex>)
+            .filter(|vertex| vertex.color_owner != vertex.color_neighbor)
+            .map(|vertex| vertex.normal[3])
+            .collect::<Vec<_>>();
+        assert!(weights.iter().any(|&weight| weight > 12_000));
+        assert!(weights.iter().any(|&weight| (500..4000).contains(&weight)));
     }
 
     #[test]
@@ -1727,6 +1749,7 @@ mod tests {
                 field_count: u32::try_from(contributors.len()).unwrap(),
                 material_count: 1,
                 geometry_stride: 8,
+                geometry_dots: 1,
                 field_range_offset: [0.0, 500.0, 1000.0, 0.0],
                 field_colors: [[1.0; 4]; 3],
                 ..bytemuck::Zeroable::zeroed()
@@ -1760,6 +1783,85 @@ mod tests {
                 "{kind}: {actual} vs {expected}"
             );
         }
+    }
+
+    #[test]
+    #[ignore = "requires a native wgpu adapter"]
+    fn layered_surface_fields_render_each_patch_with_its_own_ramp() {
+        use crate::representation::surface_fields::SurfaceFieldSource;
+        use crate::scene::SurfaceField;
+        use crate::surface::SurfaceDot;
+
+        let (adapter, device, queue) = crate::gpu::tests::device();
+        let mut renderer = Renderer::new(&adapter, &device).unwrap();
+        let mut molecule = one_atom_molecule();
+        molecule.atoms[0].pos = [-1.5, 0.0, 0.0];
+        molecule.atoms[1].pos = [1.5, 0.0, 0.0];
+        molecule.surface_fields = [0, 1]
+            .map(|slot| {
+                let mut mask = vec![false; molecule.atoms.len()];
+                mask[slot] = true;
+                let (source, color) = if slot == 0 {
+                    (SurfaceFieldSource::Mlp(vec![(1, 8.0)]), [1.0, 0.0, 0.0])
+                } else {
+                    (
+                        SurfaceFieldSource::IonizableSurface(vec![(1, 1.0)]),
+                        [0.0, 1.0, 0.0],
+                    )
+                };
+                SurfaceField {
+                    source,
+                    mask,
+                    values: [-1.0, 0.0, 1.0],
+                    colors: [color; 3],
+                }
+            })
+            .into();
+        let mut targets = Targets::new(&device, [96, 64]).unwrap();
+        let style = Style {
+            surface: true,
+            surface_draw_mode: SurfaceDrawMode::Dots,
+            surface_kind: SurfaceKind::Vdw,
+            ambient: 1.0,
+            direct: 0.0,
+            ..Style::default()
+        };
+        let dots = PreparedSurfaceDots {
+            dots: (0..2)
+                .map(|slot| SurfaceDot {
+                    center: molecule.atoms[slot].pos,
+                    atom_slot: u32::try_from(slot).unwrap(),
+                })
+                .collect(),
+        };
+        renderer.upload_surface_dots(&device, 1, &dots).unwrap();
+        renderer
+            .upload_object_surface_materials(&device, &queue, 1, 0, &molecule, &style)
+            .unwrap();
+        let mut camera = Camera {
+            distance: 8.0,
+            ..Camera::default()
+        };
+        camera.set_angles(0.0, 0.0);
+        renderer
+            .prepare_frame(&queue, &targets, &camera, [0.0; 3], &style, None)
+            .unwrap();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer.encode(&device, &mut encoder, &mut targets, &style, None);
+        queue.submit([encoder.finish()]);
+        let rgba = crate::gpu::tests::pixels(&device, &queue, &targets.color, targets.size);
+        let ids = read_ids(&device, &queue, &targets);
+        for (id, channel) in [(1, 0), (2, 1)] {
+            assert!(rgba.chunks_exact(4).zip(&ids).any(|(pixel, &actual)| {
+                actual == id && pixel[channel] > 200 && pixel[1 - channel] < 10
+            }));
+        }
+        let cache = renderer.surfaces[&1].field.as_ref().unwrap();
+        let samples = read_buffer(&device, &queue, cache.samples.as_ref().unwrap(), 8);
+        let first = f32::from_le_bytes(samples[..4].try_into().unwrap());
+        let second = f32::from_le_bytes(samples[4..].try_into().unwrap());
+        assert!((first - 8.0 * (-3.0_f32).exp()).abs() < 1e-6);
+        assert!((second - 1.0).abs() < 1e-6);
     }
 
     #[test]
@@ -1862,9 +1964,9 @@ mod tests {
                 "{unique_count} of {count}"
             );
             if kind != 1 {
-                assert!(field.local_index.is_some());
+                assert!(field.jobs[0].1.is_some());
             }
-            field.local_index = None;
+            field.jobs[0].1 = None;
             let identity: Vec<_> = (0..capacity).collect();
             field.sample_indices = Some(device.create_buffer_init(
                 &wgpu::util::BufferInitDescriptor {

@@ -25,6 +25,7 @@ struct SurfaceVertex {
     normal: array<u32, 2>,
     owner: u32,
     color_owner: u32,
+    color_neighbor: u32,
 }
 
 struct MeshControl {
@@ -80,24 +81,46 @@ fn point_bin(point: vec3u) -> u32 {
     return flatten_point(bin_coord, params.bins.xyz);
 }
 
+// Packed candidate indices keep the signed field at eight bytes per point.
+// Very large geometry retains full-width indices and uses the edge's two owners.
+fn packed_candidates(owner: u32, neighbor: u32) -> u32 {
+    return select(owner, owner | (neighbor << 16u), params.cells.w != 0u);
+}
+
+fn primary_atom(sample: FieldSample) -> u32 {
+    return select(sample.atom, sample.atom & 0xffffu, params.cells.w != 0u);
+}
+
+fn secondary_atom(sample: FieldSample) -> u32 {
+    return select(sample.atom, sample.atom >> 16u, params.cells.w != 0u);
+}
+
 fn sample_expanded(point: vec3u) -> FieldSample {
     let bin_index = point_bin(point);
     let start = bin_offsets[bin_index];
     let finish = bin_offsets[bin_index + 1u];
     let world = params.origin_spacing.xyz + vec3f(point) * params.origin_spacing.w;
 
-    var best_distance = params.origin_spacing.w * 2.0;
+    let limit = params.origin_spacing.w * 2.0;
+    var best_distance = limit;
     var best_atom = 0u;
+    var next_distance = limit;
+    var next_atom = 0xffffffffu;
     for (var candidate = start; candidate < finish; candidate += 1u) {
         let atom_index = bin_atoms[candidate];
         let atom = atoms[atom_index];
         let signed_distance = distance(world, atom.center_radius.xyz) - atom.center_radius.w;
         if signed_distance < best_distance {
+            next_distance = best_distance;
+            next_atom = select(best_atom, 0xffffffffu, best_distance == limit);
             best_distance = signed_distance;
             best_atom = atom_index;
+        } else if signed_distance < next_distance {
+            next_distance = signed_distance;
+            next_atom = atom_index;
         }
     }
-    return FieldSample(best_distance, best_atom);
+    return FieldSample(best_distance, packed_candidates(best_atom, select(next_atom, best_atom, next_atom == 0xffffffffu)));
 }
 
 fn sample_gaussian(point: vec3u) -> FieldSample {
@@ -107,6 +130,8 @@ fn sample_gaussian(point: vec3u) -> FieldSample {
     var density = 0.0;
     var strongest = 0.0;
     var owner = 0u;
+    var next_strongest = 0.0;
+    var neighbor = 0xffffffffu;
     for (var candidate = bin_offsets[bin]; candidate < bin_offsets[bin + 1u]; candidate += 1u) {
         let atom_index = bin_atoms[candidate];
         let atom = atoms[atom_index];
@@ -116,12 +141,17 @@ fn sample_gaussian(point: vec3u) -> FieldSample {
             let contribution = (exp(-0.5 * distance_squared) - cutoff) / (1.0 - cutoff);
             density += contribution;
             if contribution > strongest {
+                next_strongest = strongest;
+                neighbor = select(owner, 0xffffffffu, strongest == 0.0);
                 strongest = contribution;
                 owner = atom_index;
+            } else if contribution > next_strongest {
+                next_strongest = contribution;
+                neighbor = atom_index;
             }
         }
     }
-    return FieldSample(params.gaussian.y - density, owner);
+    return FieldSample(params.gaussian.y - density, packed_candidates(owner, select(neighbor, owner, neighbor == 0xffffffffu)));
 }
 
 fn assembly_distance(value: f32, index: u32) -> f32 {
@@ -199,10 +229,16 @@ fn main_ses(@builtin(global_invocation_id) global_id: vec3u) {
     field[index] = FieldSample(assembly_distance(value, index), sample.atom);
 }
 
+struct ColorBlend {
+    neighbor: u32,
+    weight: f32,
+}
+
 struct EdgeVertex {
     position: vec3f,
     atom: u32,
     normal: vec3f,
+    blend: ColorBlend,
 }
 
 fn field_gradient(point: vec3u, dims: vec3u) -> vec3f {
@@ -241,7 +277,7 @@ fn interpolate_edge(first_point: vec3u, second_point: vec3u, point_dims: vec3u) 
     let spacing = select(vec3f(params.origin_spacing.w), params.volume_spacing.xyz, params.volume_spacing.w > 0.0);
     let first_world = params.origin_spacing.xyz + vec3f(point_a) * spacing;
     let second_world = params.origin_spacing.xyz + vec3f(point_b) * spacing;
-    let atom_index = select(second.atom, first.atom, first.distance < 0.0);
+    let atom_index = select(primary_atom(second), primary_atom(first), first.distance < 0.0);
     let world = mix(first_world, second_world, fraction);
     // Interpolate the field gradient across the edge so lighting is independent
     // of which atom owns the vertex.
@@ -258,7 +294,44 @@ fn interpolate_edge(first_point: vec3u, second_point: vec3u, point_dims: vec3u) 
     if dot(direction, direction) > 1e-14 {
         normal = normalize(direction);
     }
-    return EdgeVertex(world, atom_index, normal);
+    var blend = ColorBlend(0xffffffffu, 0.0);
+    if params.volume_spacing.w == 0.0 {
+        let candidates = vec4u(primary_atom(first), primary_atom(second), secondary_atom(first), secondary_atom(second));
+        blend = surface_color_blend(world, atom_index, candidates);
+    }
+    return EdgeVertex(world, atom_index, normal, blend);
+}
+
+fn boundary_distance(point: vec3f, atom: vec4f) -> f32 {
+    let radial = distance(point, atom.xyz);
+    if params.gaussian.x > 0.0 {
+        return radial / atom.w;
+    }
+    return radial - atom.w;
+}
+
+fn surface_color_blend(point: vec3f, owner: u32, candidates: vec4u) -> ColorBlend {
+    let own_atom = atoms[owner];
+    if all(candidates == vec4u(owner)) {
+        return ColorBlend(own_atom.owner, 0.0);
+    }
+    let owner_atom = own_atom.center_radius;
+    let own = boundary_distance(point, owner_atom);
+    let width = select(0.8, 0.8 / owner_atom.w, params.gaussian.x > 0.0);
+    var best = own + width;
+    var neighbor = owner;
+    for (var i = 0u; i < 4u; i++) {
+        let candidate = candidates[i];
+        if candidate != owner {
+            let signed = boundary_distance(point, atoms[candidate].center_radius);
+            if signed < best {
+                best = signed;
+                neighbor = candidate;
+            }
+        }
+    }
+    let weight = 0.5 * (1.0 - smoothstep(0.0, width, best - own));
+    return ColorBlend(atoms[neighbor].owner, weight);
 }
 
 fn write_vertex(index: u32, vertex: EdgeVertex, triangle_owner: u32) {
@@ -271,9 +344,10 @@ fn write_vertex(index: u32, vertex: EdgeVertex, triangle_owner: u32) {
     }
     vertices[index] = SurfaceVertex(
         array(vertex.position.x, vertex.position.y, vertex.position.z),
-        array(pack2x16snorm(vertex.normal.xy), pack2x16snorm(vec2f(vertex.normal.z, 0.0))),
+        array(pack2x16snorm(vertex.normal.xy), pack2x16snorm(vec2f(vertex.normal.z, vertex.blend.weight))),
         owner,
         color_owner,
+        vertex.blend.neighbor,
     );
 }
 

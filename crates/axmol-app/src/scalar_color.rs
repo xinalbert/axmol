@@ -109,21 +109,27 @@ impl ScalarField {
                 |[min, max], (_, value)| [min.min(value), max.max(value)],
             )
         });
-        let mut count = 0;
+        let mut slots = Vec::new();
         for (slot, value) in values() {
             molecule.color[slot] = ramp_color(value, min, max);
             molecule.explicit_color[slot] = true;
-            count += 1;
+            slots.push(slot);
         }
-        if count == 0 {
+        if slots.is_empty() {
             return Err("no finite values on the target atoms in this frame");
         }
-        Ok(AppliedColor { count, min, max })
+        Ok(AppliedColor {
+            count: slots.len(),
+            slots,
+            min,
+            max,
+        })
     }
 }
 
 pub struct AppliedColor {
     pub count: usize,
+    pub slots: Vec<usize>,
     pub min: f64,
     pub max: f64,
 }

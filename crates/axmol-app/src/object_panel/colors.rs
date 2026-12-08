@@ -4,7 +4,7 @@ use super::{AxmolApp, Command, Palette, SceneCommand, SceneTarget, color_menu};
 
 pub(super) struct ColorEdit {
     target: String,
-    sticks: bool,
+    kind: Option<crate::Representation>,
     input: crate::color_input::ColorInput,
 }
 
@@ -12,7 +12,7 @@ impl ColorEdit {
     fn new(target: SceneTarget<'_>, linear: [f32; 3]) -> Self {
         Self {
             target: target.console_text(),
-            sticks: false,
+            kind: None,
             input: crate::color_input::ColorInput::new(linear),
         }
     }
@@ -53,12 +53,18 @@ impl AxmolApp {
             }
             if ui.button("Custom stick color / cards…").clicked() {
                 let mut draft = ColorEdit::new(target, [1.0; 3]);
-                draft.sticks = true;
+                draft.kind = Some(crate::Representation::Sticks);
                 self.object_panel.color_edit = Some(draft);
                 ui.close();
             }
         });
         self.property_color_menu(ui, target);
+    }
+
+    pub(super) fn open_surface_color(&mut self, target: SceneTarget<'_>) {
+        let mut draft = ColorEdit::new(target, self.style.surface_color.unwrap_or([1.0; 3]));
+        draft.kind = Some(crate::Representation::Surface);
+        self.object_panel.color_edit = Some(draft);
     }
 
     pub(super) fn draw_atom_color(&mut self, ctx: &egui::Context) {
@@ -68,10 +74,10 @@ impl AxmolApp {
         let mut open = true;
         let mut apply = false;
         let mut cancel = false;
-        let title = if edit.sticks {
-            "Sticks color"
-        } else {
-            "Custom color"
+        let title = match edit.kind {
+            Some(crate::Representation::Sticks) => "Sticks color",
+            Some(crate::Representation::Surface) => "Surface color",
+            _ => "Custom color",
         };
         egui::Window::new(title)
             .id(egui::Id::new("atom_color"))
@@ -88,13 +94,18 @@ impl AxmolApp {
             if apply {
                 match SceneTarget::parse(&edit.target) {
                     Ok(target) => {
-                        let color = Palette::Solid(edit.input.linear);
-                        let command = if edit.sticks {
-                            SceneCommand::StickColor(target, Some(color))
-                        } else {
-                            SceneCommand::Color(target, color)
+                        let rgb = edit.input.linear;
+                        let color = Palette::Solid(rgb);
+                        let command = match edit.kind {
+                            Some(crate::Representation::Sticks) => {
+                                Command::Scene(SceneCommand::StickColor(target, Some(color)))
+                            }
+                            Some(crate::Representation::Surface) => Command::Setting(
+                                crate::settings::SettingCommand::surface_color(target, rgb),
+                            ),
+                            _ => Command::Scene(SceneCommand::Color(target, color)),
                         };
-                        self.submit(Command::Scene(command));
+                        self.submit(command);
                     }
                     Err(error) => self.say(error),
                 }

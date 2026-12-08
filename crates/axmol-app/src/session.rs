@@ -57,12 +57,14 @@ const SURFACE_FIELDS_MINOR: u16 = 36;
 const SELECTION_LIGHTING_MINOR: u16 = 37;
 const STICK_COLORS_MINOR: u16 = 38;
 const LARGE_SURFACE_FIELDS_MINOR: u16 = 39;
-const SOURCE_SCHEMA_MINOR: u16 = LARGE_SURFACE_FIELDS_MINOR;
+const LAYERED_COLORS_MINOR: u16 = 40;
+const SOURCE_SCHEMA_MINOR: u16 = LAYERED_COLORS_MINOR;
 const PROPERTY_COLORS: &str = "property_colors";
 const SURFACE_FIELDS: &str = "surface_fields";
 const SELECTION_LIGHTING: &str = "selection_lighting";
 const STICK_COLORS: &str = "stick_colors";
 const LARGE_SURFACE_FIELDS: &str = "large_surface_fields";
+const LAYERED_COLORS: &str = "layered_colors";
 const REPRESENTATION_STYLES: &str = "representation_styles";
 const BOND_APPEARANCE: &str = "bond_appearance";
 const HELIX_CYLINDER: &str = "helix_cylinder";
@@ -267,6 +269,13 @@ impl Version {
                 LARGE_SURFACE_FIELDS,
                 LARGE_SURFACE_FIELDS_MINOR,
             ),
+            (
+                sources
+                    .iter()
+                    .any(|source| source.state.view.has_layered_colors()),
+                LAYERED_COLORS,
+                LAYERED_COLORS_MINOR,
+            ),
         ] {
             if enabled {
                 required_features.push(feature.into());
@@ -293,6 +302,11 @@ impl Version {
                         .is_some_and(axmol_io::XtcSource::is_indexed)
             });
         let features = [
+            (
+                view.has_layered_colors(),
+                LAYERED_COLORS_MINOR,
+                LAYERED_COLORS,
+            ),
             (
                 view.has_large_surface_field(),
                 LARGE_SURFACE_FIELDS_MINOR,
@@ -510,6 +524,11 @@ impl Version {
                 LARGE_SURFACE_FIELDS_MINOR,
                 view.has_large_surface_field(),
             ),
+            (
+                LAYERED_COLORS,
+                LAYERED_COLORS_MINOR,
+                view.has_layered_colors(),
+            ),
         ] {
             let required = features.contains(feature);
             if required != present || (self.schema_minor == minor && !required) {
@@ -601,6 +620,7 @@ impl Version {
                 SELECTION_LIGHTING => SELECTION_LIGHTING_MINOR,
                 STICK_COLORS => STICK_COLORS_MINOR,
                 LARGE_SURFACE_FIELDS => LARGE_SURFACE_FIELDS_MINOR,
+                LAYERED_COLORS => LAYERED_COLORS_MINOR,
                 ORTHOGRAPHIC_CAMERA | XYZ_RECORDS => 4,
                 SURFACE_COLOR_OVERRIDES => 5,
                 WATER_DOTS => 7,
@@ -863,6 +883,8 @@ struct View {
     surface_potential: Option<SurfacePotentialRow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     surface_field: Option<SpatialSurfaceRow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    surface_layers: Vec<SurfaceLayerRow>,
     atoms: Vec<AtomViewRow>,
     representations: BTreeMap<String, Option<Vec<String>>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -898,6 +920,23 @@ struct PropertyColorRow {
     all: Option<[f32; 3]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     surface: Option<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "is_zero_priority")]
+    priority: u16,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes the field by reference"
+)]
+fn is_zero_priority(priority: &u16) -> bool {
+    *priority == 0
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SurfaceLayerRow {
+    Potential(SurfacePotentialRow),
+    Spatial(SpatialSurfaceRow),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1285,6 +1324,43 @@ fn restore_stick_colors(
         .collect()
 }
 
+fn restore_surface_colors(
+    molecule: &mut Molecule,
+    saved: (
+        Option<SurfacePotentialRow>,
+        Option<SpatialSurfaceRow>,
+        Vec<SurfaceLayerRow>,
+    ),
+    count: usize,
+    resolve: &impl Fn(&str) -> Result<usize, String>,
+    load_mask: &impl Fn(&[String]) -> Result<Vec<bool>, String>,
+    cancel: &Cancellation,
+) -> Result<(), String> {
+    let layers = match saved {
+        (Some(row), None, layers) if layers.is_empty() => vec![SurfaceLayerRow::Potential(row)],
+        (None, Some(row), layers) if layers.is_empty() => vec![SurfaceLayerRow::Spatial(row)],
+        (None, None, layers) if layers.len() != 1 => layers,
+        _ => return Err("invalid legacy surface field and layer combination".into()),
+    };
+    let mut seen = vec![false; count];
+    for layer in layers {
+        let field = match layer {
+            SurfaceLayerRow::Potential(row) => row.restore(count, resolve, load_mask)?,
+            SurfaceLayerRow::Spatial(row) => row.restore(molecule, resolve, load_mask, cancel)?,
+        };
+        if field
+            .mask
+            .iter()
+            .zip(&mut seen)
+            .any(|(&selected, seen)| selected && std::mem::replace(seen, true))
+        {
+            return Err("overlapping saved surface color layers".into());
+        }
+        molecule.surface_fields.push(field);
+    }
+    Ok(())
+}
+
 fn restore_property_colors(
     molecule: &mut Molecule,
     rows: BTreeMap<String, PropertyColorRow>,
@@ -1292,7 +1368,11 @@ fn restore_property_colors(
 ) -> Result<(), String> {
     for (id, row) in rows {
         let slot = resolve(&id)?;
-        if (row.all.is_none() && row.surface.is_none() && row.backbone.is_none())
+        if (row.all.is_none()
+            && row.surface.is_none()
+            && row.backbone.is_none()
+            && row.priority == 0)
+            || !crate::scene::PropertyColors::valid_priority(row.priority)
             || row
                 .all
                 .into_iter()
@@ -1308,6 +1388,7 @@ fn restore_property_colors(
                 all: row.all,
                 backbone: row.backbone,
                 surface: row.surface,
+                priority: row.priority,
             },
         );
     }
@@ -1315,6 +1396,14 @@ fn restore_property_colors(
 }
 
 impl View {
+    fn has_layered_colors(&self) -> bool {
+        !self.surface_layers.is_empty()
+            || self
+                .property_colors
+                .values()
+                .any(|color| color.priority != 0)
+    }
+
     fn has_large_surface_field(&self) -> bool {
         const LEGACY_SURFACE_ATOMS: usize = 8192;
         self.surface_potential
@@ -1431,20 +1520,39 @@ impl View {
                             all: color.all,
                             backbone: color.backbone,
                             surface: color.surface,
+                            priority: color.priority,
                         },
                     )
                 })
                 .collect(),
             surface_potential: source
                 .molecule
-                .surface_field
-                .as_ref()
+                .surface_fields
+                .first()
+                .filter(|_| source.molecule.surface_fields.len() == 1)
                 .and_then(|field| SurfacePotentialRow::capture(field, ids)),
             surface_field: source
                 .molecule
-                .surface_field
-                .as_ref()
+                .surface_fields
+                .first()
+                .filter(|_| source.molecule.surface_fields.len() == 1)
                 .and_then(|field| SpatialSurfaceRow::capture(field, ids)),
+            surface_layers: if source.molecule.surface_fields.len() > 1 {
+                source
+                    .molecule
+                    .surface_fields
+                    .iter()
+                    .filter_map(|field| {
+                        SurfacePotentialRow::capture(field, ids)
+                            .map(SurfaceLayerRow::Potential)
+                            .or_else(|| {
+                                SpatialSurfaceRow::capture(field, ids).map(SurfaceLayerRow::Spatial)
+                            })
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            },
             cartoon_dash: source
                 .molecule
                 .cartoon_dash
@@ -1492,6 +1600,10 @@ impl View {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "view restore shares one atom ID lookup and mask validator"
+    )]
     fn restore(
         self,
         molecule: &mut Molecule,
@@ -1542,12 +1654,18 @@ impl View {
         restore_property_colors(molecule, self.property_colors, &resolve)?;
         restore_selection_lighting(molecule, self.selection_lighting, &resolve)?;
         molecule.stick_colors = restore_stick_colors(self.stick_colors, &resolve)?;
-        molecule.surface_field = match (self.surface_potential, self.surface_field) {
-            (Some(row), None) => Some(row.restore(ids.len(), &resolve, &load_mask)?),
-            (None, Some(row)) => Some(row.restore(molecule, &resolve, &load_mask, cancel)?),
-            (None, None) => None,
-            (Some(_), Some(_)) => return Err("multiple surface fields in the same view".into()),
-        };
+        restore_surface_colors(
+            molecule,
+            (
+                self.surface_potential,
+                self.surface_field,
+                self.surface_layers,
+            ),
+            ids.len(),
+            &resolve,
+            &load_mask,
+            cancel,
+        )?;
         Self::restore_representation_masks(
             molecule,
             &self.representations,

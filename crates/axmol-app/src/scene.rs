@@ -109,6 +109,66 @@ pub struct PropertyColors {
     pub all: Option<[f32; 3]>,
     pub backbone: Option<[f32; 3]>,
     pub surface: Option<[f32; 3]>,
+    /// Override the legacy precedence when a palette or material was applied later.
+    pub priority: u16,
+}
+
+impl PropertyColors {
+    const fn palette_bit(kind: Representation) -> u16 {
+        1 << kind as u16
+    }
+    const fn material_bit(kind: Representation) -> u16 {
+        1 << (8 + kind as u16)
+    }
+
+    pub fn prefer_palette(&mut self, kind: Representation) {
+        self.clear_priority(kind);
+        self.priority |= Self::palette_bit(kind);
+    }
+
+    pub fn prefer_material(&mut self, kind: Representation) {
+        self.clear_priority(kind);
+        self.priority |= Self::material_bit(kind);
+    }
+
+    pub fn clear_priority(&mut self, kind: Representation) {
+        self.priority &= !(Self::palette_bit(kind) | Self::material_bit(kind));
+    }
+
+    pub fn resolve(
+        &self,
+        kind: Representation,
+        palette: [f32; 3],
+        material: Option<[f32; 3]>,
+        property: Option<[f32; 3]>,
+    ) -> [f32; 3] {
+        let material_first = self.priority & Self::material_bit(kind) != 0;
+        let palette_first = self.priority & Self::palette_bit(kind) != 0;
+        if material_first && let Some(color) = material {
+            color
+        } else if palette_first {
+            palette
+        } else {
+            property.or(material).unwrap_or(palette)
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.all.is_none()
+            && self.backbone.is_none()
+            && self.surface.is_none()
+            && self.priority == 0
+    }
+
+    pub fn valid_priority(priority: u16) -> bool {
+        // Only these representations have an independent uniform color.
+        const MASK: u16 = (1 << Representation::Sticks as u16)
+            | (1 << Representation::Spheres as u16)
+            | (1 << Representation::Lines as u16)
+            | (1 << Representation::Cartoon as u16)
+            | (1 << Representation::Surface as u16);
+        priority & !(MASK | (MASK << 8)) == 0 && priority & (priority >> 8) == 0
+    }
 }
 
 /// A surface field for the current molecular record, in atom slot order.
@@ -148,7 +208,7 @@ pub struct Molecule {
     pub property_colors: std::collections::BTreeMap<usize, PropertyColors>,
     pub stick_colors: std::collections::BTreeMap<usize, [f32; 3]>,
     pub lighting: std::collections::BTreeMap<usize, [Option<f32>; 5]>,
-    pub surface_field: Option<SurfaceField>,
+    pub surface_fields: Vec<SurfaceField>,
     pub center: [f32; 3],
     pub radius: f32,
 }
@@ -375,7 +435,7 @@ impl Molecule {
             property_colors: std::collections::BTreeMap::new(),
             stick_colors: std::collections::BTreeMap::new(),
             lighting: std::collections::BTreeMap::new(),
-            surface_field: None,
+            surface_fields: Vec::new(),
             center: [0.0; 3],
             radius: 10.0,
         };
@@ -1160,6 +1220,17 @@ pub struct Style {
 }
 
 impl Style {
+    pub fn representation_color(&self, kind: Representation) -> Option<[f32; 3]> {
+        match kind {
+            Representation::Surface => self.surface_color,
+            Representation::Sticks => self.representation_styles.stick_material.color,
+            Representation::Spheres => self.representation_styles.sphere_material.color,
+            Representation::Lines => self.bond_appearance.line_color,
+            Representation::Cartoon => self.representation_styles.cartoon_material.color,
+            _ => None,
+        }
+    }
+
     pub const fn lighting(&self) -> [f32; 5] {
         [
             self.ambient,

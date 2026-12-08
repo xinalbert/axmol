@@ -425,7 +425,7 @@ help set surface_color
 
 对象设置跨帧保留。对象级设置支持显式 `state 0`。选区光照作用于当前记录的所有帧。控制台 `undo` 和 `redo` 与 Edit 菜单使用相同的编辑顺序，一次命令修改多个对象只占一步。用 `help set NAME` 查看参数范围、默认值和示例。
 
-`surface_color` 只改变表面材质。设为 `auto` 或执行 `unset surface_color` 可恢复按链或显式原子颜色。表面参数通过 GPU 分子视口生效。`transparency` 和 `surface_opacity` 互为补数，例如透明度 0.25 等于不透明度 0.75。`bg_rgb` 只影响应用内预览，分子 PNG 的空白区域保持透明。
+`surface_color` 将目标表面切换为单色。它接受对象、组、`sele` 和命名选区。可以再次使用 `color_property` 应用渐变，或用 `undo` 恢复上一次表面着色。设为 `auto` 或执行 `unset surface_color` 可恢复表面继承的颜色。表面参数通过 GPU 分子视口生效。`transparency` 和 `surface_opacity` 互为补数，例如透明度 0.25 等于不透明度 0.75。`bg_rgb` 只影响应用内预览，分子 PNG 的空白区域保持透明。
 
 ## Cartoon、Sticks 与 Spheres 参数
 
@@ -719,7 +719,17 @@ AXMOL_CCD_DIR="$HOME/ccd" cargo run -p axmol-app --bin axmol-desktop-app -- --op
 
 ### 按分子属性着色
 
-打开对象、组或选区行的 **C** 菜单。**Surface → Color by property…** 提供五种连续表面渐变，默认选择蛋白 MLP。**Color all representations by property…** 提供原子和残基属性，可同时更新表面、球棒、球体、线框、Cartoon、Ribbon 和 Putty。低、中、高三个节点各配置一个数值和颜色，区间内分段插值。**Presets** 可恢复属性默认范围或切换配色。**Clear property color** 移除所选范围内的属性着色。普通颜色作为未覆盖区域的底色。
+普通颜色和属性渐变按最后一次应用生效。`color` 更新目标的各分子表示。`color_sticks` 只更新棒，`set surface_color` 只更新表面。对象、组或选区以命令目标为准。普通颜色和属性渐变均可撤销。
+
+Surface 在相邻颜色区域的交界处混合顶点颜色，局部单色与属性渐变也可以过渡。Sticks 在键的中段平滑混合两端颜色，Lines 沿线段插值。Cartoon、Ribbon 和 Putty 在连续主链的相邻色段间过渡，属性取值仍按残基计算。点击过渡区时沿用几何对应的原子、键或残基。
+
+```text
+color_property surface mlp, active
+set surface_color, cyan, sele
+color red, active
+```
+
+打开对象、组或选区行的 **C** 菜单。**Surface → Custom surface color / cards…** 应用指定单色。**Surface → Color by property…** 提供五种连续表面渐变，默认选择蛋白 MLP。**Color all representations by property…** 提供原子和残基属性，可同时更新表面、球棒、球体、线框、Cartoon、Ribbon 和 Putty。低、中、高三个节点各配置一个数值和颜色，区间内分段插值。**Presets** 可恢复属性默认范围或切换配色。**Clear property color** 移除所选范围内的属性着色。没有属性值的区域沿用当前颜色。要让整个表面回到单色，可在 Appearance 里选择 **Surface color**，或执行 `set surface_color, white, active`。
 
 | 字段 | 取值规则 |
 | --- | --- |
@@ -737,7 +747,7 @@ AXMOL_CCD_DIR="$HOME/ccd" cargo run -p axmol-app --bin axmol-desktop-app -- --op
 
 `surface_sasa` 和 `coulombic` 可给超过 8192 个原子的对象配色。GPU 分批累加同一对象的贡献，保持原来的取值规则。对象较大时，首次采样时间仍随顶点和原子数增长。相机转动和色阶调整复用缓存。超过旧上限的颜色场随 1.39 会话保存。
 
-Cartoon、Ribbon 和 Putty 将同一残基所选的有效原子值先求平均，再映射颜色。静态属性和 Coulombic 可随 1.35 会话保存，其他表面渐变使用 1.36。Surface 的采样位置跟随当前坐标，局部 SASA 使用应用时的原子面积。选区控制着色范围。每个对象一次使用一种表面渐变。可用 `undo` 撤销上一次着色。将以下命令中的 `active` 改为 `sele`、对象名或 `#ID` 可以指定作用域。
+Cartoon、Ribbon 和 Putty 将同一残基所选的有效原子值先求平均，再映射颜色。静态属性和 Coulombic 可随 1.35 会话保存，其他表面渐变使用 1.36。Surface 的采样位置跟随当前坐标，局部 SASA 使用应用时的原子面积。选区控制着色范围。一个对象可以同时显示多个局部渐变。新颜色覆盖目标区域中已有的颜色。可用 `undo` 撤销上一次着色。将以下命令中的 `active` 改为 `sele`、对象名或 `#ID` 可以指定作用域。
 
 ```text
 color_property surface hydrophobicity -4.5 0 4.5 #2563A6 #F5F5F5 #AA581F, active

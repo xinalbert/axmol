@@ -9,6 +9,7 @@ use wgpu::util::DeviceExt as _;
 use crate::{
     raster,
     render_data::{DrawLighting, Primitive, Sweep},
+    representation::surface_fields::{SurfaceFieldSource, ring_plane},
     scene::{Camera, Style},
     surface::{PreparedSurface, PreparedSurfaceDots, SurfaceDrawMode, SurfaceError},
 };
@@ -79,7 +80,7 @@ impl Instance {
             Primitive::Line(line) => {
                 instance.start = vec4(line.ends[0], line.width);
                 instance.end = vec4(line.ends[1], line.offset_px);
-                instance.color_a = vec4(line.color, 1.0);
+                [instance.color_a, instance.color_b] = line.colors.map(|color| vec4(color, 1.0));
                 instance.ids = [2, line.pick_slot.map(id).transpose()?.unwrap_or(0), 0, 0];
             }
         }
@@ -124,7 +125,8 @@ struct SurfaceParameters {
     field_count: u32,
     field_kind: u32,
     geometry_stride: u32,
-    padding: [u32; 2],
+    ramp_count: u32,
+    geometry_dots: u32,
     field_range_offset: [f32; 4],
     field_colors: [[f32; 4]; 3],
 }
@@ -148,11 +150,26 @@ struct SurfaceScalarCache {
     signature: u64,
     samples: Option<wgpu::Buffer>,
     weights: Option<wgpu::Buffer>,
-    local_index: Option<wgpu::Buffer>,
+    jobs: Vec<(SurfaceSampling, Option<wgpu::Buffer>)>,
+    multiple_ramps: bool,
     sample_indices: Option<wgpu::Buffer>,
-    field_count: u32,
-    field_kind: u32,
     dirty: bool,
+}
+
+#[derive(Clone, Copy, Hash)]
+struct SurfaceSampling {
+    kind: u32,
+    count: u32,
+    first_row: u32,
+    ramp: u32,
+    offset_bits: u32,
+}
+
+impl SurfaceSampling {
+    fn rows(self) -> std::ops::Range<usize> {
+        let start = self.first_row as usize;
+        start..start + self.count as usize * if self.kind == 3 { 2 } else { 1 }
+    }
 }
 
 impl SurfaceDraw {
@@ -879,6 +896,11 @@ impl Renderer {
         self.write_surface_materials(device, queue, id, options.mode, params, colors)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        clippy::cast_precision_loss,
+        reason = "surface field packing uses exact small ramp IDs"
+    )]
     pub fn upload_object_surface_materials(
         &mut self,
         device: &wgpu::Device,
@@ -894,27 +916,44 @@ impl Renderer {
             opacity: style.surface_opacity,
             ..SurfaceParameters::zeroed()
         };
-        if let Some(field) = &molecule.surface_field {
-            use crate::representation::surface_fields::{SurfaceFieldSource, ring_plane};
 
-            let material_count = materials.len();
-            params.material_count = u32::try_from(material_count).map_err(|e| e.to_string())?;
-            params.geometry_stride = if style.surface_draw_mode == SurfaceDrawMode::Dots {
-                u32::try_from(size_of::<surface::SurfaceDotVertex>() / 4).unwrap()
-            } else {
-                u32::try_from(size_of::<surface::SurfaceVertex>() / 4).unwrap()
-            };
-            let [low, mid, high] = field.values;
-            params.field_range_offset = [low, mid, high, 0.0];
-            params.field_colors = field.colors.map(|color| vec4(color, 1.0));
-            for (material, &selected) in materials.iter_mut().zip(&field.mask) {
-                material[3] = f32::from(u8::from(selected));
+        let atom_count = materials.len();
+        params.material_count = u32::try_from(atom_count).map_err(|e| e.to_string())?;
+        params.geometry_dots = u32::from(style.surface_draw_mode == SurfaceDrawMode::Dots);
+        params.geometry_stride = if params.geometry_dots != 0 {
+            u32::try_from(size_of::<surface::SurfaceDotVertex>() / 4).unwrap()
+        } else {
+            u32::try_from(size_of::<surface::SurfaceVertex>() / 4).unwrap()
+        };
+        if !molecule.surface_fields.is_empty() {
+            for material in &mut materials {
+                material[3] = 0.0;
             }
+        }
+        let multiple = molecule.surface_fields.len() > 1;
+        if multiple {
+            params.ramp_count =
+                u32::try_from(molecule.surface_fields.len()).map_err(|e| e.to_string())?;
+            for field in &molecule.surface_fields {
+                materials.push(vec4(field.values, 0.0));
+                materials.extend(field.colors.map(|color| vec4(color, 1.0)));
+            }
+        }
+        let mut jobs = Vec::new();
+        for (index, field) in molecule.surface_fields.iter().enumerate() {
+            let first_row = u32::try_from(materials.len()).map_err(|e| e.to_string())?;
+            let mut job = SurfaceSampling {
+                kind: 0,
+                count: 0,
+                first_row,
+                ramp: 0,
+                offset_bits: 0,
+            };
             let count = match &field.source {
                 SurfaceFieldSource::Coulombic(charges) => {
-                    params.field_kind = 1;
+                    job.kind = 1;
                     if style.surface_kind == crate::surface::SurfaceKind::Ses {
-                        params.field_range_offset[3] = style.surface_kind.probe_radius();
+                        job.offset_bits = style.surface_kind.probe_radius().to_bits();
                     }
                     materials.extend(
                         molecule
@@ -924,12 +963,12 @@ impl Renderer {
                             .filter(|(atom, _)| atom.present)
                             .map(|(atom, &value)| vec4(atom.pos, value)),
                     );
-                    materials.len() - material_count
+                    materials.len() - first_row as usize
                 }
                 SurfaceFieldSource::Mlp(atoms)
                 | SurfaceFieldSource::IonizableSurface(atoms)
                 | SurfaceFieldSource::SurfaceSasa(atoms) => {
-                    params.field_kind = match field.source {
+                    job.kind = match field.source {
                         SurfaceFieldSource::Mlp(_) => 2,
                         SurfaceFieldSource::IonizableSurface(_) => 4,
                         _ => 5,
@@ -938,27 +977,46 @@ impl Renderer {
                         let atom = &molecule.atoms[slot];
                         atom.present.then(|| vec4(atom.pos, coefficient))
                     }));
-                    materials.len() - material_count
+                    materials.len() - first_row as usize
                 }
                 SurfaceFieldSource::AromaticFaceEdge(rings) => {
-                    params.field_kind = 3;
+                    job.kind = 3;
                     for ring in rings {
                         if let Some((center, normal)) = ring_plane(ring, &molecule.atoms) {
                             materials.extend([vec4(center, 0.0), vec4(normal, 0.0)]);
                         }
                     }
-                    (materials.len() - material_count) / 2
+                    (materials.len() - first_row as usize) / 2
                 }
             };
-            params.field_count = u32::try_from(count).map_err(|e| e.to_string())?;
+            if count == 0 {
+                continue;
+            }
+            job.count = u32::try_from(count).map_err(|e| e.to_string())?;
+            let ramp = u32::try_from(index + 1).map_err(|e| e.to_string())?;
+            if multiple {
+                job.ramp = ramp;
+            } else {
+                params.field_count = job.count;
+                params.field_kind = job.kind;
+                params.field_range_offset = vec4(field.values, f32::from_bits(job.offset_bits));
+                params.field_colors = field.colors.map(|color| vec4(color, 1.0));
+            }
+            for (material, &selected) in materials[..atom_count].iter_mut().zip(&field.mask) {
+                if selected {
+                    material[3] = ramp as f32;
+                }
+            }
+            jobs.push(job);
         }
-        self.write_surface_materials(
+        self.write_surface_sampling(
             device,
             queue,
             id,
             style.surface_draw_mode,
             params,
             &materials,
+            &jobs,
         )
     }
 
@@ -971,6 +1029,35 @@ impl Renderer {
         params: SurfaceParameters,
         colors: &[[f32; 4]],
     ) -> Result<(), String> {
+        let job = SurfaceSampling {
+            kind: params.field_kind,
+            count: params.field_count,
+            first_row: params.material_count,
+            ramp: 0,
+            offset_bits: params.field_range_offset[3].to_bits(),
+        };
+        let jobs = if job.count == 0 {
+            &[][..]
+        } else {
+            std::slice::from_ref(&job)
+        };
+        self.write_surface_sampling(device, queue, id, mode, params, colors, jobs)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "renderer inputs mirror the shader material buffers"
+    )]
+    fn write_surface_sampling(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        id: u32,
+        mode: SurfaceDrawMode,
+        params: SurfaceParameters,
+        colors: &[[f32; 4]],
+        jobs: &[SurfaceSampling],
+    ) -> Result<(), String> {
         let Some(draw) = self.surfaces.get_mut(&id) else {
             return Ok(());
         };
@@ -982,45 +1069,32 @@ impl Renderer {
         {
             return Err(format!("surface materials need {size} GPU bytes"));
         }
-        let reset_binding = if params.field_count == 0 {
+        let reset_binding = if jobs.is_empty() {
             draw.field.take().is_some()
         } else {
-            let signature = surface_field_signature(params, colors);
-            let new_index = || {
-                let words = surface_color::local_index(
-                    params.field_kind,
-                    &colors[params.material_count as usize..],
-                )?;
-                let bytes = bytemuck::cast_slice(&words);
-                let size = bytes.len() as u64;
-                if size > device.limits().max_storage_buffer_binding_size
-                    || size > device.limits().max_buffer_size
-                {
-                    return None;
-                }
-                Some(
-                    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("AXMol surface field neighborhood"),
-                        contents: bytes,
-                        usage: wgpu::BufferUsages::STORAGE,
-                    }),
-                )
+            let signature = surface_field_signature(params, colors, jobs);
+            let new_jobs = || {
+                jobs.iter()
+                    .copied()
+                    .map(|job| {
+                        let index = surface_neighborhood(device, job, colors);
+                        (job, index)
+                    })
+                    .collect()
             };
             let field = draw.field.get_or_insert_with(|| SurfaceScalarCache {
                 signature,
                 samples: None,
                 weights: None,
-                local_index: new_index(),
+                jobs: new_jobs(),
+                multiple_ramps: params.ramp_count != 0,
                 sample_indices: None,
-                field_count: params.field_count,
-                field_kind: params.field_kind,
                 dirty: true,
             });
             if field.signature != signature {
                 field.signature = signature;
-                field.field_count = params.field_count;
-                field.field_kind = params.field_kind;
-                field.local_index = new_index();
+                field.jobs = new_jobs();
+                field.multiple_ramps = params.ramp_count != 0;
                 field.dirty = true;
             }
             false
@@ -1671,16 +1745,48 @@ fn surface_scalar_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
     })
 }
 
-fn surface_field_signature(params: SurfaceParameters, materials: &[[f32; 4]]) -> u64 {
+fn surface_neighborhood(
+    device: &wgpu::Device,
+    job: SurfaceSampling,
+    colors: &[[f32; 4]],
+) -> Option<wgpu::Buffer> {
+    let words = surface_color::local_index(job.kind, &colors[job.rows()])?;
+    let bytes = bytemuck::cast_slice(&words);
+    let size = bytes.len() as u64;
+    if size > device.limits().max_storage_buffer_binding_size
+        || size > device.limits().max_buffer_size
+    {
+        return None;
+    }
+    Some(
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("AXMol surface field neighborhood"),
+            contents: bytes,
+            usage: wgpu::BufferUsages::STORAGE,
+        }),
+    )
+}
+
+fn surface_field_signature(
+    params: SurfaceParameters,
+    colors: &[[f32; 4]],
+    jobs: &[SurfaceSampling],
+) -> u64 {
     use std::hash::{Hash, Hasher};
 
     let mut hash = std::collections::hash_map::DefaultHasher::new();
-    params.field_kind.hash(&mut hash);
-    params.field_count.hash(&mut hash);
     params.geometry_stride.hash(&mut hash);
-    params.field_range_offset[3].to_bits().hash(&mut hash);
-    let contributors = &materials[params.material_count as usize..];
-    bytemuck::cast_slice::<_, u8>(contributors).hash(&mut hash);
+    params.geometry_dots.hash(&mut hash);
+    params.ramp_count.hash(&mut hash);
+    if params.ramp_count != 0 {
+        for color in &colors[..params.material_count as usize] {
+            color[3].to_bits().hash(&mut hash);
+        }
+    }
+    for job in jobs {
+        job.hash(&mut hash);
+        bytemuck::cast_slice::<_, u8>(&colors[job.rows()]).hash(&mut hash);
+    }
     hash.finish()
 }
 
@@ -1786,9 +1892,14 @@ fn encode_surface_scalars(
     let Some((geometry, control, capacity)) = geometry else {
         return;
     };
-    let bytes = capacity * size_of::<f32>() as u64;
     let groups = u32::try_from(capacity.div_ceil(WORKGROUP_SIZE)).unwrap();
     let mesh_samples = draw.mode != SurfaceDrawMode::Dots;
+    let samples_per_vertex = if mesh_samples && cache.multiple_ramps {
+        2
+    } else {
+        1
+    };
+    let bytes = capacity * size_of::<f32>() as u64 * samples_per_vertex;
     if mesh_samples && cache.sample_indices.is_none() {
         cache.sample_indices = Some(index_surface_samples(
             device,
@@ -1803,7 +1914,7 @@ fn encode_surface_scalars(
     if cache
         .samples
         .as_ref()
-        .is_none_or(|buffer| buffer.size() < bytes)
+        .is_none_or(|buffer| buffer.size() != bytes)
     {
         let scalars = surface_scalar_buffer(device, bytes);
         *group = surface_material_group(device, material_layout, materials, &scalars);
@@ -1813,12 +1924,10 @@ fn encode_surface_scalars(
         .samples
         .as_ref()
         .expect("surface scalar buffer allocated");
-    let batch_size = if matches!(cache.field_kind, 1 | 5) {
-        4096
-    } else {
-        cache.field_count
-    };
-    let needs_weights = cache.field_kind == 5 && cache.field_count > batch_size;
+    let needs_weights = cache
+        .jobs
+        .iter()
+        .any(|(job, _)| job.kind == 5 && job.count > 4096);
     if needs_weights {
         if cache
             .weights
@@ -1831,7 +1940,6 @@ fn encode_surface_scalars(
         cache.weights = None;
     }
     let weights = cache.weights.as_ref().unwrap_or(empty_weights);
-    let local_index = cache.local_index.as_ref().unwrap_or(empty_index);
     let indices = cache
         .sample_indices
         .as_ref()
@@ -1843,35 +1951,46 @@ fn encode_surface_scalars(
         entries: &[surface_buffer_entry(0, materials)],
     });
     let layout = pipeline.get_bind_group_layout(0);
-    for first in (0..cache.field_count).step_by(batch_size as usize) {
-        let end = first.saturating_add(batch_size).min(cache.field_count);
-        let batch = [first, end, u32::from(end == cache.field_count), 0];
-        let range = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("AXMol surface contributor range"),
-            contents: bytemuck::bytes_of(&batch),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("AXMol surface color samples"),
-            layout: &layout,
-            entries: &[
-                surface_buffer_entry(1, geometry),
-                surface_buffer_entry(2, control),
-                surface_buffer_entry(3, scalars),
-                surface_buffer_entry(5, &range),
-                surface_buffer_entry(6, weights),
-                surface_buffer_entry(7, indices),
-                surface_buffer_entry(9, local_index),
-            ],
-        });
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("AXMol sample surface colors"),
-            timestamp_writes: None,
-        });
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, &bindings, &[]);
-        pass.set_bind_group(1, &inputs, &[]);
-        pass.dispatch_workgroups(groups, 1, 1);
+    for (job, local_index) in &cache.jobs {
+        let local_index = local_index.as_ref().unwrap_or(empty_index);
+        let batch_size = if matches!(job.kind, 1 | 5) {
+            4096
+        } else {
+            job.count
+        };
+        for first in (0..job.count).step_by(batch_size as usize) {
+            let end = first.saturating_add(batch_size).min(job.count);
+            let batch = [
+                [first, end, u32::from(end == job.count), job.ramp],
+                [job.kind, job.count, job.first_row, job.offset_bits],
+            ];
+            let range = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("AXMol surface contributor range"),
+                contents: bytemuck::bytes_of(&batch),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("AXMol surface color samples"),
+                layout: &layout,
+                entries: &[
+                    surface_buffer_entry(1, geometry),
+                    surface_buffer_entry(2, control),
+                    surface_buffer_entry(3, scalars),
+                    surface_buffer_entry(5, &range),
+                    surface_buffer_entry(6, weights),
+                    surface_buffer_entry(7, indices),
+                    surface_buffer_entry(9, local_index),
+                ],
+            });
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("AXMol sample surface colors"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &bindings, &[]);
+            pass.set_bind_group(1, &inputs, &[]);
+            pass.dispatch_workgroups(groups, 1, 1);
+        }
     }
     if mesh_samples {
         expand_surface_samples(
@@ -2356,15 +2475,15 @@ fn molecular_pipeline_with_targets(
 struct SweepInstance {
     a: [[f32; 4]; 3],
     b: [[f32; 4]; 3],
-    color: [f32; 4],
+    colors: [[f32; 4]; 2],
     ids: [u32; 4],
 }
 
 impl SweepInstance {
-    const ATTRIBUTES: [wgpu::VertexAttribute; 8] = wgpu::vertex_attr_array![
+    const ATTRIBUTES: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
         0 => Float32x4, 1 => Float32x4, 2 => Float32x4,
         3 => Float32x4, 4 => Float32x4, 5 => Float32x4,
-        6 => Float32x4, 7 => Uint32x4
+        6 => Float32x4, 7 => Float32x4, 8 => Uint32x4
     ];
 
     fn vertices(detailed: bool) -> std::ops::Range<u32> {
@@ -2383,7 +2502,7 @@ impl SweepInstance {
         Self {
             a,
             b,
-            color: vec4(sweep.color, sweep.opacity),
+            colors: sweep.colors.map(|color| vec4(color, sweep.opacity)),
             ids: [
                 sweep.id,
                 sweep.caps | (u32::from(sweep.fine_profile) << 2),

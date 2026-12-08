@@ -211,7 +211,7 @@ fn shade_primitive(fragment: Fragment) -> Output {
         if dot(offset, offset) > radius * radius {
             discard;
         }
-        return output(fragment.color_a, fragment.ids.y, mix(a.z, b.z, t) - NEAR);
+        return output(mix(fragment.color_a, fragment.color_b, t), fragment.ids.y, mix(a.z, b.z, t) - NEAR);
     }
 
     let sample = (pixel - view.projection.xy) / view.viewport.z * vec2f(1.0, -1.0);
@@ -249,7 +249,7 @@ fn shade_primitive(fragment: Fragment) -> Output {
         let depth = a.z + distance;
         if depth > NEAR && axial >= 0.0 && axial <= length {
             let near_b = axial >= length * 0.5;
-            let color = select(fragment.color_a, fragment.color_b, near_b);
+            let color = mix(fragment.color_a, fragment.color_b, smoothstep(0.3, 0.7, axial / length));
             let id = select(fragment.ids.y, fragment.ids.z, near_b);
             let normal = (radial + direction * distance) / radius;
             return output(vec4f(shade(color.rgb, normal, id), color.a), id, depth);
@@ -287,9 +287,10 @@ struct Sweep {
     @location(3) center_b: vec4f,
     @location(4) right_b: vec4f,
     @location(5) up_b: vec4f,
-    @location(6) color: vec4f,
+    @location(6) color_a: vec4f,
+    @location(7) color_b: vec4f,
     // Pick ID, start/end cap and radial detail flags, then both profile weights.
-    @location(7) ids: vec4u,
+    @location(8) ids: vec4u,
 }
 
 struct TriangleFragment {
@@ -393,12 +394,12 @@ fn vs_sweep(sweep: Sweep, @builtin(vertex_index) vertex: u32) -> TriangleFragmen
             return TriangleFragment(
                 vec4f(2.0, 2.0, 0.0, 1.0),
                 vec3f(0.0),
-                sweep.color.rgb,
+                sweep.color_a.rgb,
                 sweep.ids.x,
                 vec3f(0.0),
                 0u,
                 0.0,
-                sweep.color.a,
+                sweep.color_a.a,
             );
         }
     }
@@ -445,8 +446,9 @@ fn vs_sweep(sweep: Sweep, @builtin(vertex_index) vertex: u32) -> TriangleFragmen
         cross(r.xyz, u.xyz) * select(-1.0, 1.0, end),
         cap,
     );
-    var fragment = triangle_vertex(position, normal, sweep.color.rgb, sweep.ids.x);
-    fragment.opacity = sweep.color.a;
+    let color = select(sweep.color_a.rgb, sweep.color_b.rgb, end);
+    var fragment = triangle_vertex(position, normal, color, sweep.ids.x);
+    fragment.opacity = sweep.color_a.a;
     return fragment;
 }
 
@@ -457,8 +459,8 @@ struct SurfaceMaterials {
     field_count: u32,
     field_kind: u32,
     geometry_stride: u32,
-    pad1: u32,
-    pad2: u32,
+    ramp_count: u32,
+    geometry_dots: u32,
     field_range_offset: vec4f,
     field_colors: array<vec4f, 3>,
     colors: array<vec4f>,
@@ -472,8 +474,13 @@ var<storage, read> surface_scalars: array<f32>;
 @group(0) @binding(1) var<storage, read> scalar_geometry: array<u32>;
 @group(0) @binding(2) var<storage, read> scalar_draw_control: array<u32>;
 @group(0) @binding(3) var<storage, read_write> scalar_output: array<f32>;
-// First contributor, exclusive end, final-batch flag, padding.
-@group(0) @binding(5) var<uniform> contributor_batch: vec4u;
+struct ContributorRange {
+    // First contributor, exclusive end, final-batch flag, ramp ID (0 samples all vertices).
+    batch: vec4u,
+    // Field kind, contributor count, first material row, and normal offset as float bits.
+    field: vec4u,
+}
+@group(0) @binding(5) var<uniform> contributors: ContributorRange;
 @group(0) @binding(6) var<storage, read_write> scalar_weights: array<f32>;
 @group(0) @binding(7) var<storage, read_write> sample_indices: array<u32>;
 @group(0) @binding(8) var<storage, read_write> sample_hash: array<atomic<u32>>;
@@ -497,7 +504,7 @@ fn neighborhood_lower_bound(lo_in: u32, hi_in: u32, value: u32) -> u32 {
 
 fn field_candidates(point: vec3f) -> vec3u {
     if field_neighborhood[0] == 0u {
-        return vec3u(contributor_batch.xy, 0u);
+        return vec3u(contributors.batch.xy, 0u);
     }
     let dims = vec3u(field_neighborhood[0], field_neighborhood[1], field_neighborhood[2]);
     let origin = bitcast<vec3i>(vec3u(field_neighborhood[4], field_neighborhood[5], field_neighborhood[6]));
@@ -512,11 +519,11 @@ fn field_candidates(point: vec3f) -> vec3u {
     let index = 8u + (c.z * dims.y + c.y) * dims.x + c.x;
     let lo = field_neighborhood[index];
     let hi = field_neighborhood[index + 1u];
-    if contributor_batch.x == 0u && contributor_batch.y == surface_materials.field_count {
+    if contributors.batch.x == 0u && contributors.batch.y == contributors.field.y {
         return vec3u(lo, hi, 1u);
     }
-    return vec3u(neighborhood_lower_bound(lo, hi, contributor_batch.x),
-        neighborhood_lower_bound(lo, hi, contributor_batch.y), 1u);
+    return vec3u(neighborhood_lower_bound(lo, hi, contributors.batch.x),
+        neighborhood_lower_bound(lo, hi, contributors.batch.y), 1u);
 }
 
 fn field_candidate(range: vec3u, slot: u32) -> u32 {
@@ -529,8 +536,8 @@ fn field_candidate(range: vec3u, slot: u32) -> u32 {
 
 fn coulombic_field(point: vec3f, sum_before: f32) -> f32 {
     var sum = sum_before;
-    for (var index = contributor_batch.x; index < contributor_batch.y; index++) {
-        let atom = surface_materials.colors[surface_materials.material_count + index];
+    for (var index = contributors.batch.x; index < contributors.batch.y; index++) {
+        let atom = surface_materials.colors[contributors.field.z + index];
         if atom.w != 0.0 {
             let delta = point - atom.xyz;
             sum += atom.w / max(dot(delta, delta), 1e-6);
@@ -544,7 +551,7 @@ fn lipophilicity_field(point: vec3f) -> f32 {
     let range = field_candidates(point);
     for (var slot = range.x; slot < range.y; slot++) {
         let index = field_candidate(range, slot);
-        let atom = surface_materials.colors[surface_materials.material_count + index];
+        let atom = surface_materials.colors[contributors.field.z + index];
         let delta = point - atom.xyz;
         let distance_squared = dot(delta, delta);
         if distance_squared <= 25.0 {
@@ -561,7 +568,7 @@ fn aromatic_direction(point: vec3f) -> f32 {
     let range = field_candidates(point);
     for (var slot = range.x; slot < range.y; slot++) {
         let index = field_candidate(range, slot);
-        let start = surface_materials.material_count + 2u * index;
+        let start = contributors.field.z + 2u * index;
         let delta = point - surface_materials.colors[start].xyz;
         let distance_squared = dot(delta, delta);
         if distance_squared < 25.0 && distance_squared > 1e-8 {
@@ -582,7 +589,7 @@ fn local_surface_field(point: vec3f, previous: vec2f) -> vec2f {
     let range = field_candidates(point);
     for (var slot = range.x; slot < range.y; slot++) {
         let index = field_candidate(range, slot);
-        let atom = surface_materials.colors[surface_materials.material_count + index];
+        let atom = surface_materials.colors[contributors.field.z + index];
         let delta = point - atom.xyz;
         let distance_squared = dot(delta, delta);
         if distance_squared < 25.0 {
@@ -596,14 +603,14 @@ fn local_surface_field(point: vec3f, previous: vec2f) -> vec2f {
 }
 
 fn surface_field_at(position: vec3f, normal: vec3f, sample: u32) -> f32 {
-    let final_batch = contributor_batch.z != 0u;
-    switch surface_materials.field_kind {
+    let final_batch = contributors.batch.z != 0u;
+    switch contributors.field.x {
         case 1u: {
             var previous = 0.0;
-            if contributor_batch.x != 0u {
+            if contributors.batch.x != 0u {
                 previous = scalar_output[sample];
             }
-            let sum = coulombic_field(position + surface_materials.field_range_offset.w * normal, previous);
+            let sum = coulombic_field(position + bitcast<f32>(contributors.field.w) * normal, previous);
             // Distance-dependent dielectric ε = 4r, in kcal/(mol·e).
             return select(sum, sum * (331.62 / 4.0), final_batch);
         }
@@ -615,7 +622,7 @@ fn surface_field_at(position: vec3f, normal: vec3f, sample: u32) -> f32 {
         }
         case 5u: {
             var previous = vec2f(0.0);
-            if contributor_batch.x != 0u {
+            if contributors.batch.x != 0u {
                 previous = vec2f(scalar_output[sample], scalar_weights[sample]);
             }
             let accum = local_surface_field(position, previous);
@@ -629,11 +636,12 @@ fn surface_field_at(position: vec3f, normal: vec3f, sample: u32) -> f32 {
     }
 }
 
-// Mesh vertices repeat between triangles. Use their exact stored position and
-// normal as the identity, independent of the triangle's pick/color owner.
+// Mesh vertices repeat between triangles. Compare their position, normal and
+// color contributors independently of their triangle pick owner.
+const SURFACE_VERTEX_WORDS: u32 = 8u;
 fn same_surface_sample(first: u32, second: u32) -> bool {
-    for (var word = 0u; word < 5u; word++) {
-        if scalar_geometry[7u * first + word] != scalar_geometry[7u * second + word] {
+    for (var word = 0u; word < SURFACE_VERTEX_WORDS; word++) {
+        if word != 5u && scalar_geometry[SURFACE_VERTEX_WORDS * first + word] != scalar_geometry[SURFACE_VERTEX_WORDS * second + word] {
             return false;
         }
     }
@@ -647,8 +655,10 @@ fn index_surface_samples(@builtin(global_invocation_id) invocation: vec3u) {
         return;
     }
     var hash = 2166136261u;
-    for (var word = 0u; word < 5u; word++) {
-        hash = (hash ^ scalar_geometry[7u * index + word]) * 16777619u;
+    for (var word = 0u; word < SURFACE_VERTEX_WORDS; word++) {
+        if word != 5u {
+            hash = (hash ^ scalar_geometry[SURFACE_VERTEX_WORDS * index + word]) * 16777619u;
+        }
     }
     // Mix upper bits before using the power-of-two table mask.
     hash = (hash ^ (hash >> 16u)) * 0x7feb352du;
@@ -675,7 +685,12 @@ fn index_surface_samples(@builtin(global_invocation_id) invocation: vec3u) {
 fn expand_surface_samples(@builtin(global_invocation_id) invocation: vec3u) {
     let index = invocation.x;
     if index < scalar_draw_control[0] && sample_indices[index] != index {
-        scalar_output[index] = scalar_output[sample_indices[index]];
+        let stride = select(1u, 2u, arrayLength(&scalar_output) == 2u * arrayLength(&sample_indices));
+        let first = stride * index;
+        let representative = stride * sample_indices[index];
+        for (var slot = 0u; slot < stride; slot++) {
+            scalar_output[first + slot] = scalar_output[representative + slot];
+        }
     }
 }
 
@@ -683,7 +698,7 @@ fn expand_surface_samples(@builtin(global_invocation_id) invocation: vec3u) {
 fn sample_surface_colors(@builtin(global_invocation_id) invocation: vec3u) {
     let index = invocation.x;
     let stride = surface_materials.geometry_stride;
-    let dots = stride == 8u;
+    let dots = surface_materials.geometry_dots != 0u;
     // Mesh extraction writes the actual vertex count into its indirect draw arguments.
     let count = select(scalar_draw_control[0], arrayLength(&scalar_geometry) / stride, dots);
     if index >= count {
@@ -693,32 +708,54 @@ fn sample_surface_colors(@builtin(global_invocation_id) invocation: vec3u) {
         return;
     }
     let start = stride * index;
+    var sample_start = index;
+    var primary = true;
+    var secondary = false;
+    if contributors.batch.w != 0u {
+        let owner = scalar_geometry[start + select(6u, 4u, dots)];
+        let ramp = u32(surface_materials.colors[owner].w);
+        primary = ramp == contributors.batch.w;
+        if !dots {
+            sample_start = 2u * index;
+            let neighbor = scalar_geometry[start + 7u];
+            secondary = !primary && u32(surface_materials.colors[neighbor].w) == contributors.batch.w;
+        }
+        if !primary && !secondary { return; }
+    }
     let position = vec3f(
         bitcast<f32>(scalar_geometry[start]),
         bitcast<f32>(scalar_geometry[start + 1u]),
         bitcast<f32>(scalar_geometry[start + 2u]),
     );
     var normal = vec3f(0.0);
-    if !dots && surface_materials.field_kind == 1u {
+    if !dots && contributors.field.x == 1u {
         let xy = unpack2x16snorm(scalar_geometry[start + 3u]);
         let z = unpack2x16snorm(scalar_geometry[start + 4u]).x;
         normal = normalize(vec3f(xy, z));
     }
-    scalar_output[index] = surface_field_at(position, normal, index);
+    let sample = sample_start + u32(secondary);
+    scalar_output[sample] = surface_field_at(position, normal, sample);
 }
 
 fn surface_color(owner: u32, sample_index: u32) -> vec3f {
     let material = surface_materials.colors[owner];
-    if surface_materials.field_count == 0u || material.w == 0.0 {
+    if material.w == 0.0 || (surface_materials.field_count == 0u && surface_materials.ramp_count == 0u) {
         return material.rgb;
     }
-    let range = surface_materials.field_range_offset;
+    var range = surface_materials.field_range_offset;
+    var colors = surface_materials.field_colors;
+    if surface_materials.ramp_count != 0u {
+        let first = surface_materials.material_count + 4u * (u32(material.w) - 1u);
+        range = surface_materials.colors[first];
+        for (var i = 0u; i < 3u; i++) {
+            colors[i] = surface_materials.colors[first + 1u + i];
+        }
+    }
     let value = clamp(surface_scalars[sample_index], range.x, range.z);
     let lower = value <= range.y;
     let start_value = select(range.y, range.x, lower);
     let end_value = select(range.z, range.y, lower);
     let fraction = (0.5 * value - 0.5 * start_value) / (0.5 * end_value - 0.5 * start_value);
-    let colors = surface_materials.field_colors;
     return mix(select(colors[1].rgb, colors[0].rgb, lower),
         select(colors[2].rgb, colors[1].rgb, lower), fraction);
 }
@@ -728,6 +765,7 @@ struct SurfaceVertexInput {
     @location(1) normal: vec4f,
     @location(2) owner: u32,
     @location(3) color_owner: u32,
+    @location(4) color_neighbor: u32,
 }
 
 @vertex
@@ -735,7 +773,19 @@ fn vs_surface(input: SurfaceVertexInput, @builtin(vertex_index) index: u32) -> T
     if input.owner == 0xffffffffu {
         return triangle_vertex(input.position, input.normal.xyz, vec3f(0.39, 0.73, 0.89), 0xffffffffu);
     }
-    let color = surface_color(input.color_owner, index);
+    var sample = index;
+    var neighbor_sample = index;
+    if surface_materials.ramp_count != 0u {
+        sample = 2u * index;
+        let own_ramp = surface_materials.colors[input.color_owner].w;
+        let adjacent_ramp = surface_materials.colors[input.color_neighbor].w;
+        neighbor_sample = sample + u32(own_ramp != adjacent_ramp);
+    }
+    var color = surface_color(input.color_owner, sample);
+    if input.normal.w > 0.0 {
+        let neighbor = surface_color(input.color_neighbor, neighbor_sample);
+        color += (neighbor - color) * input.normal.w;
+    }
     var fragment = triangle_vertex(
         input.position,
         input.normal.xyz,

@@ -441,6 +441,10 @@ impl ScenePatch {
         }
     }
 
+    pub(super) fn has_setting_or_objects(&self) -> bool {
+        self.setting.is_some() || !self.objects.is_empty()
+    }
+
     pub(super) fn setting(setting: crate::settings::SettingPatch) -> Self {
         Self {
             setting: Some(setting),
@@ -462,7 +466,7 @@ enum ObjectPatch {
         id: NodeId,
         record: usize,
         previous: std::collections::BTreeMap<usize, crate::scene::PropertyColors>,
-        potential: Option<crate::scene::SurfaceField>,
+        potential: Vec<crate::scene::SurfaceField>,
     },
     Lighting {
         id: NodeId,
@@ -559,7 +563,7 @@ impl ObjectPatch {
                     && *record == active
                 {
                     mem::swap(&mut view.molecule.property_colors, previous);
-                    mem::swap(&mut view.molecule.surface_field, potential);
+                    mem::swap(&mut view.molecule.surface_fields, potential);
                 }
             }
             Self::Color {
@@ -740,6 +744,107 @@ fn selection_color(
     previous
 }
 
+fn paint_selection(
+    patches: &mut Vec<ObjectPatch>,
+    node: &Node,
+    view: ObjectView<'_>,
+    record: usize,
+    palette: Palette,
+    scope: &[bool],
+) {
+    if !scope.contains(&true) {
+        return;
+    }
+    let mol = &mut *view.molecule;
+    patches.push(selection_color(node, mol, record, palette, scope));
+    let residue_palette = match palette {
+        Palette::Solid(rgb) => vec![rgb; mol.atoms.len()],
+        Palette::Chain => mol.chain_colors(),
+        Palette::Element => mol
+            .atoms
+            .iter()
+            .map(|atom| crate::elements::cpk_color(&atom.symbol))
+            .collect(),
+    };
+    replace_atom_paint(
+        patches,
+        view,
+        node.id,
+        record,
+        scope,
+        Some(&residue_palette),
+    );
+}
+
+fn replace_atom_paint(
+    patches: &mut Vec<ObjectPatch>,
+    view: ObjectView<'_>,
+    id: NodeId,
+    record: usize,
+    scope: &[bool],
+    residue_palette: Option<&[[f32; 3]]>,
+) {
+    use crate::scene::PropertyColors;
+
+    let molecule = view.molecule;
+    let residues = residue_palette.map(|_| residue_scope(molecule, scope));
+    let mut palette_priority = PropertyColors::default();
+    for kind in Representation::ALL {
+        if view.style.representation_color(kind).is_some() {
+            palette_priority.prefer_palette(kind);
+        }
+    }
+    patches.push(ObjectPatch::PropertyColors {
+        id,
+        record,
+        previous: molecule.property_colors.clone(),
+        potential: molecule.surface_fields.clone(),
+    });
+    let mut sticks = Vec::new();
+    for (slot, &selected) in scope.iter().enumerate() {
+        if selected {
+            molecule.property_colors.remove(&slot);
+            if !palette_priority.is_empty() {
+                molecule.property_colors.insert(slot, palette_priority);
+            }
+            if let Some(value) = molecule.stick_colors.remove(&slot) {
+                sticks.push((slot, Some(value)));
+            }
+        } else if let (Some(residues), Some(colors)) = (&residues, residue_palette)
+            && residues[slot]
+        {
+            let row = molecule.property_colors.entry(slot).or_default();
+            row.clear_priority(Representation::Cartoon);
+            row.backbone = Some(colors[slot]);
+        }
+    }
+    remove_surface_field_targets(
+        molecule,
+        scope
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, &selected)| selected.then_some(slot)),
+    );
+    if !sticks.is_empty() {
+        patches.push(ObjectPatch::StickColors {
+            id,
+            record,
+            values: sticks,
+        });
+    }
+}
+
+fn remove_surface_field_targets(molecule: &mut Molecule, slots: impl IntoIterator<Item = usize>) {
+    for slot in slots {
+        for field in &mut molecule.surface_fields {
+            field.mask[slot] = false;
+        }
+    }
+    molecule
+        .surface_fields
+        .retain(|field| field.mask.contains(&true));
+}
+
 fn selection_representation(
     node: &Node,
     view: &mut ObjectView<'_>,
@@ -824,8 +929,9 @@ impl PatchSize for ScenePatch {
                     } => {
                         previous.len() * mem::size_of::<(usize, crate::scene::PropertyColors)>()
                             + potential
-                                .as_ref()
-                                .map_or(0, |value| value.source.bytes() + value.mask.len())
+                                .iter()
+                                .map(|value| value.source.bytes() + value.mask.len())
+                                .sum::<usize>()
                     }
                 })
                 .sum::<usize>()
@@ -1043,7 +1149,11 @@ impl AxmolApp {
         Ok(())
     }
 
-    fn color_target(&mut self, target: SceneTarget<'_>, palette: Palette) -> Result<(), String> {
+    pub(super) fn color_target(
+        &mut self,
+        target: SceneTarget<'_>,
+        palette: Palette,
+    ) -> Result<(), String> {
         if matches!(target, SceneTarget::Selected) {
             return self.style_sele(SelectionStyle::Color(palette));
         }
@@ -1077,6 +1187,12 @@ impl AxmolApp {
         if scopes.iter().all(|(_, mask)| !mask.contains(&true)) {
             return Err("stick color target has no atoms".into());
         }
+        self.cancel_all_representation_property_colors_for(
+            scopes
+                .iter()
+                .filter(|(_, scope)| scope.contains(&true))
+                .map(|(id, _)| *id),
+        );
         let mut patch = ScenePatch::default();
         for (id, scope) in scopes {
             let Some(view) = find_object_view(
@@ -1123,6 +1239,42 @@ impl AxmolApp {
         Ok(())
     }
 
+    pub(super) fn record_scalar_color(
+        &mut self,
+        id: NodeId,
+        record: usize,
+        scoped: &[bool],
+        colors: Vec<[f32; 3]>,
+        explicit: Vec<bool>,
+    ) {
+        self.cancel_property_colors_for([id]);
+        let palette = self.object_tree.node(id).ok().and_then(|node| node.palette);
+        let Some(view) = find_object_view(
+            &mut self.loaded,
+            &mut self.mol,
+            &mut self.style,
+            &mut self.backbone,
+            &mut self.other_objects,
+            id,
+        ) else {
+            return;
+        };
+        let mut objects = vec![ObjectPatch::Color {
+            id,
+            record,
+            scoped: true,
+            palette,
+            colors,
+            explicit,
+        }];
+        replace_atom_paint(&mut objects, view, id, record, scoped, None);
+        self.record_scene_patch(ScenePatch {
+            objects,
+            ..ScenePatch::default()
+        });
+        self.invalidate_geometry();
+    }
+
     fn color_scene_objects(&mut self, id: NodeId, palette: Palette) -> Result<(), String> {
         let targets = self.object_tree.targets(id)?;
         self.color_scene_targets(targets, palette)
@@ -1136,6 +1288,7 @@ impl AxmolApp {
         if targets.is_empty() {
             return Err("this group has no molecular objects".into());
         }
+        self.cancel_property_colors_for(targets.iter().copied());
         let mut patches = Vec::new();
         for id in targets {
             let node = self.object_tree.node_mut(id)?;
@@ -1159,7 +1312,9 @@ impl AxmolApp {
                 colors: view.molecule.color.clone(),
                 explicit: view.molecule.explicit_color.clone(),
             });
+            let scope = vec![true; view.molecule.atoms.len()];
             palette.apply(view.molecule);
+            replace_atom_paint(&mut patches, view, id, record, &scope, None);
         }
         if !patches.is_empty() {
             self.record_scene_patch(ScenePatch {
@@ -1321,12 +1476,20 @@ impl AxmolApp {
         self.style_selection(edit, &scopes)
     }
 
-    fn style_selection(
+    pub(super) fn style_selection(
         &mut self,
         edit: SelectionStyle,
         scopes: &[(NodeId, Vec<bool>)],
     ) -> Result<(), String> {
         let mut patch = ScenePatch::default();
+        if matches!(edit, SelectionStyle::Color(_)) {
+            self.cancel_property_colors_for(
+                scopes
+                    .iter()
+                    .filter(|(_, scope)| scope.contains(&true))
+                    .map(|(id, _)| *id),
+            );
+        }
         let gpu = self.viewport.gpu_enabled();
         let label_hidden = match edit {
             SelectionStyle::HideAll => Some(true),
@@ -1355,9 +1518,7 @@ impl AxmolApp {
             let mol = &mut *view.molecule;
             match edit {
                 SelectionStyle::Color(palette) => {
-                    patch
-                        .objects
-                        .push(selection_color(node, mol, record, palette, scope));
+                    paint_selection(&mut patch.objects, node, view, record, palette, scope);
                 }
                 SelectionStyle::Representation(kind, show) => {
                     let expanded = kind.is_backbone().then(|| residue_scope(mol, scope));
@@ -1668,7 +1829,10 @@ impl AxmolApp {
             return self.exchange_smoothing(&mut patch.smoothing);
         }
         if let Some(setting) = &mut patch.setting {
-            return setting.exchange(self);
+            setting.exchange(self)?;
+            if patch.objects.is_empty() {
+                return Ok(());
+            }
         }
         if !patch.label_styles.is_empty() {
             return self.exchange_label_styles(&mut patch.label_styles);

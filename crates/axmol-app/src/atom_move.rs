@@ -336,7 +336,7 @@ impl AxmolApp {
         mem::swap(&mut molecule.color, &mut previous.color);
         mem::swap(&mut molecule.explicit_color, &mut previous.explicit_color);
         mem::swap(&mut molecule.property_colors, &mut previous.property_colors);
-        mem::swap(&mut molecule.surface_field, &mut previous.surface_field);
+        mem::swap(&mut molecule.surface_fields, &mut previous.surface_fields);
         mem::swap(&mut molecule.visible, &mut previous.visible);
         mem::swap(&mut molecule.selected, &mut previous.selected);
         mem::swap(

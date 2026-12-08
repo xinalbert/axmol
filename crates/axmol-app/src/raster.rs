@@ -284,7 +284,6 @@ fn draw_line(
     let Some(s1) = cam.project(line.ends[1], center, width, height) else {
         return;
     };
-    let rgb = to_u8(line.color);
     let dx = s1.x - s0.x;
     let dy = s1.y - s0.y;
     let len2 = dx * dx + dy * dy;
@@ -317,6 +316,7 @@ fn draw_line(
             if (along - dx * t).powi(2) + (cross - dy * t).powi(2) <= radius * radius {
                 let depth = s0.depth + (s1.depth - s0.depth) * t - NEAR;
                 let (x, y) = if transposed { (y, x) } else { (x, y) };
+                let rgb = to_u8(crate::render_data::mix_color(line.colors, t));
                 frame.write(x, y, depth, rgb, pick);
             }
         }
