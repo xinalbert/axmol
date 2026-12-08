@@ -156,6 +156,40 @@ pub(super) enum Color<'a> {
 }
 
 impl<'a> Command<'a> {
+    fn applied_solid_color(self) -> Option<[f32; 3]> {
+        use crate::{
+            labels::LabelAction,
+            object_panel::{SceneCommand, StickColor},
+            object_tree::LabelStyleProperty,
+        };
+        match self {
+            Self::Color(Color::Grey) => Some([0.75; 3]),
+            Self::Color(Color::Solid { rgb, .. })
+            | Self::Select(Selection::Color(Palette::Solid(rgb)))
+            | Self::Scene(
+                SceneCommand::Color(_, Palette::Solid(rgb))
+                | SceneCommand::StickColor(
+                    _,
+                    StickColor::Solid(rgb) | StickColor::Element(Some(rgb)),
+                ),
+            ) => Some(rgb),
+            Self::Appearance(Appearance::Background(rgb)) => {
+                Some(crate::color_input::background_to_linear(rgb))
+            }
+            Self::Setting(setting) => setting.applied_color(),
+            Self::Label(LabelCommand::Preset {
+                action: LabelAction::Style(property),
+                ..
+            })
+            | Self::Scene(SceneCommand::LabelStyle(_, property)) => match property {
+                LabelStyleProperty::Color(rgb) | LabelStyleProperty::LeaderColor(rgb) => Some(rgb),
+                LabelStyleProperty::Background(rgb) => rgb,
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     pub(super) const fn demo() -> Self {
         Self::LoadText {
             text: DEMO_PDB,
@@ -813,6 +847,10 @@ impl AxmolApp {
     pub(super) fn submit_quiet(&mut self, command: Command<'_>) {
         if let Err(error) = self.execute(command) {
             self.say(error);
+        } else if let Some(rgb) = command.applied_solid_color()
+            && let Err(error) = self.color_history.record(crate::color_input::to_srgb(rgb))
+        {
+            self.say(format!("Could not save color history: {error}"));
         }
     }
 

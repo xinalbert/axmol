@@ -37,7 +37,9 @@ impl AxmolApp {
     fn open_color_cards(&mut self, target: SceneTarget<'_>, kind: Paint, rgb: [f32; 3]) {
         let mut draft = ColorEdit::new(target, rgb);
         draft.kind = kind;
-        if matches!(kind, Paint::Sticks | Paint::StickCarbon) {
+        if !self.color_history.entries().is_empty() {
+            draft.input.card = crate::color_input::HISTORY_CARD;
+        } else if matches!(kind, Paint::Sticks | Paint::StickCarbon) {
             draft.input.card = crate::color_input::ELEMENT_CARD;
         }
         self.object_panel.color_edit = Some(draft);
@@ -128,7 +130,7 @@ impl AxmolApp {
             .default_width(370.0)
             .show(ctx, |ui| {
                 ui.label(format!("Target: {}", edit.target));
-                apply = edit.input.controls(ui);
+                apply = edit.input.controls(ui, self.color_history.entries());
                 cancel = ui.button("Cancel").clicked();
             });
         if open && !cancel {
@@ -382,6 +384,77 @@ mod tests {
         );
         app.run_command(&echo);
         verify(&app);
+    }
+
+    #[test]
+    fn color_cards_share_applied_colors_and_drafts_do_not_count() {
+        let mut app = scene();
+        let context = egui::Context::default();
+        context.all_styles_mut(|style| style.animation_time = 0.0);
+        for command in [
+            "color #3399CC, all",
+            "label style color rgb(51,153,204), #1",
+            "color_sticks #E08050, pocket",
+            "color #DDFEFF, #99",
+            "color #GG0000, all",
+            "undo",
+            "redo",
+        ] {
+            app.run_command(command);
+        }
+        assert_eq!(
+            app.color_history.entries(),
+            [
+                crate::color_history::ColorUse {
+                    rgb: [51, 153, 204],
+                    count: 2
+                },
+                crate::color_history::ColorUse {
+                    rgb: [224, 128, 80],
+                    count: 1
+                },
+            ]
+        );
+        let before = colors(&app);
+        app.open_surface_color(SceneTarget::All);
+        draw_tree(&context, &mut app, Vec::new());
+        let shapes = draw_tree(&context, &mut app, Vec::new());
+        let top = label_bounds(&shapes, "#3399CC · 2").unwrap();
+        let other = label_bounds(&shapes, "#E08050 · 1").unwrap();
+        assert!(top.left() < other.left());
+        let shapes = click_tree(&context, &mut app, other.center());
+        assert_eq!(
+            app.object_panel.color_edit.as_ref().unwrap().input.rgb,
+            [224, 128, 80]
+        );
+        assert_eq!(app.color_history.entries()[1].count, 1);
+        assert_eq!(colors(&app), before);
+        click_tree(
+            &context,
+            &mut app,
+            label_bounds(&shapes, "Cancel").unwrap().center(),
+        );
+        assert_eq!(app.color_history.entries()[1].count, 1);
+
+        app.open_surface_color(SceneTarget::All);
+        draw_tree(&context, &mut app, Vec::new());
+        let shapes = draw_tree(&context, &mut app, Vec::new());
+        let shapes = click_tree(
+            &context,
+            &mut app,
+            label_bounds(&shapes, "#E08050 · 1").unwrap().center(),
+        );
+        click_tree(
+            &context,
+            &mut app,
+            label_bounds(&shapes, "Apply color").unwrap().center(),
+        );
+        assert_eq!(app.color_history.entries()[0].rgb, [224, 128, 80]);
+        assert_eq!(app.color_history.entries()[0].count, 2);
+        assert_eq!(
+            crate::color_input::to_srgb(app.style.surface_color.unwrap()),
+            [224, 128, 80]
+        );
     }
 
     #[test]

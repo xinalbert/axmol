@@ -354,6 +354,7 @@ impl AxmolApp {
             ui,
             "Background",
             crate::color_input::background_to_linear(self.style.background),
+            self.color_history.entries(),
         ) {
             self.set_color_setting(
                 "bg_rgb",

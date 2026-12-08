@@ -18,6 +18,7 @@
 mod appearance;
 mod atom_move;
 mod capture;
+mod color_history;
 mod color_input;
 mod command;
 mod command_console;
@@ -181,6 +182,7 @@ struct AxmolApp {
     other_objects: Vec<desktop_scene::ObjectWorkspace>,
     object_tree: object_tree::ObjectTree,
     object_panel: object_panel::ObjectPanel,
+    color_history: color_history::ColorHistory,
     scene_history: object_panel::SceneHistory,
     volume: Option<Volume>,
     style: Style,
@@ -245,6 +247,15 @@ struct AxmolApp {
 }
 
 impl AxmolApp {
+    fn load_color_history(&mut self, capture_window: bool) {
+        if !capture_window && let Some(path) = color_history::ColorHistory::user_path() {
+            match color_history::ColorHistory::open(path) {
+                Ok(history) => self.color_history = history,
+                Err(error) => self.say(format!("Could not load color history: {error}")),
+            }
+        }
+    }
+
     #[cfg(test)]
     fn new(
         shot: Option<PathBuf>,
@@ -270,6 +281,7 @@ impl AxmolApp {
             other_objects: Vec::new(),
             object_tree: object_tree::ObjectTree::default(),
             object_panel: object_panel::ObjectPanel::default(),
+            color_history: color_history::ColorHistory::default(),
             scene_history: object_panel::SceneHistory::default(),
             volume: None,
             style: {
@@ -1996,6 +2008,7 @@ impl AxmolApp {
             ui,
             "Surface color",
             self.style.surface_color.unwrap_or([1.0; 3]),
+            self.color_history.entries(),
         ) {
             self.set_color_setting("surface_color", settings::Value::Color(rgb));
         }
@@ -2537,7 +2550,12 @@ impl AxmolApp {
         color: Option<[f32; 3]>,
         setting: &str,
     ) {
-        if let Some(rgb) = color_input::color_button(ui, "Color", color.unwrap_or([1.0; 3])) {
+        if let Some(rgb) = color_input::color_button(
+            ui,
+            "Color",
+            color.unwrap_or([1.0; 3]),
+            self.color_history.entries(),
+        ) {
             self.set_color_setting(setting, settings::Value::Color(rgb));
         }
         if ui
@@ -3611,6 +3629,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Box::new(move |cc| {
             let mut app =
                 AxmolApp::new_empty(shot, run, capture_window.then_some(sender), occluded_frames);
+            app.load_color_history(capture_window);
             if !open.as_deref().is_some_and(|path| {
                 let path = Path::new(path);
                 axmol_io::is_fasta_path(path) || axmol_io::GraphFormat::from_path(path).is_some()

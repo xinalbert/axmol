@@ -939,6 +939,16 @@ pub(super) fn setting_name(input: &str) -> (&str, &str) {
 }
 
 impl<'a> SettingCommand<'a> {
+    pub(super) fn applied_color(self) -> Option<[f32; 3]> {
+        let Action::Set(Value::Color(rgb)) = self.action else {
+            return None;
+        };
+        if matches!(self.setting.property, Property::Background) {
+            return Some(crate::color_input::background_to_linear(rgb));
+        }
+        Some(rgb)
+    }
+
     pub(super) fn parse(verb: &str, input: &'a str) -> Result<Self, String> {
         let mut fields = arguments(input);
         let (name, tail) = setting_name(fields.next().unwrap_or_default());

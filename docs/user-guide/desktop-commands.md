@@ -143,7 +143,7 @@ cargo run --locked -p axmol-app -- \
 
 ### 公共颜色输入与色卡
 
-所有可配置颜色使用同一个编辑组件：
+单色编辑入口共用色卡：
 
 | 入口 | 作用范围 |
 | --- | --- |
@@ -152,7 +152,9 @@ cargo run --locked -p axmol-app -- \
 | 表示面板的 **Surface color** | 活动对象的统一表面颜色；**Use atom colors** 恢复原子配色 |
 | **L → Label style…** 中的 **Text color**、**Background color**、**Line color** | 标签文字、底色和引线 |
 
-HEX 可输入 `#3399CC`、`#39C` 或 `0x3399CC`，编辑窗口内也接受不带前缀的十六进制。RGB 输入三个 0–255 整数；点击 **Pick color** 右边的色块打开图形取色器。**Color cards** 提供 Classic、Pastel、Dark 和全部命名颜色，并可按名称筛选。
+HEX 可输入 `#3399CC`、`#39C` 或 `0x3399CC`，编辑窗口内也接受不带前缀的十六进制。RGB 输入三个 0–255 整数。点击 **Pick color** 右边的色块打开图形取色器。**Color cards** 提供 Classic、Pastel、Dark、Elements (CPK)、全部命名颜色和 **History**。
+
+**History** 按应用次数降序排列，次数相同时最近使用的在前。相同的 8 位 sRGB 颜色合并计数，可按 HEX 筛选。点击历史色只填入草稿，成功应用一次计一次。桌面里直接执行成功的单色命令也会计数。历史最多保留 256 种颜色，存于当前用户的本机应用数据目录，跨结构、会话和重启共用。
 
 窗口内先编辑颜色草稿，点 **Apply color** 提交一次命令；**Cancel** 或关闭窗口放弃草稿。无效 HEX 显示错误并禁用应用。修改支持回显、撤销／重做和 `.axmol` 会话保存。命名选区着色保留当前 `(sele)`。
 

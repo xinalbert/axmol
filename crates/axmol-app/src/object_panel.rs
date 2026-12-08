@@ -2332,6 +2332,7 @@ impl AxmolApp {
             return;
         };
         let title = format!("Label style · {}", node.name);
+        let color_history = self.color_history.entries().to_vec();
         let mut open = true;
         egui::Window::new(title)
             .id(egui::Id::new("scene_label_style"))
@@ -2341,7 +2342,7 @@ impl AxmolApp {
             .open(&mut open)
             .show(ctx, |ui| {
                 ui.push_id(id, |ui| {
-                    label_controls(ui, style, |property, control| {
+                    label_controls(ui, style, &color_history, |property, control| {
                         if let Some(control) = control {
                             self.preview_label_style(ctx, control, id, property);
                         } else {
@@ -2693,6 +2694,7 @@ fn label_content_menu(
 fn label_controls(
     ui: &mut egui::Ui,
     current: LabelStyle,
+    color_history: &[crate::color_history::ColorUse],
     mut style: impl FnMut(LabelStyleProperty, Option<egui::Id>),
 ) {
     ui.horizontal(|ui| {
@@ -2717,7 +2719,9 @@ fn label_controls(
         style(LabelStyleProperty::Size(size), Some(response.id));
     }
 
-    if let Some(color) = crate::color_input::color_button(ui, "Text color", current.color) {
+    if let Some(color) =
+        crate::color_input::color_button(ui, "Text color", current.color, color_history)
+    {
         style(LabelStyleProperty::Color(color), None);
     }
 
@@ -2731,7 +2735,8 @@ fn label_controls(
             None,
         );
     } else if let Some(background) = current.background
-        && let Some(color) = crate::color_input::color_button(ui, "Background color", background)
+        && let Some(color) =
+            crate::color_input::color_button(ui, "Background color", background, color_history)
     {
         style(LabelStyleProperty::Background(Some(color)), None);
     }
@@ -2742,7 +2747,7 @@ fn label_controls(
     }
     if leader {
         if let Some(color) =
-            crate::color_input::color_button(ui, "Line color", current.leader_color)
+            crate::color_input::color_button(ui, "Line color", current.leader_color, color_history)
         {
             style(LabelStyleProperty::LeaderColor(color), None);
         }

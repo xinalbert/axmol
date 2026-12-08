@@ -1,5 +1,7 @@
 //! Shared color drafts, picker, HEX/RGB inputs and named color cards.
 
+use crate::color_history::ColorUse;
+
 /// All solid-color commands use the library parser and the same linear RGB value.
 pub(super) fn parse(text: &str) -> Result<[f32; 3], String> {
     match axmol_app::commands::Color::parse(text).map_err(|error| error.to_string())? {
@@ -34,7 +36,12 @@ pub(super) fn linear_to_background(rgb: [f32; 3]) -> [f32; 3] {
 }
 
 /// A reusable editor with a local draft and one explicit Apply/Cancel transaction.
-pub(super) fn color_button(ui: &mut egui::Ui, title: &str, current: [f32; 3]) -> Option<[f32; 3]> {
+pub(super) fn color_button(
+    ui: &mut egui::Ui,
+    title: &str,
+    current: [f32; 3],
+    history: &[ColorUse],
+) -> Option<[f32; 3]> {
     let id = ui.make_persistent_id(("color_editor", title));
     let clicked = ui
         .horizontal(|ui| {
@@ -43,8 +50,11 @@ pub(super) fn color_button(ui: &mut egui::Ui, title: &str, current: [f32; 3]) ->
         })
         .inner;
     if clicked {
-        ui.ctx()
-            .data_mut(|data| data.insert_temp(id, ColorInput::new(current)));
+        let mut draft = ColorInput::new(current);
+        if !history.is_empty() {
+            draft.card = HISTORY_CARD;
+        }
+        ui.ctx().data_mut(|data| data.insert_temp(id, draft));
     }
     let mut draft = ui.ctx().data_mut(|data| data.get_temp::<ColorInput>(id))?;
     let mut open = true;
@@ -57,7 +67,7 @@ pub(super) fn color_button(ui: &mut egui::Ui, title: &str, current: [f32; 3]) ->
         .resizable(false)
         .default_width(370.0)
         .show(ui.ctx(), |ui| {
-            apply = draft.controls(ui);
+            apply = draft.controls(ui, history);
             cancel = ui.button("Cancel").clicked();
         });
     let value = (open && !cancel && apply).then_some(draft.linear);
@@ -126,7 +136,7 @@ impl ColorInput {
         }
     }
 
-    pub(super) fn controls(&mut self, ui: &mut egui::Ui) -> bool {
+    pub(super) fn controls(&mut self, ui: &mut egui::Ui, history: &[ColorUse]) -> bool {
         // This is a local draft: no document edits are made by picker drags.
         ui.horizontal(|ui| {
             ui.label("Pick color");
@@ -165,20 +175,37 @@ impl ColorInput {
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
+        self.cards(ui, history);
         ui.separator();
+        ui.add_enabled(self.error.is_none(), egui::Button::new("Apply color"))
+            .clicked()
+    }
+
+    fn cards(&mut self, ui: &mut egui::Ui, history: &[ColorUse]) {
+        ui.separator();
+        let previous_card = self.card;
         ui.horizontal(|ui| {
             ui.label("Color cards");
             egui::ComboBox::from_id_salt("color_cards")
-                .selected_text(CARDS[self.card].0)
+                .selected_text(CARDS.get(self.card).map_or("History", |card| card.0))
                 .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.card, HISTORY_CARD, "History");
                     for (index, (name, _)) in CARDS.iter().enumerate() {
                         ui.selectable_value(&mut self.card, index, *name);
                     }
                 });
         });
+        if self.card != previous_card {
+            self.filter.clear();
+        }
+        let is_history = self.card == HISTORY_CARD;
         ui.add(
             egui::TextEdit::singleline(&mut self.filter)
-                .hint_text("Filter color names")
+                .hint_text(if is_history {
+                    "Filter HEX colors"
+                } else {
+                    "Filter color names"
+                })
                 .desired_width(f32::INFINITY),
         );
         let filter = self.filter.to_ascii_lowercase();
@@ -189,6 +216,10 @@ impl ColorInput {
                 egui::Grid::new("color_card_grid")
                     .num_columns(3)
                     .show(ui, |ui| {
+                        if is_history {
+                            self.history_swatches(ui, history, &filter);
+                            return;
+                        }
                         let mut index = 0;
                         for &(name, rgb) in crate::elements::NAMED_COLORS {
                             let names = CARDS[self.card].1;
@@ -213,13 +244,40 @@ impl ColorInput {
                         }
                     });
             });
-        ui.separator();
-        ui.add_enabled(self.error.is_none(), egui::Button::new("Apply color"))
-            .clicked()
+    }
+
+    fn history_swatches(&mut self, ui: &mut egui::Ui, history: &[ColorUse], filter: &str) {
+        if history.is_empty() {
+            ui.weak("Applied colors appear here");
+            return;
+        }
+        let mut matches = 0;
+        for &ColorUse {
+            rgb: [r, g, b],
+            count,
+        } in history
+        {
+            let hex = format!("#{r:02X}{g:02X}{b:02X}");
+            if !hex.to_ascii_lowercase().contains(filter) {
+                continue;
+            }
+            let swatch = egui::RichText::new("●").color(egui::Color32::from_rgb(r, g, b));
+            if ui.button((swatch, format!("{hex} · {count}"))).clicked() {
+                self.set_rgb([r, g, b]);
+            }
+            matches += 1;
+            if matches % 3 == 0 {
+                ui.end_row();
+            }
+        }
+        if matches == 0 {
+            ui.weak("No matching colors");
+        }
     }
 }
 
 pub(super) const ELEMENT_CARD: usize = 3;
+pub(super) const HISTORY_CARD: usize = CARDS.len();
 
 pub(super) const CARDS: &[(&str, &[&str])] = &[
     (
@@ -414,7 +472,7 @@ mod tests {
                         ..Default::default()
                     },
                     |ui| {
-                        if let Some(rgb) = color_button(ui, title, initial) {
+                        if let Some(rgb) = color_button(ui, title, initial, &[]) {
                             committed = Some(rgb);
                         }
                     },
