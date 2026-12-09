@@ -40,6 +40,7 @@ pub struct Span {
     pub owner: ResidueKey,
     pub trace_only: bool,
     pub nucleic: bool,
+    pub helix_tube: bool,
 }
 
 #[derive(Default)]
@@ -236,6 +237,7 @@ impl Backbone {
                 "protein backbone exceeds {MAX_SPANS} spans at {samples} samples per Cα interval"
             ));
         }
+        let first_span = self.spans.len();
         for i in 0..edges {
             for step in 0..samples {
                 let owner = run[i + usize::from(step >= samples / 2)];
@@ -244,6 +246,7 @@ impl Backbone {
                     owner: owner.0.key(),
                     trace_only: owner.1.trace_only(),
                     nucleic: false,
+                    helix_tube: false,
                 });
             }
         }
@@ -251,9 +254,18 @@ impl Backbone {
             sampling: style.sampling,
             ..CartoonStyle::default()
         };
-        sample_run(&mut self.rings, run, mol, shapes, putty, baseline);
+        let spans = &mut self.spans[first_span..];
+        sample_run(&mut self.rings, spans, run, mol, shapes, putty, baseline);
         if style != baseline {
-            sample_run(&mut self.cartoon_rings, run, mol, shapes, putty, style);
+            sample_run(
+                &mut self.cartoon_rings,
+                spans,
+                run,
+                mol,
+                shapes,
+                putty,
+                style,
+            );
         }
         Ok(())
     }
@@ -261,6 +273,7 @@ impl Backbone {
 
 fn sample_run(
     rings: &mut Vec<Ring>,
+    spans: &mut [Span],
     run: &[(&Residue, Guide<'_>)],
     mol: &Molecule,
     shapes: &[Option<Annotation>],
@@ -276,12 +289,8 @@ fn sample_run(
             .zip(shape(j))
             .is_some_and(|(a, b)| a.segment == b.segment)
     };
-    let cylinder = style.helix_cylinder;
-    let helix_anchors = if cylinder.mode == HelixMode::Ribbon {
-        Vec::new()
-    } else {
-        helix_axes(run.len(), anchor, shape, cylinder.mode)
-    };
+    let mode = style.helix_cylinder.mode;
+    let helix_anchors = helix_axes(run.len(), anchor, shape, mode);
     let axis = |i: usize| helix_anchors.get(i).copied().flatten();
     let position = |i: usize| {
         if let Some(anchor) = axis(i) {
@@ -302,7 +311,7 @@ fn sample_run(
         anchor(i)
     };
     let helix_axis = |i| {
-        if cylinder.mode == HelixMode::Ribbon
+        if mode == HelixMode::Ribbon
             && style.round_helices
             && shape(i).is_some_and(|a| a.kind == SecondaryStructureKind::Helix)
         {
@@ -320,7 +329,11 @@ fn sample_run(
     };
     let section = |i| section_weights(shape(i), style);
     let mut previous_frame = None;
-    for i in 0..edges {
+    for (i, interval) in spans.chunks_exact_mut(usize::from(samples)).enumerate() {
+        let tube = axis(i).is_some() && axis(i + 1).is_some() && same_segment(i, i + 1);
+        for span in interval {
+            span.helix_tube = tube;
+        }
         let start = position(i);
         let end = position(i + 1);
         let putty_start = putty[index(run[i].0.key())];
@@ -348,6 +361,8 @@ fn sample_run(
             let right = round_helix_right(helix_directions, t, tangent, transported);
             let up = unit(cross(tangent, right)).unwrap_or_else(|| perpendicular(tangent));
             previous_frame = Some((tangent, right));
+            // A shared ring at an anchor remains thin for a connecting loop.
+            // The tube will use its own fixed radius at every ring.
             let radii = profile([shape(i), shape(i + 1)], arrows, t, style);
             rings.push(Ring {
                 center,
@@ -408,6 +423,9 @@ fn helix_axes(
     shape: impl Fn(usize) -> Option<Annotation>,
     mode: HelixMode,
 ) -> Vec<Option<HelixAnchor>> {
+    if mode == HelixMode::Ribbon {
+        return Vec::new();
+    }
     let mut axes = vec![None; count];
     let mut first = 0;
     while first < count {
@@ -486,7 +504,11 @@ fn fit_helix_axis(
                     centers[left],
                     scale(sub(centers[left + 1], centers[left]), t),
                 ),
-                direction: None,
+                direction: if i == 0 || i + 1 == count {
+                    unit(sub(centers[left + 1], centers[left]))
+                } else {
+                    None
+                },
             });
         }
     }
@@ -826,12 +848,13 @@ fn profile(
 ) -> [f32; 2] {
     let size = |shape: Option<Annotation>| -> [f32; 2] {
         match shape.map(|value| value.kind) {
-            Some(SecondaryStructureKind::Helix) => match style.helix_cylinder.mode {
-                HelixMode::Ribbon => [style.oval_length, style.oval_width],
-                HelixMode::Curved | HelixMode::Straight => [style.helix_cylinder.radius; 2],
-            },
+            Some(SecondaryStructureKind::Helix)
+                if style.helix_cylinder.mode == HelixMode::Ribbon =>
+            {
+                [style.oval_length, style.oval_width]
+            }
             Some(SecondaryStructureKind::Strand) => [style.rect_length, style.rect_width],
-            None => [style.loop_radius; 2],
+            _ => [style.loop_radius; 2],
         }
     };
     let [wa, ha] = size(a);

@@ -582,11 +582,44 @@ fn helix_cylinders_use_the_helix_axis_and_keep_residue_spans() {
         let perpendicular = cross(sub(ring.center, start), direction);
         dot(perpendicular, perpendicular)
     };
-    assert!(straight.cartoon_rings[helix.clone()].iter().all(|ring| {
-        distance_to_axis(ring) < 1e-9
-            && dot(direction, ring.right).abs() < 1e-5
-            && ring.radii.map(f32::to_bits) == [1.6_f32.to_bits(); 2]
-    }));
+    assert!(
+        straight.cartoon_rings[helix.clone()].iter().all(|ring| {
+            distance_to_axis(ring) < 1e-9 && dot(direction, ring.right).abs() < 1e-5
+        })
+    );
+    let first = *helix.start();
+    let end = *helix.end();
+    for (mode, backbone) in [
+        (HelixMode::Curved, &curved),
+        (HelixMode::Straight, &straight),
+    ] {
+        let mut style = crate::scene::Style {
+            cartoon: true,
+            ..Default::default()
+        };
+        let cartoon = &mut style.representation_styles.cartoon;
+        cartoon.helix_cylinder = HelixCylinder { mode, radius: 1.6 };
+        let loop_radius = cartoon.loop_radius;
+        let sweeps = crate::render_data::sweeps(backbone, &molecule, &style).unwrap();
+        let tube = &sweeps[first..end];
+        assert!(tube.iter().all(|sweep| {
+            sweep.hollow
+                && sweep
+                    .rings
+                    .iter()
+                    .all(|ring| ring.radii.map(f32::to_bits) == [1.6_f32.to_bits(); 2])
+        }));
+        assert_eq!(tube.first().unwrap().caps, 1);
+        assert_eq!(tube.last().unwrap().caps, 2);
+        assert!(tube[1..tube.len() - 1].iter().all(|sweep| sweep.caps == 0));
+        for (sweep, ring) in [(&sweeps[first - 1], 1), (&sweeps[end], 0)] {
+            assert!(!sweep.hollow);
+            assert_eq!(
+                sweep.rings[ring].radii.map(f32::to_bits),
+                [loop_radius.to_bits(); 2]
+            );
+        }
+    }
     assert!(
         curved.cartoon_rings[helix.clone()]
             .iter()

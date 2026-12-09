@@ -368,8 +368,47 @@ fn sweep_cap_index(triangle_vertex: u32) -> u32 {
     return select(index, (16u - index) % 16u, bottom);
 }
 
+fn hollow_sweep(sweep: Sweep, vertex: u32) -> TriangleFragment {
+    let fine = vertex >= 480u;
+    let sides = select(8u, 16u, fine);
+    let local = vertex - select(288u, 480u, fine);
+    let part = local / (6u * sides);
+    let side = (local / 6u) % sides;
+    let corner = local % 6u;
+    let across = corner == 1u || corner >= 4u;
+    let next = corner == 2u || corner == 3u || corner == 5u;
+    let rim = part >= 2u;
+    let end = select(across, part == 3u, rim);
+    let inner = select(part == 1u, across, rim);
+    let c = select(sweep.center_a, sweep.center_b, end);
+    let r = select(sweep.right_a, sweep.right_b, end).xyz;
+    let u = select(sweep.up_a, sweep.up_b, end).xyz;
+    let index = (side + u32(next)) % sides;
+    var uv = SWEEP_OCTAGON[index % 8u];
+    if fine {
+        uv = detailed_profile(index, 0.0, 0.0, true);
+    }
+    let radial = r * uv.x + u * uv.y;
+    let radius = c.w * select(1.0, 0.80, inner);
+    let normal = select(
+        radial * select(1.0, -1.0, inner),
+        cross(r, u) * select(-1.0, 1.0, end),
+        rim,
+    );
+    let color = select(sweep.color_a, sweep.color_b, end);
+    var fragment = triangle_vertex(c.xyz + radial * radius, normal, color.rgb, sweep.ids.x);
+    if rim && (sweep.ids.y & select(1u, 2u, end)) == 0u {
+        fragment.position = vec4f(2.0, 2.0, 0.0, 1.0);
+    }
+    fragment.opacity = color.a;
+    return fragment;
+}
+
 @vertex
 fn vs_sweep(sweep: Sweep, @builtin(vertex_index) vertex: u32) -> TriangleFragment {
+    if vertex >= 288u {
+        return hollow_sweep(sweep, vertex);
+    }
     let detailed = vertex >= 96u;
     let local = vertex - select(0u, 96u, detailed);
     let sides = select(8u, 16u, detailed);

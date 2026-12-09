@@ -98,6 +98,7 @@ pub struct Sweep {
     pub id: u32,
     pub caps: u32,
     pub fine_profile: bool,
+    pub hollow: bool,
 }
 
 pub fn surface_materials(molecule: &Molecule) -> Vec<[f32; 4]> {
@@ -236,14 +237,20 @@ pub fn sweeps(backbone: &Backbone, mol: &Molecule, style: &Style) -> Result<Vec<
         };
         let first = span.first_ring;
         let dash_owner = dash.then_some(span.owner);
-        let contiguous = previous == Some((first, kind, dash_owner));
-        let rings = sweep_rings(
+        let hollow = kind == Representation::Cartoon && clip.is_none() && span.helix_tube;
+        let contiguous = previous == Some((first, kind, dash_owner, hollow));
+        let mut rings = sweep_rings(
             backbone,
             span,
             kind,
             clip,
             style.representation_styles.cartoon.loop_radius,
         );
+        if hollow {
+            for ring in &mut rings {
+                ring.radii = [style.representation_styles.cartoon.helix_cylinder.radius; 2];
+            }
+        }
         let (color, id) = residue_sweep_material(backbone, mol, style, kind, span.owner)?;
         let mut colors = [color; 2];
         if contiguous && let Some(prior) = sweeps.last_mut() {
@@ -264,8 +271,9 @@ pub fn sweeps(backbone: &Backbone, mol: &Molecule, style: &Style) -> Result<Vec<
             id,
             caps: if contiguous { 2 } else { 3 },
             fine_profile: !span.nucleic && sampling.radial == BackboneRadialSegments::Sixteen,
+            hollow,
         });
-        previous = Some((first + 1, kind, dash_owner));
+        previous = Some((first + 1, kind, dash_owner, hollow));
     }
     for base in &backbone.bases {
         if visibility[representation::index(base.owner)].cartoon != CartoonDraw::Hidden {
@@ -279,6 +287,7 @@ pub fn sweeps(backbone: &Backbone, mol: &Molecule, style: &Style) -> Result<Vec<
                     id,
                     caps: 3,
                     fine_profile: false,
+                    hollow: false,
                 });
             }
         }

@@ -764,18 +764,21 @@ impl Renderer {
                 .chain(sweeps.iter().filter(|sweep| sweep.opacity < 1.0));
             let mut instances = Vec::with_capacity(sweeps.len());
             for sweep in ordered {
-                let detailed = custom_template || sweep.fine_profile;
+                let vertices = SweepInstance::vertices(
+                    sweep.hollow,
+                    sweep.fine_profile || (custom_template && !sweep.hollow),
+                );
                 let index = u32::try_from(instances.len()).map_err(|error| error.to_string())?;
                 if let Some(last) = self
                     .sweep_batches
                     .last_mut()
-                    .filter(|last| last.detailed == detailed)
+                    .filter(|last| last.vertices == vertices)
                 {
                     last.instances.end = index + 1;
                 } else {
                     self.sweep_batches.push(SweepBatch {
                         instances: index..index + 1,
-                        detailed,
+                        vertices,
                     });
                 }
                 instances.push(SweepInstance::new(sweep));
@@ -1679,7 +1682,7 @@ impl Renderer {
             let first = batch.instances.start.max(requested.start);
             let end = batch.instances.end.min(requested.end);
             if first < end {
-                pass.draw(SweepInstance::vertices(batch.detailed), first..end);
+                pass.draw(batch.vertices.clone(), first..end);
             }
         }
     }
@@ -1687,7 +1690,7 @@ impl Renderer {
 
 struct SweepBatch {
     instances: Range<u32>,
-    detailed: bool,
+    vertices: Range<u32>,
 }
 
 const SURFACE_MIN_MATERIAL_BYTES: u64 =
@@ -2486,9 +2489,14 @@ impl SweepInstance {
         6 => Float32x4, 7 => Float32x4, 8 => Uint32x4
     ];
 
-    fn vertices(detailed: bool) -> std::ops::Range<u32> {
-        // The detailed path uses 16 quads and tiled caps for concave profiles.
-        if detailed { 96..288 } else { 0..96 }
+    fn vertices(hollow: bool, detailed: bool) -> Range<u32> {
+        // Hollow sections have two side walls and up to two annular rims.
+        match (hollow, detailed) {
+            (false, false) => 0..96,
+            (false, true) => 96..288,
+            (true, false) => 288..480,
+            (true, true) => 480..864,
+        }
     }
 
     fn new(sweep: &Sweep) -> Self {

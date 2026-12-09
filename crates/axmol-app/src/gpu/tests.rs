@@ -594,6 +594,7 @@ fn connected_backbone_spans_interpolate_colors_and_keep_pick_owners() {
                 owner,
                 trace_only: false,
                 nucleic: false,
+                helix_tube: false,
             })
             .collect(),
         anchors,
@@ -886,6 +887,7 @@ fn swept_triangles_and_atom_solids_share_depth_and_pick_ids() {
                     id: 2,
                     caps: 3,
                     fine_profile: false,
+                    hollow: false,
                 }],
             )
             .unwrap();
@@ -1066,6 +1068,7 @@ fn cartoon_dashes_draw_and_pick_separately() {
             owner: owners[i / 4],
             trace_only: false,
             nucleic: false,
+            helix_tube: false,
         })
         .collect();
     let style = Style {
@@ -1153,6 +1156,7 @@ fn dumbbell_end_cap_keeps_the_waist_clear() {
                 id: 7,
                 caps: 2,
                 fine_profile: false,
+                hollow: false,
             }],
         )
         .unwrap();
@@ -1177,6 +1181,81 @@ fn dumbbell_end_cap_keeps_the_waist_clear() {
         assert_eq!(id_at(x, y), Some(6));
     }
     assert_eq!(id_at(0.0, 0.6), None);
+}
+
+#[test]
+#[ignore = "requires a native wgpu adapter"]
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "projected test points are inside the target"
+)]
+fn hollow_helix_rim_and_inner_wall_are_pickable_through_an_open_end() {
+    use crate::{representation::Ring, scene::ProjectionMode};
+
+    let (adapter, device, queue) = device();
+    eprintln!("{:?}", adapter.get_info());
+    let mut renderer = Renderer::new(&adapter, &device).unwrap();
+    let mut targets = Targets::new(&device, [256, 256]).unwrap();
+    let mut camera = Camera {
+        projection: ProjectionMode::Orthographic,
+        distance: 15.0,
+        ..Camera::default()
+    };
+    let style = Style::default();
+    let ring = |z| Ring {
+        center: [0.0, 0.0, z],
+        right: [1.0, 0.0, 0.0],
+        up: [0.0, 1.0, 0.0],
+        radii: [1.5; 2],
+        ..Ring::default()
+    };
+    for (fine_profile, opacity) in [(false, 1.0), (true, 1.0), (true, 0.5)] {
+        renderer
+            .upload_sweeps(
+                &device,
+                &queue,
+                &[Sweep {
+                    rings: [ring(-2.0), ring(2.0)],
+                    colors: [[0.8, 0.3, 0.2]; 2],
+                    opacity,
+                    id: 7,
+                    caps: 3,
+                    fine_profile,
+                    hollow: true,
+                }],
+            )
+            .unwrap();
+        for (angle, expected) in [(0.0, None), (0.45, Some(6))] {
+            camera.set_angles(angle, 0.0);
+            renderer
+                .prepare_frame(&queue, &targets, &camera, [0.0; 3], &style, None)
+                .unwrap();
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            renderer.encode(&device, &mut encoder, &mut targets, &style, None);
+            queue.submit([encoder.finish()]);
+            let pick_at = |x, y, z| {
+                let point = camera.project([x, y, z], [0.0; 3], 256.0, 256.0).unwrap();
+                assert!(
+                    [point.x, point.y]
+                        .into_iter()
+                        .all(|n| (0.0..256.0).contains(&n))
+                );
+                let pick = targets.request_pick(&device, &queue, [point.x as u32, point.y as u32]);
+                wait(&device);
+                pick.try_get().unwrap().unwrap()
+            };
+            // Along the axis, the center is clear. At an angle the same ray hits the inner wall.
+            assert_eq!(pick_at(0.0, 0.0, 2.0), expected);
+            assert_eq!(
+                pick_at(0.0, 1.35, 2.0),
+                Some(6),
+                "radial detail {fine_profile}, opacity {opacity}, angle {angle}"
+            );
+            assert_eq!(pick_at(0.0, 1.7, 2.0), None);
+        }
+    }
 }
 
 #[test]
@@ -1392,6 +1471,7 @@ fn transparent_molecular_geometry_exports_alpha_and_preserves_pick_ids() {
             id: 3,
             caps: 3,
             fine_profile: false,
+            hollow: false,
         };
         renderer.upload(&device, &queue, &primitives).unwrap();
         let sweeps = if slot == 2 {

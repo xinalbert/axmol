@@ -226,6 +226,7 @@ fn append_run(
                     owner: run[i + usize::from(step >= SAMPLES / 2)].0.key(),
                     trace_only: false,
                     nucleic: true,
+                    helix_tube: false,
                 });
             }
             backbone.rings.push(Ring {
