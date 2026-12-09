@@ -1075,6 +1075,79 @@ fn invalid_named_measurements_leave_the_active_session_intact() {
 }
 
 #[test]
+fn water_dot_style_round_trips_per_object_and_can_be_reset() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("water.axmol");
+    let gro = include_str!("../../../axmol-io/tests/fixtures/water-topology.gro");
+    let mut viewer = app();
+    viewer.load_text(gro, ImportFormat::Gro, "water.gro");
+    for command in [
+        "set water_dot_radius, 0.35",
+        "set water_dot_color, cyan",
+        "set water_dot_transparency, 1",
+    ] {
+        viewer.run_command(command);
+    }
+    let dots = viewer.style.water_dot_style;
+    assert_eq!(dots.radius, 0.35);
+    assert_eq!(dots.material.color, crate::named_color("cyan"));
+    assert_eq!(dots.material.transparency, 1.0);
+    viewer.run_command("undo");
+    assert_eq!(viewer.style.water_dot_style.material.transparency, 0.0);
+    viewer.run_command("redo");
+    assert_eq!(viewer.style.water_dot_style, dots);
+    viewer.run_command("set water_dot_radius, -0.2");
+    assert_eq!(viewer.style.water_dot_style, dots);
+
+    viewer.save_session(&path, false).unwrap();
+    let source = payload(&path);
+    assert_eq!(source["schema_minor"], 41);
+    assert_eq!(
+        source["required_features"],
+        json!(["water_dot_style", "gro_records", "water_dots"])
+    );
+
+    viewer
+        .append_result(
+            axmol_io::import_text(ImportFormat::Gro, gro).unwrap(),
+            "other.gro".into(),
+        )
+        .unwrap();
+    viewer.save_session(&path, false).unwrap();
+    let scene = payload(&path);
+    assert_eq!(scene["schema_minor"], 41);
+    assert_eq!(
+        scene["required_features"],
+        json!(["object_tree", "water_dot_style"])
+    );
+    let mut reopened = app();
+    reopened.open_session(&path).unwrap();
+    let styles = |app: &AxmolApp| {
+        app.displayed_objects()
+            .map(|(file, view)| (file.name.clone(), view.style.water_dot_style))
+            .collect::<BTreeMap<_, _>>()
+    };
+    assert_eq!(styles(&reopened), styles(&viewer));
+    assert_eq!(styles(&reopened)["water.gro"], dots);
+    assert_eq!(styles(&reopened)["other.gro"], WaterDotStyle::default());
+
+    let mut invalid = source;
+    invalid["view"]["style"]["water_dot_style"]["radius"] = json!(0.0);
+    container::write(&path, &invalid).unwrap();
+    assert!(reopened.open_session(&path).is_err());
+    assert_eq!(styles(&reopened)["water.gro"], dots);
+
+    for name in [
+        "water_dot_radius",
+        "water_dot_color",
+        "water_dot_transparency",
+    ] {
+        reopened.run_command(&format!("unset {name}, \"water.gro\""));
+    }
+    assert_eq!(styles(&reopened)["water.gro"], WaterDotStyle::default());
+}
+
+#[test]
 fn gro_session_uses_schema_1_2_and_restores_the_snapshot() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("snapshot.axmol");

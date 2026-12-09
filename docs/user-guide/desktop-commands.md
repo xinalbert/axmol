@@ -666,6 +666,14 @@ XTC 保存坐标、时间、模拟步号和晶胞，绑定需要与轨迹原子�
 
 载入结构时，有 cartoon 的聚合物默认显示 cartoon，小分子和配体默认显示 sticks，水在氧原子位置显示一个半径 0.20 Å 的红点。使用 `hide water_dots`、`show water_dots` 或 **Representation → Water Dots** 切换水点。
 
+在 **Representation → Show Representation Settings → Water Dots** 可调活动对象的水点半径、颜色和透明度。半径范围 0.02–2.0 Å。**Use atom colors** 恢复继承的原子颜色。中间透明度使用 GPU 透明合成。设置支持撤销和会话重开。
+
+```text
+set water_dot_radius, 0.35, active
+set water_dot_color, #3CBEC8, active
+set water_dot_transparency, 0.4, active
+```
+
 ### 导出轨迹视频和相机关键帧
 
 在播放控件下方点击 **Export video…**，也可在控制台输入 `export_video` 打开面板。填写 MP4 路径、源帧起止、步长、输出尺寸和 FPS。默认导出全部帧、1920 × 1080、30 FPS。宽和高取偶数，FPS 可填 `29.97` 或 `30000/1001`。面板的 **FFmpeg** 输入框留空时从 PATH 查找，也可指定支持 `libx264` 的本机 FFmpeg 可执行文件。

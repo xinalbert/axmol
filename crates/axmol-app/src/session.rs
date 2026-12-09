@@ -29,6 +29,7 @@ use crate::{
     scene::{
         BackboneSampling, BondAppearance, BondDisplay, Camera, CartoonArrows, CartoonStyle,
         Molecule, ProjectionMode, Representation, RepresentationStyles, Style, SurfaceField,
+        WaterDotStyle,
     },
     selection::SelStore,
     surface::{SurfaceDrawMode, SurfaceKind},
@@ -58,7 +59,8 @@ const SELECTION_LIGHTING_MINOR: u16 = 37;
 const STICK_COLORS_MINOR: u16 = 38;
 const LARGE_SURFACE_FIELDS_MINOR: u16 = 39;
 const LAYERED_COLORS_MINOR: u16 = 40;
-const SOURCE_SCHEMA_MINOR: u16 = LAYERED_COLORS_MINOR;
+const WATER_DOT_STYLE_MINOR: u16 = 41;
+const SOURCE_SCHEMA_MINOR: u16 = WATER_DOT_STYLE_MINOR;
 const PROPERTY_COLORS: &str = "property_colors";
 const SURFACE_FIELDS: &str = "surface_fields";
 const SELECTION_LIGHTING: &str = "selection_lighting";
@@ -100,6 +102,7 @@ const ORTHOGRAPHIC_CAMERA: &str = "orthographic_camera";
 const XYZ_RECORDS: &str = "xyz_records";
 const SURFACE_COLOR_OVERRIDES: &str = "surface_color_overrides";
 const WATER_DOTS: &str = "water_dots";
+const WATER_DOT_STYLE: &str = "water_dot_style";
 const GRO_TOPOLOGY_RECORDS: &str = "gro_topology_records";
 const PDB_VARIANT_RECORDS: &str = "pdb_variant_records";
 const CRYSTAL_CIF_RECORDS: &str = "crystal_cif_records";
@@ -276,6 +279,13 @@ impl Version {
                 LAYERED_COLORS,
                 LAYERED_COLORS_MINOR,
             ),
+            (
+                sources
+                    .iter()
+                    .any(|source| !source.state.view.style.water_dot_style.is_default()),
+                WATER_DOT_STYLE,
+                WATER_DOT_STYLE_MINOR,
+            ),
         ] {
             if enabled {
                 required_features.push(feature.into());
@@ -302,6 +312,11 @@ impl Version {
                         .is_some_and(axmol_io::XtcSource::is_indexed)
             });
         let features = [
+            (
+                !view.style.water_dot_style.is_default(),
+                WATER_DOT_STYLE_MINOR,
+                WATER_DOT_STYLE,
+            ),
             (
                 view.has_layered_colors(),
                 LAYERED_COLORS_MINOR,
@@ -548,6 +563,11 @@ impl Version {
         let cartoon = style.representation_styles.cartoon;
         for (feature, minor, is_default) in [
             (
+                WATER_DOT_STYLE,
+                WATER_DOT_STYLE_MINOR,
+                style.water_dot_style.is_default(),
+            ),
+            (
                 REPRESENTATION_STYLES,
                 REPRESENTATION_STYLES_MINOR,
                 style.representation_styles.is_default(),
@@ -621,6 +641,7 @@ impl Version {
                 STICK_COLORS => STICK_COLORS_MINOR,
                 LARGE_SURFACE_FIELDS => LARGE_SURFACE_FIELDS_MINOR,
                 LAYERED_COLORS => LAYERED_COLORS_MINOR,
+                WATER_DOT_STYLE => WATER_DOT_STYLE_MINOR,
                 ORTHOGRAPHIC_CAMERA | XYZ_RECORDS => 4,
                 SURFACE_COLOR_OVERRIDES => 5,
                 WATER_DOTS => 7,
@@ -1094,6 +1115,8 @@ struct StyleRow {
     surface: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     water_dots: bool,
+    #[serde(default, skip_serializing_if = "WaterDotStyle::is_default")]
+    water_dot_style: WaterDotStyle,
     #[serde(with = "SurfaceKindRow")]
     surface_kind: SurfaceKind,
     #[serde(with = "SurfaceDrawModeRow")]
@@ -1256,7 +1279,8 @@ fn validate_style(style: &Style) -> Result<(), String> {
     {
         return Err("invalid session bond appearance".into());
     }
-    if !RepresentationStyles::STICK_BALL_RATIO.contains(&rep.stick_ball_ratio)
+    if !WaterDotStyle::RADIUS.contains(&style.water_dot_style.radius)
+        || !RepresentationStyles::STICK_BALL_RATIO.contains(&rep.stick_ball_ratio)
         || !BackboneSampling::valid_longitudinal(rep.cartoon.sampling.longitudinal)
         || !rep.cartoon.putty.valid()
         || !CartoonArrows::WIDTH.contains(&rep.cartoon.arrowheads.width)
@@ -1275,6 +1299,7 @@ fn validate_style(style: &Style) -> Result<(), String> {
             rep.cartoon_material,
             rep.stick_material,
             rep.sphere_material,
+            style.water_dot_style.material,
         ]
         .into_iter()
         .any(|m| {

@@ -82,7 +82,7 @@ use crate::{
         AromaticStyle, BackboneRadialSegments, BackboneSampling, BondAppearance, BondDisplay,
         BondValence, Camera, CartoonArrows, CartoonStyle, HelixMode, HelixProfile, LineValenceMode,
         Molecule, ProjectionMode, PuttyStyle, Representation, RepresentationMaterial,
-        RepresentationStyles, Style,
+        RepresentationStyles, Style, WaterDotStyle,
     },
     surface::{GAUSSIAN_ISO_RANGE, GAUSSIAN_SCALE_RANGE, SurfaceDrawMode, SurfaceKind},
     view_edit::{History, ViewEdit},
@@ -2191,8 +2191,27 @@ impl AxmolApp {
                     "sphere_transparency",
                 );
             });
+            ui.collapsing("Water Dots", |ui| self.water_dot_controls(ui));
         });
         ui.collapsing("Surface", |ui| self.surface_type_control(ui));
+    }
+
+    fn water_dot_controls(&mut self, ui: &mut egui::Ui) {
+        let dots = self.style.water_dot_style;
+        self.setting_slider(
+            ui,
+            "water_dot_radius",
+            dots.radius,
+            WaterDotStyle::RADIUS,
+            "Water dot radius (Å)",
+            true,
+        );
+        self.representation_material_controls(
+            ui,
+            dots.material,
+            "water_dot_color",
+            "water_dot_transparency",
+        );
     }
 
     fn bond_order_controls(&mut self, ui: &mut egui::Ui) {

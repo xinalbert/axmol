@@ -17,7 +17,7 @@ use crate::{
     scene::{
         AromaticStyle, BackboneRadialSegments, BackboneSampling, BondAppearance, BondDisplay,
         BondValence, Camera, CartoonArrows, HelixMode, HelixProfile, LineValenceMode,
-        ProjectionMode, PuttyStyle, Style,
+        ProjectionMode, PuttyStyle, Style, WaterDotStyle,
     },
     surface::{GAUSSIAN_ISO_RANGE, GAUSSIAN_SCALE_RANGE},
 };
@@ -96,12 +96,12 @@ macro_rules! toggle {
 }
 
 macro_rules! material_color {
-    ($name:literal, $material:ident, $description:literal, $example:literal) => {
+    ($name:literal, $($material:ident).+, $description:literal, $example:literal) => {
         Setting {
             name: $name,
             property: Property::MaterialColor {
-                read: |style| style.representation_styles.$material.color,
-                write: |style, value| style.representation_styles.$material.color = value,
+                read: |style| style.$($material).+.color,
+                write: |style, value| style.$($material).+.color = value,
             },
             description: $description,
             example: $example,
@@ -355,7 +355,7 @@ pub(super) static SETTINGS: &[Setting] = &[
     },
     material_color!(
         "stick_color",
-        stick_material,
+        representation_styles.stick_material,
         "Object-wide stick color. Use auto for inherited atom colors. Use color_sticks for per-atom overrides.",
         "set stick_color, cyan"
     ),
@@ -368,7 +368,7 @@ pub(super) static SETTINGS: &[Setting] = &[
     ),
     material_color!(
         "sphere_color",
-        sphere_material,
+        representation_styles.sphere_material,
         "Uniform sphere color. Use auto for the existing atom or residue color.",
         "set sphere_color, cyan"
     ),
@@ -381,9 +381,29 @@ pub(super) static SETTINGS: &[Setting] = &[
     ),
     material_color!(
         "cartoon_color",
-        cartoon_material,
+        representation_styles.cartoon_material,
         "Uniform cartoon color. Use auto for the existing atom or residue color.",
         "set cartoon_color, cyan"
+    ),
+    number!(
+        "water_dot_radius",
+        water_dot_style.radius,
+        WaterDotStyle::RADIUS,
+        "Water dot radius in Å. The default is 0.20 Å.",
+        "set water_dot_radius, 0.35"
+    ),
+    material_color!(
+        "water_dot_color",
+        water_dot_style.material,
+        "Uniform water dot color. Use auto to inherit atom colors.",
+        "set water_dot_color, cyan"
+    ),
+    number!(
+        "water_dot_transparency",
+        water_dot_style.material.transparency,
+        0.0..=1.0,
+        "Water dot transparency, from opaque (0) to invisible (1).",
+        "set water_dot_transparency, 0.4"
     ),
     number!(
         "cartoon_transparency",
@@ -654,6 +674,7 @@ impl Setting {
         ) || self.affects_cartoon_geometry()
             || self.name.starts_with("stick_ball")
             || self.name == "cartoon_radial_segments"
+            || self.name == "water_dot_radius"
             || self.is_representation_transparency()
     }
 
@@ -668,7 +689,10 @@ impl Setting {
     fn is_representation_transparency(&self) -> bool {
         matches!(
             self.name,
-            "stick_transparency" | "sphere_transparency" | "cartoon_transparency"
+            "stick_transparency"
+                | "sphere_transparency"
+                | "cartoon_transparency"
+                | "water_dot_transparency"
         )
     }
 
@@ -1244,6 +1268,7 @@ impl<'a> SettingCommand<'a> {
             "line_color" => Some(crate::Representation::Lines),
             "sphere_color" => Some(crate::Representation::Spheres),
             "cartoon_color" => Some(crate::Representation::Cartoon),
+            "water_dot_color" => Some(crate::Representation::WaterDots),
             _ => None,
         };
         if let Some(kind) = representation {

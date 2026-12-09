@@ -908,6 +908,32 @@ impl RepresentationMaterial {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "desktop", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "desktop", serde(deny_unknown_fields))]
+pub struct WaterDotStyle {
+    pub radius: f32,
+    pub material: RepresentationMaterial,
+}
+
+impl WaterDotStyle {
+    pub const RADIUS: std::ops::RangeInclusive<f32> = 0.02..=2.0;
+
+    #[cfg(feature = "desktop")]
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl Default for WaterDotStyle {
+    fn default() -> Self {
+        Self {
+            radius: 0.20,
+            material: RepresentationMaterial::default(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "desktop", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "desktop", serde(rename_all = "snake_case"))]
@@ -1188,6 +1214,7 @@ pub struct Style {
     pub putty: bool,
     pub surface: bool,
     pub water_dots: bool,
+    pub water_dot_style: WaterDotStyle,
     pub surface_kind: SurfaceKind,
     pub surface_draw_mode: SurfaceDrawMode,
     pub surface_spacing: f32,
@@ -1227,6 +1254,7 @@ impl Style {
             Representation::Spheres => self.representation_styles.sphere_material.color,
             Representation::Lines => self.bond_appearance.line_color,
             Representation::Cartoon => self.representation_styles.cartoon_material.color,
+            Representation::WaterDots => self.water_dot_style.material.color,
             _ => None,
         }
     }
@@ -1286,6 +1314,7 @@ impl Default for Style {
             putty: false,
             surface: false,
             water_dots: false,
+            water_dot_style: WaterDotStyle::default(),
             surface_kind: SurfaceKind::Ses,
             surface_draw_mode: SurfaceDrawMode::Solid,
             surface_spacing: 0.5,

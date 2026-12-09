@@ -24,7 +24,7 @@
 | [PyMOL `.pse`](https://github.com/schrodinger/pymol-open-source/blob/46530027e68dcda561c2126c8e65be8e3102ccc5/modules/pymol/exporting.py) 与 Mol* `.molj` / `.molx` | 各自应用的原生状态格式。PyMOL 提供 `pse_export_version` 处理旧版写出。Mol* 文档区分状态快照与包含资源的 ZIP 会话。 | 参考显式版本转换和自包含资源设计。原生会话的编辑状态和版本迁移以 `.axmol` 规格为准。[Mol* 查看器文档](https://molstar.org/viewer-docs/common-actions/) · [Mol* 会话文件格式](https://molstar.org/me-docs/fileformat/) |
 | [ChimeraX `.cxs`](https://chimerax.readthedocs.io/en/latest/modules/core/session.html) | ChimeraX 原生会话，应用对象分别实现快照与恢复接口 | 参考各类状态对象的保存和恢复边界。 |
 
-`.axmol` 1.0 至 1.40 已接入桌面和控制台。MolViewSpec 场景交换待实施。 [来源记录](source-tracking.md#session-format-sources)
+`.axmol` 1.0 至 1.41 已接入桌面和控制台。MolViewSpec 场景交换待实施。 [来源记录](source-tracking.md#session-format-sources)
 
 ## 文件封装
 
@@ -118,6 +118,8 @@ JSON 根文档包含 `schema_major`、`schema_minor`、`required_features`、结
 当单个对象的 Coulombic 电荷表或局部 SASA 面积表超过 8,192 项时，写出 1.39，声明 `large_surface_fields`。字段结构和原子 ID 对应规则延续 1.35 和 1.36。 [Schema 1.39](session-1.39.schema.json)
 
 当对象使用多个表面渐变，或需要保存普通颜色与表示材质的覆盖顺序时，写出 1.40 并声明 `layered_colors`。局部表面场使用互不重叠的原子 ID 掩码。旧会话按原定义恢复。 [Schema 1.40](session-1.40.schema.json)
+
+对象调整水点半径、颜色或透明度时写出 1.41，声明 `water_dot_style`。样式保存在该来源的 `view.style.water_dot_style`。缺省使用 0.20 Å 的半径、不透明材质和原子颜色，默认样式沿用原有会话版本。 [Schema 1.41](session-1.41.schema.json)
 
 至少一个对象节点具有自定义标签样式时，场景使用 1.16 或更高版本，声明 `object_tree`、`label_style`，有场景测量时再声明 `scene_measurements`。`label_style` 保存字体族 `font`，字号 `size`，文字色 `color`，引线开关 `leader`、颜色 `leader_color`、宽度 `leader_width`，以及视口偏移 `offset`。字号、线宽和偏移以逻辑点计，颜色是 0–1 的线性 RGB。`size: null` 使用对象名称 12 点和分子标签 11 点的默认字号。缺少 `label_style` 时使用原有的白色无衬线文字。 [Schema 1.16](session-1.16.schema.json)
 

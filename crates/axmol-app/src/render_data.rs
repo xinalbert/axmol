@@ -507,11 +507,12 @@ fn append_atom_spheres(
     let rep = style.representation_styles;
     let stick_opacity = rep.stick_material.opacity();
     let sphere_opacity = rep.sphere_material.opacity();
+    let water = style.water_dot_style;
+    let water_opacity = water.material.opacity();
     for (slot, atom) in mol.atoms.iter().enumerate() {
         if !mol.visible[slot] || !atom.present {
             continue;
         }
-        let color = atom_color(mol, slot, style, Representation::WaterDots);
         let stick_ball_radius = stick_radius
             * if rep.stick_ball {
                 rep.stick_ball_ratio
@@ -563,10 +564,16 @@ fn append_atom_spheres(
                 1.0,
                 draw_sphere(stick_radius, line_color, 1.0),
             ))
-        } else if atom.is_water_oxygen()
+        } else if water_opacity > 0.0
+            && atom.is_water_oxygen()
             && mol.representation_at(style, Representation::WaterDots, slot)
         {
-            Some((0.20, 1.0, draw_sphere(0.20, color, 1.0)))
+            let color = atom_color(mol, slot, style, Representation::WaterDots);
+            Some((
+                water.radius,
+                water_opacity,
+                draw_sphere(water.radius, color, water_opacity),
+            ))
         } else {
             None
         };
@@ -1080,10 +1087,9 @@ impl RenderObject<'_> {
             {
                 continue;
             }
-            let color = atom_color(mol, slot, style, Representation::WaterDots);
             let (color, opacity) = if shows(Representation::Ribbon) || shows(Representation::Putty)
             {
-                (color, 1.0)
+                (atom_color(mol, slot, style, Representation::Ribbon), 1.0)
             } else if shows(Representation::Cartoon) && cartoon.opacity() > 0.0 {
                 (
                     atom_color(mol, slot, style, Representation::Cartoon),
