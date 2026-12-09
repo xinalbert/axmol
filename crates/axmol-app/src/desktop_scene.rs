@@ -126,6 +126,62 @@ pub(super) struct ObjectPick {
 }
 
 impl AxmolApp {
+    pub(super) fn create_object(&mut self, name: &str, selection: &str) -> Result<(), String> {
+        axmol_app::commands::validate_selection_name(name).map_err(|error| error.to_string())?;
+        if matches!(
+            name.to_ascii_lowercase().as_str(),
+            "active" | "everything" | "selections"
+        ) {
+            return Err(format!("scene name {name:?} is reserved"));
+        }
+        if self
+            .object_tree
+            .nodes()
+            .iter()
+            .any(|node| node.name.eq_ignore_ascii_case(name))
+            || self.named_selection_masks(name).is_some()
+            || self
+                .document
+                .objects()
+                .iter()
+                .any(|object| object.name().eq_ignore_ascii_case(name))
+        {
+            return Err(format!("scene name {name:?} is already in use"));
+        }
+        let scopes = self.selection_scopes(selection, true)?;
+        let mut matches = self.displayed_objects().filter_map(|(file, _)| {
+            let mask = scopes.get(&file.node)?;
+            mask.contains(&true).then_some((file, mask))
+        });
+        let (file, mask) = matches
+            .next()
+            .ok_or_else(|| format!("selection matches no atoms: {selection}"))?;
+        if matches.next().is_some() {
+            return Err(
+                "create requires atoms from one object; narrow the selection with object NAME"
+                    .into(),
+            );
+        }
+        let (record, frame) = file.active.ok_or("object has no active record")?;
+        let result = file.result.extract_frame(record, frame, mask, name)?;
+        drop(matches);
+        let atoms = result.structures()[0].topology().atom_count();
+        let before = self.object_change_snapshot();
+        let mut camera = self.cam.clone();
+        if let Some(molecule) = &self.mol {
+            camera.target.get_or_insert(molecule.center);
+        }
+        self.append_result(result, name.to_owned())?;
+        self.cam = camera;
+        self.sequence_panel.show_structure();
+        self.record_object_creation(before);
+        self.say(format!(
+            "created {name}: {atoms} atoms from frame {}",
+            frame + 1
+        ));
+        Ok(())
+    }
+
     pub(super) fn append_result(
         &mut self,
         result: ImportResult,

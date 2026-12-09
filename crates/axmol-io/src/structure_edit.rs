@@ -8,7 +8,10 @@ use axmol_core::{
     ResidueSpec, Topology, TopologyBuilder,
 };
 
-use crate::{BondAnnotation, CifLabels, CoordinateRecord, ImportFormat, ImportedStructure};
+use crate::{
+    BondAnnotation, CifLabels, CoordinateRecord, ImportFormat, ImportProvenance, ImportResult,
+    ImportedStructure,
+};
 
 /// An atom to add with explicit Cartesian coordinates in Å.
 #[derive(Debug, Clone, Copy)]
@@ -65,6 +68,46 @@ pub struct EditedRecord {
     pub previous_slots: Vec<Option<usize>>,
 }
 
+impl ImportResult {
+    /// Copies the selected atoms of one displayed frame into a standalone record.
+    ///
+    /// # Errors
+    ///
+    /// Rejects invalid records, frames, or atom masks, and PDBQT torsion trees.
+    pub fn extract_frame(
+        &self,
+        record: usize,
+        frame: usize,
+        mask: &[bool],
+        name: &str,
+    ) -> Result<Self, String> {
+        let source = self.structures().get(record).ok_or("unknown record")?;
+        if source.provenance().format() == ImportFormat::Pdbqt {
+            return Err("creating an object from PDBQT would invalidate its torsion tree".into());
+        }
+        let atoms = source.topology().atoms();
+        if mask.len() != atoms.len() {
+            return Err("selection does not match the source topology".into());
+        }
+        let data = source.load_frame(frame).map_err(error_text)?;
+        if !data.present_positions().any(|(slot, _)| mask[slot.get()]) {
+            return Err("selection has no coordinates in the displayed frame".into());
+        }
+        let excluded = atoms
+            .iter()
+            .zip(mask)
+            .filter_map(|(atom, &keep)| (!keep).then_some(atom.key()))
+            .collect();
+        let mut structure = source
+            .rebuild_record(frame, RecordEdit::DeleteAtoms(&excluded), None, Some(&data))?
+            .structure;
+        if let Some(metadata) = &mut structure.record {
+            name.clone_into(&mut metadata.name);
+        }
+        Ok(Self::new(vec![structure], Vec::new()))
+    }
+}
+
 impl ImportedStructure {
     /// Applies an explicit edit without mutating the source record.
     ///
@@ -72,8 +115,18 @@ impl ImportedStructure {
     ///
     /// Rejects invalid targets, empty structures, and edits that cannot preserve source data.
     pub fn edited(&self, frame: usize, edit: RecordEdit<'_>) -> Result<EditedRecord, String> {
-        let old = self.topology();
         let added_atom = self.validate_edit(frame, edit)?;
+        self.rebuild_record(frame, edit, added_atom, None)
+    }
+
+    fn rebuild_record(
+        &self,
+        frame: usize,
+        edit: RecordEdit<'_>,
+        added_atom: Option<NewAtom<'_>>,
+        snapshot: Option<&CoordinateFrame>,
+    ) -> Result<EditedRecord, String> {
+        let old = self.topology();
         let mut builder = TopologyBuilder::new();
         let chains = copy_chains(old, &mut builder)?;
         let (residues, target) = rebuild_residues(old, &mut builder, &chains, edit)?;
@@ -88,25 +141,52 @@ impl ImportedStructure {
             } => old.atom_index(atom).map(|index| (index.get(), position)),
             _ => None,
         };
-        let frames = self
-            .frames
-            .iter()
-            .enumerate()
-            .map(|(index, data)| {
-                remap_frame(
+        let (frames, provenance) = if let Some(data) = snapshot {
+            (
+                vec![remap_frame(
                     data,
                     &topology,
                     old,
                     &previous_slots,
-                    added_atom,
-                    if index == frame { moved } else { None },
-                )
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut structure = ImportedStructure::new(topology, frames, self.provenance.clone());
+                    None,
+                    None,
+                )?],
+                ImportProvenance::new(self.provenance.format(), vec![None]),
+            )
+        } else {
+            let frames = self
+                .frames
+                .iter()
+                .enumerate()
+                .map(|(index, data)| {
+                    remap_frame(
+                        data,
+                        &topology,
+                        old,
+                        &previous_slots,
+                        added_atom,
+                        if index == frame { moved } else { None },
+                    )
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            (frames, self.provenance.clone())
+        };
+        let mut structure = ImportedStructure::new(topology, frames, provenance);
         self.copy_bond_inference(&mut structure, &previous_slots, edit);
-        self.copy_residue_annotations(&mut structure, &residues, moved.is_some());
+        self.copy_residue_annotations(
+            &mut structure,
+            &residues,
+            moved.is_some(),
+            snapshot.map(|_| frame),
+        );
         self.copy_atom_annotations(&mut structure, &previous_slots, &bond_slots, edit)?;
+        if snapshot.is_some() {
+            structure.bond_inference_override = Some(self.infers_missing_bonds());
+            return Ok(EditedRecord {
+                structure,
+                previous_slots,
+            });
+        }
         if let Some(source) = &self.trajectory_source {
             structure.trajectory_source = Some(if source.is_indexed() {
                 source.project_atoms(self, structure.shared_topology(), &previous_slots)?
@@ -268,9 +348,13 @@ impl ImportedStructure {
         structure: &mut ImportedStructure,
         residues: &HashMap<ResidueKey, ResidueKey>,
         moved: bool,
+        snapshot_frame: Option<usize>,
     ) {
-        structure.chain_terminations = self
-            .chain_terminations
+        let terminations = snapshot_frame.map(|frame| self.chain_terminations(frame).to_vec());
+        let terminations = terminations
+            .as_ref()
+            .map_or(self.chain_terminations.as_slice(), std::slice::from_ref);
+        structure.chain_terminations = terminations
             .iter()
             .map(|stops| {
                 stops

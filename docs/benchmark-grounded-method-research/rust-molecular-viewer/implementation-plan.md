@@ -113,6 +113,8 @@ M2 的 `SET1` 用同一设置表处理桌面 `set`、`get`、`unset`、帮助和
 
 #### 对象级表示参数
 
+桌面 `create NAME, SELECTION` 从单个源对象的显示帧生成独立对象，保留选中原子的链和内部连接。Surface 按对象准备原子和提交网格，同对象中的多条链可以形成连续 SES。命名选区通过 `select` 保存原子身份。Apple M4 Metal 离屏验证同对象的 SES 接缝与拆分后的间隙、对象拾取。 [独立对象的 Surface](../../user-guide/desktop-commands.md#独立对象的-surface)
+
 Sticks 可按原子覆盖键端和球头颜色。**C → Sticks** 支持 CPK 和自定义颜色，优先级高于对象的统一棒色。会话 1.38 按稳定原子 ID 保存覆盖。Apple M4 Metal 对照 C–O 键，氧端单独变色，碳端与重开后的结果逐像素复现。 [桌面命令](../../user-guide/desktop-commands.md#cartoonsticks-与-spheres-参数)
 
 选区光照支持同一结构内的蛋白与配体分别设置 `ambient`、`direct`、`reflect`、`specular` 和 `shininess`。参数随原子保存并逐项继承视口默认值，调整时复用已上传的几何。应用面板、控制台、会话 1.37 和 GPU PNG 使用相同的设置。 [桌面命令](../../user-guide/desktop-commands.md#视口选区光照与背景)

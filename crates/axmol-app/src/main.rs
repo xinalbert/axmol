@@ -237,7 +237,7 @@ struct AxmolApp {
     native_menu: Option<native_menu::NativeMenu>,
     sidebar_panel: Option<SidebarPanel>,
     appearance_window: appearance::AppearanceWindow,
-    /// Selections the user saved by name (`create sel1, ...`).
+    /// Selections the user saved by name (`select sel1, ...`).
     sel_store: selection::SelStore,
     sele: selection_ui::SelectionView,
     saved_selection: saved_selection::SelectionState,
@@ -1420,8 +1420,14 @@ impl AxmolApp {
                 self.save_help();
                 return true;
             }
-            "select" | "sele" | "create" => {
+            "select" | "sele" => {
                 self.sele_help();
+                return true;
+            }
+            "create" => {
+                self.say("create NAME, SELECTION   copy selected atoms from one object's displayed frame");
+                self.say("create pocket_object, pocket");
+                self.say("show surface, pocket_object");
                 return true;
             }
             "scene" => {

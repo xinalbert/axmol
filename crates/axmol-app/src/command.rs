@@ -43,6 +43,10 @@ pub(super) enum Command<'a> {
         name: &'a str,
     },
     Select(Selection<'a>),
+    CreateObject {
+        name: &'a str,
+        selection: &'a str,
+    },
     Sequence(SequenceCommand<'a>),
     LoadGraph(GraphFormat, &'a str),
     Graph(GraphCommand),
@@ -233,7 +237,8 @@ impl<'a> Command<'a> {
                 _ => Err("usage: jobs [cancel]".into()),
             },
             "select" => Selection::parse_expression(arguments).map(Self::Select),
-            "create" => Selection::parse_named(arguments).map(Self::Select),
+            "create" => named_query(arguments, "usage: create NAME, SELECTION")
+                .map(|(name, selection)| Self::CreateObject { name, selection }),
             "sele" => Selection::parse_control(arguments).map(Self::Select),
             "sequence" => SequenceCommand::parse(arguments).map(Self::Sequence),
             "unselect" => Ok(Self::Select(Selection::Clear)),
@@ -451,6 +456,14 @@ fn parse_topology_paths(arguments: &str, gromacs: bool) -> Result<Command<'_>, S
     })
 }
 
+fn named_query<'a>(arguments: &'a str, usage: &str) -> Result<(&'a str, &'a str), String> {
+    arguments
+        .split_once(',')
+        .map(|(name, expression)| (name.trim(), expression.trim()))
+        .filter(|(name, expression)| !name.is_empty() && !expression.is_empty())
+        .ok_or_else(|| usage.into())
+}
+
 impl<'a> Selection<'a> {
     fn parse_expression(arguments: &'a str) -> Result<Self, String> {
         if let Some((target, expression)) = arguments.split_once(',')
@@ -472,11 +485,7 @@ impl<'a> Selection<'a> {
     }
 
     fn parse_named(arguments: &'a str) -> Result<Self, String> {
-        let (name, expression) = arguments
-            .split_once(',')
-            .map(|(name, expression)| (name.trim(), expression.trim()))
-            .filter(|(name, expression)| !name.is_empty() && !expression.is_empty())
-            .ok_or("usage: select NAME, EXPR (or create NAME, EXPR)")?;
+        let (name, expression) = named_query(arguments, "usage: select NAME, EXPR")?;
         if is_sele(name) {
             return Err("sele is the current selection; use select sele, EXPR".into());
         }
@@ -614,6 +623,7 @@ impl Command<'_> {
                 format!("import_text {format} {payload}")
             }
             Self::Select(selection) => selection.console_text(app),
+            Self::CreateObject { name, selection } => format!("create {name}, {selection}"),
             Self::LoadGraph(GraphFormat::Smiles, text) => format!("open_smiles {text}"),
             Self::LoadGraph(GraphFormat::Inchi, text) => format!("open_inchi {text}"),
             Self::Graph(command) => command.console_text(),
@@ -816,6 +826,7 @@ impl AxmolApp {
                 Ok(())
             }
             Command::Select(selection) => self.apply_selection(selection),
+            Command::CreateObject { name, selection } => self.create_object(name, selection),
             Command::LoadGraph(format, text) => {
                 self.queue_import(Request::Graph(format, text.to_owned()), Mode::Open)
             }
@@ -1090,7 +1101,7 @@ mod tests {
         app.wait_for_imports();
         app.run_command(&format!("select {query}"));
         let active_mask = app.mol.as_ref().unwrap().selected.clone();
-        app.run_command(&format!("create trace, {query}"));
+        app.run_command(&format!("select trace, {query}"));
         assert_eq!(
             app.named_selection_masks("trace").unwrap()[0].1,
             active_mask
@@ -1255,7 +1266,7 @@ mod tests {
         assert_eq!(app.mol.as_ref().unwrap().selected, [true, false]);
         app.run_command("select sele, c. A & i. 1+2 & !(n. CA | r. ALA)");
         assert_eq!(app.mol.as_ref().unwrap().selected, [false, true]);
-        app.run_command("create nitrogen, e. N & resn GLY+ALA");
+        app.run_command("select nitrogen, e. N & resn GLY+ALA");
         assert_eq!(
             app.named_selection_masks("nitrogen").unwrap()[0].1,
             [false, true]
@@ -1285,7 +1296,7 @@ mod tests {
             "select name CA+",
             "select sele, name CA | |",
             "select trace, name CA+",
-            "create nitrogen, e. N++O",
+            "select nitrogen, e. N++O",
         ] {
             app.run_command(command);
             assert_eq!(app.mol.as_ref().unwrap().selected, [false, true]);

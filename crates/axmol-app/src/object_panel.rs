@@ -443,6 +443,7 @@ enum NameEditAction {
     Group,
     Rename(NodeId),
     SaveSelection,
+    CreateObject(String),
 }
 
 pub(super) type SceneHistory = EditHistory<ScenePatch>;
@@ -2330,6 +2331,10 @@ impl AxmolApp {
                             });
                             ui.close();
                         }
+                        if ui.button("Create object from selection…").clicked() {
+                            self.open_create_object("sele");
+                            ui.close();
+                        }
                         if ui.button("Remove selected atoms").clicked() {
                             self.submit(Command::Delete(crate::deletion::DeleteCommand::Atoms {
                                 expression: "sele",
@@ -2393,6 +2398,10 @@ impl AxmolApp {
                         ui.separator();
                         if ui.button("Select").clicked() {
                             self.submit(select);
+                            ui.close();
+                        }
+                        if ui.button("Create object from selection…").clicked() {
+                            self.open_create_object(name);
                             ui.close();
                         }
                         if ui.button("Remove selected atoms").clicked() {
@@ -2723,6 +2732,14 @@ impl AxmolApp {
         }
     }
 
+    fn open_create_object(&mut self, selection: &str) {
+        self.object_panel.name_edit = Some(NameEdit {
+            action: NameEditAction::CreateObject(selection.to_owned()),
+            text: String::new(),
+            focus: true,
+        });
+    }
+
     fn draw_object_name(&mut self, ctx: &egui::Context) {
         let Some(mut edit) = self.object_panel.name_edit.take() else {
             return;
@@ -2733,6 +2750,7 @@ impl AxmolApp {
             NameEditAction::Rename(_) => "Rename",
             NameEditAction::Group => "New group",
             NameEditAction::SaveSelection => "Save selection",
+            NameEditAction::CreateObject(_) => "Create object",
         })
         .id(egui::Id::new("scene_name"))
         .collapsible(false)
@@ -2748,10 +2766,13 @@ impl AxmolApp {
         });
         if accepted {
             let name = edit.text.trim();
-            let command = match edit.action {
-                NameEditAction::Rename(id) => Command::Scene(SceneCommand::Rename(id, name)),
+            let command = match &edit.action {
+                NameEditAction::Rename(id) => Command::Scene(SceneCommand::Rename(*id, name)),
                 NameEditAction::Group => Command::Scene(SceneCommand::Group(name)),
                 NameEditAction::SaveSelection => Command::Select(Selection::Save(name)),
+                NameEditAction::CreateObject(selection) => {
+                    Command::CreateObject { name, selection }
+                }
             };
             self.submit(command);
         } else if open && !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -3654,6 +3675,52 @@ mod tests {
             label_bounds(&shapes, "trace").unwrap().center(),
         );
         assert_eq!(app.selection_count(), expected);
+    }
+
+    #[test]
+    fn named_selection_action_creates_a_distinct_object_and_echoes_the_command() {
+        let mut app = AxmolApp::new_empty(None, Vec::new(), None, std::sync::Arc::default());
+        app.load_text(ATOM_CATEGORIES, ImportFormat::Pdb, "source.pdb");
+        app.run_command("select oxygen_atoms, elem O");
+        let count = app.saved_selection.saved["oxygen_atoms"].len();
+        let context = egui::Context::default();
+        draw_tree(&context, &mut app, Vec::new());
+        let shapes = draw_tree(&context, &mut app, Vec::new());
+        let menu = click_tree(
+            &context,
+            &mut app,
+            row_action_center(&shapes, "oxygen_atoms", "A"),
+        );
+        click_tree(
+            &context,
+            &mut app,
+            label_bounds(&menu, "Create object from selection…")
+                .unwrap()
+                .center(),
+        );
+        let shapes = draw_tree(
+            &context,
+            &mut app,
+            vec![egui::Event::Text("oxygen_object".into())],
+        );
+        let tree = click_tree(
+            &context,
+            &mut app,
+            label_bounds(&shapes, "Apply").unwrap().center(),
+        );
+        assert!(
+            app.log
+                .iter()
+                .any(|line| line == "> create oxygen_object, oxygen_atoms")
+        );
+        assert_eq!(
+            app.active_structure().unwrap().topology().atom_count(),
+            count
+        );
+        assert_eq!(app.other_objects.len(), 1);
+        for row in ["source.pdb", "oxygen_atoms", "oxygen_object"] {
+            assert!(label_bounds(&tree, row).is_some(), "missing row {row}");
+        }
     }
 
     #[test]

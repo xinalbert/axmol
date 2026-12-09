@@ -31,6 +31,7 @@
 
 | Step | Status | Deliverable | Verification | Notes |
 | --- | --- | --- | --- | --- |
+| SURFACE-OBJECT-BOUNDARIES | completed | 从选区或对象树菜单创建独立分子对象并复用对象级 Surface 网格 | 416 项应用与导入测试、32 项 Metal 离屏测试通过。验证链间 SES 连续、跨对象独立拾取、撤销和会话重开 | 复制单个源对象的当前显示帧。[命令用法](../user-guide/desktop-commands.md#独立对象的-surface) |
 | HOLLOW-HELIX | completed | 直／弯螺旋管、独立 loop 接头 | 302 项应用测试及 28 项 Apple M4 Metal 回归通过 | 沿用圆柱模式和外半径，内径为外径的 80% |
 | OBJECT-REPRESENTATION-TREE | completed | 对象行保留，子项独立显隐，提供 A/S/H/L/C 菜单并回显命令 | 304 项应用测试通过，含 184 点宽度的嵌套子行菜单和 Surface 属性配色范围 | [桌面操作](../user-guide/desktop-commands.md#右侧对象树与-scene-命令) |
 | TURN-ALIGN | completed | 按视图轴旋转、在两个对象之间拟合单条蛋白链 | PyMOL 3.1.0 朝向矩阵对照，1CRN 刚体拟合、撤销及 Metal PNG | 当前记录和显示帧。 [命令](../user-guide/desktop-commands.md#蛋白结构对齐) |

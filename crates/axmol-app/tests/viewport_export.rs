@@ -1512,7 +1512,7 @@ fn desktop_session_reopens_without_the_source_and_restores_viewport() {
             "--run",
             "show spheres",
             "--run",
-            "create carbons, elem C",
+            "select carbons, elem C",
             "--run",
             "color green",
             "--run",

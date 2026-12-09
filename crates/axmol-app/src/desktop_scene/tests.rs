@@ -53,6 +53,82 @@ fn app() -> AxmolApp {
 }
 
 #[test]
+fn create_copies_a_saved_selection_from_the_current_frame_and_restores_its_own_surface() {
+    let pdb = concat!(
+        "MODEL        1\n",
+        "HETATM    1  C1  LIG A   1      -3.000   0.000   0.000  1.00 11.00           C\n",
+        "HETATM    2  O2  LIG A   1      -1.600   0.000   0.000  1.00 12.00           O\n",
+        "HETATM    3  C3  LIG B   1       3.000   0.000   0.000  1.00 13.00           C\n",
+        "ENDMDL\nMODEL        2\n",
+        "HETATM    1  C1  LIG A   1      -2.500   0.000   0.000  1.00 21.00           C\n",
+        "HETATM    2  O2  LIG A   1      -1.100   0.000   0.000  1.00 22.00           O\n",
+        "HETATM    3  C3  LIG B   1       3.000   0.000   0.000  1.00 23.00           C\n",
+        "ENDMDL\nCONECT    1    2\nEND\n",
+    );
+    let mut app = app();
+    app.load_text(pdb, ImportFormat::Pdb, "complex");
+    app.run_command("frame 2");
+    app.run_command("select fragment, chain A");
+    app.run_command("show surface, complex");
+    app.run_command("create part_a, fragment");
+    let part = app.loaded.as_ref().unwrap();
+    let identity = part.identity().unwrap();
+    assert_eq!(part.name, "part_a");
+    assert_eq!(part.active, Some((0, 0)));
+    let snapshot = &part.result.structures()[0];
+    assert_eq!(snapshot.frame_count(), 1);
+    assert_eq!(snapshot.topology().atom_count(), 2);
+    assert_eq!(snapshot.topology().bonds().len(), 1);
+    let first = snapshot
+        .topology()
+        .atom_index(snapshot.topology().atoms()[0].key())
+        .unwrap();
+    assert_eq!(snapshot.frames()[0].position(first), Some([-2.5, 0.0, 0.0]));
+    assert_eq!(snapshot.frames()[0].b_factor(first), Some(21.0));
+    assert_eq!(app.other_objects[0].file.active, Some((0, 1)));
+    assert_eq!(
+        app.named_selection_masks("fragment").unwrap(),
+        [(1, vec![true, true, false])]
+    );
+    assert!(app.other_objects[0].style.surface);
+    assert!(!app.style.surface);
+    app.run_command("undo");
+    assert_eq!(app.loaded.as_ref().unwrap().name, "complex");
+    assert!(app.other_objects.is_empty());
+    app.run_command("redo");
+    assert_eq!(app.loaded.as_ref().unwrap().identity(), Some(identity));
+    app.run_command("create part_a, fragment");
+    assert!(app.log.last().unwrap().contains("already in use"));
+    app.run_command("create mixed, all");
+    assert!(app.log.last().unwrap().contains("one object"));
+    assert_eq!(app.document.objects().len(), 2);
+
+    app.run_command("as surface, part_a");
+    app.run_command("set surface_color, red, part_a");
+    app.run_command("hide surface, complex");
+    assert!(app.style.surface);
+    assert!(!app.other_objects[0].style.surface);
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("separate.axmol");
+    app.session_command(crate::session::SessionCommand::Save(&path))
+        .unwrap();
+    let restored = AxmolApp::prepare_session(&path, &crate::jobs::Cancellation::default()).unwrap();
+    app.commit_session(restored);
+    assert_eq!(app.loaded.as_ref().unwrap().name, "part_a");
+    assert_eq!(app.active_structure().unwrap().topology().atom_count(), 2);
+    assert!(app.style.surface);
+    assert_eq!(
+        app.style.surface_color.map(|color| color.map(f32::to_bits)),
+        Some([1.0_f32.to_bits(), 0, 0])
+    );
+    assert!(!app.other_objects[0].style.surface);
+    assert_eq!(
+        app.named_selection_masks("fragment").unwrap(),
+        [(1, vec![true, true, false])]
+    );
+}
+
+#[test]
 fn named_and_parenthesized_queries_use_scene_coordinates_and_freeze_membership() {
     let left = "ATOM      1  CA  GLY A 142       0.000   0.000   0.000  1.00  0.00           C\n";
     let right = concat!(
@@ -625,6 +701,61 @@ fn surface_picks_follow_the_source_after_focus_and_visibility_changes() {
         assert_eq!(
             app.resolve_pick(hit.result.unwrap().unwrap()).unwrap().node,
             source
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires a native wgpu adapter"]
+fn surface_joins_touching_chains_only_within_the_same_object() {
+    use egui::{Pos2, Rect, pos2};
+
+    // The rolling probe bridges this gap when both atoms are in the same
+    // SES. Individually, the two spheres leave the center ray uncovered.
+    let mut app = app();
+    app.load_text(
+        concat!(
+            "HETATM    1  C1  LIG A   1      -1.950   0.000   0.000  1.00  0.00           C\n",
+            "HETATM    2  C2  LIG B   1       1.950   0.000   0.000  1.00  0.00           C\nEND\n",
+        ),
+        ImportFormat::Pdb,
+        "complex",
+    );
+    app.cam.set_angles(0.0, 0.0);
+    app.run_command("as surface, complex");
+    let (mut view, device) = gpu_viewport();
+    let layout = viewport::Layout::new(Rect::from_min_max(Pos2::ZERO, pos2(256.0, 192.0)), 1.0);
+    view.set_layout(layout);
+    let ctx = egui::Context::default();
+    let hit = |view: &mut viewport::Viewport, pixel| {
+        assert!(view.click(layout, pixel).is_none());
+        gpu::offscreen::wait(&device, None).unwrap();
+        view.poll_pick(&ctx).unwrap()
+    };
+    let crossing = pos2(128.0, 96.0);
+    draw_finished_surfaces(&mut view, &ctx, &device, &frame(&app, &[]));
+    assert!(hit(&mut view, crossing).surface.is_some());
+    app.run_command("select right_chain, chain B");
+    app.run_command("create isolated, right_chain");
+    app.run_command("hide surface, right_chain");
+    app.run_command("as surface, isolated");
+    assert!(app.style.surface);
+    let additional = [app.other_objects[0].render_object()];
+    let scene = frame(&app, &additional);
+    draw_finished_surfaces(&mut view, &ctx, &device, &scene);
+    assert!(hit(&mut view, crossing).result.unwrap().is_none());
+    for (node, x) in [(1, -1.95), (2, 1.95)] {
+        let point = app
+            .cam
+            .project([x, 0.0, 0.0], scene.molecule.center, 256.0, 192.0)
+            .unwrap();
+        let pick = hit(&mut view, pos2(point.x, point.y));
+        assert!(pick.surface.is_some());
+        assert_eq!(
+            app.resolve_pick(pick.result.unwrap().unwrap())
+                .unwrap()
+                .node,
+            node
         );
     }
 }

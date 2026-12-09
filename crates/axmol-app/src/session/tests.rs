@@ -2554,7 +2554,7 @@ fn dashed_cartoon_is_residue_scoped_undoable_and_persistent() {
         "crambin",
     );
     viewer.run_command("show cartoon");
-    viewer.run_command("create region, name CA and resi 7-8");
+    viewer.run_command("select region, name CA and resi 7-8");
     viewer.run_command("cartoon dash, region");
     let molecule = viewer.mol.as_ref().unwrap();
     let mask = molecule.cartoon_dash.clone().unwrap();

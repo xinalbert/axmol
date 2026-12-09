@@ -95,6 +95,30 @@ impl DeletePatch {
 }
 
 impl AxmolApp {
+    pub(super) fn object_change_snapshot(&self) -> DeletePatch {
+        DeletePatch {
+            document: self.document.clone(),
+            tree: self.object_tree.clone(),
+            saved: self.saved_selection.clone(),
+            measurements: self.scene_measurements.clone(),
+            changes: Vec::new(),
+            keys: Vec::new(),
+            stores: Vec::new(),
+            selection_masks: Vec::new(),
+            active: self.loaded.as_ref().map(|file| file.node),
+            bytes: 0,
+        }
+    }
+
+    pub(super) fn record_object_creation(&mut self, mut patch: DeletePatch) {
+        let file = self.loaded.as_ref().expect("newly appended object");
+        patch.add_keys(file);
+        patch.changes.push((file.node, None));
+        patch.document = patch.document.snapshot_object_subset(&patch.keys);
+        patch.bytes = self.deletion_bytes(&patch);
+        self.record_scene_patch(ScenePatch::deletion(patch));
+    }
+
     pub(super) fn delete_source(&mut self, node: NodeId) -> Result<String, String> {
         let name = self.object_tree.node(node)?.name.clone();
         self.execute_delete(DeleteCommand::Objects(SceneTarget::Node(node)))?;
@@ -113,18 +137,7 @@ impl AxmolApp {
         {
             return self.execute_delete(DeleteCommand::Selections(Some(name)));
         }
-        let mut patch = DeletePatch {
-            document: self.document.clone(),
-            tree: self.object_tree.clone(),
-            saved: self.saved_selection.clone(),
-            measurements: self.scene_measurements.clone(),
-            changes: Vec::new(),
-            keys: Vec::new(),
-            stores: Vec::new(),
-            selection_masks: Vec::new(),
-            active: self.loaded.as_ref().map(|file| file.node),
-            bytes: 0,
-        };
+        let mut patch = self.object_change_snapshot();
         match command {
             DeleteCommand::Selections(name) => self.prepare_selection_deletion(&mut patch, name)?,
             DeleteCommand::Objects(target) => self.prepare_object_deletion(&mut patch, target)?,

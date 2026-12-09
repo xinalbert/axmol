@@ -284,7 +284,7 @@ impl AxmolApp {
             "sele count | sele mode atom|residue (default: residue)",
             "sele toggle NODE ATOM_INDEX   toggle the picked atom or residue (index starts at 0)",
             "select NAME, EXPR   save matching atoms across the scene without changing (sele)",
-            "create NAME, EXPR   alias for select NAME, EXPR",
+            "create NAME, SELECTION   copy a selection into an independent object",
             "select (EXPR) | select sele, EXPR   replace (sele) across the scene",
             "select EXPR   update the active object's selection",
             "select NAME   recall a saved selection across the scene",

@@ -314,6 +314,7 @@ AXMol 用 `ca` 快速选择名为 `CA` 的原子，已有同名的保存选区�
 | --- | --- |
 | 用表达式设置整场景选区 | `select (resn HIS)`、`select sele, chain A and resi 10-20` |
 | 保存或更新全场景命名选区 | `select pocket, chain A and resi 10-20` |
+| 从选区创建独立对象 | `create pocket_object, pocket` |
 | 仅更新活动对象里的点选 | `select chain A and resi 10-20` |
 | 保存跨对象点选或删除保存的名称 | `sele save pocket`、`sele delete pocket` |
 | 恢复命名选区或用名称指定显示范围 | `select pocket`、`show sticks, pocket` |
@@ -326,7 +327,20 @@ AXMol 用 `ca` 快速选择名为 `CA` 的原子，已有同名的保存选区�
 | 设置或清除选区标签 | `label residues, sele`、`label atom-name, sele`、`label clear, sele` |
 | 开始或取消测量拾取 | `measure pick bond distance`、`measure cancel` |
 
-`select NAME, EXPR` 和兼容写法 `create NAME, EXPR` 搜索各对象的当前记录，保存匹配时的原子身份。用同名再次保存会更新成员，零匹配时保留原选区。成员可用于后续表达式，例如 `select shell, byres (pocket)`。坐标帧切换和会话重开后，保存的成员按原子身份恢复。普通 `select EXPR` 更新活动对象的点选，`select (EXPR)` 和 `select sele, EXPR` 则更新整个场景。`select NAME` 恢复命名选区中属于当前显示记录的成员。
+`select NAME, EXPR` 搜索各对象的当前记录，保存匹配时的原子身份。用同名再次保存会更新成员，零匹配时保留原选区。成员可用于后续表达式，例如 `select shell, byres (pocket)`。坐标帧切换和会话重开后，保存的成员按原子身份恢复。普通 `select EXPR` 更新活动对象的点选，`select (EXPR)` 和 `select sele, EXPR` 更新整个场景。`select NAME` 恢复命名选区中属于当前显示记录的成员。旧脚本里用 `create` 保存选区的地方改用 `select`。
+
+#### 独立对象的 Surface
+
+`create NAME, SELECTION` 复制单个源对象当前显示帧中的选中原子，也可在命名选区或 `(sele)` 行点击 **A → Create object from selection…**。支持表达式、命名选区及当前点选。若选区跨多对象，请用 `object NAME and (SELECTION)` 限定来源。新对象保留匹配原子的链和内部键，可撤销、重做和保存到会话。PDBQT 扭转树暂不支持此操作。
+
+每个对象按自身原子生成 Surface。一个对象可以包含多条链，相邻链共同生成一张表面。不同对象分别生成表面，坐标重叠时可相交或遮挡。在对象树的 Surface 子行可分别开关和着色。下面的命令在原对象的 Surface 范围内隐藏被复制的原子，再为新对象显示表面。
+
+```text
+select pocket, object complex and chain A and resi 10-20
+create pocket_object, pocket
+hide surface, pocket
+as surface, pocket_object
+```
 
 距离以 Å 计，使用当前帧的笛卡尔坐标。全场景查询可以选中其他对象中的邻近原子。`A within 5 of B` 返回 A 中与 B 距离不超过 5 Å 的原子，A 和 B 的重叠成员也满足条件。`B around 5` 返回同一距离范围内的邻居，排除 B 本身。`byres (EXPR)` 将命中的原子扩展为所属的完整残基。
 
