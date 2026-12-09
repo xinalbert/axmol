@@ -6,6 +6,9 @@ use crate::{
 };
 use std::hash::{Hash as _, Hasher as _};
 
+mod incremental;
+#[cfg(feature = "offscreen")]
+pub(crate) use incremental::SurfaceChanges;
 mod ses;
 use ses::SesSeeds;
 
@@ -98,21 +101,21 @@ impl SurfaceDrawMode {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SurfaceAtom {
     pub center: [f32; 3],
     pub radius: f32,
     pub atom_slot: u32,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct GaussianField {
     pub radius_scale: f32,
     #[cfg_attr(not(feature = "offscreen"), allow(dead_code))]
     pub isovalue: f32,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SurfaceGrid {
     pub origin: [f32; 3],
     pub spacing: f32,
@@ -174,7 +177,7 @@ impl PreparedSurfaceDots {
             return Err("surface dot spacing must be between 0.5 and 4.0 Å".into());
         }
         let Some(surface) =
-            PreparedSurface::build_with_spacing(molecule, style, spacing, false, cancel)
+            PreparedSurface::build_with_spacing(molecule, style, spacing, false, None, cancel)
                 .map_err(|error| error.to_string())?
         else {
             return Ok(None);
@@ -298,8 +301,23 @@ impl PreparedSurface {
         style: &Style,
         cancel: &Cancellation,
     ) -> Result<Option<Self>, SurfaceError> {
-        let Some(mut prepared) =
-            Self::build_with_spacing(molecule, style, style.surface_spacing, true, cancel)?
+        Self::build_mesh(molecule, style, None, cancel)
+    }
+
+    fn build_mesh(
+        molecule: &Molecule,
+        style: &Style,
+        previous: Option<&Self>,
+        cancel: &Cancellation,
+    ) -> Result<Option<Self>, SurfaceError> {
+        let Some(mut prepared) = Self::build_with_spacing(
+            molecule,
+            style,
+            style.surface_spacing,
+            true,
+            previous.map(|mesh| mesh.grid),
+            cancel,
+        )?
         else {
             return Ok(None);
         };
@@ -312,7 +330,12 @@ impl PreparedSurface {
                 prepared.bin_offsets = offsets;
                 prepared.bin_atom_indices = indices;
             } else {
-                prepared.ses = Some(SesSeeds::build(&prepared, SAS_PROBE_RADIUS, cancel)?);
+                prepared.ses = Some(SesSeeds::build(
+                    &prepared,
+                    SAS_PROBE_RADIUS,
+                    previous,
+                    cancel,
+                )?);
             }
         }
         Ok(Some(prepared))
@@ -323,6 +346,7 @@ impl PreparedSurface {
         style: &Style,
         spacing: f32,
         enforce_field_budget: bool,
+        previous: Option<SurfaceGrid>,
         cancel: &Cancellation,
     ) -> Result<Option<Self>, SurfaceError> {
         cancel.check()?;
@@ -383,11 +407,17 @@ impl PreparedSurface {
             });
         }
         if atoms.is_empty() {
-            return Err("surface selection has no present atoms with known radii".into());
+            return Ok(None);
         }
 
         let support_scale = gaussian.map_or(1.0, |field| GAUSSIAN_CUTOFF * field.radius_scale);
-        let grid = grid_for_atoms(&atoms, spacing, enforce_field_budget, support_scale)?;
+        let grid = previous
+            .filter(|grid| grid.spacing.to_bits() == spacing.to_bits())
+            .filter(|grid| contains_surface(*grid, &atoms, support_scale))
+            .map_or_else(
+                || grid_for_atoms(&atoms, spacing, enforce_field_budget, support_scale),
+                Ok,
+            )?;
         let bin_offsets_and_indices = atom_bins(&atoms, grid, support_scale, cancel)?;
         Ok(Some(Self {
             grid,
@@ -453,6 +483,21 @@ impl PreparedSurface {
             radius <= 0.0 || distance_squared(point, atom.center) >= radius * radius
         })
     }
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "bounded surface dimensions fit in f32"
+)]
+fn contains_surface(grid: SurfaceGrid, atoms: &[SurfaceAtom], scale: f32) -> bool {
+    let padding = GRID_PADDING_CELLS * grid.spacing;
+    atoms.iter().all(|atom| {
+        let extent = atom.radius * scale + padding;
+        (0..3).all(|axis| {
+            let end = grid.origin[axis] + grid.cells[axis] as f32 * grid.spacing;
+            atom.center[axis] - extent >= grid.origin[axis] && atom.center[axis] + extent <= end
+        })
+    })
 }
 
 fn grid_for_atoms(
@@ -637,7 +682,17 @@ pub enum SurfaceGeometry {
 impl SurfaceGeometry {
     pub fn prepare(
         molecule: &Molecule,
+        style: Style,
+        cancel: &Cancellation,
+    ) -> Result<Self, SurfaceError> {
+        Self::prepare_update(molecule, style, None, cancel)
+    }
+
+    #[doc(hidden)]
+    pub fn prepare_update(
+        molecule: &Molecule,
         mut style: Style,
+        previous: Option<&PreparedSurface>,
         cancel: &Cancellation,
     ) -> Result<Self, SurfaceError> {
         if style.surface_draw_mode == SurfaceDrawMode::Dots {
@@ -646,7 +701,7 @@ impl SurfaceGeometry {
                 .map_err(SurfaceError::from);
         }
         loop {
-            let result = PreparedSurface::build_cancellable(molecule, &style, cancel);
+            let result = PreparedSurface::build_mesh(molecule, &style, previous, cancel);
             if matches!(result, Err(SurfaceError::Budget(_)))
                 && let Some(next) = coarser_surface_spacing(style.surface_spacing)
             {
@@ -894,6 +949,7 @@ mod tests {
             &style,
             style.surface_dot_spacing,
             false,
+            None,
             &Cancellation::default(),
         )
         .unwrap()

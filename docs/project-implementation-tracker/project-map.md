@@ -107,6 +107,7 @@
 | `crates/axmol-app/src/representation/nucleic.rs` | 核酸表示几何 | C4′/P 锚点、链断点、支杆与碱基底板 | 核酸 cartoon 和残基归属 |
 | `crates/axmol-app/src/surface.rs` | 表面场前置数据 | 半径、探针、Gaussian 参数、网格预算、空间分桶、缓存键 | VdW/SAS/SES/Gaussian 网格输入或科学边界变化 |
 | `crates/axmol-app/src/surface/ses.rs` | SES 探针中心 | 外部连通、边界样本与 CPU 几何对照 | 探针可达性、空腔或距离场输入变化 |
+| `crates/axmol-app/src/surface/incremental.rs` | 固定网格内的局部表面更新 | 候选原子、探针外部位图和边界样本的变化块 | 旧／新影响范围、法线边界层与缓存失效 |
 | `crates/axmol-app/src/command.rs` | 桌面类型化命令入口 | `Command`、`Selection`、`Color` | GUI、脚本和控制台加载、选择与着色 |
 | `crates/axmol-app/src/settings.rs` | 桌面显示设置 | `set`、`get`、`unset`、参数帮助与补全 | 视口和对象范围，表示及光照滑块、查询、重置和撤销 |
 | `crates/axmol-app/src/jobs.rs`、`crates/axmol-app/src/import_jobs.rs` | 桌面后台执行 | 可取消 worker、导入 FIFO、主线程提交 | 导入顺序、取消和过期结果隔离 |

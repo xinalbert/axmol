@@ -440,7 +440,6 @@ impl AxmolApp {
             file.dssp.refresh(&file.result);
             *molecule = prepared.molecule;
             *backbone = None;
-            self.viewport.forget_surface(patch.node);
         }
         self.document = document;
         self.playback.pause();

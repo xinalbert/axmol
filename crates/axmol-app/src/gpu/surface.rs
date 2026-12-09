@@ -6,9 +6,12 @@ use axmol_io::DxGrid;
 use bytemuck::{Pod, Zeroable};
 use wgpu::{self, util::DeviceExt as _};
 
-use crate::surface::{BIN_CELLS, PreparedSurface, PreparedSurfaceDots, SurfaceError, SurfaceGrid};
+use crate::surface::{
+    BIN_CELLS, PreparedSurface, PreparedSurfaceDots, SurfaceChanges, SurfaceError, SurfaceGrid,
+};
 
 const WORKGROUP_SIZE: u32 = 64;
+const GROUPS_PER_BIN: u32 = BIN_CELLS.pow(3) / WORKGROUP_SIZE;
 const MAX_GPU_BYTES: u64 = 128 * 1024 * 1024;
 const INITIAL_OUTPUT_VERTICES: u64 = 1_000_000;
 const STATUS_BYTES: u64 = 8;
@@ -21,6 +24,7 @@ pub struct SurfaceVertex {
     owner: u32,
     color_owner: u32,
     color_neighbor: u32,
+    cell: u32,
 }
 
 impl SurfaceVertex {
@@ -28,7 +32,7 @@ impl SurfaceVertex {
 }
 
 // Keep the vertex count allowed by the surface memory budget.
-const _: () = assert!(size_of::<SurfaceVertex>() == 32);
+const _: () = assert!(size_of::<SurfaceVertex>() == 36);
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -52,6 +56,7 @@ struct GpuParams {
     ses: [f32; 4],
     gaussian: [f32; 4],
     volume_spacing: [f32; 4],
+    incremental: [u32; 4],
 }
 
 #[repr(C)]
@@ -89,12 +94,22 @@ struct GpuSurface {
     bind_group: wgpu::BindGroup,
     ses_group: Option<wgpu::BindGroup>,
     max_vertices: u32,
-    cells: u32,
+    mesh_workgroups: u32,
     pending_compute: bool,
     field_prepared: bool,
     volume: bool,
     spacing: f32,
     allocation_bytes: u64,
+    previous_field: Option<wgpu::Buffer>,
+    field_workgroups: u32,
+    vertex_count: u32,
+    previous_mesh: Option<PreviousMesh>,
+}
+
+struct PreviousMesh {
+    vertices: wgpu::Buffer,
+    copies: u32,
+    bindings: wgpu::BindGroup,
 }
 
 #[derive(Debug)]
@@ -106,6 +121,7 @@ pub enum SurfaceProgress {
 pub struct SurfaceRenderer {
     field_pipeline: wgpu::ComputePipeline,
     surface_pipeline: wgpu::ComputePipeline,
+    reuse_pipeline: wgpu::ComputePipeline,
     finalize_pipeline: wgpu::ComputePipeline,
     bind_group_layout: wgpu::BindGroupLayout,
     ses_pipeline: wgpu::ComputePipeline,
@@ -148,6 +164,14 @@ impl SurfaceRenderer {
         let field_pipeline = pipeline("main_field");
         let surface_pipeline = pipeline("main_surface");
         let finalize_pipeline = pipeline("main_finalize");
+        let reuse_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("AXMol reuse unchanged surface triangles"),
+            layout: None,
+            module: &shader,
+            entry_point: Some("main_reuse"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
         let ses_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("AXMol SES distance field"),
             layout: None,
@@ -159,6 +183,7 @@ impl SurfaceRenderer {
         Self {
             field_pipeline,
             surface_pipeline,
+            reuse_pipeline,
             finalize_pipeline,
             bind_group_layout,
             ses_pipeline,
@@ -169,10 +194,12 @@ impl SurfaceRenderer {
         }
     }
 
+    #[must_use]
     pub fn fresh(&self) -> Self {
         Self {
             field_pipeline: self.field_pipeline.clone(),
             surface_pipeline: self.surface_pipeline.clone(),
+            reuse_pipeline: self.reuse_pipeline.clone(),
             finalize_pipeline: self.finalize_pipeline.clone(),
             bind_group_layout: self.bind_group_layout.clone(),
             ses_pipeline: self.ses_pipeline.clone(),
@@ -254,7 +281,34 @@ impl SurfaceRenderer {
         device: &wgpu::Device,
         prepared: &PreparedSurface,
     ) -> Result<(), SurfaceError> {
-        self.prepare_grid(device, FieldInput::Atoms(prepared))
+        self.prepare_grid(device, FieldInput::Atoms(prepared), None)
+    }
+
+    #[cfg(feature = "desktop")]
+    pub fn prepare_update(
+        &mut self,
+        device: &wgpu::Device,
+        prepared: &PreparedSurface,
+        previous: Option<(&Self, &PreparedSurface)>,
+    ) -> Result<(), SurfaceError> {
+        let reuse = previous.and_then(|(renderer, old)| {
+            let surface = renderer.surface.as_ref()?;
+            let changes = prepared.changes(old)?;
+            let groups = u64::try_from(changes.field_bins.len()).ok()? * u64::from(GROUPS_PER_BIN);
+            let full_groups = u64::try_from(prepared.point_count())
+                .ok()?
+                .div_ceil(u64::from(WORKGROUP_SIZE));
+            (groups < full_groups
+                && groups <= u64::from(device.limits().max_compute_workgroups_per_dimension))
+            .then_some((surface, changes))
+        });
+        if let Some(reuse) = reuse {
+            let result = self.prepare_grid(device, FieldInput::Atoms(prepared), Some(reuse));
+            if !matches!(result, Err(SurfaceError::Budget(_))) {
+                return result;
+            }
+        }
+        self.prepare(device, prepared)
     }
 
     pub fn prepare_volume(
@@ -263,7 +317,7 @@ impl SurfaceRenderer {
         grid: &DxGrid,
         level: f32,
     ) -> Result<(), String> {
-        self.prepare_grid(device, FieldInput::Volume(grid, level))
+        self.prepare_grid(device, FieldInput::Volume(grid, level), None)
             .map_err(|error| error.to_string())
     }
 
@@ -275,6 +329,7 @@ impl SurfaceRenderer {
         &mut self,
         device: &wgpu::Device,
         input: FieldInput<'_>,
+        reuse: Option<(&GpuSurface, SurfaceChanges)>,
     ) -> Result<(), SurfaceError> {
         let grid = input.grid();
         let (point_count, cell_count) = match input {
@@ -292,6 +347,40 @@ impl SurfaceRenderer {
         };
         let atoms = prepared.map_or(&[][..], |input| input.atoms.as_slice());
         let offsets = prepared.map_or(&[][..], |input| input.bin_offsets.as_slice());
+        let dirty_count = reuse
+            .as_ref()
+            .map_or(0, |(_, changes)| changes.field_bins.len());
+        let mesh_mask = reuse
+            .as_ref()
+            .and_then(|(_, changes)| changes.mesh_mask.as_deref());
+        let mesh_bins: Vec<u32> = mesh_mask
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .filter(|&(_, &dirty)| dirty != 0)
+            .map(|(index, _)| u32::try_from(index).expect("bounded surface bin index"))
+            .collect();
+        let dispatch_limit = u64::from(device.limits().max_compute_workgroups_per_dimension);
+        let sparse_mesh_groups = u64::try_from(mesh_bins.len())
+            .map_err(|error| error.to_string())?
+            * u64::from(GROUPS_PER_BIN);
+        let full_mesh_groups = cell_count.div_ceil(u64::from(WORKGROUP_SIZE));
+        let mesh_mask = mesh_mask.filter(|_| {
+            sparse_mesh_groups < full_mesh_groups && sparse_mesh_groups <= dispatch_limit
+        });
+        let mesh_source = reuse
+            .as_ref()
+            .and_then(|(surface, _)| mesh_mask.map(|_| *surface));
+        let sparse_offsets = reuse.as_ref().map(|(_, changes)| {
+            [
+                offsets,
+                &changes.field_bins,
+                mesh_mask.unwrap_or_default(),
+                mesh_mask.map_or(&[][..], |_| mesh_bins.as_slice()),
+            ]
+            .concat()
+        });
+        let offsets = sparse_offsets.as_deref().unwrap_or(offsets);
         let candidates = prepared.map_or(&[][..], |input| input.bin_atom_indices.as_slice());
         let ses = prepared.and_then(|input| input.ses.as_ref());
         let atom_bytes = u64::try_from(atoms.len().max(1))
@@ -352,10 +441,15 @@ impl SurfaceRenderer {
             }
         }
 
-        let dispatch_limit = u64::from(limits.max_compute_workgroups_per_dimension);
-        if cell_count.div_ceil(u64::from(WORKGROUP_SIZE)) > dispatch_limit
-            || (prepared.is_some()
-                && point_count.div_ceil(u64::from(WORKGROUP_SIZE)) > dispatch_limit)
+        let mesh_workgroups = mesh_mask.map_or(full_mesh_groups, |_| sparse_mesh_groups);
+        let field_workgroups = if reuse.is_some() {
+            u64::try_from(dirty_count).map_err(|error| error.to_string())?
+                * u64::from(GROUPS_PER_BIN)
+        } else {
+            point_count.div_ceil(u64::from(WORKGROUP_SIZE))
+        };
+        if mesh_workgroups > dispatch_limit
+            || (prepared.is_some() && field_workgroups > dispatch_limit)
         {
             return Err(SurfaceError::Budget(format!(
                 "surface grid exceeds the device's {dispatch_limit}-workgroup dispatch limit"
@@ -411,6 +505,12 @@ impl SurfaceRenderer {
                     [x, y, z, 1.0]
                 }
             },
+            incremental: [
+                u32::from(reuse.is_some()),
+                u32::try_from(dirty_count).map_err(|error| error.to_string())?,
+                u32::from(mesh_source.is_some()),
+                mesh_source.map_or(0, |source| source.vertex_count / 3),
+            ],
         };
         let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("AXMol surface grid parameters"),
@@ -447,7 +547,9 @@ impl SurfaceRenderer {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("AXMol surface signed-distance field"),
                 size: field_bytes,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                usage: wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_SRC
+                    | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             })
         };
@@ -499,6 +601,22 @@ impl SurfaceRenderer {
         };
         let bind_group =
             inputs.mesh_bind_group(device, &self.bind_group_layout, &field, &control, &vertices);
+        let previous_mesh = mesh_source
+            .filter(|source| source.vertex_count > 0)
+            .map(|source| {
+                let layout = self.reuse_pipeline.get_bind_group_layout(0);
+                PreviousMesh {
+                    vertices: source.vertices.clone(),
+                    copies: (source.vertex_count / 3).div_ceil(WORKGROUP_SIZE),
+                    bindings: inputs.reuse_bind_group(
+                        device,
+                        &layout,
+                        &control,
+                        &vertices,
+                        &source.vertices,
+                    ),
+                }
+            });
         let allocation_bytes = input_bytes + vertices.size();
         self.surface = Some(GpuSurface {
             inputs,
@@ -509,12 +627,16 @@ impl SurfaceRenderer {
             bind_group,
             ses_group,
             max_vertices,
-            cells: u32::try_from(cell_count).map_err(|error| error.to_string())?,
+            mesh_workgroups: u32::try_from(mesh_workgroups).map_err(|error| error.to_string())?,
             pending_compute: true,
             field_prepared: prepared.is_none(),
             volume: prepared.is_none(),
             spacing: grid.spacing,
             allocation_bytes,
+            previous_field: reuse.map(|(source, _)| source.field.clone()),
+            field_workgroups: u32::try_from(field_workgroups).map_err(|error| error.to_string())?,
+            vertex_count: 0,
+            previous_mesh,
         });
         self.pending_status = None;
         Ok(())
@@ -522,6 +644,11 @@ impl SurfaceRenderer {
 
     pub fn dot_buffer(&self) -> Option<(&wgpu::Buffer, u32)> {
         self.dots.as_ref().map(|buffer| (buffer, self.dot_count))
+    }
+
+    #[cfg(feature = "desktop")]
+    pub fn has_dots(&self) -> bool {
+        self.dots.is_some()
     }
 
     pub fn status_pending(&self) -> bool {
@@ -540,9 +667,10 @@ impl SurfaceRenderer {
             return;
         }
 
-        let points = surface.point_count();
-        let cells = surface.cell_count();
-        if !surface.field_prepared {
+        if let Some(previous) = surface.previous_field.take() {
+            encoder.copy_buffer_to_buffer(&previous, 0, &surface.field, 0, surface.field.size());
+        }
+        if !surface.field_prepared && surface.field_workgroups > 0 {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("AXMol surface field sampling"),
                 timestamp_writes: None,
@@ -554,16 +682,25 @@ impl SurfaceRenderer {
                 pass.set_pipeline(&self.field_pipeline);
                 pass.set_bind_group(0, &surface.bind_group, &[]);
             }
-            pass.dispatch_workgroups(points.div_ceil(WORKGROUP_SIZE), 1, 1);
+            pass.dispatch_workgroups(surface.field_workgroups, 1, 1);
         }
-        {
+        if let Some(previous) = &surface.previous_mesh {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("AXMol copy unchanged surface triangles"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.reuse_pipeline);
+            pass.set_bind_group(0, &previous.bindings, &[]);
+            pass.dispatch_workgroups(previous.copies, 1, 1);
+        }
+        if surface.mesh_workgroups > 0 {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("AXMol tetrahedral isosurface extraction"),
                 timestamp_writes: None,
             });
             pass.set_pipeline(&self.surface_pipeline);
             pass.set_bind_group(0, &surface.bind_group, &[]);
-            pass.dispatch_workgroups(cells.div_ceil(WORKGROUP_SIZE), 1, 1);
+            pass.dispatch_workgroups(surface.mesh_workgroups, 1, 1);
         }
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -647,6 +784,8 @@ impl SurfaceRenderer {
         };
         let vertex_bytes = u64::from(vertex_count) * size_of::<SurfaceVertex>() as u64;
         if overflow == 0 && vertex_bytes <= surface.vertices.size() {
+            surface.vertex_count = vertex_count;
+            surface.previous_mesh = None;
             return Some(Ok(SurfaceProgress::Ready(surface.spacing)));
         }
 
@@ -664,6 +803,15 @@ impl SurfaceRenderer {
                 &surface.control,
                 &vertices,
             );
+            if let Some(previous) = &mut surface.previous_mesh {
+                previous.bindings = surface.inputs.reuse_bind_group(
+                    device,
+                    &self.reuse_pipeline.get_bind_group_layout(0),
+                    &surface.control,
+                    &vertices,
+                    &previous.vertices,
+                );
+            }
             surface.vertices = vertices;
             surface.allocation_bytes = grown_bytes;
             queue.write_buffer(
@@ -687,6 +835,26 @@ impl SurfaceRenderer {
 }
 
 impl MeshInputs {
+    fn reuse_bind_group(
+        &self,
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        control: &wgpu::Buffer,
+        vertices: &wgpu::Buffer,
+        previous: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("AXMol surface triangle reuse"),
+            layout,
+            entries: &[
+                buffer_entry(0, &self.params),
+                buffer_entry(2, &self.bin_offsets),
+                buffer_entry(5, control),
+                buffer_entry(6, vertices),
+                buffer_entry(9, previous),
+            ],
+        })
+    }
     fn mesh_bind_group(
         &self,
         device: &wgpu::Device,
@@ -778,18 +946,6 @@ fn volume_field_buffer(device: &wgpu::Device, grid: &DxGrid, level: f32) -> wgpu
         contents: bytemuck::cast_slice(&field),
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
     })
-}
-
-impl GpuSurface {
-    fn point_count(&self) -> u32 {
-        // Parameters are validated to at most four million samples on the CPU.
-        let storage_len = self.field.size() / 8;
-        u32::try_from(storage_len).expect("bounded surface field fits u32")
-    }
-
-    fn cell_count(&self) -> u32 {
-        self.cells
-    }
 }
 
 fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
@@ -1082,6 +1238,141 @@ mod tests {
             vertices,
             u64::from(vertex_count) * VERTEX_STRIDE as u64,
         )
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    #[ignore = "requires a native wgpu adapter"]
+    fn local_surface_update_matches_full_field_and_triangles() {
+        use crate::{jobs::Cancellation, surface::SurfaceGeometry};
+
+        let (_, device, queue) = crate::gpu::tests::device();
+        let imported = axmol_io::import_text(
+            axmol_io::ImportFormat::Xyz,
+            "4\nanchors and nearby atoms\nC -16 -16 -16\nC 16 16 16\nC -1.95 0 0\nC 1.95 0 0\n",
+        )
+        .unwrap();
+        let molecule = Molecule::from_structure(&imported.structures()[0], 0, "surface");
+        let mut moved = molecule.clone();
+        moved.atoms[3].pos = [2.15, 0.15, -0.1];
+        let triangles = |vertices: Vec<u8>| {
+            let mut triangles = vertices.as_chunks::<{ VERTEX_STRIDE * 3 }>().0.to_vec();
+            triangles.sort_unstable();
+            triangles
+        };
+        for kind in [
+            crate::surface::SurfaceKind::Ses,
+            crate::surface::SurfaceKind::Sas,
+            crate::surface::SurfaceKind::Vdw,
+            crate::surface::SurfaceKind::Gaussian,
+        ] {
+            let style = Style {
+                surface: true,
+                surface_kind: kind,
+                ..Style::default()
+            };
+            let base = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
+            let full = PreparedSurface::build(&moved, &style).unwrap().unwrap();
+            let SurfaceGeometry::Mesh(Some(update)) = SurfaceGeometry::prepare_update(
+                &moved,
+                style,
+                Some(&base),
+                &Cancellation::default(),
+            )
+            .unwrap() else {
+                panic!("expected a molecular mesh");
+            };
+            assert_eq!(update.grid, full.grid);
+            let changes = update.changes(&base).expect("local update");
+            assert!(!changes.field_bins.is_empty());
+            assert!(changes.mesh_mask.is_some(), "{kind:?}");
+            let mut previous = SurfaceRenderer::new(&device);
+            previous.prepare(&device, &base).unwrap();
+            read_extracted_vertices(&mut previous, &device, &queue);
+            let mut partial = previous.fresh();
+            partial
+                .prepare_update(&device, &update, Some((&previous, &base)))
+                .unwrap();
+            assert!(partial.surface.as_ref().unwrap().previous_mesh.is_some());
+            let local_mesh = read_extracted_vertices(&mut partial, &device, &queue);
+            let mut rebuilt = previous.fresh();
+            rebuilt.prepare(&device, &full).unwrap();
+            let full_mesh = read_extracted_vertices(&mut rebuilt, &device, &queue);
+            let field = |renderer: &SurfaceRenderer| {
+                let buffer = &renderer.surface.as_ref().unwrap().field;
+                read_buffer(&device, &queue, buffer, buffer.size())
+            };
+            assert!(field(&partial) == field(&rebuilt), "{kind:?} field differs");
+            assert!(
+                triangles(local_mesh) == triangles(full_mesh),
+                "{kind:?} triangles differ"
+            );
+        }
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    #[ignore = "requires a native wgpu adapter"]
+    fn local_ses_update_tracks_a_cavity_opening() {
+        use crate::{jobs::Cancellation, surface::SurfaceGeometry};
+
+        let (_, device, queue) = crate::gpu::tests::device();
+        let imported = axmol_io::import_text(
+            axmol_io::ImportFormat::Xyz,
+            concat!(
+                "8\nCavity with a movable gate\nC -16 -16 -16\nC 16 16 16\n",
+                "C -3.65 0 0\nC 0 -3.65 0\nC 0 3.65 0\nC 0 0 -3.65\nC 0 0 3.65\nC 3.65 0 0\n",
+            ),
+        )
+        .unwrap();
+        let mut molecule = Molecule::from_structure(&imported.structures()[0], 0, "gate");
+        let style = Style {
+            surface: true,
+            surface_kind: crate::surface::SurfaceKind::Ses,
+            ..Style::default()
+        };
+        let closed = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
+        molecule.atoms[7].pos[0] = 7.0;
+        let open = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
+        let SurfaceGeometry::Mesh(Some(update)) = SurfaceGeometry::prepare_update(
+            &molecule,
+            style,
+            Some(&closed),
+            &Cancellation::default(),
+        )
+        .unwrap() else {
+            panic!("expected a molecular mesh");
+        };
+        let dims = closed.grid.cells.map(|cells| cells as usize + 1);
+        let center = (dims[2] / 2 * dims[1] + dims[1] / 2) * dims[0] + dims[0] / 2;
+        let exterior = |surface: &PreparedSurface| {
+            surface.ses.as_ref().unwrap().grid[center / 32] & (1 << (center % 32)) != 0
+        };
+        assert!(!exterior(&closed));
+        assert!(exterior(&update));
+        assert_eq!(
+            update.ses.as_ref().unwrap().grid,
+            open.ses.as_ref().unwrap().grid
+        );
+        let mut previous = SurfaceRenderer::new(&device);
+        previous.prepare(&device, &closed).unwrap();
+        read_extracted_vertices(&mut previous, &device, &queue);
+        let mut partial = previous.fresh();
+        partial
+            .prepare_update(&device, &update, Some((&previous, &closed)))
+            .unwrap();
+        assert!(partial.surface.as_ref().unwrap().previous_mesh.is_some());
+        let mesh = read_extracted_vertices(&mut partial, &device, &queue);
+        assert_closed_mesh(&mesh, [0.0; 3]);
+        let mut full = previous.fresh();
+        full.prepare(&device, &open).unwrap();
+        let full_mesh = read_extracted_vertices(&mut full, &device, &queue);
+        let triangle_keys = |bytes: &[u8]| {
+            let mut triangles = bytes.as_chunks::<{ VERTEX_STRIDE * 3 }>().0.to_vec();
+            triangles.sort_unstable();
+            triangles
+        };
+        assert_eq!(triangle_keys(&mesh), triangle_keys(&full_mesh));
     }
 
     #[test]

@@ -17,6 +17,8 @@ use crate::{
 pub mod offscreen;
 mod outline;
 mod surface;
+#[cfg(feature = "desktop")]
+pub use surface::SurfaceRenderer;
 mod surface_color;
 pub use surface::SurfaceProgress;
 
@@ -805,6 +807,26 @@ impl Renderer {
             mode: SurfaceDrawMode::Solid,
             opacity: 1.0,
         })
+    }
+
+    #[cfg(feature = "desktop")]
+    pub fn surface_geometry(&self, id: u32) -> Option<&SurfaceRenderer> {
+        self.surfaces.get(&id).map(|draw| &draw.geometry)
+    }
+
+    #[cfg(feature = "desktop")]
+    pub fn new_surface_geometry(&self) -> SurfaceRenderer {
+        self.surface_template.fresh()
+    }
+
+    #[cfg(feature = "desktop")]
+    pub fn replace_surface_geometry(&mut self, id: u32, geometry: SurfaceRenderer) {
+        let draw = self.surface(id);
+        draw.geometry = geometry;
+        if let Some(field) = &mut draw.field {
+            field.dirty = true;
+            field.sample_indices = None;
+        }
     }
 
     pub fn upload_surface(

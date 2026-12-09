@@ -762,6 +762,55 @@ fn surface_joins_touching_chains_only_within_the_same_object() {
 
 #[test]
 #[ignore = "requires a native wgpu adapter"]
+fn surface_remains_drawable_during_rebuild_and_is_removed_when_hidden() {
+    use egui::{Pos2, Rect, pos2};
+
+    let mut app = app();
+    app.load_text(LEFT, ImportFormat::Pdb, "surface");
+    app.run_command("as surface, surface");
+    app.cam.set_angles(0.0, 0.0);
+    app.cam.fit_at([0.0; 3], 7.0);
+    let (mut view, device) = gpu_viewport();
+    let layout = viewport::Layout::new(Rect::from_min_max(Pos2::ZERO, pos2(256.0, 192.0)), 1.0);
+    view.set_layout(layout);
+    let ctx = egui::Context::default();
+    let sample = |view: &mut viewport::Viewport, x: f32| {
+        let point = app
+            .cam
+            .project([x, 0.0, 0.0], [0.0; 3], 256.0, 192.0)
+            .unwrap();
+        assert!(view.click(layout, pos2(point.x, point.y)).is_none());
+        gpu::offscreen::wait(&device, None).unwrap();
+        view.poll_pick(&ctx).unwrap().surface.is_some()
+    };
+    draw_finished_surfaces(&mut view, &ctx, &device, &frame(&app, &[]));
+    assert!(sample(&mut view, -3.0));
+    let mut moved = app.mol.as_ref().unwrap().clone();
+    moved.atoms[0].pos = [3.0, 0.0, 0.0];
+    let mut changed = frame(&app, &[]);
+    changed.molecule = &moved;
+    assert_eq!(view.render(&ctx, &changed, true, false, true), None);
+    assert!(view.molecular_surface_pending());
+    assert!(sample(&mut view, -3.0));
+    assert!(!sample(&mut view, 3.0));
+    draw_finished_surfaces(&mut view, &ctx, &device, &changed);
+    assert!(!sample(&mut view, -3.0));
+    assert!(sample(&mut view, 3.0));
+
+    // Cancelling a replacement leaves the last completed surface in the scene.
+    let original = frame(&app, &[]);
+    assert_eq!(view.render(&ctx, &original, true, false, true), None);
+    assert!(view.cancel_surfaces());
+    assert_eq!(view.render(&ctx, &original, false, false, true), None);
+    assert!(sample(&mut view, 3.0));
+    let mut hidden = original;
+    hidden.active_visible = false;
+    assert_eq!(view.render(&ctx, &hidden, true, false, true), None);
+    assert!(!sample(&mut view, 3.0));
+}
+
+#[test]
+#[ignore = "requires a native wgpu adapter"]
 fn protein_surface_preview_uses_the_current_frame_until_the_surface_is_ready() {
     let mut app = app();
     app.load_text(
@@ -787,7 +836,8 @@ fn protein_surface_preview_uses_the_current_frame_until_the_surface_is_ready() {
         1.0,
     );
     view.set_layout(layout);
-    draw_finished_surfaces(&mut view, &ctx, &device, &frame(&app, &[]));
+    let initial = frame(&app, &[]);
+    assert_eq!(view.render(&ctx, &initial, true, false, true), None);
 
     app.run_command("frame 2");
     let frame = frame(&app, &[]);

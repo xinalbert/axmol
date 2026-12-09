@@ -90,6 +90,8 @@ struct GpuViewport {
     surfaces: BTreeMap<NodeId, SurfaceState>,
     surface_issues: Vec<String>,
     surface_work: Option<SurfaceWork>,
+    surface_upload: Option<SurfaceUpload>,
+    surface_refresh_materials: bool,
     show_surface_preview: bool,
     lighting_dirty: bool,
     viewport_light: [u32; 5],
@@ -97,19 +99,35 @@ struct GpuViewport {
 }
 
 struct SurfaceState {
-    key: (bool, u64),
+    key: SurfaceKey,
+    displayed_key: Option<SurfaceKey>,
     requested_spacing: f32,
     retry_spacing: Option<f32>,
+    prepared: Option<Arc<PreparedSurface>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SurfaceKey {
+    topology: axmol_core::TopologyId,
+    dots: bool,
+    geometry: u64,
 }
 
 struct SurfaceWork {
     node: NodeId,
-    key: (bool, u64),
+    key: SurfaceKey,
     job: Job<Result<SurfaceGeometry, SurfaceError>>,
 }
 
+struct SurfaceUpload {
+    node: NodeId,
+    key: SurfaceKey,
+    geometry: gpu::SurfaceRenderer,
+    prepared: Arc<PreparedSurface>,
+}
+
 impl SurfaceWork {
-    fn cancel_if_stale(&self, current_key: Option<(bool, u64)>) {
+    fn cancel_if_stale(&self, current_key: Option<SurfaceKey>) {
         if current_key != Some(self.key) {
             self.job.cancel();
         }
@@ -137,16 +155,20 @@ impl GpuViewport {
         let device = self.state.device.clone();
         let queue = self.state.queue.clone();
         let upload_geometry = geometry_changed || self.texture.is_none();
-        if upload_geometry || self.surface_work_ready() || self.surface_has_retry() {
+        if upload_geometry
+            || self.surface_work_ready()
+            || self.surface_has_retry()
+            || self.surface_refresh_materials
+        {
             self.upload_surfaces(&device, &queue, frame)?;
+            self.surface_refresh_materials = false;
         }
         let show_surface_preview = frame.active_has_multiple_frames
             && frame.active_visible
             && frame
                 .molecule
                 .has_representation(frame.style, Representation::Surface)
-            && (!self.renderer.surface_exists(frame.active_node)
-                || self.renderer.surface_pending(frame.active_node));
+            && !self.renderer.surface_exists(frame.active_node);
         if upload_geometry || show_surface_preview != self.show_surface_preview {
             self.upload_geometry(&device, &queue, frame, show_surface_preview)?;
             self.show_surface_preview = show_surface_preview;
@@ -204,6 +226,9 @@ impl GpuViewport {
         )?;
         // The host submits egui's composition on this same queue after UI.
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        if let Some(upload) = &mut self.surface_upload {
+            upload.geometry.encode_compute(&mut encoder);
+        }
         self.renderer
             .encode_transparent(&device, &mut encoder, targets);
         queue.submit([encoder.finish()]);
@@ -235,28 +260,43 @@ impl GpuViewport {
         }) {
             visible.insert(view.node);
             let dots = view.style.surface_draw_mode == SurfaceDrawMode::Dots;
-            let key = (
+            let key = SurfaceKey {
+                topology: view.molecule.topology_id,
                 dots,
-                if dots {
+                geometry: if dots {
                     PreparedSurfaceDots::cache_key(view.molecule, view.style)
                 } else {
                     PreparedSurface::cache_key(view.molecule, view.style)
                 },
-            );
+            };
             let state = self.surfaces.entry(view.node).or_insert(SurfaceState {
                 key,
+                displayed_key: None,
                 requested_spacing: view.style.surface_spacing,
                 retry_spacing: Some(view.style.surface_spacing),
+                prepared: None,
             });
-            if state.key != key {
+            if state.key.topology != key.topology {
                 self.renderer.clear_surface(view.node);
+                state.prepared = None;
+                state.displayed_key = None;
+            }
+            if state.key != key {
                 state.key = key;
-                state.retry_spacing = Some(view.style.surface_spacing);
+                state.retry_spacing =
+                    (state.displayed_key != Some(key)).then_some(view.style.surface_spacing);
             }
             state.requested_spacing = view.style.surface_spacing;
         }
         self.surfaces.retain(|id, _| visible.contains(id));
         self.renderer.retain_surfaces(|id| visible.contains(&id));
+        if self.surface_upload.as_ref().is_some_and(|upload| {
+            self.surfaces
+                .get(&upload.node)
+                .is_none_or(|state| state.key != upload.key)
+        }) {
+            self.surface_upload = None;
+        }
         self.finish_surface_work(device);
         self.start_surface_work(frame);
 
@@ -265,13 +305,23 @@ impl GpuViewport {
             let pick_base = u32::try_from(offset).map_err(|_| "scene exceeds GPU pick capacity")?;
             offset += view.pick_slots();
             if self.renderer.surface_exists(view.node) {
+                let mut style = view.style.clone();
+                if self
+                    .renderer
+                    .surface_geometry(view.node)
+                    .is_some_and(gpu::SurfaceRenderer::has_dots)
+                {
+                    style.surface_draw_mode = SurfaceDrawMode::Dots;
+                } else if style.surface_draw_mode == SurfaceDrawMode::Dots {
+                    style.surface_draw_mode = SurfaceDrawMode::Solid;
+                }
                 self.renderer.upload_object_surface_materials(
                     device,
                     queue,
                     view.node,
                     pick_base,
                     view.molecule,
-                    view.style,
+                    &style,
                 )?;
             }
         }
@@ -293,24 +343,47 @@ impl GpuViewport {
             return;
         };
         let mut spacing = None;
+        let state = self
+            .surfaces
+            .get_mut(&work.node)
+            .expect("current surface request");
         let result = result
             .map_err(SurfaceError::from)
             .and_then(|geometry| match geometry? {
                 SurfaceGeometry::Mesh(Some(mesh)) => {
                     spacing = Some(mesh.grid.spacing);
-                    self.renderer.upload_surface(device, work.node, &mesh)
+                    let mut geometry = self.renderer.new_surface_geometry();
+                    let previous = self
+                        .renderer
+                        .surface_geometry(work.node)
+                        .zip(state.prepared.as_deref());
+                    geometry.prepare_update(device, &mesh, previous)?;
+                    self.surface_upload = Some(SurfaceUpload {
+                        node: work.node,
+                        key: work.key,
+                        geometry,
+                        prepared: Arc::new(mesh),
+                    });
+                    Ok(())
                 }
-                SurfaceGeometry::Dots(Some(dots)) => self
-                    .renderer
-                    .upload_surface_dots(device, work.node, &dots)
-                    .map_err(SurfaceError::from),
-                _ => Ok(()),
+                SurfaceGeometry::Dots(Some(dots)) => {
+                    let mut geometry = self.renderer.new_surface_geometry();
+                    geometry.upload_dots(device, Some(&dots))?;
+                    self.renderer.replace_surface_geometry(work.node, geometry);
+                    state.prepared = None;
+                    state.displayed_key = Some(work.key);
+                    Ok(())
+                }
+                _ => {
+                    self.renderer.clear_surface(work.node);
+                    state.prepared = None;
+                    state.displayed_key = Some(work.key);
+                    Ok(())
+                }
             });
         if let Err(error) = result {
-            self.renderer.clear_surface(work.node);
             if matches!(error, SurfaceError::Budget(_))
                 && let Some(next) = spacing.and_then(coarser_surface_spacing)
-                && let Some(state) = self.surfaces.get_mut(&work.node)
             {
                 state.retry_spacing = Some(next);
             } else {
@@ -320,7 +393,7 @@ impl GpuViewport {
     }
 
     fn start_surface_work(&mut self, frame: &Frame<'_>) {
-        if self.surface_work.is_some() {
+        if self.surface_work.is_some() || self.surface_upload.is_some() {
             return;
         }
         for view in frame.objects() {
@@ -333,8 +406,9 @@ impl GpuViewport {
             let mut style = view.style.clone();
             style.surface_spacing = spacing;
             let molecule = view.molecule.clone();
+            let previous = state.prepared.clone();
             match Job::spawn("axmol-surface", move |cancel| {
-                SurfaceGeometry::prepare(&molecule, style, cancel)
+                SurfaceGeometry::prepare_update(&molecule, style, previous.as_deref(), cancel)
             }) {
                 Ok(job) => {
                     self.surface_work = Some(SurfaceWork {
@@ -360,6 +434,7 @@ impl GpuViewport {
 
     fn surface_has_retry(&self) -> bool {
         self.surface_work.is_none()
+            && self.surface_upload.is_none()
             && self
                 .surfaces
                 .values()
@@ -374,12 +449,9 @@ impl GpuViewport {
             work.job.cancel();
             cancelled = true;
         }
-        for (&id, state) in &mut self.surfaces {
+        cancelled |= self.surface_upload.take().is_some();
+        for state in self.surfaces.values_mut() {
             cancelled |= state.retry_spacing.take().is_some();
-            if self.renderer.surface_pending(id) {
-                self.renderer.clear_surface(id);
-                cancelled = true;
-            }
         }
         cancelled
     }
@@ -388,6 +460,7 @@ impl GpuViewport {
         if let Some(work) = &self.surface_work {
             work.job.cancel();
         }
+        self.surface_upload = None;
         self.surfaces.clear();
         self.renderer.retain_surfaces(|_| false);
     }
@@ -429,12 +502,19 @@ impl GpuViewport {
             self.surface_work = None;
         }
         let mut redraw = self.surface_work_ready() || self.surface_has_retry();
-        for (&id, state) in &mut self.surfaces {
-            match self.renderer.poll_surface(device, queue, id) {
+        if let Some(upload) = &mut self.surface_upload {
+            match upload.geometry.poll_status(device, queue) {
                 Some(Ok(gpu::SurfaceProgress::Resized)) => redraw = true,
                 Some(Ok(gpu::SurfaceProgress::Ready(spacing))) => {
+                    let upload = self.surface_upload.take().expect("polled surface upload");
                     redraw = true;
+                    let id = upload.node;
+                    let state = self.surfaces.get_mut(&id).expect("pending visible surface");
                     let requested = state.requested_spacing;
+                    state.prepared = Some(upload.prepared);
+                    state.displayed_key = Some(upload.key);
+                    self.renderer.replace_surface_geometry(id, upload.geometry);
+                    self.surface_refresh_materials = true;
                     if spacing > requested {
                         self.surface_issues.push(format!(
                             "surface rendered at {spacing:.3} Å (requested {requested:.3} Å) to fit the surface budget [object #{id}]"
@@ -442,13 +522,13 @@ impl GpuViewport {
                     }
                 }
                 Some(Err(error)) => {
+                    let upload = self.surface_upload.take().expect("polled surface upload");
+                    let id = upload.node;
+                    let state = self.surfaces.get_mut(&id).expect("pending visible surface");
                     if matches!(error, SurfaceError::Budget(_)) {
-                        state.retry_spacing = self
-                            .renderer
-                            .surface_spacing(id)
-                            .and_then(coarser_surface_spacing);
+                        state.retry_spacing =
+                            upload.geometry.spacing().and_then(coarser_surface_spacing);
                     }
-                    self.renderer.clear_surface(id);
                     redraw = true;
                     if state.retry_spacing.is_none() {
                         self.surface_issues.push(surface_issue(id, error));
@@ -467,14 +547,11 @@ impl GpuViewport {
         self.surface_work
             .as_ref()
             .is_some_and(|work| !work.job.is_cancelled())
+            || self.surface_upload.is_some()
             || self
                 .surfaces
                 .values()
                 .any(|state| state.retry_spacing.is_some())
-            || self
-                .surfaces
-                .keys()
-                .any(|&id| self.renderer.surface_pending(id))
     }
 
     fn surface_status_pending(&self) -> bool {
@@ -609,6 +686,8 @@ impl Viewport {
                 surfaces: BTreeMap::new(),
                 surface_issues: Vec::new(),
                 surface_work: None,
+                surface_upload: None,
+                surface_refresh_materials: false,
                 show_surface_preview: false,
                 lighting_dirty: true,
                 viewport_light: [0; 5],
@@ -746,6 +825,13 @@ impl Viewport {
                 work.job.cancel();
             }
             gpu.surfaces.remove(&node);
+            if gpu
+                .surface_upload
+                .as_ref()
+                .is_some_and(|upload| upload.node == node)
+            {
+                gpu.surface_upload = None;
+            }
             gpu.renderer.clear_surface(node);
         }
     }
@@ -836,14 +922,29 @@ mod tests {
     fn surface_completion_requires_the_same_visible_geometry_key() {
         let mut tree = crate::object_tree::ObjectTree::default();
         let node = tree.add_source("surface").unwrap();
-        for current_key in [Some((false, 1)), Some((false, 2)), None] {
+        let topology = axmol_core::TopologyBuilder::new().build().unwrap();
+        let key = SurfaceKey {
+            topology: topology.identity(),
+            dots: false,
+            geometry: 1,
+        };
+        let other_topology = axmol_core::TopologyBuilder::new().build().unwrap();
+        for current_key in [
+            Some(key),
+            Some(SurfaceKey { geometry: 2, ..key }),
+            Some(SurfaceKey {
+                topology: other_topology.identity(),
+                ..key
+            }),
+            None,
+        ] {
             let work = SurfaceWork {
                 node,
-                key: (false, 1),
+                key,
                 job: Job::spawn("surface-test", |_| Ok(SurfaceGeometry::Mesh(None))).unwrap(),
             };
             work.cancel_if_stale(current_key);
-            assert_eq!(work.job.finish().is_some(), current_key == Some((false, 1)));
+            assert_eq!(work.job.finish().is_some(), current_key == Some(key));
         }
     }
 

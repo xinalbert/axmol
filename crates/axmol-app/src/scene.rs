@@ -194,6 +194,8 @@ impl SurfaceField {
 #[derive(Clone, Debug)]
 pub struct Molecule {
     pub name: String,
+    #[cfg(feature = "desktop")]
+    pub topology_id: axmol_core::TopologyId,
     pub atoms: Vec<AtomView>,
     pub bonds: Vec<BondView>,
     pub explicit_bond_table: bool,
@@ -422,6 +424,8 @@ impl Molecule {
         let format = structure.provenance().format();
         let mut mol = Molecule {
             name: name.to_string(),
+            #[cfg(feature = "desktop")]
+            topology_id: topo.identity(),
             atoms,
             bonds,
             explicit_bond_table,

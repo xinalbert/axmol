@@ -677,9 +677,10 @@ fn surface_field_at(position: vec3f, normal: vec3f, sample: u32) -> f32 {
 
 // Mesh vertices repeat between triangles. Compare their position, normal and
 // color contributors independently of their triangle pick owner.
-const SURFACE_VERTEX_WORDS: u32 = 8u;
+const SURFACE_VERTEX_WORDS: u32 = 9u;
+const SURFACE_SAMPLE_WORDS: u32 = 8u;
 fn same_surface_sample(first: u32, second: u32) -> bool {
-    for (var word = 0u; word < SURFACE_VERTEX_WORDS; word++) {
+    for (var word = 0u; word < SURFACE_SAMPLE_WORDS; word++) {
         if word != 5u && scalar_geometry[SURFACE_VERTEX_WORDS * first + word] != scalar_geometry[SURFACE_VERTEX_WORDS * second + word] {
             return false;
         }
@@ -694,7 +695,7 @@ fn index_surface_samples(@builtin(global_invocation_id) invocation: vec3u) {
         return;
     }
     var hash = 2166136261u;
-    for (var word = 0u; word < SURFACE_VERTEX_WORDS; word++) {
+    for (var word = 0u; word < SURFACE_SAMPLE_WORDS; word++) {
         if word != 5u {
             hash = (hash ^ scalar_geometry[SURFACE_VERTEX_WORDS * index + word]) * 16777619u;
         }

@@ -5,6 +5,7 @@ struct SurfaceParams {
     ses: vec4f,
     gaussian: vec4f,
     volume_spacing: vec4f,
+    incremental: vec4u,
 }
 
 struct SurfaceAtom {
@@ -26,6 +27,7 @@ struct SurfaceVertex {
     owner: u32,
     color_owner: u32,
     color_neighbor: u32,
+    cell: u32,
 }
 
 struct MeshControl {
@@ -48,6 +50,7 @@ struct MeshControl {
 @group(0) @binding(6) var<storage, read_write> vertices: array<SurfaceVertex>;
 @group(0) @binding(7) var<storage, read> ses_grid: array<u32>;
 @group(0) @binding(8) var<storage, read> ses_seeds: array<vec4f>;
+@group(0) @binding(9) var<storage, read> previous_vertices: array<SurfaceVertex>;
 
 const CUBE_CORNERS: array<vec3u, 8> = array<vec3u, 8>(
     vec3u(0u, 0u, 0u), vec3u(1u, 0u, 0u), vec3u(1u, 1u, 0u), vec3u(0u, 1u, 0u),
@@ -79,6 +82,25 @@ fn point_coordinate(index: u32, point_dims: vec3u) -> vec3u {
 fn point_bin(point: vec3u) -> u32 {
     let bin_coord = min(point / params.bins.w, params.bins.xyz - vec3u(1u));
     return flatten_point(bin_coord, params.bins.xyz);
+}
+
+fn bin_count() -> u32 {
+    return params.bins.x * params.bins.y * params.bins.z;
+}
+
+fn sparse_point(invocation: u32, first_bin: u32) -> vec3u {
+    let width = params.bins.w;
+    let points = width * width * width;
+    let bin = bin_offsets[first_bin + invocation / points];
+    return point_coordinate(bin, params.bins.xyz) * width
+        + point_coordinate(invocation % points, vec3u(width));
+}
+
+fn field_point(invocation: u32, dims: vec3u) -> vec3u {
+    if params.incremental.x == 0u {
+        return point_coordinate(invocation, dims);
+    }
+    return sparse_point(invocation, bin_count() + 1u);
 }
 
 // Packed candidate indices keep the signed field at eight bytes per point.
@@ -165,11 +187,11 @@ fn assembly_distance(value: f32, index: u32) -> f32 {
 @compute @workgroup_size(64)
 fn main_field(@builtin(global_invocation_id) global_id: vec3u) {
     let dims = params.cells.xyz + vec3u(1u);
-    let index = global_id.x;
-    if index >= dims.x * dims.y * dims.z {
+    let point = field_point(global_id.x, dims);
+    if any(point >= dims) {
         return;
     }
-    let point = point_coordinate(index, dims);
+    let index = field_index(point, dims);
     var sample: FieldSample;
     if params.gaussian.x > 0.0 {
         sample = sample_gaussian(point);
@@ -219,11 +241,11 @@ fn ses_distance(point: vec3u, index: u32, count: u32, expanded: f32) -> f32 {
 fn main_ses(@builtin(global_invocation_id) global_id: vec3u) {
     let dims = params.cells.xyz + vec3u(1u);
     let count = dims.x * dims.y * dims.z;
-    let index = global_id.x;
-    if index >= count {
+    let point = field_point(global_id.x, dims);
+    if any(point >= dims) {
         return;
     }
-    let point = point_coordinate(index, dims);
+    let index = field_index(point, dims);
     let sample = sample_expanded(point);
     let value = ses_distance(point, index, count, sample.distance);
     field[index] = FieldSample(assembly_distance(value, index), sample.atom);
@@ -334,7 +356,7 @@ fn surface_color_blend(point: vec3f, owner: u32, candidates: vec4u) -> ColorBlen
     return ColorBlend(atoms[neighbor].owner, weight);
 }
 
-fn write_vertex(index: u32, vertex: EdgeVertex, triangle_owner: u32) {
+fn write_vertex(index: u32, vertex: EdgeVertex, triangle_owner: u32, cell: u32) {
     var owner = 0xffffffffu;
     var color_owner = 0xffffffffu;
     if params.volume_spacing.w == 0.0 {
@@ -348,10 +370,21 @@ fn write_vertex(index: u32, vertex: EdgeVertex, triangle_owner: u32) {
         owner,
         color_owner,
         vertex.blend.neighbor,
+        cell,
     );
 }
 
-fn emit_triangle(first: EdgeVertex, second: EdgeVertex, third: EdgeVertex) {
+fn reserve_triangle() -> u32 {
+    let base = atomicAdd(&mesh.raw_vertex_count, 3u);
+    let capacity = arrayLength(&vertices);
+    if base <= capacity && capacity - base >= 3u {
+        return base;
+    }
+    atomicStore(&mesh.overflow, 1u);
+    return 0xffffffffu;
+}
+
+fn emit_triangle(first: EdgeVertex, second: EdgeVertex, third: EdgeVertex, cell: u32) {
     var edge_b = second;
     var edge_c = third;
     let face_normal = cross(edge_b.position - first.position, edge_c.position - first.position);
@@ -360,30 +393,49 @@ fn emit_triangle(first: EdgeVertex, second: EdgeVertex, third: EdgeVertex) {
         edge_b = edge_c;
         edge_c = swap;
     }
-    let base = atomicAdd(&mesh.raw_vertex_count, 3u);
-    let capacity = arrayLength(&vertices);
-    if base <= capacity && capacity - base >= 3u {
-        write_vertex(base, first, first.atom);
-        write_vertex(base + 1u, edge_b, first.atom);
-        write_vertex(base + 2u, edge_c, first.atom);
-    } else {
-        atomicStore(&mesh.overflow, 1u);
+    let base = reserve_triangle();
+    if base != 0xffffffffu {
+        write_vertex(base, first, first.atom, cell);
+        write_vertex(base + 1u, edge_b, first.atom, cell);
+        write_vertex(base + 2u, edge_c, first.atom, cell);
+    }
+}
+
+fn dirty_mesh_cell(cell: vec3u) -> bool {
+    return bin_offsets[bin_count() + 1u + params.incremental.y + point_bin(cell)] != 0u;
+}
+
+@compute @workgroup_size(64)
+fn main_reuse(@builtin(global_invocation_id) invocation: vec3u) {
+    if invocation.x >= params.incremental.w {
+        return;
+    }
+    let source = invocation.x * 3u;
+    let cell = point_coordinate(previous_vertices[source].cell, params.cells.xyz);
+    if dirty_mesh_cell(cell) {
+        return;
+    }
+    let base = reserve_triangle();
+    if base != 0xffffffffu {
+        vertices[base] = previous_vertices[source];
+        vertices[base + 1u] = previous_vertices[source + 1u];
+        vertices[base + 2u] = previous_vertices[source + 2u];
     }
 }
 
 @compute @workgroup_size(64)
 fn main_surface(@builtin(global_invocation_id) global_id: vec3u) {
-    let cell_count = params.cells.x * params.cells.y * params.cells.z;
-    let index = global_id.x;
-    if index >= cell_count {
+    let dimensions = params.cells.xyz;
+    var cell: vec3u;
+    if params.incremental.z != 0u {
+        cell = sparse_point(global_id.x, 2u * bin_count() + 1u + params.incremental.y);
+    } else {
+        cell = point_coordinate(global_id.x, dimensions);
+    }
+    if any(cell >= dimensions) {
         return;
     }
-
-    let cell = vec3u(
-        index % params.cells.x,
-        (index / params.cells.x) % params.cells.y,
-        index / (params.cells.x * params.cells.y)
-    );
+    let index = flatten_point(cell, dimensions);
     let point_dims = params.cells.xyz + vec3u(1u);
     for (var tetra_index = 0u; tetra_index < 6u; tetra_index += 1u) {
         let tetrahedron = CUBE_TETRAHEDRA[tetra_index];
@@ -415,7 +467,7 @@ fn main_surface(@builtin(global_invocation_id) global_id: vec3u) {
             let c = interpolate_edge(
                 cell + CUBE_CORNERS[inside[0]], cell + CUBE_CORNERS[outside[2]], point_dims
             );
-            emit_triangle(a, b, c);
+            emit_triangle(a, b, c, index);
         } else if inside_count == 3u {
             let a = interpolate_edge(
                 cell + CUBE_CORNERS[outside[0]], cell + CUBE_CORNERS[inside[0]], point_dims
@@ -426,7 +478,7 @@ fn main_surface(@builtin(global_invocation_id) global_id: vec3u) {
             let c = interpolate_edge(
                 cell + CUBE_CORNERS[outside[0]], cell + CUBE_CORNERS[inside[2]], point_dims
             );
-            emit_triangle(a, c, b);
+            emit_triangle(a, c, b, index);
         } else {
             let a = interpolate_edge(
                 cell + CUBE_CORNERS[inside[0]], cell + CUBE_CORNERS[outside[0]], point_dims
@@ -440,8 +492,8 @@ fn main_surface(@builtin(global_invocation_id) global_id: vec3u) {
             let d = interpolate_edge(
                 cell + CUBE_CORNERS[inside[1]], cell + CUBE_CORNERS[outside[1]], point_dims
             );
-            emit_triangle(a, b, d);
-            emit_triangle(a, d, c);
+            emit_triangle(a, b, d, index);
+            emit_triangle(a, d, c, index);
         }
     }
 }

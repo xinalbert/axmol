@@ -15,16 +15,23 @@ pub(crate) struct SesSeeds {
     pub(crate) grid: Vec<u32>,
     /// Coordinates in grid units, grouped by bin.
     pub(crate) positions: Vec<[f32; 4]>,
+    expanded: Vec<f32>,
 }
 
 impl SesSeeds {
     pub(super) fn build(
         surface: &PreparedSurface,
         probe: f32,
+        previous: Option<&PreparedSurface>,
         cancel: &Cancellation,
     ) -> Result<Self, SurfaceError> {
         let dims = surface.grid.cells.map(|cells| cells + 1);
-        let field = expanded_field(surface, dims, cancel)?;
+        let reuse = previous.and_then(|previous| {
+            let old = &previous.ses.as_ref()?.expanded;
+            let changed = surface.changed_atom_bins(previous)?;
+            Some((old.as_slice(), changed))
+        });
+        let field = expanded_field(surface, dims, reuse.as_ref(), cancel)?;
         let mut state: Vec<u8> = field
             .iter()
             .map(|&signed| if signed >= 0.0 { VACANT } else { OCCUPIED })
@@ -52,6 +59,7 @@ impl SesSeeds {
             probe,
             grid,
             positions,
+            expanded: field,
         })
     }
 }
@@ -63,6 +71,7 @@ impl SesSeeds {
 fn expanded_field(
     surface: &PreparedSurface,
     dims: [u32; 3],
+    reuse: Option<&(&[f32], Vec<bool>)>,
     cancel: &Cancellation,
 ) -> Result<Vec<f32>, SurfaceError> {
     let grid = surface.grid;
@@ -78,6 +87,13 @@ fn expanded_field(
                     [first_x / BIN_CELLS, y / BIN_CELLS, z / BIN_CELLS],
                     grid.bins,
                 );
+                if let Some((old, changed)) = reuse
+                    && !changed[bin]
+                {
+                    let start = field.len();
+                    field.extend_from_slice(&old[start..start + (end_x - first_x) as usize]);
+                    continue;
+                }
                 let start = surface.bin_offsets[bin] as usize;
                 let end = surface.bin_offsets[bin + 1] as usize;
                 let upper_distance = 2.0 * grid.spacing;

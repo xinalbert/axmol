@@ -359,7 +359,6 @@ impl AxmolApp {
         *backbone = None;
         self.cam.target.get_or_insert(center);
         self.playback.pause();
-        self.viewport.forget_surface(node);
         self.invalidate_geometry();
         Ok(())
     }
