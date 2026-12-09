@@ -2,16 +2,32 @@
 
 ## Visual and picking checks
 
-Run from the workspace root with a native adapter when the change touches shader output, depth, picking or layout. The desktop binary tests include offscreen GPU/CPU comparisons and stale-readback checks. The native-window regression opens both backends in sequence and checks the export path.
+### Offscreen rendering
+
+Run from the workspace root with a native wgpu adapter. Use offscreen tests to check molecular pixels, depth, transparency, picking, and PNG export. This is the default path when the screen is locked or the desktop is unavailable. It renders into GPU textures and reads them back without opening a window. Select the relevant test by name for a narrow change.
 
 ```sh
-cargo test --locked -p axmol-app --bin axmol-desktop-app -- --include-ignored --skip viewport_benchmark
+cargo test --locked -p axmol-app --lib -- --ignored --skip benchmark --skip export_qa_inputs --test-threads=1
+```
+
+On macOS, exercise the CLI PNG workflow with the `offscreen` feature and without the desktop feature.
+
+```sh
+cargo test --locked -p axmol-app --no-default-features --features offscreen --test script_commands exports_fitted_cartoon_and_cyan_spheres_with_metal -- --ignored
+```
+
+- Compare integer IDs at known interior pixels exactly. For whole-image comparisons, record color tolerance and the mismatch count relative to coverage. CPU and GPU line edge sampling can differ. [Adapter tests](../../../../crates/axmol-app/src/gpu/tests.rs)
+- Report the actual backend, viewport size, and tests run. Record an unavailable GPU adapter as unverified GPU coverage. [Migration evidence](../../../../docs/project-implementation-tracker/current.md)
+
+### Window integration
+
+Run the relevant native-window tests for window compositing, native controls, or window input and layout. When the desktop is unavailable, record the outstanding window check and continue with the applicable offscreen checks.
+
+```sh
 cargo test --locked -p axmol-app --test viewport_export -- --ignored --test-threads=1
 ```
 
-- Exercise the risk with a fixture that makes failure visible. The existing cases distinguish bond halves by color and ID, inspect a shared joint and an end-on stick, hide atoms, cross the near plane and change the physical viewport mapping with a pick in flight. Compare integer IDs at known interior pixels exactly. For whole-image comparison, record color tolerance and the mismatch count relative to coverage. CPU and GPU line edge sampling can differ. [Adapter tests](../../../../crates/axmol-app/src/gpu/tests.rs) · [Layout and stale picks](../../../../crates/axmol-app/src/viewport.rs)
-- Check that the native run used the requested backend. Composite the transparent PNG over the preview background and compare to the corresponding viewport in the window image. Preserve scripted save order, selection and camera changes, and measurement labels. Use the native window test for composition and layout changes. An offscreen adapter run exercises the molecular pass. [PNG regression](../../../../crates/axmol-app/tests/viewport_export.rs)
-- Report actual backend, viewport sizes and tests run. Use adapter execution to verify visual behavior and readback. The recorded migration verified Apple M4 Metal. Record platform coverage separately for each subsequent run. [Migration evidence](../../../../docs/project-implementation-tracker/current.md)
+Check the backend used by the window test. For composition changes, composite the transparent PNG over the preview background and compare it with the corresponding window pixels. [Window regression](../../../../crates/axmol-app/tests/viewport_export.rs) · [Layout and stale picks](../../../../crates/axmol-app/src/viewport.rs)
 
 ## Rendering benchmarks
 

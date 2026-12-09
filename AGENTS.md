@@ -37,6 +37,7 @@ Skills 位于 `.agents/skills/`，只约束本项目。若当前环境没有自�
 - Rust 改动在 workspace 存在后运行 `cargo fmt --all -- --check`、受影响 crate 的 `cargo test -p <package>` 与 `cargo clippy -p <package> --all-targets -- -D warnings`；跨 crate 契约变化再扩大至 workspace。按实际 feature/backend 验证，不无条件启用互斥特性。
 - 文件和用户输入错误返回可诊断 Result，不能通过 panic 或忽略字段掩盖。新增 unsafe/FFI 仅用于有证据的需求，说明边界、不变量和验证。
 - 算法测试覆盖科学语义和真实回归；渲染变更增加相关 GPU/视觉验证。纯文档变更检查链接、格式和一致性，不运行无关基准。
+- 分子几何、着色、遮挡、透明度、拾取和分子 PNG 优先用无窗口的 wgpu 离屏测试验收。锁屏、远程会话或桌面不可用时，直接跑离屏检查，无需解锁或启动桌面应用。只有涉及整窗合成、原生菜单或窗口输入等宿主行为时，才补跑相关窗口测试。离屏和窗口结果按实际覆盖范围记录。 [复跑命令](.agents/skills/axmol-wgpu-rendering/references/viewport-validation.md)
 - 缺 GPU、平台或依赖时如实报告；编译通过不等于功能测试通过。
 
 ## 科学证据与参考代码
