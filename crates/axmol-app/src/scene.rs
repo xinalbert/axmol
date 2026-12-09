@@ -10,7 +10,8 @@ use std::collections::{HashMap, HashSet};
 use crate::commands::Color;
 
 use axmol_core::{
-    Atom, BondKind, BondOrder, BondSource, CoordinateFrame, PositionAngstrom, ResidueKey,
+    Atom, BondKind, BondOrder, BondSource, CoordinateAxis, CoordinateFrame, PositionAngstrom,
+    ResidueKey,
 };
 use axmol_io::{ImportFormat, ImportedStructure};
 
@@ -1473,6 +1474,32 @@ impl Camera {
             axis[0] * self.axes[0][i] + axis[1] * self.axes[1][i] + axis[2] * self.axes[2][i]
         });
         // Turn the camera by the inverse rotation so the molecule follows the pointer.
+        self.rotate_basis(world_axis, sine, cosine);
+        true
+    }
+
+    /// Turns the view about a camera axis through the current camera target.
+    ///
+    /// # Errors
+    /// Rejects non-finite angles.
+    pub fn turn(&mut self, axis: CoordinateAxis, degrees: f32) -> Result<(), String> {
+        if !degrees.is_finite() {
+            return Err("turn angle must be finite".into());
+        }
+        let angle = degrees % 360.0;
+        if angle != 0.0 {
+            let axis = match axis {
+                CoordinateAxis::X => self.axes[0],
+                CoordinateAxis::Y => self.axes[1],
+                CoordinateAxis::Z => self.axes[2],
+            };
+            let (sine, cosine) = angle.to_radians().sin_cos();
+            self.rotate_basis(axis, sine, cosine);
+        }
+        Ok(())
+    }
+
+    fn rotate_basis(&mut self, world_axis: [f32; 3], sine: f32, cosine: f32) {
         let rotate = |v| {
             let tangent = cross(world_axis, v);
             let along = dot(world_axis, v) * (1.0 - cosine);
@@ -1481,7 +1508,6 @@ impl Camera {
         let right = normalize(rotate(self.axes[0]));
         let up = normalize(cross(rotate(self.axes[2]), right));
         self.axes = [right, up, cross(right, up)];
-        true
     }
 
     /// Focal length in physical pixels for this view height.

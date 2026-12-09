@@ -1301,6 +1301,7 @@ impl AxmolApp {
                     "label residues   label the active object. Use help label for targets and styles.",
                     "projection [perspective|orthographic]  camera projection",
                     "orientation RX RY RZ UX UY UZ BX BY BZ  camera axes",
+                    "turn x|y|z, ANGLE  rotate the view in degrees",
                     "pan X Y          absolute viewport offset in pixels (right and down positive)",
                     "move X Y Z       translate the selection in Å. See help mouse for 3D dragging.",
                     CAMERA_HELP[0],
@@ -1579,6 +1580,10 @@ impl AxmolApp {
             "orientation" => &[
                 "orientation RX RY RZ UX UY UZ BX BY BZ   set right, up, and back camera axes",
                 "Each axis is a three-number vector. The axes are normalized and checked for a valid frame.",
+            ],
+            "turn" => &[
+                "turn x|y|z, ANGLE   rotate about a view axis through the current camera target",
+                "Angles are in degrees. Example: turn y, 45",
             ],
             _ => return None,
         };

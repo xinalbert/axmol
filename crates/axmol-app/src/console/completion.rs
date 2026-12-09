@@ -94,6 +94,7 @@ pub(super) const COMMANDS: &[&str] = &[
     "smooth",
     "surface_display",
     "surface_mode",
+    "turn",
     "undo",
     "unselect",
     "unset",
@@ -193,6 +194,7 @@ fn candidates(before: &str) -> Vec<&'static str> {
             .chain((*command == "hide").then_some("everything"))
             .collect(),
         ("as", []) => representations().collect(),
+        ("turn", []) => vec!["x", "y", "z"],
         ("cartoon", []) => vec!["automatic", "dash"],
         ("delete", []) => vec!["all", "everything", "selections", "sele", "active"],
         ("remove", _) if before.contains(',') => vec!["all", "active"],

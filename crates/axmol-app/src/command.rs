@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use axmol_core::CoordinateAxis;
 use axmol_io::{GraphFormat, ImportFormat};
 
 use crate::{
@@ -61,6 +62,7 @@ pub(super) enum Command<'a> {
     Dssp(dssp_job::Action),
     Jobs(bool),
     Orientation([[f32; 3]; 3]),
+    Turn(CoordinateAxis, f32),
     Pan([f32; 2]),
     Move(crate::atom_move::MoveCommand<'a>),
     Smooth(crate::trajectory_smooth::SmoothCommand<'a>),
@@ -243,6 +245,7 @@ impl<'a> Command<'a> {
             "scene" => crate::object_panel::SceneCommand::parse(arguments).map(Self::Scene),
             "label" => LabelCommand::parse(arguments).map(Self::Label),
             "orientation" => parse_orientation(arguments).map(Self::Orientation),
+            "turn" => parse_turn(arguments),
             "pan" => parse_pan(arguments).map(Self::Pan),
             "move" => crate::atom_move::MoveCommand::parse(arguments).map(Self::Move),
             "delete" | "remove" => {
@@ -495,6 +498,27 @@ fn parse_orientation(arguments: &str) -> Result<[[f32; 3]; 3], String> {
     Ok([[rx, ry, rz], [ux, uy, uz], [bx, by, bz]])
 }
 
+fn parse_turn(arguments: &str) -> Result<Command<'_>, String> {
+    const USAGE: &str = "usage: turn x|y|z, ANGLE (finite degrees)";
+    let (axis, angle) = arguments
+        .split_once(',')
+        .or_else(|| arguments.split_once(char::is_whitespace))
+        .ok_or(USAGE)?;
+    let axis = match axis.trim().to_ascii_lowercase().as_str() {
+        "x" => CoordinateAxis::X,
+        "y" => CoordinateAxis::Y,
+        "z" => CoordinateAxis::Z,
+        _ => return Err(USAGE.into()),
+    };
+    let angle = angle
+        .trim()
+        .parse::<f32>()
+        .ok()
+        .filter(|angle| angle.is_finite())
+        .ok_or(USAGE)?;
+    Ok(Command::Turn(axis, angle))
+}
+
 fn parse_pan(arguments: &str) -> Result<[f32; 2], String> {
     let mut values = arguments.split_whitespace();
     match (values.next(), values.next(), values.next()) {
@@ -592,6 +616,7 @@ impl Command<'_> {
                 let [right, up, back] = axes.map(rgb_text);
                 format!("orientation {right} {up} {back}")
             }
+            Self::Turn(axis, angle) => format!("turn {axis}, {angle}"),
             Self::Pan([x, y]) => format!("pan {x} {y}"),
             Self::Move(command) => command.console_text(),
             Self::Delete(command) => command.console_text(),
@@ -795,6 +820,11 @@ impl AxmolApp {
                 self.dirty = true;
                 Ok(())
             }
+            Command::Turn(axis, angle) => {
+                self.cam.turn(axis, angle)?;
+                self.dirty = true;
+                Ok(())
+            }
             Command::Pan(offset) => {
                 if !offset.into_iter().all(f32::is_finite) {
                     return Err(pan_usage());
@@ -943,6 +973,41 @@ impl AxmolApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn turn_matches_pymol_view_axes_and_preserves_the_orbit_target() {
+        let mut app = AxmolApp::new_empty(None, Vec::new(), None, std::sync::Arc::default());
+        app.cam.set_angles(0.0, 0.0);
+        app.cam.fit_at([1.0, 2.0, 3.0], 4.0);
+        app.cam.pan = [14.0, -3.0];
+        app.cam.zoom = 1.25;
+        let before = app.cam.clone();
+        app.run_command("turn x, 90");
+        app.run_command("turn y -45");
+        // PyMOL 3.1.0 get_view() from these two turns, transposed to the AXMol basis layout.
+        let d = std::f32::consts::FRAC_1_SQRT_2;
+        let expected = [[d, -d, 0.0], [0.0, 0.0, -1.0], [d, d, 0.0]];
+        let close = |left: [[f32; 3]; 3], right: [[f32; 3]; 3]| {
+            left.into_iter()
+                .flatten()
+                .zip(right.into_iter().flatten())
+                .all(|(a, b)| (a - b).abs() < 1e-6)
+        };
+        let axes = app.cam.axes;
+        assert!(close(axes, expected));
+        let target_bits =
+            |camera: &crate::Camera| camera.target.map(|point| point.map(f32::to_bits));
+        assert_eq!(target_bits(&app.cam), target_bits(&before));
+        assert_eq!(app.cam.pan.map(f32::to_bits), before.pan.map(f32::to_bits));
+        assert_eq!(app.cam.zoom.to_bits(), before.zoom.to_bits());
+        app.run_command("turn z, NaN");
+        assert!(close(app.cam.axes, axes));
+        app.run_command("turn z, 30");
+        app.run_command("turn z, -30");
+        assert!(close(app.cam.axes, axes));
+        app.run_command("help turn");
+        assert!(app.log.last().unwrap().contains("turn y, 45"));
+    }
 
     #[test]
     fn center_targets_and_standard_views_keep_distinct_command_paths() {
