@@ -51,12 +51,10 @@ fn frame_updates_refresh_bounds_and_water_presence_without_stale_coordinates() {
 fn scoped_sticks_distinguish_hidden_bonds_from_unbonded_residues() {
     use crate::render_data::{Primitive, primitives};
     use crate::scene::Representation;
-    let imported = axmol_io::import_text(
-        axmol_io::ImportFormat::Gro,
-        include_str!("../../../axmol-io/tests/fixtures/water-topology.gro"),
-    )
-    .unwrap();
-    let mut mol = Molecule::from_structure(&imported.structures()[0], 0, "water");
+    let input =
+        include_str!("../../../axmol-io/tests/fixtures/water-topology.gro").replace("SOL", "LIG");
+    let imported = axmol_io::import_text(axmol_io::ImportFormat::Gro, &input).unwrap();
+    let mut mol = Molecule::from_structure(&imported.structures()[0], 0, "ligand");
     mol.bonds.retain(|bond| bond.a < 6 && bond.b < 6);
     let mut mask = vec![false; mol.atoms.len()];
     for slot in [0, 1, 6] {

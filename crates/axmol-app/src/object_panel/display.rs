@@ -12,6 +12,7 @@ use super::{AtomCategory, ObjectPatch, ObjectView, ScenePatch, SelectionStyle, f
 #[derive(Clone, Copy)]
 pub(super) enum DisplayAction {
     Representation(Representation, bool),
+    ShowAs(Representation),
     Atoms(AtomCategory, bool),
     Labels(bool),
     HideAll,
@@ -36,14 +37,17 @@ impl<'a> DisplayCommand<'a> {
         Self::new(target, DisplayAction::Representation(kind, show))
     }
 
+    pub(crate) fn show_as(target: SceneTarget<'a>, kind: Representation) -> Self {
+        Self::new(target, DisplayAction::ShowAs(kind))
+    }
+
     pub(crate) fn parse(verb: &str, arguments: &'a str) -> Option<Result<Self, String>> {
         let split = arguments.split_once(',');
         let (name, target) = split.map_or((arguments, ""), |(name, target)| {
             (name.trim(), target.trim())
         });
         let show = verb == "show";
-        let name = name.to_ascii_lowercase();
-        let action = match name.as_str() {
+        let action = match name.to_ascii_lowercase().as_str() {
             "everything" if !show && split.is_some() => DisplayAction::HideAll,
             "labels" | "label" => DisplayAction::Labels(show),
             name if let Some(category) = AtomCategory::parse(name) => {
@@ -60,13 +64,14 @@ impl<'a> DisplayCommand<'a> {
     }
 
     pub(crate) fn console_text(self) -> String {
-        let (name, show) = match self.action {
-            DisplayAction::Representation(kind, show) => (kind.name(), show),
-            DisplayAction::Atoms(category, show) => (category.name(), show),
-            DisplayAction::Labels(show) => ("labels", show),
-            DisplayAction::HideAll => ("everything", false),
+        let (verb, name) = match self.action {
+            DisplayAction::Representation(kind, show) => (show_hide(show), kind.name()),
+            DisplayAction::ShowAs(kind) => ("as", kind.name()),
+            DisplayAction::Atoms(category, show) => (show_hide(show), category.name()),
+            DisplayAction::Labels(show) => (show_hide(show), "labels"),
+            DisplayAction::HideAll => (show_hide(false), "everything"),
         };
-        format!("{} {name}, {}", show_hide(show), self.target.console_text())
+        format!("{verb} {name}, {}", self.target.console_text())
     }
 
     pub(crate) fn execute(self, app: &mut AxmolApp) -> Result<(), String> {
@@ -108,6 +113,7 @@ impl<'a> DisplayCommand<'a> {
     fn selection_style(self) -> SelectionStyle {
         match self.action {
             DisplayAction::Representation(kind, show) => SelectionStyle::Representation(kind, show),
+            DisplayAction::ShowAs(kind) => SelectionStyle::ShowAs(kind),
             DisplayAction::Atoms(category, show) => SelectionStyle::Atoms(category, show),
             DisplayAction::Labels(show) => SelectionStyle::Labels(show),
             DisplayAction::HideAll => SelectionStyle::HideAll,
@@ -133,10 +139,17 @@ impl AxmolApp {
         if targets.is_empty() {
             return Err("the display target has no molecular objects".into());
         }
-        let (kinds, show): (&[Representation], bool) = match &action {
-            DisplayAction::Representation(kind, show) => (std::slice::from_ref(kind), *show),
-            DisplayAction::HideAll => (&Representation::ALL, false),
-            _ => (&[], false),
+        let edits: Vec<_> = match action {
+            DisplayAction::Representation(kind, show) => vec![(kind, show)],
+            DisplayAction::ShowAs(selected) => Representation::ALL
+                .into_iter()
+                .map(|kind| (kind, kind == selected))
+                .collect(),
+            DisplayAction::HideAll => Representation::ALL
+                .into_iter()
+                .map(|kind| (kind, false))
+                .collect(),
+            _ => Vec::new(),
         };
         let gpu = self.viewport.gpu_enabled();
         let mut patch = ScenePatch::default();
@@ -158,7 +171,7 @@ impl AxmolApp {
                     .object_labels
                     .push((id, mem::replace(&mut node.labels_hidden, hidden)));
             }
-            if kinds.is_empty() {
+            if edits.is_empty() {
                 continue;
             }
             let Some(mut view) = find_object_view(
@@ -172,12 +185,12 @@ impl AxmolApp {
                 continue;
             };
             let record = view.file.active.ok_or("object has no active record")?.0;
-            for &kind in kinds {
+            for (kind, show) in edits.iter().copied() {
                 patch
                     .objects
                     .extend(object_representation(node, &mut view, record, kind, show));
             }
-            if gpu && show && kinds.iter().any(|kind| kind.is_backbone()) {
+            if gpu && edits.iter().any(|(kind, show)| *show && kind.is_backbone()) {
                 view.prepare_backbone(&self.document);
             }
         }
@@ -192,10 +205,9 @@ impl AxmolApp {
             }
         }
         if !gpu
-            && show
-            && kinds
-                .iter()
-                .any(|kind| kind.is_backbone() || *kind == Representation::Surface)
+            && edits.iter().any(|(kind, show)| {
+                *show && (kind.is_backbone() || *kind == Representation::Surface)
+            })
         {
             self.say("this representation needs the wgpu viewport");
         }

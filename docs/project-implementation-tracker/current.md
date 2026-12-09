@@ -31,6 +31,7 @@
 
 | Step | Status | Deliverable | Verification | Notes |
 | --- | --- | --- | --- | --- |
+| WATER-REPRESENTATIONS | completed | Water Dots 保持独立默认表示，show 增加显示，as 替换所选表示 | 工作区、无桌面及 wgpu 回归，覆盖水有键和单氧结构与撤销 | 孤立水氧按普通无键原子的 Sticks 规则绘制 |
 | WATER-DOT-STYLE | completed | 水点的半径、颜色和透明度 | 415 项工作区、88 项无桌面、Metal 出图及 1.41 Schema | 默认半径 0.20 Å |
 | STICK-PRESETS | completed | 棒预设和公共色卡历史 | 291 项应用、88 项无桌面、交互、历史文件重开及 Metal PNG | 按应用次数排序，同次数取最近使用 |
 | COLOR-TRANSITIONS | completed | 分子表面、键和主链交界颜色过渡 | 411 项工作区、88 项无桌面、28 项 wgpu 回归，1CRN 与双色键 Metal 出图 | 相机旋转复用表面及属性标量。 [生成和旋转测量](../benchmark-grounded-method-research/rust-molecular-viewer/gpu-representation-plan.md#首次显示和轨迹中的表面更新) |

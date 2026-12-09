@@ -18,6 +18,7 @@ pub(super) const COMMANDS: &[&str] = &[
     "angle",
     "appearance",
     "append",
+    "as",
     "atoms",
     "attach_dcd",
     "attach_mdcrd",
@@ -191,12 +192,13 @@ fn candidates(before: &str) -> Vec<&'static str> {
             .chain(["hydrogens", "water", "labels"])
             .chain((*command == "hide").then_some("everything"))
             .collect(),
+        ("as", []) => representations().collect(),
         ("cartoon", []) => vec!["automatic", "dash"],
         ("delete", []) => vec!["all", "everything", "selections", "sele", "active"],
         ("remove", _) if before.contains(',') => vec!["all", "active"],
         ("remove" | "select", _) => SELECTION.to_vec(),
         ("color", _) if before.contains(',') => vec!["active", "sele"],
-        ("show" | "hide", _) if before.contains(',') => std::iter::once("active")
+        ("show" | "hide" | "as", _) if before.contains(',') => std::iter::once("active")
             .chain(SELECTION.iter().copied())
             .collect(),
         ("create" | "cartoon", _) if before.contains(',') => SELECTION.to_vec(),
@@ -390,7 +392,7 @@ impl Completion {
                 || name.eq_ignore_ascii_case("color_sticks")
                 || (matches!(
                     name.to_ascii_lowercase().as_str(),
-                    "show" | "hide" | "color"
+                    "show" | "hide" | "as" | "color"
                 ) && target.trim_start().starts_with(['#', '"'])))
         {
             let start = input.len() - target.trim_start().len();

@@ -674,6 +674,8 @@ set water_dot_color, #3CBEC8, active
 set water_dot_transparency, 0.4, active
 ```
 
+`show` 与其他表示一致，只增加指定的表示。要替换水当前显示的表示，执行 `as lines, water` 或 `as sticks, water`。只有氧坐标的 PDB 水没有 O–H 线可绘制，Sticks 会按普通无键原子的规则显示球头。新载入结构时水默认显示 Water Dots。**Show as** 菜单和 `as REPRESENTATION, TARGET` 也可用于其他选区与对象。
+
 ### 导出轨迹视频和相机关键帧
 
 在播放控件下方点击 **Export video…**，也可在控制台输入 `export_video` 打开面板。填写 MP4 路径、源帧起止、步长、输出尺寸和 FPS。默认导出全部帧、1920 × 1080、30 FPS。宽和高取偶数，FPS 可填 `29.97` 或 `30000/1001`。面板的 **FFmpeg** 输入框留空时从 PATH 查找，也可指定支持 `libx264` 的本机 FFmpeg 可执行文件。

@@ -702,27 +702,40 @@ impl AxmolApp {
         Ok(())
     }
 
-    fn display_command(&mut self, show: bool, args: &str) -> Result<(), String> {
+    fn display_command(&mut self, show: bool, as_mode: bool, args: &str) -> Result<(), String> {
         let (name, scope) = args.split_once(',').map_or((args, None), |(name, scope)| {
             (name.trim(), Some(scope.trim()))
         });
         let name = name.trim().to_ascii_lowercase();
+        let name = match name.as_str() {
+            "stick" => "sticks",
+            "line" => "lines",
+            name => name,
+        };
         if let Some(kind) = Representation::ALL
             .into_iter()
             .find(|kind| kind.name() == name)
         {
             if scope.is_some_and(selection_ui::is_sele) {
-                return self.execute(Command::Select(Selection::Display(kind, show)));
+                return if as_mode {
+                    self.style_sele(object_panel::SelectionStyle::ShowAs(kind))
+                } else {
+                    self.execute(Command::Select(Selection::Display(kind, show)))
+                };
             }
+            let display = |target| {
+                if as_mode {
+                    object_panel::DisplayCommand::show_as(target, kind)
+                } else {
+                    object_panel::DisplayCommand::representation(target, kind, show)
+                }
+            };
             if let Some(scope) = scope.filter(|scope| !scope.is_empty()) {
                 if SceneTarget::is_explicit_object(scope) || scope.eq_ignore_ascii_case("all") {
                     let target = SceneTarget::parse(scope)?;
-                    return self.execute(Command::Display(
-                        object_panel::DisplayCommand::representation(target, kind, show),
-                    ));
+                    return self.execute(Command::Display(display(target)));
                 }
-                let target = SceneTarget::Name(scope);
-                let command = object_panel::DisplayCommand::representation(target, kind, show);
+                let command = display(SceneTarget::Name(scope));
                 if let Some(result) = command.execute_named(self) {
                     return result;
                 }
@@ -738,7 +751,10 @@ impl AxmolApp {
             }
             let mask = if let Some(scope) = scope {
                 if scope.is_empty() {
-                    return Err(format!("usage: show|hide {}, <selection>", kind.name()));
+                    return Err(format!(
+                        "specify a target after the comma for {}",
+                        kind.name()
+                    ));
                 }
                 let mut masks = self.selection_scopes(scope, false)?;
                 let file = self.loaded.as_ref().ok_or("load a molecule first")?;
@@ -756,18 +772,25 @@ impl AxmolApp {
             } else {
                 None
             };
-            self.edit_view(ViewEdit::Representations {
-                kinds: std::slice::from_ref(&kind),
-                show,
-                scope: mask.as_deref(),
+            self.edit_view(if as_mode {
+                ViewEdit::ShowAs {
+                    kind,
+                    scope: mask.as_deref(),
+                }
+            } else {
+                ViewEdit::Representations {
+                    kinds: std::slice::from_ref(&kind),
+                    show,
+                    scope: mask.as_deref(),
+                }
             })?;
-        } else if name == "everything" && !show && scope.is_none() {
+        } else if name == "everything" && !show && !as_mode && scope.is_none() {
             self.edit_view(ViewEdit::Representations {
                 kinds: &Representation::ALL,
                 show: false,
                 scope: None,
             })?;
-        } else if scope.is_some() {
+        } else if as_mode || scope.is_some() {
             return Err(format!("unknown representation: {name}"));
         } else if let Some(mol) = &mut self.mol {
             // Keep the legacy atom visibility commands for all and the current selection.
@@ -902,9 +925,13 @@ impl AxmolApp {
             return;
         }
         match normalized_command.as_str() {
-            "show" | "hide" => {
-                if let Err(error) =
-                    self.display_command(normalized_command == "show", line[cmd.len()..].trim())
+            "show" | "hide" | "as" => {
+                let as_mode = normalized_command == "as";
+                if let Err(error) = self.display_command(
+                    normalized_command == "show",
+                    as_mode,
+                    line[cmd.len()..].trim(),
+                )
                 {
                     self.say(error);
                 }
@@ -1574,8 +1601,10 @@ impl AxmolApp {
                 "Use show cartoon to display Cartoon. Dashed traces keep its color and transparency.",
                 "Examples: cartoon dash, chain A and resi 7-19; cartoon automatic, sele",
             ],
-            "show" => &[
+            "show" | "as" => &[
                 "show REPRESENTATION [, TARGET|EXPR]",
+                "show adds a representation without hiding others.",
+                "as REPRESENTATION [, TARGET|EXPR] replaces shown representations in the target, like PyMOL.",
                 "Representations: sticks, spheres, lines, cartoon, ribbon, putty, surface and water_dots.",
                 "Targets: active (default), all (whole scene), sele, a named selection, #ID, or an object or group name.",
                 "Use quotes for scene names with spaces. Use #ID when the same name identifies a saved selection.",
@@ -1584,6 +1613,7 @@ impl AxmolApp {
                 "Examples",
                 "show lines, all",
                 "show sticks, chain A",
+                "as lines, sele",
                 "show surface, #2",
                 "show labels, pocket",
             ],
@@ -3702,6 +3732,101 @@ mod viewport_input_tests {
     use super::{AxmolApp, Path, PathBuf, SidebarPanel};
     use axmol_io::ImportFormat;
     use egui::Key::{ArrowDown, ArrowUp, Enter};
+
+    #[test]
+    fn water_show_as_replaces_representations_while_show_remains_additive() {
+        use crate::render_data::{Primitive, primitives};
+
+        let mut app = AxmolApp::new_empty(None, Vec::new(), None, std::sync::Arc::default());
+        app.load_text(
+            include_str!("../../axmol-io/tests/fixtures/water-topology.gro"),
+            ImportFormat::Gro,
+            "waters.gro",
+        );
+        assert_eq!(app.mol.as_ref().unwrap().bonds.len(), 8);
+        let geometry = |app: &AxmolApp| primitives(app.mol.as_ref().unwrap(), &app.style, 0);
+        let dots = geometry(&app);
+        assert_eq!(dots.len(), 4);
+
+        app.run_command("show sticks, water");
+        let additive_sticks = geometry(&app);
+        assert!(
+            additive_sticks
+                .iter()
+                .any(|item| matches!(item, Primitive::Cylinder { .. }))
+        );
+        assert!(additive_sticks.len() > dots.len());
+        app.run_command("show lines, water");
+        let lines = geometry(&app);
+        assert!(lines.len() > additive_sticks.len());
+        assert!(lines.iter().any(|item| matches!(item, Primitive::Line(_))));
+        app.run_command("as lines, water");
+        let replaced_lines = geometry(&app);
+        assert!(!replaced_lines.is_empty());
+        assert!(
+            replaced_lines
+                .iter()
+                .all(|item| matches!(item, Primitive::Line(_)))
+        );
+        app.run_command("undo");
+        assert_eq!(geometry(&app).len(), lines.len());
+        app.run_command("redo");
+        assert_eq!(geometry(&app).len(), replaced_lines.len());
+        app.run_command("as sticks, water");
+        let sticks = geometry(&app);
+        assert!(
+            sticks
+                .iter()
+                .any(|item| matches!(item, Primitive::Cylinder { .. }))
+        );
+        let oxygen_radius = sticks.iter().find_map(|item| match item {
+            Primitive::Sphere {
+                radius, material, ..
+            } if material.slot == 0 => Some(*radius),
+            _ => None,
+        });
+        assert_eq!(
+            oxygen_radius.map(f32::to_bits),
+            Some(app.style.stick_radius.to_bits())
+        );
+        app.run_command("hide hydrogens");
+        let oxygen_only = geometry(&app);
+        assert!(oxygen_only.is_empty());
+        app.run_command("hide water");
+        assert!(geometry(&app).is_empty());
+    }
+
+    #[test]
+    fn isolated_water_oxygen_uses_the_regular_unbonded_stick_style() {
+        use crate::render_data::{Primitive, primitives};
+        let mut app = AxmolApp::new_empty(None, Vec::new(), None, std::sync::Arc::default());
+        app.load_text(
+            "HETATM    1  O   HOH A   1       1.000   2.000   3.000  1.00 20.00           O\nEND\n",
+            ImportFormat::Pdb,
+            "water.pdb",
+        );
+        assert!(app.mol.as_ref().unwrap().bonds.is_empty());
+        let geometry = |app: &AxmolApp| primitives(app.mol.as_ref().unwrap(), &app.style, 0);
+        assert!(matches!(
+            geometry(&app).as_slice(),
+            [Primitive::Sphere { radius, .. }]
+                if radius.to_bits() == app.style.water_dot_style.radius.to_bits()
+        ));
+        app.run_command("show lines, water");
+        assert!(matches!(
+            geometry(&app).as_slice(),
+            [Primitive::Sphere { radius, .. }]
+                if radius.to_bits() == app.style.water_dot_style.radius.to_bits()
+        ));
+        app.run_command("as sticks, water");
+        assert!(matches!(
+            geometry(&app).as_slice(),
+            [Primitive::Sphere { radius, .. }]
+                if radius.to_bits() == app.style.stick_radius.to_bits()
+        ));
+        app.run_command("as lines, water");
+        assert!(geometry(&app).is_empty());
+    }
 
     #[test]
     fn sidebar_keeps_scene_controls_in_the_requested_panel() {

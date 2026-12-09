@@ -671,6 +671,7 @@ impl ObjectPatch {
 pub(super) enum SelectionStyle {
     Color(Palette),
     Representation(Representation, bool),
+    ShowAs(Representation),
     Atoms(AtomCategory, bool),
     HideAll,
     Labels(bool),
@@ -1498,6 +1499,10 @@ impl AxmolApp {
         self.style_selection(edit, &scopes)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "selection edits share one traversal and one undo patch"
+    )]
     pub(super) fn style_selection(
         &mut self,
         edit: SelectionStyle,
@@ -1517,6 +1522,18 @@ impl AxmolApp {
             SelectionStyle::HideAll => Some(true),
             SelectionStyle::Labels(show) => Some(!show),
             _ => None,
+        };
+        let shown = match edit {
+            SelectionStyle::ShowAs(kind) | SelectionStyle::Representation(kind, true) => Some(kind),
+            _ => None,
+        };
+        let representations: Vec<_> = match edit {
+            SelectionStyle::Representation(kind, show) => vec![(kind, show)],
+            SelectionStyle::ShowAs(_) | SelectionStyle::HideAll => Representation::ALL
+                .into_iter()
+                .map(|kind| (kind, Some(kind) == shown))
+                .collect(),
+            _ => Vec::new(),
         };
         for &(id, ref scope) in scopes {
             let node = self.object_tree.node(id)?;
@@ -1542,17 +1559,24 @@ impl AxmolApp {
                 SelectionStyle::Color(palette) => {
                     paint_selection(&mut patch.objects, node, view, record, palette, scope);
                 }
-                SelectionStyle::Representation(kind, show) => {
-                    let expanded = kind.is_backbone().then(|| residue_scope(mol, scope));
-                    patch.objects.extend(selection_representation(
-                        node,
-                        &mut view,
-                        record,
-                        kind,
-                        show,
-                        expanded.as_deref().unwrap_or(scope),
-                    ));
-                    if show && kind.is_backbone() && gpu {
+                SelectionStyle::Representation(..)
+                | SelectionStyle::ShowAs(_)
+                | SelectionStyle::HideAll => {
+                    let backbone = representations
+                        .iter()
+                        .any(|(kind, _)| kind.is_backbone())
+                        .then(|| residue_scope(mol, scope));
+                    patch
+                        .objects
+                        .extend(representations.iter().filter_map(|&(kind, show)| {
+                            let scope = if kind.is_backbone() {
+                                backbone.as_deref().unwrap_or(scope)
+                            } else {
+                                scope
+                            };
+                            selection_representation(node, &mut view, record, kind, show, scope)
+                        }));
+                    if gpu && shown.is_some_and(Representation::is_backbone) {
                         view.prepare_backbone(&self.document);
                     }
                 }
@@ -1567,15 +1591,6 @@ impl AxmolApp {
                         .objects
                         .extend(atom_visibility_patch(mol, id, record, &scope, show));
                 }
-                SelectionStyle::HideAll => {
-                    let expanded = residue_scope(mol, scope);
-                    patch
-                        .objects
-                        .extend(Representation::ALL.into_iter().filter_map(|kind| {
-                            let scope = if kind.is_backbone() { &expanded } else { scope };
-                            selection_representation(node, &mut view, record, kind, false, scope)
-                        }));
-                }
                 SelectionStyle::Labels(_) => {}
             }
         }
@@ -1589,7 +1604,7 @@ impl AxmolApp {
                 self.invalidate_geometry();
             }
             if !gpu
-                && matches!(edit, SelectionStyle::Representation(kind, true) if kind.is_backbone() || kind == Representation::Surface)
+                && shown.is_some_and(|kind| kind.is_backbone() || kind == Representation::Surface)
             {
                 self.say("this representation needs the wgpu viewport");
             }
@@ -2447,6 +2462,22 @@ impl AxmolApp {
             (Representation::WaterDots, "Water dots"),
         ] {
             item(ui, label, DisplayAction::Representation(kind, show));
+        }
+        if show {
+            ui.menu_button("Show as", |ui| {
+                for (kind, label) in [
+                    (Representation::Lines, "Lines"),
+                    (Representation::Sticks, "Sticks"),
+                    (Representation::Spheres, "Spheres"),
+                    (Representation::Cartoon, "Cartoon"),
+                    (Representation::Ribbon, "Ribbon"),
+                    (Representation::Putty, "Putty"),
+                    (Representation::Surface, "Surface"),
+                    (Representation::WaterDots, "Water dots"),
+                ] {
+                    item(ui, label, DisplayAction::ShowAs(kind));
+                }
+            });
         }
         ui.separator();
         item(ui, "Labels", DisplayAction::Labels(show));

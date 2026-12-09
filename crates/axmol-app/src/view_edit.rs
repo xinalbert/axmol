@@ -12,6 +12,10 @@ pub(super) enum ViewEdit<'a> {
         show: bool,
         scope: Option<&'a [bool]>,
     },
+    ShowAs {
+        kind: Representation,
+        scope: Option<&'a [bool]>,
+    },
     Measurement {
         name: String,
         value: Option<Measurement>,
@@ -121,7 +125,20 @@ impl AxmolApp {
     pub(super) fn edit_view(&mut self, command: ViewEdit<'_>) -> Result<(), String> {
         let patch = match command {
             ViewEdit::Representations { kinds, show, scope } => {
-                let parts = self.apply_representations(kinds, show, scope)?;
+                let edits = kinds
+                    .iter()
+                    .copied()
+                    .map(|kind| (kind, show))
+                    .collect::<Vec<_>>();
+                let parts = self.apply_representations(&edits, scope)?;
+                if parts.is_empty() {
+                    return Ok(());
+                }
+                Patch::Representations(parts)
+            }
+            ViewEdit::ShowAs { kind, scope } => {
+                let edits = Representation::ALL.map(|candidate| (candidate, candidate == kind));
+                let parts = self.apply_representations(&edits, scope)?;
                 if parts.is_empty() {
                     return Ok(());
                 }
@@ -166,8 +183,7 @@ impl AxmolApp {
 
     fn apply_representations(
         &mut self,
-        kinds: &[Representation],
-        show: bool,
+        edits: &[(Representation, bool)],
         scope: Option<&[bool]>,
     ) -> Result<Vec<RepresentationPatch>, String> {
         if let Some(scope) = scope
@@ -179,7 +195,7 @@ impl AxmolApp {
             return Err("representation selection does not match the active record".into());
         }
         let mut parts = Vec::new();
-        for &kind in kinds {
+        for &(kind, show) in edits {
             let old_show = self.style.representation(kind);
             let default_mask = if kind == Representation::Surface && show && scope.is_none() {
                 self.mol.as_ref().and_then(default_surface_mask)
