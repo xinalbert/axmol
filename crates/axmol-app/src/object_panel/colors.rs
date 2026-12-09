@@ -1,6 +1,10 @@
 //! Draft color input; applying a draft uses the same scene command as the console.
 
-use super::{AxmolApp, Command, Palette, SceneCommand, SceneTarget, StickColor, color_menu};
+use super::{
+    AxmolApp, Command, Palette, Representation, SceneCommand, SceneTarget, StickColor, color_menu,
+    representation_label, solid_color_presets,
+};
+use crate::settings::SettingCommand;
 
 const CARBON_PRESETS: &[(&str, [u8; 3])] = &[
     ("Gray carbon", [144, 144, 144]),
@@ -21,6 +25,7 @@ enum Paint {
     Sticks,
     StickCarbon,
     Surface,
+    Representation(Representation),
 }
 
 impl ColorEdit {
@@ -65,43 +70,91 @@ impl AxmolApp {
                 .unwrap_or([1.0; 3]);
             self.open_color_cards(target, Paint::All, rgb);
         }
-        ui.menu_button("Sticks", |ui| {
-            for (label, preset) in [
-                ("Use inherited color", StickColor::Inherit),
-                ("By element (CPK)", StickColor::Element(None)),
-                ("By chain", StickColor::Chain),
-            ] {
-                if ui.button(label).clicked() {
+        ui.menu_button("Sticks", |ui| self.stick_color_menu(ui, target));
+        self.property_color_menu(ui, target);
+    }
+
+    pub(super) fn representation_color_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        target: SceneTarget<'_>,
+        kind: Representation,
+        color: Option<[f32; 3]>,
+    ) {
+        if matches!(kind, Representation::Ribbon | Representation::Putty) {
+            ui.add_enabled(false, egui::Button::new("Inherits object colors"));
+            return;
+        }
+        if ui.button("Custom color / cards…").clicked() {
+            self.open_color_cards(
+                target,
+                Paint::Representation(kind),
+                color.unwrap_or([1.0; 3]),
+            );
+            ui.close();
+        }
+        let reset_color = if kind == Representation::Sticks {
+            "Clear uniform color"
+        } else {
+            "Use inherited color"
+        };
+        if ui.button(reset_color).clicked() {
+            self.submit_representation_color(target, kind, None);
+            ui.close();
+        }
+        solid_color_presets(ui, |rgb| {
+            self.submit_representation_color(target, kind, Some(rgb));
+        });
+        if kind == Representation::Sticks {
+            ui.menu_button("Stick palettes", |ui| self.stick_color_menu(ui, target));
+        }
+        if kind == Representation::Surface && ui.button("Color by property…").clicked() {
+            self.open_surface_property_color(target);
+            ui.close();
+        }
+    }
+
+    fn submit_representation_color(
+        &mut self,
+        target: SceneTarget<'_>,
+        kind: Representation,
+        color: Option<[f32; 3]>,
+    ) {
+        if let Some(command) = SettingCommand::representation_color(target, kind, color) {
+            self.submit(Command::Setting(command));
+        }
+    }
+
+    fn stick_color_menu(&mut self, ui: &mut egui::Ui, target: SceneTarget<'_>) {
+        for (label, preset) in [
+            ("Use inherited color", StickColor::Inherit),
+            ("By element (CPK)", StickColor::Element(None)),
+            ("By chain", StickColor::Chain),
+        ] {
+            if ui.button(label).clicked() {
+                self.submit(Command::Scene(SceneCommand::StickColor(target, preset)));
+                ui.close();
+            }
+        }
+        ui.menu_button("Carbon color (CPK)", |ui| {
+            for &(label, rgb) in CARBON_PRESETS {
+                let color = egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+                let swatch = egui::RichText::new("●").color(color);
+                if ui.button((swatch, label)).clicked() {
+                    let preset = StickColor::Element(Some(crate::color_input::srgb_linear(rgb)));
                     self.submit(Command::Scene(SceneCommand::StickColor(target, preset)));
                     ui.close();
                 }
             }
-            ui.menu_button("Carbon color (CPK)", |ui| {
-                for &(label, rgb) in CARBON_PRESETS {
-                    let color = egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
-                    let swatch = egui::RichText::new("●").color(color);
-                    if ui.button((swatch, label)).clicked() {
-                        let preset =
-                            StickColor::Element(Some(crate::color_input::srgb_linear(rgb)));
-                        self.submit(Command::Scene(SceneCommand::StickColor(target, preset)));
-                        ui.close();
-                    }
-                }
-                if ui.button("Custom carbon color / cards…").clicked() {
-                    self.open_color_cards(
-                        target,
-                        Paint::StickCarbon,
-                        crate::elements::cpk_color("C"),
-                    );
-                    ui.close();
-                }
-            });
-            if ui.button("Custom stick color / cards…").clicked() {
-                self.open_color_cards(target, Paint::Sticks, [1.0; 3]);
+            if ui.button("Custom carbon color / cards…").clicked() {
+                self.open_color_cards(target, Paint::StickCarbon, crate::elements::cpk_color("C"));
                 ui.close();
             }
         });
-        self.property_color_menu(ui, target);
+        if ui.button("Custom stick color / cards…").clicked() {
+            self.open_color_cards(target, Paint::Sticks, [1.0; 3]);
+            ui.close();
+        }
     }
 
     pub(super) fn open_surface_color(&mut self, target: SceneTarget<'_>) {
@@ -117,10 +170,11 @@ impl AxmolApp {
         let mut apply = false;
         let mut cancel = false;
         let title = match edit.kind {
-            Paint::Sticks => "Sticks color",
-            Paint::StickCarbon => "Carbon color (Sticks)",
-            Paint::Surface => "Surface color",
-            Paint::All => "Custom color",
+            Paint::Sticks => "Sticks color".into(),
+            Paint::StickCarbon => "Carbon color (Sticks)".into(),
+            Paint::Surface => "Surface color".into(),
+            Paint::All => "Custom color".into(),
+            Paint::Representation(kind) => format!("{} color", representation_label(kind)),
         };
         egui::Window::new(title)
             .id(egui::Id::new("atom_color"))
@@ -139,6 +193,10 @@ impl AxmolApp {
                     Ok(target) => {
                         let rgb = edit.input.linear;
                         let command = match edit.kind {
+                            Paint::Representation(kind) => {
+                                self.submit_representation_color(target, kind, Some(rgb));
+                                return;
+                            }
                             Paint::Sticks => Command::Scene(SceneCommand::StickColor(
                                 target,
                                 StickColor::Solid(rgb),
@@ -169,7 +227,7 @@ impl AxmolApp {
 mod tests {
     use super::*;
     use crate::object_panel::tests::{
-        ATOM_CATEGORIES, click_tree, draw_tree, label_bounds, row_action_center,
+        ATOM_CATEGORIES, click_tree, draw_tree, label_bounds, label_bounds_last, row_action_center,
     };
     use axmol_io::{ImportFormat, import_text};
 
@@ -306,7 +364,7 @@ mod tests {
         let shapes = click_tree(
             &context,
             &mut app,
-            label_bounds(&shapes, "Sticks").unwrap().center(),
+            label_bounds_last(&shapes, "Sticks").unwrap().center(),
         );
         click_tree(
             &context,
@@ -347,7 +405,7 @@ mod tests {
         let shapes = click_tree(
             &context,
             &mut app,
-            label_bounds(&shapes, "Sticks").unwrap().center(),
+            label_bounds_last(&shapes, "Sticks").unwrap().center(),
         );
         let shapes = click_tree(
             &context,

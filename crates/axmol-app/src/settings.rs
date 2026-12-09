@@ -1071,6 +1071,28 @@ impl<'a> SettingCommand<'a> {
         }
     }
 
+    pub(super) fn representation_color(
+        target: SceneTarget<'a>,
+        kind: crate::Representation,
+        color: Option<[f32; 3]>,
+    ) -> Option<Self> {
+        use crate::Representation;
+        let name = match kind {
+            Representation::Sticks => "stick_color",
+            Representation::Spheres => "sphere_color",
+            Representation::Lines => "line_color",
+            Representation::Cartoon => "cartoon_color",
+            Representation::Surface => "surface_color",
+            Representation::WaterDots => "water_dot_color",
+            Representation::Ribbon | Representation::Putty => return None,
+        };
+        Some(Self {
+            setting: Setting::find(name)?,
+            action: Action::Set(color.map_or(Value::Auto, Value::Color)),
+            target: Some(target),
+        })
+    }
+
     pub(super) fn inherit_light(field: Light, target: SceneTarget<'a>) -> Self {
         Self {
             setting: Setting::light(field),

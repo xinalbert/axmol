@@ -820,6 +820,7 @@ impl AxmolApp {
 pub(super) struct Draft {
     target: String,
     scope: Scope,
+    scope_locked: bool,
     field: Property,
     values: [f64; 3],
     colors: [[u8; 3]; 3],
@@ -855,19 +856,28 @@ impl AxmolApp {
             ui.close();
         }
         if let Some(scope) = open {
-            let mut draft = Draft {
-                target: target.console_text(),
-                scope,
-                field: Property::Hydrophobicity,
-                values: [0.0; 3],
-                colors: [[0; 3]; 3],
-            };
-            draft.select_field(match scope {
-                Scope::Surface => Property::Mlp,
-                Scope::All => Property::Hydrophobicity,
-            });
-            self.object_panel.property_edit = Some(draft);
+            self.open_property_color(target, scope, false);
         }
+    }
+
+    pub(super) fn open_surface_property_color(&mut self, target: SceneTarget<'_>) {
+        self.open_property_color(target, Scope::Surface, true);
+    }
+
+    fn open_property_color(&mut self, target: SceneTarget<'_>, scope: Scope, scope_locked: bool) {
+        let mut draft = Draft {
+            target: target.console_text(),
+            scope,
+            scope_locked,
+            field: Property::Hydrophobicity,
+            values: [0.0; 3],
+            colors: [[0; 3]; 3],
+        };
+        draft.select_field(match scope {
+            Scope::Surface => Property::Mlp,
+            Scope::All => Property::Hydrophobicity,
+        });
+        self.object_panel.property_edit = Some(draft);
     }
 
     pub(super) fn draw_property_color(&mut self, ctx: &egui::Context) {
@@ -882,10 +892,14 @@ impl AxmolApp {
             .collapsible(false)
             .show(ctx, |ui| {
                 ui.label(format!("Target {}", draft.target));
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut draft.scope, Scope::Surface, "Surface only");
-                    ui.selectable_value(&mut draft.scope, Scope::All, "All representations");
-                });
+                if draft.scope_locked {
+                    ui.label("Surface only");
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut draft.scope, Scope::Surface, "Surface only");
+                        ui.selectable_value(&mut draft.scope, Scope::All, "All representations");
+                    });
+                }
                 if draft.scope == Scope::All && draft.field.surface_only() {
                     draft.select_field(match draft.field {
                         Property::Mlp => Property::Hydrophobicity,
@@ -983,6 +997,26 @@ mod tests {
         let mut app = AxmolApp::new_empty(None, Vec::new(), None, Arc::default());
         app.load_text(FIXTURE, ImportFormat::Pdb, "property.pdb");
         app
+    }
+
+    #[test]
+    fn surface_row_property_dialog_stays_scoped_to_surface() {
+        let mut app = app();
+        app.run_command("show surface, #1");
+        let context = egui::Context::default();
+        context.all_styles_mut(|style| style.animation_time = 0.0);
+        draw_tree(&context, &mut app, Vec::new());
+        let shapes = draw_tree(&context, &mut app, Vec::new());
+        let button = row_action_center(&shapes, "Surface", "C");
+        let menu = click_tree(&context, &mut app, button);
+        let opener = label_bounds(&menu, "Color by property…").unwrap();
+        click_tree(&context, &mut app, opener.center());
+        let dialog = draw_tree(&context, &mut app, Vec::new());
+        let draft = app.object_panel.property_edit.as_ref().unwrap();
+        assert_eq!(draft.target, "#1");
+        assert!(draft.scope == Scope::Surface);
+        assert!(label_bounds(&dialog, "Surface only").is_some());
+        assert!(label_bounds(&dialog, "All representations").is_none());
     }
 
     #[test]

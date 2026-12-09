@@ -27,6 +27,7 @@ use crate::{
 const HELP: &[&str] = &[
     "scene delete ID: delete one object and its source records",
     "scene list / scene panel show|hide|width POINTS / scene expand ID / scene collapse ID",
+    "Expand or collapse a group or an object's representation list by node ID",
     "scene group NAME / scene rename ID NAME / scene ungroup ID",
     "scene move ID GROUP|root / scene before ID SIBLING / scene focus ID",
     "scene show ID / scene hide ID / scene fit",
@@ -37,6 +38,19 @@ const HELP: &[&str] = &[
 ];
 const ACTION_WIDTH: f32 = 15.0;
 const ROW_HEIGHT: f32 = 17.0;
+
+const fn representation_label(kind: Representation) -> &'static str {
+    match kind {
+        Representation::Sticks => "Sticks",
+        Representation::Spheres => "Spheres",
+        Representation::Lines => "Lines",
+        Representation::Cartoon => "Cartoon",
+        Representation::Ribbon => "Ribbon",
+        Representation::Surface => "Surface",
+        Representation::Putty => "Putty",
+        Representation::WaterDots => "Water dots",
+    }
+}
 
 const LABEL_HELP: &[&str] = &[
     "scene label ID show|hide   display object names",
@@ -1070,9 +1084,7 @@ impl AxmolApp {
             S::Panel(open) => self.object_panel.open = open,
             S::PanelWidth(points) => self.object_panel.width = Some(points),
             S::Expand(id, open) => {
-                if !self.object_tree.node(id)?.group {
-                    return Err("only groups can be expanded or collapsed".into());
-                }
+                self.object_tree.node(id)?;
                 if open {
                     self.object_panel.collapsed.remove(&id);
                 } else {
@@ -2008,6 +2020,8 @@ impl AxmolApp {
             })
             .map(|(depth, node)| (depth, node.clone()))
             .collect();
+        // Keep the scrollbar from intercepting clicks on the rightmost menu.
+        ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -2081,6 +2095,7 @@ impl AxmolApp {
                 .is_some_and(|file| file.node == node.id);
             let visible = self.object_tree.visible(node.id);
             let open = !self.object_panel.collapsed.contains(&node.id);
+            let indent = [0.0, 7.0, 14.0, 21.0, 28.0, 35.0][depth.min(5)];
             let before =
                 ui.allocate_response(egui::vec2(ui.available_width(), 3.0), egui::Sense::hover());
             if let Some(drag) = before.dnd_hover_payload::<SceneDrag>()
@@ -2096,28 +2111,40 @@ impl AxmolApp {
                 self.submit(Command::Scene(SceneCommand::Before(drag.0, node.id)));
             }
             ui.horizontal(|ui| {
-                let indent = [0.0, 7.0, 14.0, 21.0, 28.0, 35.0][depth.min(5)];
                 ui.add_space(indent);
-                if node.group {
-                    if ui
-                        .add_sized(
-                            [14.0, ROW_HEIGHT],
-                            egui::Button::new(if open { "-" } else { "+" }).small(),
-                        )
-                        .on_hover_text("Expand or collapse group")
-                        .clicked()
-                    {
-                        self.submit(Command::Scene(SceneCommand::Expand(node.id, !open)));
-                    }
-                } else if depth > 0 {
-                    ui.allocate_space(egui::vec2(14.0, ROW_HEIGHT));
+                if ui
+                    .add_sized(
+                        [14.0, ROW_HEIGHT],
+                        egui::Button::new(if open { "-" } else { "+" }).small(),
+                    )
+                    .on_hover_text(if node.group {
+                        "Expand or collapse group"
+                    } else {
+                        "Expand or collapse representations"
+                    })
+                    .clicked()
+                {
+                    self.submit(Command::Scene(SceneCommand::Expand(node.id, !open)));
+                }
+                let mut shown = node.visible;
+                if ui
+                    .add(
+                        egui::Checkbox::without_text(&mut shown)
+                            .indeterminate(node.visible && !visible),
+                    )
+                    .on_hover_text(if node.visible && !visible {
+                        "Hidden by a parent group"
+                    } else if node.visible {
+                        "Hide this object or group"
+                    } else {
+                        "Show this object or group"
+                    })
+                    .changed()
+                {
+                    self.submit(Command::Scene(SceneCommand::Visibility(node.id, shown)));
                 }
                 let width = row_name_width(ui);
-                let name = if visible {
-                    egui::RichText::new(&node.name)
-                } else {
-                    egui::RichText::new(&node.name).weak()
-                };
+                let name = egui::RichText::new(&node.name);
                 let name = if node.group { name.strong() } else { name };
                 let label = ui
                     .add_sized(
@@ -2154,6 +2181,117 @@ impl AxmolApp {
                 }
                 self.object_row_actions(ui, node);
             });
+            if !node.group && open {
+                self.object_representation_rows(ui, node, indent + 16.0);
+            }
+        });
+    }
+
+    fn object_representation_rows(&mut self, ui: &mut egui::Ui, node: &Node, indent: f32) {
+        let Some((_, view)) = self
+            .displayed_objects()
+            .find(|(file, _)| file.node == node.id)
+        else {
+            return;
+        };
+        let visible =
+            Representation::ALL.map(|kind| view.molecule.has_representation(view.style, kind));
+        let colors = Representation::ALL.map(|kind| view.style.representation_color(kind));
+        let target = SceneTarget::Node(node.id);
+        let addable = |kind: Representation| {
+            !visible[kind as usize] && !node.representations.contains_key(&kind)
+        };
+        for kind in Representation::ALL
+            .into_iter()
+            .filter(|&kind| !addable(kind))
+        {
+            ui.push_id(kind.name(), |ui| {
+                ui.horizontal(|ui| {
+                    ui.add_space(indent);
+                    let mut shown = visible[kind as usize];
+                    let label = representation_label(kind);
+                    let checked = ui
+                        .add(egui::Checkbox::without_text(&mut shown))
+                        .on_hover_text(label)
+                        .changed();
+                    let width = row_name_width(ui);
+                    let clicked = ui
+                        .add_sized(
+                            [width, ROW_HEIGHT],
+                            egui::Button::new((label, egui::Atom::grow()))
+                                .small()
+                                .frame(false)
+                                .truncate(),
+                        )
+                        .on_hover_text(label)
+                        .clicked();
+                    if checked || clicked {
+                        self.submit(Command::Display(DisplayCommand::representation(
+                            target,
+                            kind,
+                            if clicked { !shown } else { shown },
+                        )));
+                    }
+                    self.representation_row_actions(ui, node, kind, colors[kind as usize]);
+                });
+            });
+        }
+        if Representation::ALL.into_iter().any(addable) {
+            ui.horizontal(|ui| {
+                ui.add_space(indent);
+                ui.menu_button("+ Representation", |ui| {
+                    for kind in Representation::ALL
+                        .into_iter()
+                        .filter(|&kind| addable(kind))
+                    {
+                        if ui.button(representation_label(kind)).clicked() {
+                            self.submit(Command::Display(DisplayCommand::representation(
+                                target, kind, true,
+                            )));
+                            ui.close();
+                        }
+                    }
+                });
+            });
+        }
+    }
+
+    fn representation_row_actions(
+        &mut self,
+        ui: &mut egui::Ui,
+        node: &Node,
+        kind: Representation,
+        color: Option<[f32; 3]>,
+    ) {
+        let target = SceneTarget::Node(node.id);
+        row_actions(ui, color.map(Palette::Solid), |ui, letter| match letter {
+            "A" => {
+                if ui.button("Representation settings…").clicked() {
+                    self.submit(Command::Scene(SceneCommand::Focus(node.id)));
+                    self.submit(Command::Panel(Some(crate::SidebarPanel::Representation)));
+                    ui.close();
+                }
+                self.camera_actions(ui, target, true);
+            }
+            "S" | "H" => {
+                let show = letter == "S";
+                let verb = if show { "Show" } else { "Hide" };
+                if ui
+                    .button(format!("{verb} {}", representation_label(kind)))
+                    .clicked()
+                {
+                    self.submit(Command::Display(DisplayCommand::representation(
+                        target, kind, show,
+                    )));
+                    ui.close();
+                }
+            }
+            "L" => {
+                ui.weak("Object labels");
+                self.object_label_menu(ui, node);
+            }
+            "C" => self.representation_color_menu(ui, target, kind, color),
+            _ => unreachable!(),
         });
     }
 
@@ -2831,6 +2969,11 @@ fn color_menu(ui: &mut egui::Ui, mut action: impl FnMut(Palette)) -> bool {
         }
     }
     ui.separator();
+    solid_color_presets(ui, |rgb| action(Palette::Solid(rgb)));
+    custom
+}
+
+fn solid_color_presets(ui: &mut egui::Ui, mut apply: impl FnMut([f32; 3])) {
     for name in [
         "red", "orange", "yellow", "green", "cyan", "blue", "magenta", "white", "grey",
     ] {
@@ -2842,11 +2985,10 @@ fn color_menu(ui: &mut egui::Ui, mut action: impl FnMut(Palette)) -> bool {
                 ))
                 .clicked()
         {
-            action(Palette::Solid(rgb));
+            apply(rgb);
             ui.close();
         }
     }
-    custom
 }
 
 #[derive(Clone, Copy)]
@@ -3037,7 +3179,21 @@ mod tests {
         shapes: &[egui::epaint::ClippedShape],
         name: &str,
     ) -> Option<egui::Rect> {
-        shapes.iter().find_map(|shape| match &shape.shape {
+        matching_label_bounds(shapes.iter(), name)
+    }
+
+    pub(super) fn label_bounds_last(
+        shapes: &[egui::epaint::ClippedShape],
+        name: &str,
+    ) -> Option<egui::Rect> {
+        matching_label_bounds(shapes.iter().rev(), name)
+    }
+
+    fn matching_label_bounds<'a>(
+        mut shapes: impl Iterator<Item = &'a egui::epaint::ClippedShape>,
+        name: &str,
+    ) -> Option<egui::Rect> {
+        shapes.find_map(|shape| match &shape.shape {
             egui::Shape::Text(text) if text.galley.text() == name => {
                 let bounds = text.visual_bounding_rect();
                 assert!(
@@ -3513,7 +3669,7 @@ mod tests {
         let mut shapes = draw(&mut app, Vec::new());
         let title = locate(&shapes, "Objects").unwrap();
         let object = locate(&shapes, "RootObject").unwrap();
-        assert!((object.left() - title.left()).abs() <= 8.0);
+        assert!(object.left() > title.left() + 20.0);
         let actions = ["A", "S", "H", "L", "C"].map(|letter| locate(&shapes, letter).unwrap());
         assert!(
             actions
@@ -3561,6 +3717,163 @@ mod tests {
             locate(&shapes, "Clear selection").unwrap().center(),
         );
         assert_eq!(app.selection_count(), 0);
+    }
+
+    #[test]
+    fn object_rows_keep_hidden_objects_and_representations_clickable() {
+        let mut app = AxmolApp::new_empty(None, Vec::new(), None, std::sync::Arc::default());
+        app.load_text(ATOM_CATEGORIES, ImportFormat::Pdb, "water.pdb");
+        app.run_command("show sticks, #1");
+        let context = egui::Context::default();
+        context.all_styles_mut(|style| style.animation_time = 0.0);
+
+        draw_tree(&context, &mut app, Vec::new());
+        let shapes = draw_tree(&context, &mut app, Vec::new());
+        assert!(label_bounds(&shapes, "water.pdb").is_some());
+        assert!(label_bounds(&shapes, "Sticks").is_some());
+
+        let shapes = click_tree(
+            &context,
+            &mut app,
+            label_bounds(&shapes, "Sticks").unwrap().center(),
+        );
+        assert!(label_bounds(&shapes, "water.pdb").is_some());
+        assert!(label_bounds(&shapes, "Sticks").is_some());
+        assert!(
+            !app.displayed_objects()
+                .find(|(file, _)| file.node == 1)
+                .unwrap()
+                .1
+                .style
+                .representation(Representation::Sticks)
+        );
+        assert_eq!(app.log.last().unwrap(), "> hide sticks, #1");
+
+        let shapes = click_tree(
+            &context,
+            &mut app,
+            label_bounds(&shapes, "Sticks").unwrap().center(),
+        );
+        assert!(label_bounds(&shapes, "water.pdb").is_some());
+        assert!(
+            app.displayed_objects()
+                .next()
+                .unwrap()
+                .1
+                .style
+                .representation(Representation::Sticks)
+        );
+        assert_eq!(app.log.last().unwrap(), "> show sticks, #1");
+
+        let name = label_bounds(&shapes, "water.pdb").unwrap();
+        let visibility = egui::pos2(name.left() - 14.0, name.center().y);
+        let shapes = click_tree(&context, &mut app, visibility);
+        assert!(label_bounds(&shapes, "water.pdb").is_some());
+        assert!(label_bounds(&shapes, "Sticks").is_some());
+        assert!(!app.object_tree.visible(1));
+        assert_eq!(app.log.last().unwrap(), "> scene hide 1");
+
+        let shapes = click_tree(&context, &mut app, visibility);
+        assert!(app.object_tree.visible(1));
+        assert_eq!(app.log.last().unwrap(), "> scene show 1");
+        let expanded = label_bounds(&shapes, "-").unwrap().center();
+        let shapes = click_tree(&context, &mut app, expanded);
+        assert_eq!(app.log.last().unwrap(), "> scene collapse 1");
+        assert!(label_bounds(&shapes, "water.pdb").is_some());
+        assert!(label_bounds(&shapes, "Sticks").is_none());
+        let collapsed = label_bounds(&shapes, "+").unwrap().center();
+        let shapes = click_tree(&context, &mut app, collapsed);
+        assert_eq!(app.log.last().unwrap(), "> scene expand 1");
+        assert!(label_bounds(&shapes, "Sticks").is_some());
+    }
+
+    #[test]
+    fn representation_row_menus_target_their_object_at_the_minimum_width() {
+        let mut app = AxmolApp::new_empty(None, Vec::new(), None, std::sync::Arc::default());
+        app.load_text(ATOM_CATEGORIES, ImportFormat::Pdb, "first.pdb");
+        app.append_result(
+            import_text(ImportFormat::Pdb, ATOM_CATEGORIES).unwrap(),
+            "second.pdb".into(),
+        )
+        .unwrap();
+        for command in [
+            "show sticks, all",
+            "show spheres, #1",
+            "scene collapse 2",
+            "scene group Level1",
+            "scene group Level2",
+            "scene group Level3",
+            "scene group Level4",
+            "scene group Level5",
+            "scene move 1 7",
+            "scene move 7 6",
+            "scene move 6 5",
+            "scene move 5 4",
+            "scene move 4 3",
+            "scene focus 2",
+            "scene panel width 184",
+        ] {
+            app.run_command(command);
+        }
+        let context = egui::Context::default();
+        context.all_styles_mut(|style| style.animation_time = 0.0);
+        draw_tree(&context, &mut app, Vec::new());
+        let mut shapes = draw_tree(&context, &mut app, Vec::new());
+        let actions =
+            ["A", "S", "H", "L", "C"].map(|letter| row_action_center(&shapes, "Sticks", letter));
+        assert!(actions.windows(2).all(|pair| pair[0].x < pair[1].x));
+
+        let click_item = |app: &mut AxmolApp, shapes: &[_], letter, item| {
+            let pos = row_action_center(shapes, "Sticks", letter);
+            let menu = click_tree(&context, app, pos);
+            click_tree(&context, app, label_bounds(&menu, item).unwrap().center())
+        };
+        for (letter, item, shown, command) in [
+            ("H", "Hide Sticks", false, "> hide sticks, #1"),
+            ("S", "Show Sticks", true, "> show sticks, #1"),
+        ] {
+            shapes = click_item(&mut app, &shapes, letter, item);
+            assert_eq!(app.log.last().unwrap(), command);
+            assert!(label_bounds(&shapes, "Sticks").is_some());
+            assert!(app.object_tree.visible(1));
+            for (file, view) in app.displayed_objects() {
+                assert_eq!(view.style.sticks, file.node == 2 || shown);
+                assert_eq!(view.style.spheres, file.node == 1);
+            }
+        }
+
+        shapes = click_item(&mut app, &shapes, "C", "cyan");
+        let cyan = crate::named_color("cyan").unwrap().map(f32::to_bits);
+        for (file, view) in app.displayed_objects() {
+            assert_eq!(
+                view.style
+                    .representation_color(Representation::Sticks)
+                    .map(|rgb| rgb.map(f32::to_bits)),
+                (file.node == 1).then_some(cyan)
+            );
+            assert!(
+                view.style
+                    .representation_color(Representation::Spheres)
+                    .is_none()
+            );
+        }
+        app.run_command("scene undo");
+        assert!(app.displayed_objects().all(|(_, view)| {
+            view.style
+                .representation_color(Representation::Sticks)
+                .is_none()
+        }));
+
+        shapes = click_item(&mut app, &shapes, "L", "Object name");
+        assert!(app.object_tree.node(1).unwrap().label);
+        assert!(!app.object_tree.node(2).unwrap().label);
+        assert_eq!(app.loaded.as_ref().unwrap().node, 2);
+        click_item(&mut app, &shapes, "A", "Representation settings…");
+        assert_eq!(app.loaded.as_ref().unwrap().node, 1);
+        assert!(matches!(
+            app.sidebar_panel,
+            Some(crate::SidebarPanel::Representation)
+        ));
     }
 
     #[test]
@@ -3870,7 +4183,7 @@ mod tests {
         ] {
             let button = action(&shapes, menu);
             shapes = click_tree(&context, &mut app, button);
-            let button = label_bounds(&shapes, item).unwrap().center();
+            let button = label_bounds_last(&shapes, item).unwrap().center();
             shapes = click_tree(&context, &mut app, button);
             assert_eq!(app.log.last().unwrap(), &format!("> {command}"));
             assert_eq!(app.selected_atoms(), picked);
