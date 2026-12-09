@@ -279,7 +279,7 @@ impl AxmolApp {
                     self.history.push(action, entry);
                     return Err(error);
                 }
-                "atom movement"
+                "coordinate edit"
             }
         };
         entry.order = self.next_edit_order();

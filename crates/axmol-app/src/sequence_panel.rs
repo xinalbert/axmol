@@ -187,17 +187,7 @@ fn build_entries(topology: &Topology) -> (Vec<Entry>, Vec<ChainRow>) {
     let mut rows = Vec::new();
     let mut top = 0.0;
     for (key, mut residues) in chains {
-        if residues
-            .iter()
-            .all(|residue| label_number(residue).is_some())
-        {
-            residues.sort_by_key(|residue| (label_number(residue), residue.insertion_code()));
-        } else if residues
-            .iter()
-            .all(|residue| author_number(residue).is_some())
-        {
-            residues.sort_by_key(|residue| (author_number(residue), residue.insertion_code()));
-        }
+        sort_residues(&mut residues);
         let chain = topology
             .chain(key)
             .and_then(|chain| chain.auth_asym_id().or_else(|| chain.label_asym_id()))
@@ -765,6 +755,20 @@ fn paint_chain(ui: &Ui, chain: &str, start: Pos2) {
 fn text_width(text: &str) -> f32 {
     let characters = text.chars().take(14).fold(0_u8, |count, _| count + 1);
     8.0 * f32::from(characters)
+}
+
+pub(super) fn sort_residues(residues: &mut [&Residue]) {
+    if residues
+        .iter()
+        .all(|residue| label_number(residue).is_some())
+    {
+        residues.sort_by_key(|residue| (label_number(residue), residue.insertion_code()));
+    } else if residues
+        .iter()
+        .all(|residue| author_number(residue).is_some())
+    {
+        residues.sort_by_key(|residue| (author_number(residue), residue.insertion_code()));
+    }
 }
 
 fn label_number(residue: &Residue) -> Option<i32> {

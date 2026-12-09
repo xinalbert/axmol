@@ -1,6 +1,6 @@
 use crate::{
     AxmolApp,
-    command::{Command, SceneTarget, Selection},
+    command::{Command, SceneTarget, Selection, split_at_top_level_comma},
     object_panel::{SceneCommand, parse_label_style_property},
     object_tree::LabelStyleProperty,
 };
@@ -283,7 +283,7 @@ pub(crate) enum LabelCommand<'a> {
 
 impl<'a> LabelCommand<'a> {
     pub(crate) fn parse(arguments: &'a str) -> Result<Self, String> {
-        if let Some((selection, expression)) = split_label_arguments(arguments) {
+        if let Some((selection, expression)) = split_at_top_level_comma(arguments) {
             let selection = selection.trim();
             let (word, value) = selection
                 .split_once(char::is_whitespace)
@@ -303,7 +303,7 @@ impl<'a> LabelCommand<'a> {
     }
 
     fn parse_preset(arguments: &'a str) -> Result<Self, String> {
-        let (action, target) = if let Some((action, target)) = split_label_arguments(arguments) {
+        let (action, target) = if let Some((action, target)) = split_at_top_level_comma(arguments) {
             let target = target.trim();
             if target.is_empty() {
                 return Err(USAGE.into());
@@ -406,27 +406,4 @@ impl<'a> LabelCommand<'a> {
         };
         app.execute_scene(edit)
     }
-}
-
-fn split_label_arguments(arguments: &str) -> Option<(&str, &str)> {
-    let mut quoted = false;
-    let mut escaped = false;
-    let mut depth = 0_u32;
-    for (index, ch) in arguments.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        match ch {
-            '\\' if quoted => escaped = true,
-            '"' => quoted = !quoted,
-            '(' | '[' if !quoted => depth += 1,
-            ')' | ']' if !quoted => depth = depth.saturating_sub(1),
-            ',' if !quoted && depth == 0 => {
-                return Some((&arguments[..index], &arguments[index + 1..]));
-            }
-            _ => {}
-        }
-    }
-    None
 }

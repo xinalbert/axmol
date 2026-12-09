@@ -82,7 +82,7 @@ impl<'a> MoveCommand<'a> {
     }
 }
 
-type AtomPosition = (AtomKey, PositionAngstrom);
+pub(super) type AtomPosition = (AtomKey, PositionAngstrom);
 
 pub(super) struct CoordinatePatch {
     object: ObjectKey,
@@ -223,10 +223,21 @@ impl AxmolApp {
             .iter()
             .map(|&(atom, position)| (atom, translated(position, command.offset)))
             .collect();
+        self.commit_positions(node, object, frame, previous, &next)
+    }
+
+    pub(super) fn commit_positions(
+        &mut self,
+        node: NodeId,
+        object: ObjectKey,
+        frame: usize,
+        previous: Vec<AtomPosition>,
+        next: &[AtomPosition],
+    ) -> Result<(), String> {
         if previous == next {
             return Ok(());
         }
-        self.install_positions(node, object, frame, &next)?;
+        self.install_positions(node, object, frame, next)?;
         self.focus_object(Some(&object.get().to_string()))?;
         let order = self.record_edit_order();
         if !self.history.record_coordinates(
@@ -237,7 +248,7 @@ impl AxmolApp {
                 previous,
             },
         ) {
-            self.say("move exceeded the undo budget and cleared earlier history");
+            self.say("coordinate edit exceeded the undo budget and cleared earlier history");
         }
         Ok(())
     }

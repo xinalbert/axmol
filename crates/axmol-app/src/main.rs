@@ -15,6 +15,7 @@
 #![cfg_attr(not(target_os = "windows"), forbid(unsafe_code))]
 #![deny(rust_2018_idioms)]
 
+mod alignment;
 mod appearance;
 mod atom_move;
 mod capture;
@@ -1302,6 +1303,7 @@ impl AxmolApp {
                     "projection [perspective|orthographic]  camera projection",
                     "orientation RX RY RZ UX UY UZ BX BY BZ  camera axes",
                     "turn x|y|z, ANGLE  rotate the view in degrees",
+                    "align MOBILE, TARGET   fit two protein selections. See help align.",
                     "pan X Y          absolute viewport offset in pixels (right and down positive)",
                     "move X Y Z       translate the selection in Å. See help mouse for 3D dragging.",
                     CAMERA_HELP[0],
@@ -1585,6 +1587,7 @@ impl AxmolApp {
                 "turn x|y|z, ANGLE   rotate about a view axis through the current camera target",
                 "Angles are in degrees. Example: turn y, 45",
             ],
+            "align" => alignment::HELP,
             _ => return None,
         };
         Some(lines)

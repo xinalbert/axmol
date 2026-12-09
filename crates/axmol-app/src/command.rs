@@ -63,6 +63,7 @@ pub(super) enum Command<'a> {
     Jobs(bool),
     Orientation([[f32; 3]; 3]),
     Turn(CoordinateAxis, f32),
+    Align(crate::alignment::AlignCommand<'a>),
     Pan([f32; 2]),
     Move(crate::atom_move::MoveCommand<'a>),
     Smooth(crate::trajectory_smooth::SmoothCommand<'a>),
@@ -246,6 +247,7 @@ impl<'a> Command<'a> {
             "label" => LabelCommand::parse(arguments).map(Self::Label),
             "orientation" => parse_orientation(arguments).map(Self::Orientation),
             "turn" => parse_turn(arguments),
+            "align" => crate::alignment::AlignCommand::parse(arguments).map(Self::Align),
             "pan" => parse_pan(arguments).map(Self::Pan),
             "move" => crate::atom_move::MoveCommand::parse(arguments).map(Self::Move),
             "delete" | "remove" => {
@@ -338,6 +340,29 @@ fn parse_stick_color(arguments: &str) -> Result<Command<'_>, String> {
         parse_palette(Color::parse(value)?)?.into()
     };
     Ok(Command::Scene(SceneCommand::StickColor(target, palette)))
+}
+
+pub(super) fn split_at_top_level_comma(arguments: &str) -> Option<(&str, &str)> {
+    let mut quoted = false;
+    let mut escaped = false;
+    let mut depth = 0_u32;
+    for (index, ch) in arguments.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            '(' | '[' if !quoted => depth += 1,
+            ')' | ']' if !quoted => depth = depth.saturating_sub(1),
+            ',' if !quoted && depth == 0 => {
+                return Some((&arguments[..index], &arguments[index + 1..]));
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 fn parse_color_command(arguments: &str) -> Result<Command<'_>, String> {
@@ -617,6 +642,7 @@ impl Command<'_> {
                 format!("orientation {right} {up} {back}")
             }
             Self::Turn(axis, angle) => format!("turn {axis}, {angle}"),
+            Self::Align(command) => command.console_text(),
             Self::Pan([x, y]) => format!("pan {x} {y}"),
             Self::Move(command) => command.console_text(),
             Self::Delete(command) => command.console_text(),
@@ -825,6 +851,7 @@ impl AxmolApp {
                 self.dirty = true;
                 Ok(())
             }
+            Command::Align(command) => self.align_structures(command),
             Command::Pan(offset) => {
                 if !offset.into_iter().all(f32::is_finite) {
                     return Err(pan_usage());

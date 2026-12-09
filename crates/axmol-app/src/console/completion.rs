@@ -15,6 +15,7 @@ use crate::{
 };
 
 pub(super) const COMMANDS: &[&str] = &[
+    "align",
     "angle",
     "appearance",
     "append",

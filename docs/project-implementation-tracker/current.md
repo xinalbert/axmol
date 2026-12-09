@@ -8,9 +8,9 @@
 
 ## 当前会话的实施范围
 
-- 目标 ID：20261209-stick-presets
-- 目标：完善 Sticks 配色预设并复用常用颜色。
-- 交付物：Sticks 预设及命令、共享色卡历史、本地持久化和交互回归。
+- 目标 ID：20261209-turn-align
+- 目标：补上按轴旋转和蛋白结构对齐的桌面命令。
+- 交付物：`turn` 复用相机朝向，`align` 对所选单条蛋白链做序列比对与刚体拟合，报告离群值剔除前后的 RMSD。
 - 本会话状态：实施和验证完成。
 
 ## 项目边界
@@ -31,6 +31,7 @@
 
 | Step | Status | Deliverable | Verification | Notes |
 | --- | --- | --- | --- | --- |
+| TURN-ALIGN | completed | 按视图轴旋转、在两个对象之间拟合单条蛋白链 | PyMOL 3.1.0 朝向矩阵对照，1CRN 刚体拟合、撤销及 Metal PNG | 当前记录和显示帧。 [命令](../user-guide/desktop-commands.md#蛋白结构对齐) |
 | WATER-REPRESENTATIONS | completed | Water Dots 保持独立默认表示，show 增加显示，as 替换所选表示 | 工作区、无桌面及 wgpu 回归，覆盖水有键和单氧结构与撤销 | 孤立水氧按普通无键原子的 Sticks 规则绘制 |
 | WATER-DOT-STYLE | completed | 水点的半径、颜色和透明度 | 415 项工作区、88 项无桌面、Metal 出图及 1.41 Schema | 默认半径 0.20 Å |
 | STICK-PRESETS | completed | 棒预设和公共色卡历史 | 291 项应用、88 项无桌面、交互、历史文件重开及 Metal PNG | 按应用次数排序，同次数取最近使用 |

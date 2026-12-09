@@ -85,6 +85,7 @@
 | `crates/axmol-app/src/labels.rs`、`labels/command.rs`、`labels/expression.rs` | 视口标签 | `label`、对象名称、残基、链和原子表达式 | 复用对象树与选区设置，自定义文本在命令执行时取值 |
 | `crates/axmol-app/src/graph_view.rs` | 二维分子图和三维视口切换 | `open_smiles`、`open_inchi`、`graph`、PNG 导出 | 使用后台导入结果绘图，保留来源和当前记录 |
 | `crates/axmol-app/src/sequence_panel.rs`、`sequence_panel/fasta.rs` | 视口上方可调高度的序列面板 | 结构链、残基编号、鼠标选区、FASTA 参考记录、`sequence` 命令 | 按稳定残基身份更新共用选区，FASTA 支持切换记录和折行 |
+| `crates/axmol-app/src/alignment.rs`、`alignment/` | 桌面蛋白结构对齐 | `AlignCommand`、单链序列比对、原子配对及刚体拟合 | 使用当前帧的双精度坐标，并复用结构坐标编辑和撤销 |
 | `crates/axmol-app/src/playback.rs` | 轨迹及内嵌多帧播放 | `Playback`、`play`、`pause`、单个在途读帧 | 按统一帧入口读取权威坐标，暂停或切换后废弃过期结果 |
 | `crates/axmol-app/src/movie.rs`、`movie/` | 桌面 MP4 导出及相机关键帧 | `export_video`、`movie`、视频帧采样、相机插值 | 复用离屏 wgpu，按顺序向 FFmpeg 写 RGBA，成功后提交临时 MP4 |
 | `crates/axmol-app/src/gpu/tests/trajectory.rs`、`docs/benchmark-grounded-method-research/rust-molecular-viewer/playback-performance.md` | 大轨迹播放基准与实测 | 可选 GRO/XTC／磁盘坐标逐阶段基准、原生程序对照 | 区分处理速率、阶段等待和屏幕呈现；保留样本及表示条件 |

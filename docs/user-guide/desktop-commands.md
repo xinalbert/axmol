@@ -87,6 +87,20 @@ macOS 在屏幕顶部显示 AXMol 菜单，Windows 在 AXMol 窗口顶部显示�
 
 用 `turn x, 90`、`turn y, -45` 或 `turn z, 30` 围绕当前取景中心旋转。角度单位是度，三个轴依次为相机右、上和后方，连续命令各自使用执行时的相机朝向。旋转后可用 `movie camera 15` 在视频第 15 帧记录关键帧，也可用面板的 **Record camera**。
 
+## 蛋白结构对齐
+
+先载入两个蛋白对象，用 `scene list` 确认对象名和编号。每个参数选择一个对象内的一条蛋白链。
+
+```text
+align #2, #1
+align (object "mobile.pdb" and chain A and name CA), (object "target.pdb" and chain B and name CA), cycles=0
+align #2, #1, cutoff=2.0, cycles=5, transform=0
+```
+
+AXMol 先按 BLOSUM62 对齐所选残基序列，再按原子名和元素配对有坐标的选中原子，每个残基使用一套替代构象。拟合使用双精度坐标进行最小二乘刚体叠合，要求至少三对能确定旋转的原子。默认每轮剔除拟合后距离大于 2 Å 的配对，最多 5 轮，并输出剔除前后的 RMSD 和配对数。`cycles=0` 保留全部配对。位置参数依次为 `cutoff, cycles, gap, extend`，序列缺口开启和延伸罚分默认为 −10 和 −0.5。
+
+默认对移动对象当前显示的内嵌帧整体施加同一个变换，`undo` 和 `redo` 可重放坐标编辑。`transform=0` 仅报告拟合结果，也可用于已绑定轨迹的当前帧。拟合使用当前帧的笛卡尔坐标。全轨迹变换、序列面板对齐标注及 `super`、`cealign` 待实现。 [BLOSUM62](https://doi.org/10.1073/pnas.89.22.10915) · [四元数刚体拟合](https://doi.org/10.1364/JOSAA.4.000629)
+
 ## 右侧对象树与 `scene` 命令
 
 **Objects** 位于 3D 视口右侧。点击对象名称切换活动对象，点击组名称或 `+`、`-` 展开和折叠。拖到组名可移入该组，拖到行间可排序。窄窗口会自动收起右栏，为视口留出空间。
