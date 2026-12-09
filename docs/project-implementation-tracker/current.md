@@ -8,9 +8,9 @@
 
 ## 当前会话的实施范围
 
-- 目标 ID：20261209-turn-align
-- 目标：补上按轴旋转和蛋白结构对齐的桌面命令。
-- 交付物：`turn` 复用相机朝向，`align` 对所选单条蛋白链做序列比对与刚体拟合，报告离群值剔除前后的 RMSD。
+- 目标 ID：20261209-representation-row-actions
+- 目标：为 Objects 树的表示子项提供 A、S、H、L、C 菜单。
+- 交付物：子行的表示显隐与着色、所属对象的取景与标签，以及可重放的控制台命令。
 - 本会话状态：实施和验证完成。
 
 ## 项目边界
@@ -31,6 +31,8 @@
 
 | Step | Status | Deliverable | Verification | Notes |
 | --- | --- | --- | --- | --- |
+| HOLLOW-HELIX | completed | 直／弯螺旋管、独立 loop 接头 | 302 项应用测试及 28 项 Apple M4 Metal 回归通过 | 沿用圆柱模式和外半径，内径为外径的 80% |
+| OBJECT-REPRESENTATION-TREE | completed | 对象行保留，子项独立显隐，提供 A/S/H/L/C 菜单并回显命令 | 304 项应用测试通过，含 184 点宽度的嵌套子行菜单和 Surface 属性配色范围 | [桌面操作](../user-guide/desktop-commands.md#右侧对象树与-scene-命令) |
 | TURN-ALIGN | completed | 按视图轴旋转、在两个对象之间拟合单条蛋白链 | PyMOL 3.1.0 朝向矩阵对照，1CRN 刚体拟合、撤销及 Metal PNG | 当前记录和显示帧。 [命令](../user-guide/desktop-commands.md#蛋白结构对齐) |
 | WATER-REPRESENTATIONS | completed | Water Dots 保持独立默认表示，show 增加显示，as 替换所选表示 | 工作区、无桌面及 wgpu 回归，覆盖水有键和单氧结构与撤销 | 孤立水氧按普通无键原子的 Sticks 规则绘制 |
 | WATER-DOT-STYLE | completed | 水点的半径、颜色和透明度 | 415 项工作区、88 项无桌面、Metal 出图及 1.41 Schema | 默认半径 0.20 Å |
@@ -223,7 +225,7 @@
 - 内嵌 GRO 的会话写为 1.2，按 `gro_records` 声明能力。含命名测量时同时声明 `named_measurements`。 [JSON Schema 1.2](../benchmark-grounded-method-research/rust-molecular-viewer/session-1.2.schema.json)
 - 桌面可追加结构文件并切换活动对象。每个文件显示其活动记录及当前帧，保留其选区、表示与测量状态。
 - GPU 同时绘制可见对象已开启的表面，各自使用表面范围、颜色和透明度。拾取返回所属对象、表面图元和 Å 命中位置。控制台和鼠标可跨对象创建距离、夹角及有符号二面角，场景测量随帧重算并可保存和撤销。 [多对象表面和测量](../user-guide/desktop-commands.md#多对象表面和测量)
-- 3D 视口右侧的 Objects 树提供嵌套分组和拖放，每行显示 A、S、H、L、C。场景管理使用 `scene`，显示、隐藏、标签和颜色菜单回显各自的短命令。会话 1.20 保存整对象 Surface 开关和标签隐藏状态。 [命令速查](../user-guide/desktop-commands.md#右侧对象树与-scene-命令)
+- 3D 视口右侧的 Objects 树提供嵌套分组和拖放。对象和表示子项均提供 A、S、H、L、C 菜单。子行显隐及表示着色作用于对应表示，标签和取景作用于所属对象。菜单操作回显可重放的命令。会话 1.20 保存整对象 Surface 开关和标签隐藏状态。 [命令速查](../user-guide/desktop-commands.md#右侧对象树与-scene-命令)
 - 3D 视口上方的序列条按活动对象与记录显示残基和非水配体。链名在左，序列逐链分行，单字母格为 12 点宽。拖动下沿调整高度。序列条支持双向滚动，横向滚动时固定链名。鼠标选择及 `sequence` 命令更新 `(sele)`，序列条、右栏计数和 3D 轮廓反映同一选区。 [序列条用法](../user-guide/desktop-commands.md#视口上方的序列条)
 - SMILES 文件和控制台文本通过后台导入，中央视口可以切换二维分子图和三维结构。分子图支持多记录、追加和 PNG 导出，在本次桌面运行中保留。 [SMILES 用法](../user-guide/desktop-commands.md#导入-smiles)
 - FASTA 文件通过后台打开、追加或拖放进入同一序列栏。保留标题、大小写、缺口、终止符及记录顺序。可以单独浏览或与结构同屏，参考序列保留至本次桌面运行结束。 [FASTA 用法](../user-guide/desktop-commands.md#导入-fasta)
