@@ -63,6 +63,7 @@ pub(super) enum Command<'a> {
     Scene(crate::object_panel::SceneCommand<'a>),
     Label(LabelCommand<'a>),
     Display(DisplayCommand<'a>),
+    SeparateSurfaces(&'a str),
     Dssp(dssp_job::Action),
     Jobs(bool),
     Orientation([[f32; 3]; 3]),
@@ -249,6 +250,7 @@ impl<'a> Command<'a> {
                 .map(Self::PropertyColor),
             "cartoon" => parse_cartoon_mode(arguments),
             "scene" => crate::object_panel::SceneCommand::parse(arguments).map(Self::Scene),
+            "surface" => parse_surface_command(arguments),
             "label" => LabelCommand::parse(arguments).map(Self::Label),
             "orientation" => parse_orientation(arguments).map(Self::Orientation),
             "turn" => parse_turn(arguments),
@@ -299,6 +301,15 @@ impl<'a> Command<'a> {
             "mouse" => MouseMode::parse(arguments).map(Self::Mouse),
             _ => return None,
         })
+    }
+}
+
+fn parse_surface_command(arguments: &str) -> Result<Command<'_>, String> {
+    let (action, targets) = split_at_top_level_comma(arguments).unwrap_or((arguments, "all"));
+    if action.trim().eq_ignore_ascii_case("separate") && !targets.trim().is_empty() {
+        Ok(Command::SeparateSurfaces(targets.trim()))
+    } else {
+        Err("usage: surface separate [, OBJECT_OR_GROUP [, ...]]".into())
     }
 }
 
@@ -645,6 +656,7 @@ impl Command<'_> {
             Self::Scene(scene) => scene.console_text(),
             Self::Label(label) => label.console_text(),
             Self::Display(display) => display.console_text(),
+            Self::SeparateSurfaces(targets) => format!("surface separate, {targets}"),
             Self::Dssp(action) => format!("dssp {}", action.name()),
             Self::Jobs(cancel) => if cancel { "jobs cancel" } else { "jobs" }.into(),
             Self::Orientation(axes) => {
@@ -789,6 +801,10 @@ fn unknown_color(label: &str) -> String {
 }
 
 impl AxmolApp {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "desktop command dispatch keeps the match exhaustive in one place"
+    )]
     pub(super) fn execute(&mut self, command: Command<'_>) -> Result<(), String> {
         use crate::import_jobs::{Mode, Request};
 
@@ -852,6 +868,7 @@ impl AxmolApp {
             Command::Scene(command) => self.execute_scene(command),
             Command::Label(label) => label.execute(self),
             Command::Display(display) => display.execute(self),
+            Command::SeparateSurfaces(targets) => self.show_separate_surfaces(targets),
             Command::Orientation(axes) => {
                 self.cam.set_orientation(axes)?;
                 self.dirty = true;

@@ -824,9 +824,9 @@ color_property surface coulombic, active
 
 ## 多对象表面和测量
 
-用 `scene list` 查看对象节点 ID。以节点 1 和 2 为例，两次 `show surface` 分别开启各自的表面，两张表面在同一视口显示。
+用 `scene list` 查看对象节点 ID。执行 `surface separate, #1, #2` 可同时开启节点 1 和 2 的独立表面。也可以传入对象名或组名，省略目标时应用到所有分子对象。一次 `undo` 可撤销这批显隐操作。
 
-每个对象仅用自身的原子建网，分别管理表面颜色、透明度和拾取归属。坐标接近的两张网格可能相交或互相遮挡。
+每个对象只用自己的原子建网与着色。对象之间的空隙保留，两张网格在坐标重叠时可以相交或互相遮挡。各对象的颜色、透明度与拾取归属独立。
 
 用 `select cha, chain A` 保存链 A，再执行 `show surface, cha`。对象树会在 `cha` 下新增 **Surface** 子项。点击子项名称或复选框可单独开关，关闭后子项仍保留。也可用 `hide surface, cha` 关闭，或用 `hide surface, all` 关闭整个场景的表面。
 
@@ -835,10 +835,7 @@ color_property surface coulombic, active
 旧会话若已把链 A 的表面挂在源对象下，可点击源对象自己的 **Surface** 关闭旧表面，再执行 `show surface, cha`。
 
 ```text
-scene focus 1
-show surface
-scene focus 2
-show surface
+surface separate, #1, #2
 measure gap distance #1:0 #2:0
 save_session "comparison.axmol"
 ```

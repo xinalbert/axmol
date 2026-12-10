@@ -53,6 +53,39 @@ fn app() -> AxmolApp {
 }
 
 #[test]
+fn surface_separate_resolves_object_lists_before_editing_and_undoes_together() {
+    let mut app = two_objects();
+    app.run_command("scene rename 1 \"Protein, left\"");
+    app.run_command("scene group Pair");
+    app.run_command("scene move 2 3");
+    app.append_result(
+        import_text(ImportFormat::Pdb, RIGHT).unwrap(),
+        "unrelated.pdb".into(),
+    )
+    .unwrap();
+    let shown = |app: &AxmolApp| {
+        let mut sources: Vec<_> = app
+            .displayed_objects()
+            .filter_map(|(file, view)| view.style.surface.then_some(file.node))
+            .collect();
+        sources.sort_unstable();
+        sources
+    };
+    app.run_command("surface separate, #1, #999");
+    assert!(shown(&app).is_empty());
+    assert!(app.log.last().unwrap().contains("999"));
+
+    app.run_command("surface separate, \"Protein, left\", Pair, #2");
+    assert_eq!(shown(&app), [1, 2]);
+    app.run_command("undo");
+    assert!(shown(&app).is_empty());
+    app.run_command("redo");
+    assert_eq!(shown(&app), [1, 2]);
+    app.run_command("surface separate");
+    assert_eq!(shown(&app), [1, 2, 4]);
+}
+
+#[test]
 fn selection_surfaces_share_current_coordinates_but_keep_separate_members_and_visibility() {
     use crate::render_data::Geometry;
 
@@ -796,12 +829,11 @@ fn surface_picks_follow_the_source_after_focus_and_visibility_changes() {
     let mut app = two_objects();
     app.style.spheres = false;
     app.style.sticks = false;
-    app.style.surface = true;
     app.style.surface_opacity = 0.5;
     let left = &mut app.other_objects[0].style;
     left.spheres = false;
     left.sticks = false;
-    left.surface = true;
+    app.run_command("surface separate, #1, #2");
     let (mut view, device) = gpu_viewport();
     assert_eq!(view.supports_transparency(), Some(true));
     let layout = viewport::Layout::new(Rect::from_min_max(Pos2::ZERO, pos2(256.0, 192.0)), 1.0);
@@ -816,6 +848,9 @@ fn surface_picks_follow_the_source_after_focus_and_visibility_changes() {
         let mut frame = frame(&app, &additional);
         frame.active_visible = right_visible;
         draw_finished_surfaces(&mut view, &ctx, &device, &frame);
+        assert!(view.click(layout, pos2(128.0, 96.0)).is_none());
+        gpu::offscreen::wait(&device, None).unwrap();
+        assert_eq!(view.poll_pick(&ctx).unwrap().result.unwrap(), None);
         for pixel in [pos2(80.0, 96.0), pos2(176.0, 96.0)] {
             assert!(view.click(layout, pixel).is_none());
         }

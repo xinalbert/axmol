@@ -2,7 +2,7 @@ use std::mem;
 
 use crate::{
     AxmolApp, Representation,
-    command::{SceneTarget, show_hide},
+    command::{SceneTarget, show_hide, split_at_top_level_comma},
     object_tree::{Node, NodeId},
     view_edit::default_surface_mask,
 };
@@ -145,6 +145,47 @@ impl<'a> DisplayCommand<'a> {
 }
 
 impl AxmolApp {
+    pub(crate) fn show_separate_surfaces(&mut self, mut arguments: &str) -> Result<(), String> {
+        let mut targets = std::collections::BTreeSet::new();
+        loop {
+            let (argument, rest) = split_at_top_level_comma(arguments)
+                .map_or((arguments, None), |(argument, rest)| (argument, Some(rest)));
+            let argument = argument.trim();
+            if argument.is_empty() {
+                return Err("specify a surface target after each comma".into());
+            }
+            let sources = match SceneTarget::parse(argument)? {
+                SceneTarget::All => self
+                    .displayed_objects()
+                    .map(|(file, _)| file.node)
+                    .collect(),
+                SceneTarget::Selected => {
+                    return Err("use an object or group with surface separate. Use show surface, sele for the current selection".into());
+                }
+                target => {
+                    let id = self
+                        .scene_target_node(target)?
+                        .ok_or("specify an object or group")?;
+                    self.object_tree.targets(id)?
+                }
+            };
+            if sources.is_empty() {
+                return Err(format!(
+                    "surface target {argument} has no molecular objects"
+                ));
+            }
+            targets.extend(sources);
+            let Some(rest) = rest else { break };
+            arguments = rest;
+        }
+        let targets: Vec<_> = targets.into_iter().collect();
+        self.change_display_on_sources(
+            &targets,
+            DisplayAction::Representation(Representation::Surface, true),
+            false,
+        )
+    }
+
     pub(super) fn change_scene_display(
         &mut self,
         id: NodeId,

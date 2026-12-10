@@ -1341,6 +1341,7 @@ impl AxmolApp {
                     "set NAME [, VALUE [, TARGET]]   use help set NAME for scope and examples",
                     "get NAME [, TARGET]   query a setting / unset NAME [, TARGET]   restore its default",
                     "surface_mode     vdw / sas / ses / gaussian (SAS and SES probe radius 1.4 Å)",
+                    "surface separate [, OBJECT_OR_GROUP [, ...]]   show separate object surfaces (help surface)",
                     "surface_display  solid / wireframe / dots",
                     "open FILE        load a structure, FASTA, SMILES, InChI, .axmol session or OpenDX map (.dx)",
                     command::GROMACS_HELP,
@@ -1632,6 +1633,7 @@ impl AxmolApp {
                 "show sticks, chain A",
                 "as lines, sele",
                 "show surface, #2",
+                "surface separate, #1, #2",
                 "show labels, pocket",
             ],
             "hide" => &[
@@ -1653,6 +1655,13 @@ impl AxmolApp {
                 "hide everything, pocket",
                 "hide labels, pocket",
                 "hide hydrogens, #2",
+            ],
+            "surface" => &[
+                "surface separate [, OBJECT_OR_GROUP [, ...]]",
+                "Show one independent surface per molecular object. A group targets every object in that group.",
+                "Targets accept #IDs or object and group names. Omit targets to apply to all objects.",
+                "Use undo to revert the command as one scene edit.",
+                "Example: surface separate, #1, #2",
             ],
             "surface_mode" => &[
                 "surface_mode vdw|sas|ses|gaussian",

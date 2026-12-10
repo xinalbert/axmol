@@ -93,6 +93,7 @@ pub(super) const COMMANDS: &[&str] = &[
     "set",
     "show",
     "smooth",
+    "surface",
     "surface_display",
     "surface_mode",
     "turn",
@@ -174,6 +175,7 @@ fn candidates(before: &str) -> Vec<&'static str> {
         ("mouse", []) => MouseMode::ALL.map(MouseMode::name).to_vec(),
         ("projection", []) => vec!["perspective", "orthographic"],
         ("view", []) => CAMERA_PRESETS.iter().map(|&(name, _, _)| name).collect(),
+        ("surface", []) => vec!["separate"],
         ("surface_mode", []) => SurfaceKind::ALL.map(SurfaceKind::name).to_vec(),
         ("surface_display", []) => [
             SurfaceDrawMode::Solid,
