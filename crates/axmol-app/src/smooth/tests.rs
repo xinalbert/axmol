@@ -252,7 +252,7 @@ fn oversized_window_zero_passes_and_invalid_inputs_do_not_mutate_source() {
 fn numerical_results_match_51_cases_executed_in_pymol_3_1() {
     let original = structure(&[0., 1., 12., 2., 9., 3., 20.]);
     let atoms = indices(&original);
-    let golden = include_str!("pymol-3.1-golden.txt");
+    let golden = include_str!("../../tests/fixtures/smooth/pymol-3.1-golden.txt");
     for row in golden.lines().filter(|line| !line.starts_with('#')) {
         let fields = row.split_whitespace().collect::<Vec<_>>();
         let options = SmoothOptions {
@@ -296,12 +296,12 @@ fn numerical_results_match_51_cases_executed_in_pymol_3_1() {
 fn bonded_molecule_pbc_matches_16_pymol_cases_including_partial_selection() {
     for (pdb, golden) in [
         (
-            include_str!("pbc-orthogonal.pdb"),
-            include_str!("pbc-orthogonal-golden.txt"),
+            include_str!("../../tests/fixtures/smooth/pbc-orthogonal.pdb"),
+            include_str!("../../tests/fixtures/smooth/pbc-orthogonal-golden.txt"),
         ),
         (
-            include_str!("pbc-triclinic.pdb"),
-            include_str!("pbc-triclinic-golden.txt"),
+            include_str!("../../tests/fixtures/smooth/pbc-triclinic.pdb"),
+            include_str!("../../tests/fixtures/smooth/pbc-triclinic-golden.txt"),
         ),
     ] {
         let original = import_pdb_text(pdb).unwrap().structures()[0].clone();

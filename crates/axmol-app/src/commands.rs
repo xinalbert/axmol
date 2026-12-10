@@ -801,7 +801,7 @@ impl From<ColorError> for CommandError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::structure;
+    use crate::document::tests::structure;
 
     #[test]
     fn distance_rejects_an_endpoint_without_coordinates() {

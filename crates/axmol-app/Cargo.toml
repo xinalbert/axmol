@@ -9,7 +9,7 @@ exclude = ["selftest-report.txt", "values-report.txt", "shots/**"]
 
 [[bin]]
 name = "axmol-desktop-app"
-path = "src/main.rs"
+path = "src/bin/axmol-desktop-app/main.rs"
 required-features = ["desktop"]
 
 [features]
