@@ -16,6 +16,8 @@ pub(super) struct SelectionRows {
     atom_labels: Vec<AtomLabelRow>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     saved_selections: BTreeMap<String, Vec<SceneEndpointRow>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    selection_surfaces: BTreeMap<String, bool>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -34,6 +36,10 @@ impl SelectionRows {
         self.atom_labels
             .iter()
             .any(|row| matches!(row.label.content, AtomLabelContent::Text { .. }))
+    }
+
+    pub(super) fn has_selection_surfaces(&self) -> bool {
+        !self.selection_surfaces.is_empty()
     }
 
     pub(super) fn capture(
@@ -71,6 +77,11 @@ impl SelectionRows {
                     .collect::<Result<_, _>>()?,
             );
         }
+        rows.selection_surfaces = state
+            .surfaces
+            .iter()
+            .map(|(name, surface)| (name.clone(), surface.shown))
+            .collect();
         Ok(rows)
     }
 
@@ -120,6 +131,12 @@ impl SelectionRows {
             if state.saved.insert(name, atoms).is_some() {
                 return Err("duplicate saved selection name".into());
             }
+        }
+        for (name, shown) in self.selection_surfaces {
+            if !state.saved.contains_key(&name) {
+                return Err(format!("unknown saved selection for surface {name:?}"));
+            }
+            state.set_surface(&name, shown)?;
         }
         Ok(state)
     }

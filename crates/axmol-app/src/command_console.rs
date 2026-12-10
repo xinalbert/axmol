@@ -262,10 +262,12 @@ impl AxmolApp {
             .volume
             .as_ref()
             .map(|volume| (&*volume.grid, volume.level));
+        let surface_layers = self.visible_selection_surfaces();
         let result = renderer.write_png(
             path,
             Image {
                 geometry: Geometry(visible.into_iter()),
+                surface_layers: &surface_layers,
                 camera: &camera,
                 style: &self.style,
                 size,

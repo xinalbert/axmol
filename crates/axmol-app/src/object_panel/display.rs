@@ -95,7 +95,11 @@ impl<'a> DisplayCommand<'a> {
         if let DisplayAction::Atoms(category, show) = self.action {
             app.change_atom_visibility_on_sources(&targets, category, show)
         } else {
-            app.change_display_on_sources(&targets, self.action)
+            app.change_display_on_sources(
+                &targets,
+                self.action,
+                matches!(self.target, SceneTarget::All),
+            )
         }
     }
 
@@ -103,11 +107,30 @@ impl<'a> DisplayCommand<'a> {
         let SceneTarget::Name(name) = self.target else {
             return None;
         };
+        let key = name.to_ascii_lowercase();
+        let named = app.saved_selection.saved.contains_key(&key);
+        if named
+            && let DisplayAction::Representation(Representation::Surface, show) = self.action
+            && (show || app.saved_selection.surfaces.contains_key(&key))
+        {
+            return Some(app.style_selection_with_surface(
+                self.selection_style(),
+                &[],
+                Some((&key, show)),
+            ));
+        }
         let scopes = app.named_selection_masks(name)?;
         if scopes.iter().all(|(_, mask)| !mask.contains(&true)) {
             return Some(Err(format!("selection matches no atoms: {name}")));
         }
-        Some(app.style_selection(self.selection_style(), &scopes))
+        let surface = match self.action {
+            DisplayAction::ShowAs(kind) if named => {
+                Some((key.as_str(), kind == Representation::Surface))
+            }
+            DisplayAction::HideAll if named => Some((key.as_str(), false)),
+            _ => None,
+        };
+        Some(app.style_selection_with_surface(self.selection_style(), &scopes, surface))
     }
 
     fn selection_style(self) -> SelectionStyle {
@@ -128,13 +151,14 @@ impl AxmolApp {
         action: DisplayAction,
     ) -> Result<(), String> {
         let targets = self.object_tree.targets(id)?;
-        self.change_display_on_sources(&targets, action)
+        self.change_display_on_sources(&targets, action, false)
     }
 
     fn change_display_on_sources(
         &mut self,
         targets: &[NodeId],
         action: DisplayAction,
+        all: bool,
     ) -> Result<(), String> {
         if targets.is_empty() {
             return Err("the display target has no molecular objects".into());
@@ -153,6 +177,19 @@ impl AxmolApp {
         };
         let gpu = self.viewport.gpu_enabled();
         let mut patch = ScenePatch::default();
+        if all && edits.contains(&(Representation::Surface, false)) {
+            patch.selection_surfaces = self
+                .saved_selection
+                .surfaces
+                .iter_mut()
+                .filter(|(_, surface)| surface.shown)
+                .map(|(name, surface)| {
+                    let previous = *surface;
+                    surface.shown = false;
+                    (name.clone(), Some(previous))
+                })
+                .collect();
+        }
         if let Some(hidden) = label_hidden(action) {
             patch.selection_labels = self.edit_labels_on_sources(targets, |label| {
                 Some(super::AtomLabel {
@@ -197,8 +234,10 @@ impl AxmolApp {
         if !patch.object_labels.is_empty()
             || !patch.objects.is_empty()
             || !patch.selection_labels.is_empty()
+            || !patch.selection_surfaces.is_empty()
         {
-            let geometry_changed = !patch.objects.is_empty();
+            let geometry_changed =
+                !patch.objects.is_empty() || !patch.selection_surfaces.is_empty();
             self.record_scene_patch(patch);
             if geometry_changed {
                 self.invalidate_geometry();

@@ -8,9 +8,9 @@ use std::{
 };
 
 use crate::{
-    render_data::{Geometry, RenderObject},
-    scene::{Camera, Representation, Style},
-    surface::{SurfaceError, SurfaceGeometry, coarser_surface_spacing},
+    render_data::{Geometry, RenderObject, SurfaceLayer, SurfaceView},
+    scene::{Camera, Style},
+    surface::{SurfaceError, SurfaceGeometry, SurfaceInput, coarser_surface_spacing},
 };
 
 use super::{Renderer, SurfaceProgress, Targets, extent};
@@ -38,6 +38,7 @@ impl fmt::Debug for Offscreen {
 
 pub struct Image<'a, I> {
     pub geometry: Geometry<I>,
+    pub surface_layers: &'a [SurfaceLayer],
     pub camera: &'a Camera,
     pub style: &'a Style,
     pub size: [u32; 2],
@@ -87,15 +88,21 @@ impl Offscreen {
     ) -> Result<Vec<u8>, String> {
         let device = &self.device;
         let queue = &self.queue;
+        let geometry = image.geometry;
         // Reset all per-image uploads on both success and failure. The device
         // and immutable pipelines are retained.
         self.renderer.clear_scene();
         let result = (|| {
-            let (primitives, sweeps) = image.geometry.geometry()?;
+            let (primitives, sweeps) = geometry.geometry()?;
+            let surface_views = || {
+                geometry
+                    .surfaces(image.surface_layers)
+                    .filter(|view| view.input.is_enabled())
+            };
             if primitives.is_empty()
                 && sweeps.is_empty()
                 && image.volume.is_none()
-                && !image.geometry.0.clone().any(has_surface)
+                && surface_views().next().is_none()
             {
                 return Err("scene has no visible molecular geometry to export".into());
             }
@@ -110,22 +117,16 @@ impl Offscreen {
             self.renderer.upload(device, queue, &primitives)?;
             self.renderer.upload_sweeps(device, queue, &sweeps)?;
             self.renderer
-                .upload_selection(device, &image.geometry.selection_slots())?;
+                .upload_selection(device, &geometry.selection_slots())?;
             self.renderer
-                .upload_lighting(device, image.geometry.lighting(image.style))?;
+                .upload_lighting(device, geometry.lighting(image.style))?;
             self.renderer.upload_volume(device, image.volume)?;
 
-            let mut offset = 0;
             let mut surfaces = Vec::new();
-            for view in image.geometry.0 {
-                if has_surface(view) {
-                    let pick_base =
-                        u32::try_from(offset).map_err(|_| "scene exceeds GPU pick capacity")?;
-                    if prepare_surface(&mut self.renderer, device, queue, view, pick_base)? {
-                        surfaces.push((view, pick_base));
-                    }
+            for view in surface_views() {
+                if prepare_surface(&mut self.renderer, device, queue, view)? {
+                    surfaces.push(view);
                 }
-                offset += view.pick_slots();
             }
             self.renderer.prepare_frame(
                 queue,
@@ -156,7 +157,7 @@ impl Offscreen {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         targets: &mut Targets,
-        mut surfaces: Vec<(RenderObject<'_>, u32)>,
+        mut surfaces: Vec<SurfaceView<'_>>,
     ) -> Result<(), String> {
         // Generated surfaces may resize their output buffer. Finish the
         // extraction before copying the final image.
@@ -173,30 +174,33 @@ impl Offscreen {
                 return Err(issue);
             }
             let mut pending = Vec::new();
-            for (view, pick_base) in surfaces {
-                match renderer.poll_surface(device, queue, view.node) {
+            for view in surfaces {
+                match renderer.poll_surface(device, queue, view.id) {
                     Some(Ok(SurfaceProgress::Ready(_))) => {}
                     Some(Err(SurfaceError::Budget(error))) => {
                         let spacing = renderer
-                            .surface_spacing(view.node)
+                            .surface_spacing(view.id)
                             .and_then(coarser_surface_spacing)
                             .ok_or(error)?;
                         let style = Style {
                             surface_spacing: spacing,
-                            ..view.style.clone()
+                            ..view.input.style.clone()
                         };
-                        let retry = RenderObject {
-                            style: &style,
+                        let retry = SurfaceView {
+                            input: SurfaceInput {
+                                style: &style,
+                                ..view.input
+                            },
                             ..view
                         };
-                        renderer.clear_surface(view.node);
-                        if prepare_surface(renderer, device, queue, retry, pick_base)? {
-                            pending.push((view, pick_base));
+                        renderer.clear_surface(view.id);
+                        if prepare_surface(renderer, device, queue, retry)? {
+                            pending.push(view);
                         }
                     }
                     Some(Err(error)) => return Err(error.to_string()),
                     Some(Ok(SurfaceProgress::Resized)) | None => {
-                        pending.push((view, pick_base));
+                        pending.push(view);
                     }
                 }
             }
@@ -276,26 +280,24 @@ fn checked_gpu<T>(
     gpu_error.map_or(result, Err)
 }
 
-fn has_surface(view: RenderObject<'_>) -> bool {
-    view.molecule
-        .has_representation(view.style, Representation::Surface)
-}
-
 fn prepare_surface(
     renderer: &mut Renderer,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    view: RenderObject<'_>,
-    pick_base: u32,
+    view: SurfaceView<'_>,
 ) -> Result<bool, String> {
     let cancel = crate::jobs::Cancellation::default();
-    let mut style = view.style.clone();
+    let mut style = view.input.style.clone();
     let pending = loop {
-        match SurfaceGeometry::prepare(view.molecule, style.clone(), &cancel)
+        let input = SurfaceInput {
+            style: &style,
+            ..view.input
+        };
+        match SurfaceGeometry::prepare_scoped(input, None, &cancel)
             .map_err(|error| error.to_string())?
         {
             SurfaceGeometry::Mesh(Some(mesh)) => {
-                match renderer.upload_surface(device, view.node, &mesh) {
+                match renderer.upload_surface(device, view.id, &mesh) {
                     Ok(()) => break true,
                     Err(SurfaceError::Budget(error)) => {
                         style.surface_spacing =
@@ -305,7 +307,7 @@ fn prepare_surface(
                 }
             }
             SurfaceGeometry::Dots(Some(dots)) => {
-                renderer.upload_surface_dots(device, view.node, &dots)?;
+                renderer.upload_surface_dots(device, view.id, &dots)?;
                 break false;
             }
             _ => return Ok(false),
@@ -314,10 +316,10 @@ fn prepare_surface(
     renderer.upload_object_surface_materials(
         device,
         queue,
-        view.node,
-        pick_base,
-        view.molecule,
-        view.style,
+        view.id,
+        u32::try_from(view.pick_base).map_err(|_| "scene exceeds GPU pick capacity")?,
+        view.input.molecule,
+        view.input.style,
     )?;
     Ok(pending)
 }

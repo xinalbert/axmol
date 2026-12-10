@@ -468,7 +468,7 @@ pub struct Renderer {
     empty_surface_scalars: wgpu::Buffer,
     empty_surface_index: wgpu::Buffer,
     surface_template: surface::SurfaceRenderer,
-    surfaces: BTreeMap<u32, SurfaceDraw>,
+    surfaces: BTreeMap<u64, SurfaceDraw>,
     volume: Option<surface::SurfaceRenderer>,
     volume_material: Option<wgpu::BindGroup>,
     sweeps: Option<wgpu::Buffer>,
@@ -799,7 +799,7 @@ impl Renderer {
         Ok(())
     }
 
-    fn surface(&mut self, id: u32) -> &mut SurfaceDraw {
+    fn surface(&mut self, id: u64) -> &mut SurfaceDraw {
         self.surfaces.entry(id).or_insert_with(|| SurfaceDraw {
             geometry: self.surface_template.fresh(),
             material: None,
@@ -810,7 +810,7 @@ impl Renderer {
     }
 
     #[cfg(feature = "desktop")]
-    pub fn surface_geometry(&self, id: u32) -> Option<&SurfaceRenderer> {
+    pub fn surface_geometry(&self, id: u64) -> Option<&SurfaceRenderer> {
         self.surfaces.get(&id).map(|draw| &draw.geometry)
     }
 
@@ -820,7 +820,7 @@ impl Renderer {
     }
 
     #[cfg(feature = "desktop")]
-    pub fn replace_surface_geometry(&mut self, id: u32, geometry: SurfaceRenderer) {
+    pub fn replace_surface_geometry(&mut self, id: u64, geometry: SurfaceRenderer) {
         let draw = self.surface(id);
         draw.geometry = geometry;
         if let Some(field) = &mut draw.field {
@@ -832,7 +832,7 @@ impl Renderer {
     pub fn upload_surface(
         &mut self,
         device: &wgpu::Device,
-        id: u32,
+        id: u64,
         prepared: &PreparedSurface,
     ) -> Result<(), SurfaceError> {
         let draw = self.surface(id);
@@ -844,22 +844,22 @@ impl Renderer {
         Ok(())
     }
 
-    pub fn clear_surface(&mut self, id: u32) {
+    pub fn clear_surface(&mut self, id: u64) {
         self.surfaces.remove(&id);
     }
 
-    pub fn retain_surfaces(&mut self, retain: impl Fn(u32) -> bool) {
+    pub fn retain_surfaces(&mut self, retain: impl Fn(u64) -> bool) {
         self.surfaces.retain(|&id, _| retain(id));
     }
 
-    pub fn surface_spacing(&self, id: u32) -> Option<f32> {
+    pub fn surface_spacing(&self, id: u64) -> Option<f32> {
         self.surfaces.get(&id)?.geometry.spacing()
     }
 
     pub fn upload_surface_dots(
         &mut self,
         device: &wgpu::Device,
-        id: u32,
+        id: u64,
         prepared: &PreparedSurfaceDots,
     ) -> Result<(), String> {
         let draw = self.surface(id);
@@ -909,7 +909,7 @@ impl Renderer {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        id: u32,
+        id: u64,
         options: SurfaceDrawOptions,
         colors: &[[f32; 4]],
     ) -> Result<(), String> {
@@ -930,7 +930,7 @@ impl Renderer {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        id: u32,
+        id: u64,
         pick_base: u32,
         molecule: &crate::scene::Molecule,
         style: &crate::scene::Style,
@@ -1049,7 +1049,7 @@ impl Renderer {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        id: u32,
+        id: u64,
         mode: SurfaceDrawMode,
         params: SurfaceParameters,
         colors: &[[f32; 4]],
@@ -1077,7 +1077,7 @@ impl Renderer {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        id: u32,
+        id: u64,
         mode: SurfaceDrawMode,
         params: SurfaceParameters,
         colors: &[[f32; 4]],
@@ -1151,7 +1151,7 @@ impl Renderer {
         Ok(())
     }
 
-    pub fn update_surface_opacity(&mut self, queue: &wgpu::Queue, id: u32, opacity: f32) {
+    pub fn update_surface_opacity(&mut self, queue: &wgpu::Queue, id: u64, opacity: f32) {
         if let Some(draw) = self.surfaces.get_mut(&id)
             && let Some((buffer, _)) = draw.material.as_ref()
             && draw.opacity.to_bits() != opacity.to_bits()
@@ -1169,7 +1169,7 @@ impl Renderer {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        id: u32,
+        id: u64,
     ) -> Option<Result<SurfaceProgress, SurfaceError>> {
         let draw = self.surfaces.get_mut(&id)?;
         let status = draw.geometry.poll_status(device, queue);
@@ -1196,11 +1196,11 @@ impl Renderer {
         })
     }
 
-    pub fn surface_exists(&self, id: u32) -> bool {
+    pub fn surface_exists(&self, id: u64) -> bool {
         self.surfaces.contains_key(&id)
     }
 
-    pub fn surface_pending(&self, id: u32) -> bool {
+    pub fn surface_pending(&self, id: u64) -> bool {
         self.surfaces
             .get(&id)
             .is_some_and(|draw| draw.geometry.status_pending())

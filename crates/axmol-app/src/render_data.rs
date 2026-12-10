@@ -1128,6 +1128,35 @@ impl RenderObject<'_> {
 /// An ordered set of draw objects with scene-wide pick slot offsets.
 pub struct Geometry<I>(pub I);
 
+/// An independently drawn surface using atoms and materials from its source object.
+pub struct SurfaceLayer {
+    id: u64,
+    source: u32,
+    mask: Vec<bool>,
+}
+
+impl SurfaceLayer {
+    pub fn new(source: u32, selection: u32, mask: Vec<bool>) -> Self {
+        debug_assert_ne!(selection, 0);
+        Self {
+            id: (u64::from(selection) << 32) | u64::from(source),
+            source,
+            mask,
+        }
+    }
+
+    pub fn source_from_id(id: u64) -> u64 {
+        id & u64::from(u32::MAX)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct SurfaceView<'a> {
+    pub id: u64,
+    pub pick_base: usize,
+    pub input: crate::surface::SurfaceInput<'a>,
+}
+
 #[derive(Default)]
 pub struct DrawLighting {
     pub overrides: BTreeMap<usize, [f32; 5]>,
@@ -1144,6 +1173,45 @@ impl<'a, I> Geometry<I>
 where
     I: Clone + Iterator<Item = RenderObject<'a>>,
 {
+    pub fn surfaces<'b>(
+        &self,
+        layers: &'b [SurfaceLayer],
+    ) -> impl Iterator<Item = SurfaceView<'b>> + use<'b, 'a, I>
+    where
+        'a: 'b,
+    {
+        self.0
+            .clone()
+            .scan(0, |offset, view| {
+                let surface = SurfaceView {
+                    id: u64::from(view.node),
+                    pick_base: *offset,
+                    input: crate::surface::SurfaceInput {
+                        molecule: view.molecule,
+                        style: view.style,
+                        mask: None,
+                    },
+                };
+                *offset += view.pick_slots();
+                Some(surface)
+            })
+            .flat_map(move |surface| {
+                std::iter::once(surface).chain(
+                    layers
+                        .iter()
+                        .filter(move |layer| u64::from(layer.source) == surface.id)
+                        .map(move |layer| SurfaceView {
+                            id: layer.id,
+                            input: crate::surface::SurfaceInput {
+                                mask: Some(&layer.mask),
+                                ..surface.input
+                            },
+                            ..surface
+                        }),
+                )
+            })
+    }
+
     pub fn lighting(&self, style: &Style) -> DrawLighting {
         let viewport = style.lighting();
         let mut overrides = BTreeMap::new();

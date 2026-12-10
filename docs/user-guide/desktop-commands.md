@@ -826,7 +826,13 @@ color_property surface coulombic, active
 
 用 `scene list` 查看对象节点 ID。以节点 1 和 2 为例，两次 `show surface` 分别开启各自的表面，两张表面在同一视口显示。
 
-每个对象仅用自身的原子建网，分别管理表面颜色、透明度和拾取归属。坐标接近的两张网格可能相交或互相遮挡。同一对象内对多个命名选区执行 `show surface` 会把它们加入同一个建网范围。
+每个对象仅用自身的原子建网，分别管理表面颜色、透明度和拾取归属。坐标接近的两张网格可能相交或互相遮挡。
+
+用 `select cha, chain A` 保存链 A，再执行 `show surface, cha`。对象树会在 `cha` 下新增 **Surface** 子项。点击子项名称或复选框可单独开关，关闭后子项仍保留。也可用 `hide surface, cha` 关闭，或用 `hide surface, all` 关闭整个场景的表面。
+
+每个命名选区用选中的原子单独建网，坐标跟随源对象的当前帧，表面设置继承自源对象。同一个选区跨多个对象时按来源分别建网。直接用 `show surface, chain A` 可继续在活动对象的 Surface 上指定原子范围。
+
+旧会话若已把链 A 的表面挂在源对象下，可点击源对象自己的 **Surface** 关闭旧表面，再执行 `show surface, cha`。
 
 ```text
 scene focus 1

@@ -103,7 +103,13 @@ fn metadata_bytes(
     let selections = saved
         .saved
         .iter()
-        .map(|(name, atoms)| name.len() + atoms.len() * mem::size_of::<SceneEndpoint>())
+        .map(|(name, atoms)| {
+            let surface = saved
+                .surfaces
+                .get(name)
+                .map_or(0, |surface| name.len() + mem::size_of_val(surface) + 64);
+            name.len() + atoms.len() * mem::size_of::<SceneEndpoint>() + surface
+        })
         .sum::<usize>();
     let labels = saved
         .labels

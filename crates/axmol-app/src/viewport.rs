@@ -15,11 +15,11 @@ use crate::{
     jobs::Job,
     object_tree::NodeId,
     raster,
-    render_data::{self, Overlay, Primitive, Sweep},
+    render_data::{self, Overlay, Primitive, SurfaceLayer, Sweep},
     representation::Backbone,
     scene::{Camera, Molecule, Representation, Style},
     surface::{
-        PreparedSurface, PreparedSurfaceDots, SurfaceDrawMode, SurfaceError, SurfaceGeometry,
+        PreparedSurface, SurfaceDrawMode, SurfaceError, SurfaceGeometry, SurfaceInput,
         coarser_surface_spacing,
     },
     volume::Volume,
@@ -87,7 +87,7 @@ struct GpuViewport {
     renderer: gpu::Renderer,
     targets: Option<gpu::Targets>,
     texture: Option<TextureId>,
-    surfaces: BTreeMap<NodeId, SurfaceState>,
+    surfaces: BTreeMap<u64, SurfaceState>,
     surface_issues: Vec<String>,
     surface_work: Option<SurfaceWork>,
     surface_upload: Option<SurfaceUpload>,
@@ -114,13 +114,13 @@ struct SurfaceKey {
 }
 
 struct SurfaceWork {
-    node: NodeId,
+    id: u64,
     key: SurfaceKey,
     job: Job<Result<SurfaceGeometry, SurfaceError>>,
 }
 
 struct SurfaceUpload {
-    node: NodeId,
+    id: u64,
     key: SurfaceKey,
     geometry: gpu::SurfaceRenderer,
     prepared: Arc<PreparedSurface>,
@@ -168,7 +168,7 @@ impl GpuViewport {
             && frame
                 .molecule
                 .has_representation(frame.style, Representation::Surface)
-            && !self.renderer.surface_exists(frame.active_node);
+            && !self.renderer.surface_exists(u64::from(frame.active_node));
         if upload_geometry || show_surface_preview != self.show_surface_preview {
             self.upload_geometry(&device, &queue, frame, show_surface_preview)?;
             self.show_surface_preview = show_surface_preview;
@@ -176,9 +176,9 @@ impl GpuViewport {
         if upload_geometry {
             self.upload_volume_geometry(&device, frame.volume);
         }
-        for view in frame.objects() {
+        for view in frame.draw_data().surfaces(frame.surface_layers) {
             self.renderer
-                .update_surface_opacity(&queue, view.node, view.style.surface_opacity);
+                .update_surface_opacity(&queue, view.id, view.input.style.surface_opacity);
         }
         if upload_geometry || selection_changed {
             self.renderer
@@ -254,45 +254,42 @@ impl GpuViewport {
         frame: &Frame<'_>,
     ) -> Result<(), String> {
         let mut visible = BTreeSet::new();
-        for view in frame.objects().filter(|view| {
-            view.molecule
-                .has_representation(view.style, Representation::Surface)
-        }) {
-            visible.insert(view.node);
-            let dots = view.style.surface_draw_mode == SurfaceDrawMode::Dots;
+        let geometry = frame.draw_data();
+        for view in geometry
+            .surfaces(frame.surface_layers)
+            .filter(|view| view.input.is_enabled())
+        {
+            visible.insert(view.id);
+            let style = view.input.style;
             let key = SurfaceKey {
-                topology: view.molecule.topology_id,
-                dots,
-                geometry: if dots {
-                    PreparedSurfaceDots::cache_key(view.molecule, view.style)
-                } else {
-                    PreparedSurface::cache_key(view.molecule, view.style)
-                },
+                topology: view.input.molecule.topology_id,
+                dots: style.surface_draw_mode == SurfaceDrawMode::Dots,
+                geometry: view.input.cache_key(),
             };
-            let state = self.surfaces.entry(view.node).or_insert(SurfaceState {
+            let state = self.surfaces.entry(view.id).or_insert(SurfaceState {
                 key,
                 displayed_key: None,
-                requested_spacing: view.style.surface_spacing,
-                retry_spacing: Some(view.style.surface_spacing),
+                requested_spacing: style.surface_spacing,
+                retry_spacing: Some(style.surface_spacing),
                 prepared: None,
             });
             if state.key.topology != key.topology {
-                self.renderer.clear_surface(view.node);
+                self.renderer.clear_surface(view.id);
                 state.prepared = None;
                 state.displayed_key = None;
             }
             if state.key != key {
                 state.key = key;
                 state.retry_spacing =
-                    (state.displayed_key != Some(key)).then_some(view.style.surface_spacing);
+                    (state.displayed_key != Some(key)).then_some(style.surface_spacing);
             }
-            state.requested_spacing = view.style.surface_spacing;
+            state.requested_spacing = style.surface_spacing;
         }
         self.surfaces.retain(|id, _| visible.contains(id));
         self.renderer.retain_surfaces(|id| visible.contains(&id));
         if self.surface_upload.as_ref().is_some_and(|upload| {
             self.surfaces
-                .get(&upload.node)
+                .get(&upload.id)
                 .is_none_or(|state| state.key != upload.key)
         }) {
             self.surface_upload = None;
@@ -300,15 +297,14 @@ impl GpuViewport {
         self.finish_surface_work(device);
         self.start_surface_work(frame);
 
-        let mut offset = 0;
-        for view in frame.objects() {
-            let pick_base = u32::try_from(offset).map_err(|_| "scene exceeds GPU pick capacity")?;
-            offset += view.pick_slots();
-            if self.renderer.surface_exists(view.node) {
-                let mut style = view.style.clone();
+        for view in geometry.surfaces(frame.surface_layers) {
+            if self.renderer.surface_exists(view.id) {
+                let pick_base =
+                    u32::try_from(view.pick_base).map_err(|_| "scene exceeds GPU pick capacity")?;
+                let mut style = view.input.style.clone();
                 if self
                     .renderer
-                    .surface_geometry(view.node)
+                    .surface_geometry(view.id)
                     .is_some_and(gpu::SurfaceRenderer::has_dots)
                 {
                     style.surface_draw_mode = SurfaceDrawMode::Dots;
@@ -318,9 +314,9 @@ impl GpuViewport {
                 self.renderer.upload_object_surface_materials(
                     device,
                     queue,
-                    view.node,
+                    view.id,
                     pick_base,
-                    view.molecule,
+                    view.input.molecule,
                     &style,
                 )?;
             }
@@ -332,7 +328,7 @@ impl GpuViewport {
         let Some(work) = &self.surface_work else {
             return;
         };
-        work.cancel_if_stale(self.surfaces.get(&work.node).map(|state| state.key));
+        work.cancel_if_stale(self.surfaces.get(&work.id).map(|state| state.key));
         if !work.job.is_finished() {
             return;
         }
@@ -345,7 +341,7 @@ impl GpuViewport {
         let mut spacing = None;
         let state = self
             .surfaces
-            .get_mut(&work.node)
+            .get_mut(&work.id)
             .expect("current surface request");
         let result = result
             .map_err(SurfaceError::from)
@@ -355,11 +351,11 @@ impl GpuViewport {
                     let mut geometry = self.renderer.new_surface_geometry();
                     let previous = self
                         .renderer
-                        .surface_geometry(work.node)
+                        .surface_geometry(work.id)
                         .zip(state.prepared.as_deref());
                     geometry.prepare_update(device, &mesh, previous)?;
                     self.surface_upload = Some(SurfaceUpload {
-                        node: work.node,
+                        id: work.id,
                         key: work.key,
                         geometry,
                         prepared: Arc::new(mesh),
@@ -369,13 +365,13 @@ impl GpuViewport {
                 SurfaceGeometry::Dots(Some(dots)) => {
                     let mut geometry = self.renderer.new_surface_geometry();
                     geometry.upload_dots(device, Some(&dots))?;
-                    self.renderer.replace_surface_geometry(work.node, geometry);
+                    self.renderer.replace_surface_geometry(work.id, geometry);
                     state.prepared = None;
                     state.displayed_key = Some(work.key);
                     Ok(())
                 }
                 _ => {
-                    self.renderer.clear_surface(work.node);
+                    self.renderer.clear_surface(work.id);
                     state.prepared = None;
                     state.displayed_key = Some(work.key);
                     Ok(())
@@ -387,7 +383,7 @@ impl GpuViewport {
             {
                 state.retry_spacing = Some(next);
             } else {
-                self.surface_issues.push(surface_issue(work.node, error));
+                self.surface_issues.push(surface_issue(work.id, error));
             }
         }
     }
@@ -396,30 +392,39 @@ impl GpuViewport {
         if self.surface_work.is_some() || self.surface_upload.is_some() {
             return;
         }
-        for view in frame.objects() {
-            let Some(state) = self.surfaces.get_mut(&view.node) else {
+        for view in frame.draw_data().surfaces(frame.surface_layers) {
+            let Some(state) = self.surfaces.get_mut(&view.id) else {
                 continue;
             };
             let Some(spacing) = state.retry_spacing.take() else {
                 continue;
             };
-            let mut style = view.style.clone();
+            let mut style = view.input.style.clone();
             style.surface_spacing = spacing;
-            let molecule = view.molecule.clone();
+            let molecule = view.input.molecule.clone();
+            let mask = view.input.mask.map(<[bool]>::to_vec);
             let previous = state.prepared.clone();
             match Job::spawn("axmol-surface", move |cancel| {
-                SurfaceGeometry::prepare_update(&molecule, style, previous.as_deref(), cancel)
+                SurfaceGeometry::prepare_scoped(
+                    SurfaceInput {
+                        molecule: &molecule,
+                        style: &style,
+                        mask: mask.as_deref(),
+                    },
+                    previous.as_deref(),
+                    cancel,
+                )
             }) {
                 Ok(job) => {
                     self.surface_work = Some(SurfaceWork {
-                        node: view.node,
+                        id: view.id,
                         key: state.key,
                         job,
                     });
                     return;
                 }
                 Err(error) => self.surface_issues.push(surface_issue(
-                    view.node,
+                    view.id,
                     format!("cannot start surface worker: {error}").into(),
                 )),
             }
@@ -508,7 +513,7 @@ impl GpuViewport {
                 Some(Ok(gpu::SurfaceProgress::Ready(spacing))) => {
                     let upload = self.surface_upload.take().expect("polled surface upload");
                     redraw = true;
-                    let id = upload.node;
+                    let id = upload.id;
                     let state = self.surfaces.get_mut(&id).expect("pending visible surface");
                     let requested = state.requested_spacing;
                     state.prepared = Some(upload.prepared);
@@ -517,13 +522,14 @@ impl GpuViewport {
                     self.surface_refresh_materials = true;
                     if spacing > requested {
                         self.surface_issues.push(format!(
-                            "surface rendered at {spacing:.3} Å (requested {requested:.3} Å) to fit the surface budget [object #{id}]"
+                            "surface rendered at {spacing:.3} Å (requested {requested:.3} Å) to fit the surface budget {}",
+                            surface_target(id)
                         ));
                     }
                 }
                 Some(Err(error)) => {
                     let upload = self.surface_upload.take().expect("polled surface upload");
-                    let id = upload.node;
+                    let id = upload.id;
                     let state = self.surfaces.get_mut(&id).expect("pending visible surface");
                     if matches!(error, SurfaceError::Budget(_)) {
                         state.retry_spacing =
@@ -563,12 +569,22 @@ impl GpuViewport {
     }
 }
 
-fn surface_issue(id: NodeId, error: SurfaceError) -> String {
+fn surface_target(id: u64) -> String {
+    let source = SurfaceLayer::source_from_id(id);
+    if id == source {
+        format!("[object #{source}]")
+    } else {
+        format!("[selection surface on object #{source}]")
+    }
+}
+
+fn surface_issue(id: u64, error: SurfaceError) -> String {
+    let target = surface_target(id);
     match error {
         SurfaceError::Budget(message) => {
-            format!("[object #{id}] {message}. Narrow the surface selection or hide distant atoms")
+            format!("{target} {message}. Narrow the surface selection or hide distant atoms")
         }
-        error @ SurfaceError::Invalid(_) => format!("[object #{id}] {error}"),
+        error @ SurfaceError::Invalid(_) => format!("{target} {error}"),
     }
 }
 
@@ -590,6 +606,7 @@ pub struct Frame<'a> {
     pub backbone: Option<&'a Backbone>,
     pub volume: Option<&'a Volume>,
     pub additional: &'a [RenderObject<'a>],
+    pub surface_layers: &'a [SurfaceLayer],
 }
 
 impl Frame<'_> {
@@ -819,20 +836,21 @@ impl Viewport {
 
     pub(super) fn forget_surface(&mut self, node: NodeId) {
         if let Some(gpu) = &mut self.gpu {
+            let matches_source = |id| SurfaceLayer::source_from_id(id) == u64::from(node);
             if let Some(work) = &gpu.surface_work
-                && work.node == node
+                && matches_source(work.id)
             {
                 work.job.cancel();
             }
-            gpu.surfaces.remove(&node);
+            gpu.surfaces.retain(|&id, _| !matches_source(id));
             if gpu
                 .surface_upload
                 .as_ref()
-                .is_some_and(|upload| upload.node == node)
+                .is_some_and(|upload| matches_source(upload.id))
             {
                 gpu.surface_upload = None;
             }
-            gpu.renderer.clear_surface(node);
+            gpu.renderer.retain_surfaces(|id| !matches_source(id));
         }
     }
 
@@ -939,7 +957,7 @@ mod tests {
             None,
         ] {
             let work = SurfaceWork {
-                node,
+                id: u64::from(node),
                 key,
                 job: Job::spawn("surface-test", |_| Ok(SurfaceGeometry::Mesh(None))).unwrap(),
             };

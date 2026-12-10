@@ -241,6 +241,7 @@ struct AxmolApp {
     sel_store: selection::SelStore,
     sele: selection_ui::SelectionView,
     saved_selection: saved_selection::SelectionState,
+    selection_surfaces: Vec<render_data::SurfaceLayer>,
     sequence_panel: sequence_panel::SequencePanel,
     graph_view: graph_view::GraphView,
     dirty: bool,
@@ -345,6 +346,7 @@ impl AxmolApp {
             sel_store: selection::SelStore::default(),
             sele: selection_ui::SelectionView::default(),
             saved_selection: saved_selection::SelectionState::default(),
+            selection_surfaces: Vec::new(),
             dirty: true,
             geometry_dirty: true,
         }
@@ -1623,6 +1625,7 @@ impl AxmolApp {
                 "Targets: active (default), all (whole scene), sele, a named selection, #ID, or an object or group name.",
                 "Use quotes for scene names with spaces. Use #ID when the same name identifies a saved selection.",
                 "An atom selection expression for a representation is evaluated in the active object.",
+                "show surface, NAME creates a separate Surface row under the saved selection NAME.",
                 "show hydrogens|water|labels [, TARGET]   restore visibility for the target",
                 "Examples",
                 "show lines, all",
@@ -1637,6 +1640,7 @@ impl AxmolApp {
                 "Targets: active (default), all (whole scene), sele, a named selection, #ID, or an object or group name.",
                 "Use quotes for scene names with spaces. Use #ID when the same name identifies a saved selection.",
                 "An atom selection expression for a representation is evaluated in the active object.",
+                "hide surface, NAME hides the saved selection's Surface. Use hide surface, all to hide every surface.",
                 "hide hydrogens|water|labels [, TARGET]   hide only the specified atoms or labels",
                 "hide everything, TARGET   hide representations and labels for the target",
                 "hide everything   turn off the active object's representations",
@@ -2676,6 +2680,9 @@ impl AxmolApp {
         let frame_changed = self.dirty || changed;
         if frame_changed || self.sele.needs_redraw {
             self.prepare_backbone();
+            if self.geometry_dirty {
+                self.selection_surfaces = self.visible_selection_surfaces();
+            }
             if let Some(molecule) = &self.mol {
                 let preview = self
                     .atom_drag
@@ -2718,6 +2725,7 @@ impl AxmolApp {
                     overlay: overlay.as_ref(),
                     volume: self.volume.as_ref(),
                     additional: &additional,
+                    surface_layers: &self.selection_surfaces,
                     backbone: active.backbone,
                 };
                 if let Some(error) = self.viewport.render(

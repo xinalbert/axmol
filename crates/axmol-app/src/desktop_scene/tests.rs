@@ -53,6 +53,98 @@ fn app() -> AxmolApp {
 }
 
 #[test]
+fn selection_surfaces_share_current_coordinates_but_keep_separate_members_and_visibility() {
+    use crate::render_data::Geometry;
+
+    let mut app = app();
+    app.load_text(
+        concat!(
+            "MODEL        1\n",
+            "HETATM    1  C1  LIG A   1       0.000   0.000   0.000  1.00  0.00           C\n",
+            "HETATM    2  C2  LIG B   1       1.400   0.000   0.000  1.00  0.00           C\n",
+            "ENDMDL\nMODEL        2\n",
+            "HETATM    1  C1  LIG A   1      -1.000   0.000   0.000  1.00  0.00           C\n",
+            "HETATM    2  C2  LIG B   1       1.400   0.000   0.000  1.00  0.00           C\n",
+            "ENDMDL\nEND\n",
+        ),
+        ImportFormat::Pdb,
+        "source.pdb",
+    );
+    for command in [
+        "select cha, chain A",
+        "select chb, chain B",
+        "show surface, \"cha\"",
+        "show surface, chb",
+        "show surface, #1",
+        "frame 2",
+    ] {
+        app.run_command(command);
+    }
+    let layers = app.visible_selection_surfaces();
+    let geometry = Geometry(
+        app.visible_objects()
+            .map(|(_, view)| view)
+            .collect::<Vec<_>>()
+            .into_iter(),
+    );
+    let views: Vec<_> = geometry.surfaces(&layers).collect();
+    assert_eq!(views.len(), 3);
+    assert!(
+        views
+            .iter()
+            .all(|view| view.pick_base == 0 && view.input.is_enabled())
+    );
+    let contributors: Vec<_> = views
+        .iter()
+        .map(|view| {
+            let crate::surface::SurfaceGeometry::Mesh(Some(mesh)) =
+                crate::surface::SurfaceGeometry::prepare_scoped(
+                    view.input,
+                    None,
+                    &crate::jobs::Cancellation::default(),
+                )
+                .unwrap()
+            else {
+                panic!("missing surface mesh input")
+            };
+            mesh.atoms
+                .iter()
+                .map(|atom| (atom.atom_slot, atom.center[0].to_bits()))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let left = (0, (-1.0_f32).to_bits());
+    let right = (1, 1.4_f32.to_bits());
+    assert_eq!(contributors, [vec![left, right], vec![left], vec![right]]);
+
+    app.run_command("hide surface, cha");
+    assert!(app.style.surface);
+    assert_eq!(app.visible_selection_surfaces().len(), 1);
+    app.run_command("undo");
+    assert_eq!(app.visible_selection_surfaces().len(), 2);
+    app.run_command("redo");
+    assert_eq!(app.visible_selection_surfaces().len(), 1);
+    app.run_command("hide surface, all");
+    assert!(app.visible_selection_surfaces().is_empty());
+    app.run_command("undo");
+    app.run_command("delete cha");
+    assert!(!app.saved_selection.surfaces.contains_key("cha"));
+    app.run_command("undo");
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("selection-surface.axmol");
+    app.session_command(crate::session::SessionCommand::Save(&path))
+        .unwrap();
+    let restored = AxmolApp::prepare_session(&path, &crate::jobs::Cancellation::default()).unwrap();
+    app.commit_session(restored);
+    assert!(!app.saved_selection.surfaces["cha"].shown);
+    assert!(app.saved_selection.surfaces["chb"].shown);
+    assert_eq!(app.visible_selection_surfaces().len(), 1);
+    assert!(app.style.surface);
+    assert_eq!(app.loaded.as_ref().unwrap().active, Some((0, 1)));
+}
+
+#[test]
 fn create_copies_a_saved_selection_from_the_current_frame_and_restores_its_own_surface() {
     let pdb = concat!(
         "MODEL        1\n",
@@ -346,6 +438,7 @@ fn frame<'a>(app: &'a AxmolApp, additional: &'a [RenderObject<'a>]) -> viewport:
         backbone: None,
         volume: None,
         additional,
+        surface_layers: &app.selection_surfaces,
     }
 }
 
@@ -594,6 +687,69 @@ fn reordered_model_updates_document_and_keeps_missing_atom_unpickable() {
 
 #[test]
 #[ignore = "requires a native wgpu adapter"]
+fn selection_surface_render_picks_original_sources_and_exports_without_a_window() {
+    use egui::{Pos2, Rect, pos2};
+
+    let mut app = two_objects();
+    app.run_command("hide everything, all");
+    app.run_command("select left, elem C");
+    app.run_command("select right, elem O");
+    app.run_command("show surface, \"left\"");
+    app.run_command("show surface, right");
+    let (mut view, device) = gpu_viewport();
+    let layout = viewport::Layout::new(Rect::from_min_max(Pos2::ZERO, pos2(256.0, 192.0)), 1.0);
+    view.set_layout(layout);
+    let ctx = egui::Context::default();
+    for (focus, hide_right) in [("2", false), ("1", false), ("1", true)] {
+        app.focus_object(Some(focus)).unwrap();
+        if hide_right {
+            app.run_command("hide surface, right");
+        }
+        app.selection_surfaces = app.visible_selection_surfaces();
+        let additional = [app.other_objects[0].render_object()];
+        let frame = frame(&app, &additional);
+        draw_finished_surfaces(&mut view, &ctx, &device, &frame);
+        for pixel in [pos2(80.0, 96.0), pos2(176.0, 96.0)] {
+            assert!(view.click(layout, pixel).is_none());
+        }
+        gpu::offscreen::wait(&device, None).unwrap();
+        let hits = [(); 2].map(|()| view.poll_pick(&ctx).unwrap());
+        let sources = hits.map(|hit| {
+            let slot = hit.result.unwrap()?;
+            assert!(hit.surface.is_some());
+            Some(app.resolve_pick(slot).unwrap().node)
+        });
+        assert_eq!(sources, [Some(1), (!hide_right).then_some(2)]);
+    }
+
+    app.run_command("zoom all");
+    let directory = tempfile::tempdir().unwrap();
+    let png = directory.path().join("surface.png");
+    let session = directory.path().join("surface.axmol");
+    let capture_png = |app: &mut AxmolApp| {
+        app.run_command(&format!(
+            "ax export png \"{}\" --width {} --height {}",
+            png.display(),
+            SIZE[0],
+            SIZE[1]
+        ));
+        assert!(app.log.last().unwrap().starts_with("wrote "));
+        std::fs::read(&png).unwrap()
+    };
+    let left_only = capture_png(&mut app);
+    app.run_command("show surface, right");
+    let both = capture_png(&mut app);
+    assert_ne!(left_only, both);
+    app.session_command(crate::session::SessionCommand::Save(&session))
+        .unwrap();
+    let restored =
+        AxmolApp::prepare_session(&session, &crate::jobs::Cancellation::default()).unwrap();
+    app.commit_session(restored);
+    assert_eq!(capture_png(&mut app), both);
+}
+
+#[test]
+#[ignore = "requires a native wgpu adapter"]
 fn metal_pick_readback_resolves_both_objects_with_serial_seven() {
     let app = two_objects();
     let additional = [app.other_objects[0].render_object()];
@@ -735,6 +891,29 @@ fn surface_joins_touching_chains_only_within_the_same_object() {
     let crossing = pos2(128.0, 96.0);
     draw_finished_surfaces(&mut view, &ctx, &device, &frame(&app, &[]));
     assert!(hit(&mut view, crossing).surface.is_some());
+
+    app.run_command("hide surface, complex");
+    app.run_command("select left_chain, chain A");
+    app.run_command("show surface, left_chain");
+    app.run_command("select right_layer, chain B");
+    app.run_command("show surface, right_layer");
+    app.selection_surfaces = app.visible_selection_surfaces();
+    let scene = frame(&app, &[]);
+    draw_finished_surfaces(&mut view, &ctx, &device, &scene);
+    assert!(hit(&mut view, crossing).result.unwrap().is_none());
+    for (slot, x) in [(0, -1.95), (1, 1.95)] {
+        let point = app
+            .cam
+            .project([x, 0.0, 0.0], scene.molecule.center, 256.0, 192.0)
+            .unwrap();
+        let pick = hit(&mut view, pos2(point.x, point.y));
+        assert!(pick.surface.is_some());
+        assert_eq!(pick.result.unwrap(), Some(slot));
+    }
+
+    app.run_command("hide surface, all");
+    app.run_command("show surface, complex");
+    app.selection_surfaces = app.visible_selection_surfaces();
     app.run_command("select right_chain, chain B");
     app.run_command("create isolated, right_chain");
     app.run_command("hide surface, right_chain");

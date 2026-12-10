@@ -35,11 +35,20 @@ pub(super) struct AtomLabel {
 
 pub(super) type LabelPatch = Vec<(SceneEndpoint, Option<AtomLabel>)>;
 pub(super) type SavedSelectionPatch = (String, Option<Vec<SceneEndpoint>>);
+pub(super) type SelectionSurfacePatch = (String, Option<SelectionSurface>);
+
+#[derive(Clone, Copy)]
+pub(super) struct SelectionSurface {
+    pub id: u32,
+    pub shown: bool,
+}
 
 #[derive(Clone, Default)]
 pub(super) struct SelectionState {
     pub labels: BTreeMap<(NodeId, usize), BTreeMap<AtomKey, AtomLabel>>,
     pub saved: BTreeMap<String, Vec<SceneEndpoint>>,
+    pub surfaces: BTreeMap<String, SelectionSurface>,
+    next_surface_id: u32,
 }
 
 impl SelectionState {
@@ -121,12 +130,53 @@ impl SelectionState {
         }
     }
 
+    pub fn set_surface(
+        &mut self,
+        name: &str,
+        shown: bool,
+    ) -> Result<Option<SelectionSurfacePatch>, String> {
+        let previous = self.surfaces.get(name).copied();
+        if previous.is_some_and(|surface| surface.shown == shown) {
+            return Ok(None);
+        }
+        let id = if let Some(surface) = previous {
+            surface.id
+        } else {
+            self.next_surface_id = self
+                .next_surface_id
+                .checked_add(1)
+                .ok_or("selection surface ID capacity exhausted")?;
+            self.next_surface_id
+        };
+        self.surfaces
+            .insert(name.to_owned(), SelectionSurface { id, shown });
+        Ok(Some((name.to_owned(), previous)))
+    }
+
+    pub fn exchange_surface(
+        &mut self,
+        name: &str,
+        next: Option<SelectionSurface>,
+    ) -> Option<SelectionSurface> {
+        if let Some(next) = next {
+            self.surfaces.insert(name.to_owned(), next)
+        } else {
+            self.surfaces.remove(name)
+        }
+    }
+
+    fn retain_surfaces(&mut self) {
+        self.surfaces
+            .retain(|name, _| self.saved.contains_key(name));
+    }
+
     pub fn forget_source(&mut self, node: NodeId) {
         self.labels.retain(|&(source, _), _| source != node);
         self.saved.retain(|_, atoms| {
             atoms.retain(|atom| atom.source != node);
             !atoms.is_empty()
         });
+        self.retain_surfaces();
     }
 
     pub fn remap_record(
@@ -169,10 +219,40 @@ impl SelectionState {
             });
             !atoms.is_empty()
         });
+        self.retain_surfaces();
     }
 }
 
 impl AxmolApp {
+    pub(super) fn visible_selection_surfaces(&self) -> Vec<crate::render_data::SurfaceLayer> {
+        self.visible_objects()
+            .flat_map(|(file, view)| {
+                self.saved_selection
+                    .surfaces
+                    .iter()
+                    .filter_map(move |(name, surface)| {
+                        if !surface.shown {
+                            return None;
+                        }
+                        let atoms = self.saved_selection.saved.get(name)?;
+                        let target = (file.node, file.active?.0);
+                        let first =
+                            atoms.partition_point(|atom| (atom.source, atom.record) < target);
+                        let end =
+                            atoms.partition_point(|atom| (atom.source, atom.record) <= target);
+                        if first == end {
+                            return None;
+                        }
+                        Some(crate::render_data::SurfaceLayer::new(
+                            file.node,
+                            surface.id,
+                            saved_mask(file, view.molecule.atoms.len(), &atoms[first..end]),
+                        ))
+                    })
+            })
+            .collect()
+    }
+
     pub(super) fn named_selection_masks(&self, name: &str) -> Option<Vec<(NodeId, Vec<bool>)>> {
         if let Some(atoms) = self.saved_selection.saved.get(&name.to_ascii_lowercase()) {
             return Some(

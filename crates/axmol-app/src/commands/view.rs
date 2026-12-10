@@ -168,6 +168,7 @@ impl Session {
                 path,
                 Image {
                     geometry,
+                    surface_layers: &[],
                     camera: &camera,
                     style: &style,
                     size,

@@ -8,6 +8,13 @@
 
 ## 当前会话的实施范围
 
+- 目标 ID：20261210-selection-surface
+- 目标：让命名选区的独立 Surface 显示在选区子行中，关联源原子的当前帧。
+- 交付物：控制台与对象树显隐、按选区建网、源原子拾取、撤销和会话恢复。
+- 本会话状态：实施和验证完成。
+
+## 上一会话的实施范围
+
 - 目标 ID：20261209-representation-row-actions
 - 目标：为 Objects 树的表示子项提供 A、S、H、L、C 菜单。
 - 交付物：子行的表示显隐与着色、所属对象的取景与标签，以及可重放的控制台命令。
@@ -31,6 +38,7 @@
 
 | Step | Status | Deliverable | Verification | Notes |
 | --- | --- | --- | --- | --- |
+| SELECTION-SURFACE | completed | 命名选区独立建网、树行显隐和离屏出图 | 418 项应用与导入、88 项无桌面、38 项 Metal 离屏测试通过 | 按源对象分别建网，沿用当前帧坐标和表面计算参数。[桌面命令](../user-guide/desktop-commands.md#多对象表面和测量) |
 | SURFACE-INCREMENTAL | completed | 新网格通过 GPU 校验后替换旧表面，固定网格内复用未变场块和三角面 | 416 项应用与导入、88 项无桌面、36 项 Metal 离屏测试通过。四种网格与完整重算一致，SES 口袋开闭、表面拾取和取消通过 | SES 保留全局探针连通检查。实际大轨迹更新耗时待测。[表面增量更新](../benchmark-grounded-method-research/rust-molecular-viewer/gpu-representation-plan.md#首次显示和轨迹中的表面更新) |
 | SURFACE-OBJECT-BOUNDARIES | completed | 从选区或对象树菜单创建独立分子对象并复用对象级 Surface 网格 | 416 项应用与导入测试、32 项 Metal 离屏测试通过。验证链间 SES 连续、跨对象独立拾取、撤销和会话重开 | 复制单个源对象的当前显示帧。[命令用法](../user-guide/desktop-commands.md#独立对象的-surface) |
 | HOLLOW-HELIX | completed | 直／弯螺旋管、独立 loop 接头 | 302 项应用测试及 28 项 Apple M4 Metal 回归通过 | 沿用圆柱模式和外半径，内径为外径的 80% |

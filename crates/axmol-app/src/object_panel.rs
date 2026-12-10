@@ -19,6 +19,7 @@ use crate::{
     representation::Backbone,
     saved_selection::{
         AtomLabel, AtomLabelContent, LabelPatch, SavedSelectionPatch, SelectionState,
+        SelectionSurfacePatch,
     },
     selection_ui::PickMode,
     view_edit::{default_surface_mask, scoped_representation_mask},
@@ -455,6 +456,7 @@ pub(super) struct ScenePatch {
     measurement: Option<(String, Option<crate::measurement::SceneMeasurement>)>,
     selection_labels: LabelPatch,
     saved_selection: Option<SavedSelectionPatch>,
+    selection_surfaces: Vec<SelectionSurfacePatch>,
     object_labels: Vec<(NodeId, bool)>,
     label_styles: Vec<(NodeId, LabelStyle)>,
     setting: Option<crate::settings::SettingPatch>,
@@ -945,6 +947,12 @@ impl PatchSize for ScenePatch {
                         .as_ref()
                         .map_or(0, |atoms| mem::size_of_val(atoms.as_slice()))
             })
+            + self
+                .selection_surfaces
+                .iter()
+                .map(|(name, _)| name.len())
+                .sum::<usize>()
+            + mem::size_of_val(self.selection_surfaces.as_slice())
             + self.object_labels.len() * mem::size_of::<(NodeId, bool)>()
             + mem::size_of_val(self.label_styles.as_slice())
             + self
@@ -1512,16 +1520,32 @@ impl AxmolApp {
         self.style_selection(edit, &scopes)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "selection edits share one traversal and one undo patch"
-    )]
     pub(super) fn style_selection(
         &mut self,
         edit: SelectionStyle,
         scopes: &[(NodeId, Vec<bool>)],
     ) -> Result<(), String> {
+        self.style_selection_with_surface(edit, scopes, None)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "selection edits share one traversal and one undo patch"
+    )]
+    fn style_selection_with_surface(
+        &mut self,
+        edit: SelectionStyle,
+        scopes: &[(NodeId, Vec<bool>)],
+        surface: Option<(&str, bool)>,
+    ) -> Result<(), String> {
         let mut patch = ScenePatch::default();
+        if let Some((name, show)) = surface
+            && (show || self.saved_selection.surfaces.contains_key(name))
+        {
+            patch
+                .selection_surfaces
+                .extend(self.saved_selection.set_surface(name, show)?);
+        }
         if matches!(edit, SelectionStyle::Color(_)) {
             self.cancel_property_colors_for(
                 scopes
@@ -1582,6 +1606,9 @@ impl AxmolApp {
                     patch
                         .objects
                         .extend(representations.iter().filter_map(|&(kind, show)| {
+                            if kind == Representation::Surface && surface.is_some() {
+                                return None;
+                            }
                             let scope = if kind.is_backbone() {
                                 backbone.as_deref().unwrap_or(scope)
                             } else {
@@ -1610,8 +1637,12 @@ impl AxmolApp {
         for (atom, label) in &mut patch.selection_labels {
             *label = self.saved_selection.exchange_label(*atom, label.take());
         }
-        if !patch.objects.is_empty() || !patch.selection_labels.is_empty() {
-            let geometry_changed = !patch.objects.is_empty();
+        if !patch.objects.is_empty()
+            || !patch.selection_labels.is_empty()
+            || !patch.selection_surfaces.is_empty()
+        {
+            let geometry_changed =
+                !patch.objects.is_empty() || !patch.selection_surfaces.is_empty();
             self.record_scene_patch(patch);
             if geometry_changed {
                 self.invalidate_geometry();
@@ -1829,6 +1860,16 @@ impl AxmolApp {
             return;
         }
         let previous = self.saved_selection.exchange_saved(&name, next);
+        let selection_surfaces = if count.is_none() {
+            self.saved_selection
+                .surfaces
+                .remove(&name)
+                .map(|surface| (name.clone(), Some(surface)))
+                .into_iter()
+                .collect()
+        } else {
+            Vec::new()
+        };
         self.say(if let Some(count) = count {
             format!("saved selection {name}: {count} atoms")
         } else {
@@ -1836,8 +1877,10 @@ impl AxmolApp {
         });
         self.record_scene_patch(ScenePatch {
             saved_selection: Some((name, previous)),
+            selection_surfaces,
             ..ScenePatch::default()
         });
+        self.invalidate_geometry();
     }
 
     fn apply_scene_history(&mut self, action: HistoryAction) -> Result<(), String> {
@@ -1853,6 +1896,7 @@ impl AxmolApp {
             || entry.patch.measurement.is_some()
             || !entry.patch.selection_labels.is_empty()
             || entry.patch.saved_selection.is_some()
+            || !entry.patch.selection_surfaces.is_empty()
             || !entry.patch.object_labels.is_empty()
             || !entry.patch.label_styles.is_empty()
             || !entry.patch.objects.is_empty()
@@ -1892,6 +1936,9 @@ impl AxmolApp {
         }
         if let Some((name, previous)) = &mut patch.saved_selection {
             *previous = self.saved_selection.exchange_saved(name, previous.take());
+        }
+        for (name, previous) in &mut patch.selection_surfaces {
+            *previous = self.saved_selection.exchange_surface(name, previous.take());
         }
         if let Some((name, previous)) = &mut patch.measurement {
             *previous = if let Some(value) = *previous {
@@ -2209,30 +2256,7 @@ impl AxmolApp {
             ui.push_id(kind.name(), |ui| {
                 ui.horizontal(|ui| {
                     ui.add_space(indent);
-                    let mut shown = visible[kind as usize];
-                    let label = representation_label(kind);
-                    let checked = ui
-                        .add(egui::Checkbox::without_text(&mut shown))
-                        .on_hover_text(label)
-                        .changed();
-                    let width = row_name_width(ui);
-                    let clicked = ui
-                        .add_sized(
-                            [width, ROW_HEIGHT],
-                            egui::Button::new((label, egui::Atom::grow()))
-                                .small()
-                                .frame(false)
-                                .truncate(),
-                        )
-                        .on_hover_text(label)
-                        .clicked();
-                    if checked || clicked {
-                        self.submit(Command::Display(DisplayCommand::representation(
-                            target,
-                            kind,
-                            if clicked { !shown } else { shown },
-                        )));
-                    }
+                    self.representation_toggle(ui, target, kind, visible[kind as usize]);
                     self.representation_row_actions(ui, node, kind, colors[kind as usize]);
                 });
             });
@@ -2257,6 +2281,56 @@ impl AxmolApp {
         }
     }
 
+    fn representation_toggle(
+        &mut self,
+        ui: &mut egui::Ui,
+        target: SceneTarget<'_>,
+        kind: Representation,
+        mut shown: bool,
+    ) {
+        let label = representation_label(kind);
+        let checked = ui
+            .add(egui::Checkbox::without_text(&mut shown))
+            .on_hover_text(label)
+            .changed();
+        let clicked = ui
+            .add_sized(
+                [row_name_width(ui), ROW_HEIGHT],
+                egui::Button::new((label, egui::Atom::grow()))
+                    .small()
+                    .frame(false)
+                    .truncate(),
+            )
+            .on_hover_text(label)
+            .clicked();
+        if checked || clicked {
+            self.submit(Command::Display(DisplayCommand::representation(
+                target,
+                kind,
+                if clicked { !shown } else { shown },
+            )));
+        }
+    }
+
+    fn representation_display_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        target: SceneTarget<'_>,
+        kind: Representation,
+        show: bool,
+    ) {
+        let verb = if show { "Show" } else { "Hide" };
+        if ui
+            .button(format!("{verb} {}", representation_label(kind)))
+            .clicked()
+        {
+            self.submit(Command::Display(DisplayCommand::representation(
+                target, kind, show,
+            )));
+            ui.close();
+        }
+    }
+
     fn representation_row_actions(
         &mut self,
         ui: &mut egui::Ui,
@@ -2274,19 +2348,7 @@ impl AxmolApp {
                 }
                 self.camera_actions(ui, target, true);
             }
-            "S" | "H" => {
-                let show = letter == "S";
-                let verb = if show { "Show" } else { "Hide" };
-                if ui
-                    .button(format!("{verb} {}", representation_label(kind)))
-                    .clicked()
-                {
-                    self.submit(Command::Display(DisplayCommand::representation(
-                        target, kind, show,
-                    )));
-                    ui.close();
-                }
-            }
+            "S" | "H" => self.representation_display_menu(ui, target, kind, letter == "S"),
             "L" => {
                 ui.weak("Object labels");
                 self.object_label_menu(ui, node);
@@ -2376,6 +2438,7 @@ impl AxmolApp {
 
     fn saved_selection_row(&mut self, ui: &mut egui::Ui, name: &str, count: usize) {
         ui.push_id(("saved_selection", name), |ui| {
+            let target = SceneTarget::Name(name);
             ui.horizontal(|ui| {
                 let select = Command::Select(Selection::Expression(name));
                 let width = row_name_width(ui);
@@ -2391,7 +2454,6 @@ impl AxmolApp {
                 {
                     self.submit(select);
                 }
-                let target = SceneTarget::Name(name);
                 row_actions(ui, None, |ui, letter| match letter {
                     "A" => {
                         self.camera_actions(ui, target, true);
@@ -2424,6 +2486,24 @@ impl AxmolApp {
                     _ => unreachable!(),
                 });
             });
+            if let Some(surface) = self.saved_selection.surfaces.get(name).copied() {
+                ui.push_id("surface", |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add_space(16.0);
+                        let kind = Representation::Surface;
+                        self.representation_toggle(ui, target, kind, surface.shown);
+                        row_actions(ui, None, |ui, letter| match letter {
+                            "A" => self.camera_actions(ui, target, true),
+                            "S" | "H" => {
+                                self.representation_display_menu(ui, target, kind, letter == "S");
+                            }
+                            "L" => self.selection_label_menu(ui, target),
+                            "C" => self.representation_color_menu(ui, target, kind, None),
+                            _ => unreachable!(),
+                        });
+                    });
+                });
+            }
         });
     }
 
@@ -3784,6 +3864,50 @@ mod tests {
             locate(&shapes, "Clear selection").unwrap().center(),
         );
         assert_eq!(app.selection_count(), 0);
+    }
+
+    #[test]
+    fn named_selection_surface_row_belongs_to_the_selection_and_stays_when_hidden() {
+        let mut app = AxmolApp::new_empty(None, Vec::new(), None, std::sync::Arc::default());
+        app.load_text(
+            include_str!("../assets/1tii.pdb"),
+            ImportFormat::Pdb,
+            "1tii.pdb",
+        );
+        app.run_command("scene panel width 184");
+        app.run_command("select cha, chain A");
+        app.run_command("show surface, \"cha\"");
+        let context = egui::Context::default();
+        context.all_styles_mut(|style| style.animation_time = 0.0);
+        draw_tree(&context, &mut app, Vec::new());
+        let shapes = draw_tree(&context, &mut app, Vec::new());
+        let selection = label_bounds(&shapes, "cha").unwrap();
+        let surface = label_bounds(&shapes, "Surface").unwrap();
+        let source = label_bounds(&shapes, "1tii.pdb").unwrap();
+        assert!(selection.bottom() < surface.top() && surface.bottom() < source.top());
+        assert!(selection.left() < surface.left());
+        assert!(
+            !app.object_tree
+                .node(1)
+                .unwrap()
+                .representations
+                .contains_key(&Representation::Surface)
+        );
+        assert!(!app.style.surface);
+        assert_eq!(app.visible_selection_surfaces().len(), 1);
+
+        let shapes = click_tree(&context, &mut app, surface.center());
+        assert_eq!(app.log.last().unwrap(), "> hide surface, \"cha\"");
+        assert!(app.visible_selection_surfaces().is_empty());
+        let surface = label_bounds(&shapes, "Surface").unwrap();
+        click_tree(&context, &mut app, surface.center());
+        assert_eq!(app.visible_selection_surfaces().len(), 1);
+        assert!(
+            app.log
+                .iter()
+                .rev()
+                .any(|line| line == "> show surface, \"cha\"")
+        );
     }
 
     #[test]

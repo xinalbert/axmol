@@ -20,8 +20,10 @@ impl AxmolApp {
         }
         if let Some(name) = name {
             patch.saved.saved.remove(name);
+            patch.saved.surfaces.remove(name);
         } else {
             patch.saved.saved.clear();
+            patch.saved.surfaces.clear();
         }
         patch.document.delete_named_selections(name);
         for (file, view) in self.displayed_objects() {

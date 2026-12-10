@@ -20,7 +20,7 @@ use crate::{
     AxmolApp, Camera, Molecule, Representation, Style,
     gpu::offscreen::{Image, Offscreen, validate_size},
     jobs::{Cancellation, Job},
-    render_data::{Geometry, RenderObject},
+    render_data::{Geometry, RenderObject, SurfaceLayer},
     representation::{Backbone, dssp::Assignment},
     session::CameraRow,
     volume::Volume,
@@ -226,6 +226,7 @@ struct Scene {
     assignment: Option<Assignment>,
     active: Option<Object>,
     others: Vec<Object>,
+    surface_layers: Vec<SurfaceLayer>,
 }
 
 impl Scene {
@@ -250,6 +251,7 @@ impl Scene {
             assignment: app.dssp_assignment().cloned(),
             active: None,
             others: Vec::new(),
+            surface_layers: app.visible_selection_surfaces(),
         };
         scene.camera.target.get_or_insert(center);
         for (file, view) in app.visible_objects() {
@@ -325,6 +327,7 @@ impl Scene {
             let mut pixels = renderer
                 .render_rgba(Image {
                     geometry: Geometry(self.active.iter().chain(&self.others).map(Object::view)),
+                    surface_layers: &self.surface_layers,
                     camera: camera.as_ref().unwrap_or(&self.camera),
                     style: &self.style,
                     size: options.size,

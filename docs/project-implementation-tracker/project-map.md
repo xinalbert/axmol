@@ -76,7 +76,7 @@
 | `crates/axmol-app/src/native_menu.rs` | macOS 与 Windows 原生菜单 | 文件对话框、选择、投影、表示开关和面板入口 | eframe 主线程执行菜单命令，勾选反映活动视图和 Appearance 显隐 |
 | `crates/axmol-app/src/edit_menu.rs`、`edit_history.rs` | Edit 菜单与撤销重做 | 剪贴板、文本焦点路由、有界双向历史 | 原生和 egui 菜单共用入口，视图与场景命令各自可重放 |
 | `crates/axmol-app/src/desktop_scene.rs` | 桌面对象管理 | Document 对象和实例、追加、焦点、拾取归属 | 每个源文件的当前 record、帧和视图状态 |
-| `crates/axmol-app/src/object_tree.rs`、`object_panel.rs`、`object_panel/display.rs` | 桌面对象树与行菜单 | 对象、当前及命名选区的 A/S/H/L/C，取景和管理、显隐、标签与配色 | 命名选区操作直接使用保存成员，保留当前点选。整对象 Surface 开关与标签显隐随会话保存，批量操作支持场景撤销 |
+| `crates/axmol-app/src/object_tree.rs`、`object_panel.rs`、`object_panel/display.rs` | 桌面对象树与行菜单 | 对象、当前及命名选区的 A/S/H/L/C，取景和管理、显隐、标签与配色 | 命名选区操作直接使用保存成员，保留当前点选。命名选区有独立的 Surface 子项，显隐随会话保存并支持场景撤销 |
 | `crates/axmol-app/src/object_panel/status.rs` | 右下角视口状态 | Mouse、拾取粒度、帧与播放、任务提示 | 控件沿用命令，右栏收起时任务提示移到视口底部 |
 | `crates/axmol-app/src/color_input.rs` | 公共颜色编辑组件 | HEX、0–255 RGB、图形取色器、命名色卡及背景存储转换 | C 菜单、背景、表面及标签三类颜色共用；草稿应用时提交命令 |
 | `crates/axmol-app/src/object_panel/colors.rs` | C 菜单的自定义颜色窗口 | 对象、组、全部、当前与命名选区的范围绑定 | 复用公共组件及类型化着色；保留当前点选 |
@@ -97,7 +97,7 @@
 | `crates/axmol-app/src/export_structure.rs` | 桌面结构导出命令 | `export_structure`、`--selected`、`--frame`、`--all-frames` | 活动记录、原子选择和用户帧号 |
 | `crates/axmol-app/src/measurement.rs`、`measurement/scene.rs` | 距离、夹角和二面角 | 各对象活动帧的双精度坐标、顺序拾取、视口标注 | 原子槽位及跨对象端点的来源、记录与原子身份 |
 | `crates/axmol-app/src/view_edit.rs` | 桌面视图编辑与撤销 | 全局表示、局部掩码、命名测量 | GUI 与控制台共用有界历史 |
-| `crates/axmol-app/src/session.rs` | 桌面会话与文件读写 | `save_session`、`open_session`、多来源对象树、表示、选区与场景测量 | 读取已定义的 1.0–1.34 格式，全量校验后切换工作现场 |
+| `crates/axmol-app/src/session.rs` | 桌面会话与文件读写 | `save_session`、`open_session`、多来源对象树、表示、选区与场景测量 | 读取已定义的 1.0–1.42 格式，全量校验后切换工作现场 |
 | `crates/axmol-app/src/session/trajectory.rs` | 会话外部 XTC 引用 | 相对路径、帧数和 SHA-256 验证 | 复用已索引文件和源原子顺序 |
 | `crates/axmol-io/src/session.rs` | 会话结构快照 | 持久 ID、拓扑、帧与导入注释 | `session` feature，归一化结构重建 |
 | `crates/axmol-app/src/representation.rs` | 主链表示数据 | `Backbone`、分段、纵向采样、Cartoon 截面、末端箭头、螺旋轴线及标量半径 | 蛋白 Cartoon、Ribbon 和 Putty |

@@ -145,12 +145,78 @@ pub struct PreparedSurfaceDots {
     pub dots: Vec<SurfaceDot>,
 }
 
+/// Surface contributors in the source molecule's atom slots.
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct SurfaceInput<'a> {
+    pub molecule: &'a Molecule,
+    pub style: &'a Style,
+    pub mask: Option<&'a [bool]>,
+}
+
+impl SurfaceInput<'_> {
+    fn includes(self, slot: usize) -> bool {
+        self.mask.map_or_else(
+            || {
+                self.molecule
+                    .representation_at(self.style, Representation::Surface, slot)
+            },
+            |mask| mask.get(slot) == Some(&true),
+        )
+    }
+
+    pub fn is_enabled(self) -> bool {
+        self.mask.map_or_else(
+            || {
+                self.molecule
+                    .has_representation(self.style, Representation::Surface)
+            },
+            |mask| mask.contains(&true),
+        )
+    }
+
+    pub fn cache_key(self) -> u64 {
+        self.geometry_key(self.style.surface_draw_mode == SurfaceDrawMode::Dots)
+    }
+
+    fn geometry_key(self, dots: bool) -> u64 {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let style = self.style;
+        style.surface_kind.hash(&mut hasher);
+        style.surface_spacing.to_bits().hash(&mut hasher);
+        if dots {
+            style.surface_dot_spacing.to_bits().hash(&mut hasher);
+        }
+        if style.surface_kind == SurfaceKind::Gaussian {
+            style.gaussian_radius_scale.to_bits().hash(&mut hasher);
+            style.gaussian_isovalue.to_bits().hash(&mut hasher);
+        }
+        for (slot, atom) in self.molecule.atoms.iter().enumerate() {
+            let included = atom.present
+                && self.molecule.visible[slot]
+                && self.includes(slot)
+                && atom.vdw.is_finite()
+                && atom.vdw > 0.0;
+            included.hash(&mut hasher);
+            if included {
+                atom.pos.map(f32::to_bits).hash(&mut hasher);
+                atom.z.hash(&mut hasher);
+                atom.vdw.to_bits().hash(&mut hasher);
+                slot.hash(&mut hasher);
+            }
+        }
+        hasher.finish()
+    }
+}
+
 impl PreparedSurfaceDots {
     pub fn cache_key(molecule: &Molecule, style: &Style) -> u64 {
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        PreparedSurface::cache_key(molecule, style).hash(&mut hasher);
-        style.surface_dot_spacing.to_bits().hash(&mut hasher);
-        hasher.finish()
+        SurfaceInput {
+            molecule,
+            style,
+            mask: None,
+        }
+        .geometry_key(true)
     }
 
     #[cfg(test)]
@@ -163,10 +229,23 @@ impl PreparedSurfaceDots {
         style: &Style,
         cancel: &Cancellation,
     ) -> Result<Option<Self>, String> {
+        Self::build_scoped(
+            SurfaceInput {
+                molecule,
+                style,
+                mask: None,
+            },
+            cancel,
+        )
+    }
+
+    fn build_scoped(
+        input: SurfaceInput<'_>,
+        cancel: &Cancellation,
+    ) -> Result<Option<Self>, String> {
         cancel.check()?;
-        if !style.surface_kind.supports_dots()
-            && molecule.has_representation(style, Representation::Surface)
-        {
+        let style = input.style;
+        if !style.surface_kind.supports_dots() && input.is_enabled() {
             return Err(format!(
                 "{} supports solid and wireframe surface display",
                 style.surface_kind.name()
@@ -177,7 +256,7 @@ impl PreparedSurfaceDots {
             return Err("surface dot spacing must be between 0.5 and 4.0 Å".into());
         }
         let Some(surface) =
-            PreparedSurface::build_with_spacing(molecule, style, spacing, false, None, cancel)
+            PreparedSurface::build_with_spacing(input, spacing, false, None, cancel)
                 .map_err(|error| error.to_string())?
         else {
             return Ok(None);
@@ -250,28 +329,12 @@ fn dot_sample_count(radius: f32, spacing: f32) -> Option<usize> {
 
 impl PreparedSurface {
     pub fn cache_key(molecule: &Molecule, style: &Style) -> u64 {
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        style.surface_kind.hash(&mut hasher);
-        style.surface_spacing.to_bits().hash(&mut hasher);
-        if style.surface_kind == SurfaceKind::Gaussian {
-            style.gaussian_radius_scale.to_bits().hash(&mut hasher);
-            style.gaussian_isovalue.to_bits().hash(&mut hasher);
+        SurfaceInput {
+            molecule,
+            style,
+            mask: None,
         }
-        for (slot, atom) in molecule.atoms.iter().enumerate() {
-            let included = atom.present
-                && molecule.visible[slot]
-                && molecule.representation_at(style, Representation::Surface, slot)
-                && atom.vdw.is_finite()
-                && atom.vdw > 0.0;
-            included.hash(&mut hasher);
-            if included {
-                atom.pos.map(f32::to_bits).hash(&mut hasher);
-                atom.z.hash(&mut hasher);
-                atom.vdw.to_bits().hash(&mut hasher);
-                slot.hash(&mut hasher);
-            }
-        }
-        hasher.finish()
+        .geometry_key(false)
     }
 
     pub fn point_count(&self) -> usize {
@@ -301,19 +364,25 @@ impl PreparedSurface {
         style: &Style,
         cancel: &Cancellation,
     ) -> Result<Option<Self>, SurfaceError> {
-        Self::build_mesh(molecule, style, None, cancel)
+        Self::build_mesh(
+            SurfaceInput {
+                molecule,
+                style,
+                mask: None,
+            },
+            None,
+            cancel,
+        )
     }
 
     fn build_mesh(
-        molecule: &Molecule,
-        style: &Style,
+        input: SurfaceInput<'_>,
         previous: Option<&Self>,
         cancel: &Cancellation,
     ) -> Result<Option<Self>, SurfaceError> {
         let Some(mut prepared) = Self::build_with_spacing(
-            molecule,
-            style,
-            style.surface_spacing,
+            input,
+            input.style.surface_spacing,
             true,
             previous.map(|mesh| mesh.grid),
             cancel,
@@ -321,11 +390,11 @@ impl PreparedSurface {
         else {
             return Ok(None);
         };
-        if style.surface_kind == SurfaceKind::Ses {
+        if input.style.surface_kind == SurfaceKind::Ses {
             if let [atom] = prepared.atoms.as_mut_slice() {
                 // Closing an isolated sphere by a spherical probe preserves its radius.
                 let atom_slot = atom.atom_slot as usize;
-                atom.radius = molecule.atoms[atom_slot].vdw;
+                atom.radius = input.molecule.atoms[atom_slot].vdw;
                 let (offsets, indices) = atom_bins(&prepared.atoms, prepared.grid, 1.0, cancel)?;
                 prepared.bin_offsets = offsets;
                 prepared.bin_atom_indices = indices;
@@ -342,17 +411,19 @@ impl PreparedSurface {
     }
 
     fn build_with_spacing(
-        molecule: &Molecule,
-        style: &Style,
+        input: SurfaceInput<'_>,
         spacing: f32,
         enforce_field_budget: bool,
         previous: Option<SurfaceGrid>,
         cancel: &Cancellation,
     ) -> Result<Option<Self>, SurfaceError> {
         cancel.check()?;
-        if !molecule.has_representation(style, Representation::Surface) {
+        if !input.is_enabled() {
             return Ok(None);
         }
+        let SurfaceInput {
+            molecule, style, ..
+        } = input;
         let valid_spacing = if enforce_field_budget {
             (0.25..=1.0).contains(&spacing)
         } else {
@@ -387,10 +458,7 @@ impl PreparedSurface {
             if slot.is_multiple_of(1024) {
                 cancel.check()?;
             }
-            if !atom.present
-                || !molecule.visible[slot]
-                || !molecule.representation_at(style, Representation::Surface, slot)
-            {
+            if !atom.present || !molecule.visible[slot] || !input.includes(slot) {
                 continue;
             }
             if atom.z == 0 || !atom.vdw.is_finite() || atom.vdw <= 0.0 {
@@ -691,17 +759,57 @@ impl SurfaceGeometry {
     #[doc(hidden)]
     pub fn prepare_update(
         molecule: &Molecule,
+        style: Style,
+        previous: Option<&PreparedSurface>,
+        cancel: &Cancellation,
+    ) -> Result<Self, SurfaceError> {
+        Self::prepare_in_scope(molecule, style, None, previous, cancel)
+    }
+
+    #[doc(hidden)]
+    pub fn prepare_scoped(
+        input: SurfaceInput<'_>,
+        previous: Option<&PreparedSurface>,
+        cancel: &Cancellation,
+    ) -> Result<Self, SurfaceError> {
+        Self::prepare_in_scope(
+            input.molecule,
+            input.style.clone(),
+            input.mask,
+            previous,
+            cancel,
+        )
+    }
+
+    fn prepare_in_scope(
+        molecule: &Molecule,
         mut style: Style,
+        mask: Option<&[bool]>,
         previous: Option<&PreparedSurface>,
         cancel: &Cancellation,
     ) -> Result<Self, SurfaceError> {
         if style.surface_draw_mode == SurfaceDrawMode::Dots {
-            return PreparedSurfaceDots::build_cancellable(molecule, &style, cancel)
-                .map(Self::Dots)
-                .map_err(SurfaceError::from);
+            return PreparedSurfaceDots::build_scoped(
+                SurfaceInput {
+                    molecule,
+                    style: &style,
+                    mask,
+                },
+                cancel,
+            )
+            .map(Self::Dots)
+            .map_err(SurfaceError::from);
         }
         loop {
-            let result = PreparedSurface::build_mesh(molecule, &style, previous, cancel);
+            let result = PreparedSurface::build_mesh(
+                SurfaceInput {
+                    molecule,
+                    style: &style,
+                    mask,
+                },
+                previous,
+                cancel,
+            );
             if matches!(result, Err(SurfaceError::Budget(_)))
                 && let Some(next) = coarser_surface_spacing(style.surface_spacing)
             {
@@ -945,8 +1053,11 @@ mod tests {
             ..Style::default()
         };
         let prepared = PreparedSurface::build_with_spacing(
-            &molecule,
-            &style,
+            SurfaceInput {
+                molecule: &molecule,
+                style: &style,
+                mask: None,
+            },
             style.surface_dot_spacing,
             false,
             None,
