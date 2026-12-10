@@ -200,5 +200,18 @@ pub fn calculate(
     Ok(input.assignment(codes))
 }
 
+/// Calculates a reference-frame assignment using an application job's cancellation token.
+///
+/// # Errors
+/// Reports cancellation or inconsistent topology and frame data.
+pub fn calculate_cancellable(
+    topology: &Topology,
+    frame: &CoordinateFrame,
+    terminated: &[ResidueKey],
+    cancel: &crate::jobs::Cancellation,
+) -> Result<Assignment, String> {
+    calculate(topology, frame, terminated, cancel.flag())
+}
+
 #[cfg(test)]
 mod tests;

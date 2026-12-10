@@ -1,13 +1,6 @@
 //! Desktop lifecycle for secondary structure derived from a reference frame.
 
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
-    thread,
-};
+use std::sync::Arc;
 
 use axmol_app::ObjectKey;
 use axmol_core::CoordinateFrame;
@@ -15,6 +8,7 @@ use axmol_io::ImportResult;
 
 use crate::{
     AxmolApp, LoadedFile,
+    jobs::Job,
     representation::dssp::{self, Assignment},
     selection::is_protein_residue,
 };
@@ -204,16 +198,9 @@ struct Completed {
     result: Result<Assignment, String>,
 }
 
-pub(super) struct Job {
+pub(super) struct ReferenceJob {
     target: Target,
-    cancel: Arc<AtomicBool>,
-    result: mpsc::Receiver<Result<Assignment, String>>,
-}
-
-impl Drop for Job {
-    fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Relaxed);
-    }
+    work: Job<Result<Assignment, String>>,
 }
 
 impl AxmolApp {
@@ -362,23 +349,18 @@ impl AxmolApp {
 
     pub(super) fn update_dssp(&mut self) {
         if let Some(job) = &self.dssp_job {
-            let accept = job.target.is_needed(self) && !job.cancel.load(Ordering::Relaxed);
-            if !accept {
-                job.cancel.store(true, Ordering::Relaxed);
+            if !job.target.is_needed(self) {
+                job.work.cancel();
             }
-            let result = match job.result.try_recv() {
-                Ok(result) => result,
-                Err(mpsc::TryRecvError::Empty) => return,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    Err("DSSP worker ended unexpectedly".into())
-                }
-            };
-            if let Some(job) = self.dssp_job.take()
-                && accept
+            if !job.work.is_finished() {
+                return;
+            }
+            if let Some(ReferenceJob { target, work }) = self.dssp_job.take()
+                && let Some(result) = work.finish()
             {
                 self.store_dssp(Completed {
-                    target: job.target.clone(),
-                    result,
+                    target,
+                    result: result.flatten(),
                 });
             }
         }
@@ -397,26 +379,12 @@ impl AxmolApp {
             let terminated = file.result.structures()[record]
                 .chain_terminations(index)
                 .to_vec();
-            let cancel = Arc::new(AtomicBool::new(false));
-            let worker_cancel = Arc::clone(&cancel);
-            let (sender, result) = mpsc::channel();
-            let spawned = thread::Builder::new()
-                .name("axmol-dssp".into())
-                .spawn(move || {
-                    let _ = sender.send(dssp::calculate(
-                        &topology,
-                        &frame,
-                        &terminated,
-                        &worker_cancel,
-                    ));
-                });
+            let spawned = Job::spawn("axmol-dssp", move |cancel| {
+                dssp::calculate_cancellable(&topology, &frame, &terminated, cancel)
+            });
             match spawned {
-                Ok(_) => {
-                    self.dssp_job = Some(Job {
-                        target,
-                        cancel,
-                        result,
-                    });
+                Ok(work) => {
+                    self.dssp_job = Some(ReferenceJob { target, work });
                 }
                 Err(error) => self.store_dssp(Completed {
                     target,

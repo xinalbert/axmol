@@ -208,7 +208,7 @@ struct AxmolApp {
     edit_order: u64,
     pending_edit_actions: Vec<edit_menu::EditRequest>,
     playback: playback::Playback,
-    dssp_job: Option<dssp_job::Job>,
+    dssp_job: Option<dssp_job::ReferenceJob>,
     imports: import_jobs::ImportJobs,
     smooth_job: Option<trajectory_smooth::SmoothJob>,
     property_job: Option<object_panel::properties::Pending>,

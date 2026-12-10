@@ -1,5 +1,9 @@
 use super::*;
-use std::sync::atomic::AtomicUsize;
+use crate::jobs::Cancellation;
+use std::{
+    sync::{atomic::AtomicUsize, mpsc},
+    time::{Duration, Instant},
+};
 
 fn unannotated_crambin() -> String {
     include_str!("../../../axmol-io/tests/fixtures/rcsb/1crn.pdb")
@@ -31,31 +35,50 @@ fn active_target(app: &AxmolApp) -> Target {
     }
 }
 
+fn control_job(
+    app: &mut AxmolApp,
+    target: Target,
+) -> (mpsc::Sender<Result<Assignment, String>>, Cancellation) {
+    let (sender, result) = mpsc::channel();
+    let (token_sender, token) = mpsc::channel();
+    let work = Job::spawn("test-dssp", move |cancel| {
+        token_sender.send(cancel.clone()).unwrap();
+        result.recv().unwrap()
+    })
+    .unwrap();
+    app.dssp_job = Some(ReferenceJob { target, work });
+    (sender, token.recv_timeout(Duration::from_secs(5)).unwrap())
+}
+
+fn wait_for_worker(app: &AxmolApp) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !app.dssp_job.as_ref().unwrap().work.is_finished() {
+        assert!(Instant::now() < deadline, "DSSP test worker did not finish");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 #[test]
 fn switching_focus_keeps_the_previous_objects_result_and_schedules_the_next() {
     let mut app = protein_app();
     let object = app.loaded.as_ref().unwrap().identity().unwrap().0;
     let frame = app.document.object(object).unwrap().shared_frame();
-    let assignment = dssp::calculate(
+    let assignment = dssp::calculate_cancellable(
         app.document.object(object).unwrap().topology(),
         &frame,
         &[],
-        &AtomicBool::new(false),
+        &Cancellation::default(),
     )
     .unwrap();
-    let cancel = Arc::new(AtomicBool::new(false));
-    let (sender, result) = mpsc::channel();
-    app.dssp_job = Some(Job {
-        target: active_target(&app),
-        cancel: Arc::clone(&cancel),
-        result,
-    });
+    let target = active_target(&app);
+    let (sender, _) = control_job(&mut app, target);
     app.append_result(
         axmol_io::import_text(axmol_io::ImportFormat::Pdb, &unannotated_crambin()).unwrap(),
         "second.pdb".into(),
     )
     .unwrap();
     sender.send(Ok(assignment)).unwrap();
+    wait_for_worker(&app);
     app.update_dssp();
 
     let first = &app.other_objects[0].file;
@@ -112,13 +135,8 @@ fn visible_protein_is_computed_even_when_the_active_object_is_a_ligand() {
 fn hidden_sources_are_deferred_and_deleted_jobs_are_cancelled() {
     let mut app = protein_app();
     let node = app.loaded.as_ref().unwrap().node;
-    let (sender, result) = mpsc::channel();
-    let cancel = Arc::new(AtomicBool::new(false));
-    app.dssp_job = Some(Job {
-        target: active_target(&app),
-        cancel: Arc::clone(&cancel),
-        result,
-    });
+    let target = active_target(&app);
+    let (sender, cancel) = control_job(&mut app, target);
     app.append_result(
         axmol_io::import_text(axmol_io::ImportFormat::Pdb, &unannotated_crambin()).unwrap(),
         "second.pdb".into(),
@@ -134,9 +152,11 @@ fn hidden_sources_are_deferred_and_deleted_jobs_are_cancelled() {
     app.run_command(&format!("scene show {node}"));
     assert!(app.dssp_pending());
     app.delete_source(node).unwrap();
-    sender.send(Err("deleted object result".into())).unwrap();
     app.update_dssp();
-    assert!(cancel.load(Ordering::Relaxed));
+    assert!(cancel.is_cancelled());
+    sender.send(Err("deleted object result".into())).unwrap();
+    wait_for_worker(&app);
+    app.update_dssp();
     assert!(app.dssp_job.is_none());
     assert!(!app.dssp_pending());
     assert!(
@@ -152,13 +172,8 @@ fn editing_an_inactive_objects_coordinates_rejects_its_old_snapshot() {
     let object = app.loaded.as_ref().unwrap().identity().unwrap().0;
     let frame = app.document.object(object).unwrap().shared_frame();
     let replacement = Arc::new((*frame).clone());
-    let (sender, result) = mpsc::channel();
-    let cancel = Arc::new(AtomicBool::new(false));
-    app.dssp_job = Some(Job {
-        target: active_target(&app),
-        cancel: Arc::clone(&cancel),
-        result,
-    });
+    let target = active_target(&app);
+    let (sender, cancel) = control_job(&mut app, target);
     app.append_result(
         axmol_io::import_text(axmol_io::ImportFormat::Pdb, &unannotated_crambin()).unwrap(),
         "second.pdb".into(),
@@ -168,9 +183,11 @@ fn editing_an_inactive_objects_coordinates_rejects_its_old_snapshot() {
     app.document
         .set_object_frame(object, Arc::clone(&replacement))
         .unwrap();
-    sender.send(Err("old snapshot".into())).unwrap();
     app.update_dssp();
-    assert!(cancel.load(Ordering::Relaxed));
+    assert!(cancel.is_cancelled());
+    sender.send(Err("old snapshot".into())).unwrap();
+    wait_for_worker(&app);
+    app.update_dssp();
     assert!(app.other_objects[0].file.dssp.records[0].cached.is_none());
     assert!(Arc::ptr_eq(
         &app.dssp_job.as_ref().unwrap().target.frame,
@@ -223,16 +240,10 @@ fn reference_result_survives_frame_changes_and_rejects_an_explicitly_replaced_re
     );
     assert!(app.dssp_pending());
     let first = active_target(&app);
-    let cancel = Arc::new(AtomicBool::new(false));
-    let (sender, result) = mpsc::channel();
-    app.dssp_job = Some(Job {
-        target: first.clone(),
-        cancel: Arc::clone(&cancel),
-        result,
-    });
+    let (sender, cancel) = control_job(&mut app, first.clone());
 
     app.activate_record(0, 1).unwrap();
-    let assignment = dssp::calculate(
+    let assignment = dssp::calculate_cancellable(
         app.document.object(first.object).unwrap().topology(),
         &first.frame,
         &[],
@@ -240,6 +251,7 @@ fn reference_result_survives_frame_changes_and_rejects_an_explicitly_replaced_re
     )
     .unwrap();
     sender.send(Ok(assignment)).unwrap();
+    wait_for_worker(&app);
     app.update_dssp();
     assert_eq!(app.dssp_current().unwrap().target.index, 0);
     assert!(!app.dssp_pending());
