@@ -19,6 +19,7 @@ mod gromacs_topology;
 mod ligand;
 mod md_topology;
 pub mod mmcif;
+mod model_frame;
 mod molecular_graph;
 pub mod pdb;
 mod secondary_structure;

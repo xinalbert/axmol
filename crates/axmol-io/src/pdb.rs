@@ -11,8 +11,8 @@ use std::{
 
 use axmol_core::{
     AtomKey, AtomSpec, BondKind, BondOrder, BondSource, BondSpec, ChainKey, ChainSpec,
-    CoordinateFrame, CoordinateFrameError, Element, FrameProperties, ResidueKey, ResidueNumber,
-    ResidueSpec, SourceAtomIdentifiers, Topology, TopologyBuildError, TopologyBuilder, UnitCell,
+    CoordinateFrame, CoordinateFrameError, Element, ResidueKey, ResidueNumber, ResidueSpec,
+    SourceAtomIdentifiers, Topology, TopologyBuildError, TopologyBuilder, UnitCell,
 };
 
 use crate::SecondaryStructureKind;
@@ -309,11 +309,10 @@ impl ModelGroup {
     }
 
     fn accepts(&self, model: &PdbModel) -> bool {
-        model.rows.len() == self.identity_slots.len()
-            && model
-                .rows
-                .iter()
-                .all(|row| self.identity_slots.contains_key(&row.identity))
+        crate::model_frame::matches_slots(
+            &self.identity_slots,
+            model.rows.iter().map(|row| &row.identity),
+        )
     }
 
     fn push_frame(
@@ -801,54 +800,34 @@ fn build_frame(
     model: &PdbModel,
     unit_cell: Option<UnitCell>,
 ) -> Result<CoordinateFrame, PdbImportError> {
-    let mut positions = vec![None; identity_slots.len()];
-    let mut occupancy = vec![None; identity_slots.len()];
-    let mut b_factor = vec![None; identity_slots.len()];
-    let mut has_occupancy = false;
-    let mut has_b_factor = false;
+    use crate::model_frame::{AtomRow, FrameError, assemble};
 
-    for row in &model.rows {
-        let slot = identity_slots.get(&row.identity).copied().ok_or(
-            PdbImportError::ModelIdentityMismatch {
-                line: row.line,
-                model_number: model.number,
-            },
-        )?;
-        positions[slot] = Some(row.position);
-        occupancy[slot] = row.occupancy;
-        b_factor[slot] = row.b_factor;
-        has_occupancy |= row.occupancy.is_some();
-        has_b_factor |= row.b_factor.is_some();
-    }
-
-    let mut properties = FrameProperties::empty();
-    if has_occupancy {
-        properties = properties.with_occupancy(occupancy);
-    }
-    if has_b_factor {
-        properties = properties.with_b_factor(b_factor);
-    }
-    let frame = CoordinateFrame::from_optional_positions(topology, positions, properties).map_err(
-        |source| PdbImportError::CoordinateFrame {
+    let rows = model.rows.iter().map(|row| AtomRow {
+        identity: &row.identity,
+        line: row.line,
+        position: row.position,
+        occupancy: row.occupancy,
+        b_factor: row.b_factor,
+    });
+    assemble(topology, identity_slots, rows, unit_cell).map_err(|error| match error {
+        FrameError::MissingIdentity(line) => PdbImportError::ModelIdentityMismatch {
+            line,
+            model_number: model.number,
+        },
+        FrameError::InvalidFrame(source) => PdbImportError::CoordinateFrame {
             model_number: model.number,
             source,
         },
-    )?;
-    Ok(match unit_cell {
-        Some(cell) => frame.with_unit_cell(cell),
-        None => frame,
     })
 }
 
 fn ensure_unique_atom_identities(model: &PdbModel) -> Result<(), PdbImportError> {
-    let mut identities = HashSet::new();
-    for row in &model.rows {
-        if !identities.insert(&row.identity) {
-            return Err(PdbImportError::DuplicateAtomIdentity {
-                line: row.line,
-                model_number: model.number,
-            });
-        }
+    let rows = model.rows.iter().map(|row| (&row.identity, row.line));
+    if let Some(line) = crate::model_frame::duplicate_line(rows) {
+        return Err(PdbImportError::DuplicateAtomIdentity {
+            line,
+            model_number: model.number,
+        });
     }
     Ok(())
 }
