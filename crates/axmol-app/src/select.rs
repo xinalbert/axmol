@@ -440,6 +440,14 @@ pub fn evaluate_selection(
     topology: &Topology,
     expression: &SelectionExpr,
 ) -> Result<AtomSet, StaticSelectionError> {
+    evaluate_with_names(topology, expression, |actual, expected| actual == expected)
+}
+
+pub(crate) fn evaluate_with_names(
+    topology: &Topology,
+    expression: &SelectionExpr,
+    matches_name: fn(&str, &str) -> bool,
+) -> Result<AtomSet, StaticSelectionError> {
     let selection = match expression {
         SelectionExpr::All => AtomSet::all(topology),
         SelectionExpr::None => AtomSet::empty(topology),
@@ -454,7 +462,7 @@ pub fn evaluate_selection(
                 topology
                     .chain(residue.chain())
                     .and_then(|chain| chain.auth_asym_id())
-                    .is_some_and(|chain_id| chain_id == identifier)
+                    .is_some_and(|chain_id| matches_name(chain_id, identifier))
             })
         }
         SelectionExpr::AuthorResidue(range) => select_residue_range(topology, *range, false),
@@ -463,7 +471,7 @@ pub fn evaluate_selection(
             topology
                 .atoms()
                 .get(slot)
-                .is_some_and(|atom| atom.name() == name)
+                .is_some_and(|atom| matches_name(atom.name(), name))
         }),
         SelectionExpr::ResidueName(name) => {
             AtomSet::evaluate_predicate(topology, |topology, slot| {
@@ -483,19 +491,25 @@ pub fn evaluate_selection(
                     .is_some_and(|atom| atom.element() == *element)
             })
         }
-        SelectionExpr::Not(inner) => evaluate_selection(topology, inner)?.complement(),
+        SelectionExpr::Not(inner) => {
+            evaluate_with_names(topology, inner, matches_name)?.complement()
+        }
         SelectionExpr::And(left, right) => combine_evaluated(
-            evaluate_selection(topology, left)?,
-            evaluate_selection(topology, right)?,
+            evaluate_with_names(topology, left, matches_name)?,
+            evaluate_with_names(topology, right, matches_name)?,
             |left, right| left & right,
         ),
         SelectionExpr::Or(left, right) => combine_evaluated(
-            evaluate_selection(topology, left)?,
-            evaluate_selection(topology, right)?,
+            evaluate_with_names(topology, left, matches_name)?,
+            evaluate_with_names(topology, right, matches_name)?,
             |left, right| left | right,
         ),
         SelectionExpr::Named(name) if name.eq_ignore_ascii_case("ca") => {
-            return evaluate_selection(topology, &SelectionExpr::AtomName("CA".to_owned()));
+            return evaluate_with_names(
+                topology,
+                &SelectionExpr::AtomName("CA".to_owned()),
+                matches_name,
+            );
         }
         SelectionExpr::Object(_)
         | SelectionExpr::Instance(_)

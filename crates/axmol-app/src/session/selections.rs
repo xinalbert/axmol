@@ -68,6 +68,11 @@ impl SelectionRows {
             }
         }
         for (name, atoms) in &state.saved {
+            // A script may use a zero-match selection during the current run.
+            // The session schema stores only selections with stable atom members.
+            if atoms.is_empty() {
+                continue;
+            }
             rows.saved_selections.insert(
                 name.clone(),
                 atoms

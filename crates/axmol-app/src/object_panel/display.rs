@@ -108,7 +108,11 @@ impl<'a> DisplayCommand<'a> {
             return None;
         };
         let key = name.to_ascii_lowercase();
-        let named = app.saved_selection.saved.contains_key(&key);
+        let named = app
+            .saved_selection
+            .saved
+            .get(&key)
+            .is_some_and(|atoms| !atoms.is_empty());
         if named
             && let DisplayAction::Representation(Representation::Surface, show) = self.action
             && (show || app.saved_selection.surfaces.contains_key(&key))

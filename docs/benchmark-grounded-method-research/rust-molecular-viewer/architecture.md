@@ -198,7 +198,7 @@ Maestro 解析器以完整 `f_m_ct` 为独立结构记录，将表行号作为�
 | UiState | 面板展开、输入草稿、hover、布局 | desktop |
 | DerivedState | 空间索引、几何、GPU buffer、readback | 各计算模块和 renderer |
 
-`axmol_app::commands` 提供无窗口 Rust `Session` 和类型化命令，用于载入结构、保存或计数选区、着色、切帧和测距。Python 直接执行这些命令。桌面复用结构解析和注册、选择语法解析、调色板和笛卡尔距离函数。后续桌面 `ax` 和脚本也将接入共享命令。 [库层命令](../../../crates/axmol-app/src/commands.rs) · [Python 包与命令计划](python-api-plan.md)
+`axmol_app::commands` 的无窗口 Rust `Session` 提供载入、选择、着色、切帧和测距。Python 直接执行这些类型化命令。桌面 `ax` 复用脚本解析和领域运算，由桌面执行器接入对象树与视图。桌面控制台和 `ax` 的命名选区都按来源、记录和稳定原子键存入桌面会话状态，脚本查询时绑定到 Document 实例。 [库层命令](../../../crates/axmol-app/src/commands.rs) · [桌面命名选区](../../../crates/axmol-app/src/saved_selection.rs)
 
 桌面 `native_menu.rs` 用 `muda 0.19` 安装 macOS AppKit 系统菜单和 Windows Win32 窗口菜单，用 `rfd 0.18` 调用原生文件对话框。平台回调只入队菜单事件，由 eframe 主线程调用现有 `Command`、`ViewEdit` 和会话入口。菜单勾选反映活动对象及相机状态。场景和设置由菜单按需打开。egui 侧栏显示日志与底部命令框，历史与草稿保存在运行期 UI 状态中。Windows FFI 限于在 eframe 的窗口创建回调中将菜单绑定到当前有效 HWND，菜单在 eframe 关闭窗口前释放。
 

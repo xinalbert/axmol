@@ -290,6 +290,7 @@ pub struct Document {
     objects: Vec<MolecularObject>,
     instances: Vec<SceneInstance>,
     named: HashMap<String, NamedSelection>,
+    case_insensitive_selection_names: bool,
 }
 
 impl Default for Document {
@@ -309,6 +310,7 @@ impl Document {
             objects: Vec::new(),
             instances: Vec::new(),
             named: HashMap::new(),
+            case_insensitive_selection_names: false,
         }
     }
 
@@ -456,6 +458,7 @@ impl Document {
                 .copied()
                 .collect(),
             named: self.named.clone(),
+            case_insensitive_selection_names: self.case_insensitive_selection_names,
             revision: self.revision,
             next_object: self.next_object,
             next_instance: self.next_instance,
@@ -572,10 +575,47 @@ impl Document {
         })
     }
 
+    /// Binds stable atom keys grouped by instance to the current scene.
+    ///
+    /// # Errors
+    /// Rejects unknown instances or atoms outside their topology.
+    #[doc(hidden)]
+    pub fn selection_at_atoms(
+        &self,
+        groups: std::collections::BTreeMap<InstanceKey, Vec<AtomKey>>,
+    ) -> Result<SceneAtomSet, DocumentError> {
+        let mut entries = Vec::with_capacity(groups.len());
+        for (instance, keys) in groups {
+            let topology = self.object(self.instance(instance)?.object)?.topology();
+            let atoms = AtomSet::from_atom_keys(topology, keys).map_err(DocumentError::AtomSet)?;
+            entries.push(ScopedAtomSet { instance, atoms });
+        }
+        Ok(SceneAtomSet {
+            scene_revision: self.revision,
+            entries,
+        })
+    }
+
     /// Returns whether a selection name is already defined.
     #[must_use]
     pub fn has_named_selection(&self, name: &str) -> bool {
-        self.named.contains_key(name)
+        self.named.contains_key(self.selection_name(name).as_ref())
+    }
+
+    /// Applies desktop name matching to an evaluation copy of the document.
+    #[doc(hidden)]
+    pub fn use_case_insensitive_selection_names(&mut self) {
+        self.case_insensitive_selection_names = true;
+    }
+
+    fn selection_name<'a>(&self, name: &'a str) -> std::borrow::Cow<'a, str> {
+        if self.case_insensitive_selection_names
+            && name.bytes().any(|byte| byte.is_ascii_uppercase())
+        {
+            std::borrow::Cow::Owned(name.to_ascii_lowercase())
+        } else {
+            std::borrow::Cow::Borrowed(name)
+        }
     }
 
     /// Adds an object and its identity instance.
@@ -718,7 +758,7 @@ impl Document {
                     Ok(self.filter_instances(|_, instance| instance.key.get() == *raw))
                 }
                 SelectionExpr::Named(name)
-                    if name.eq_ignore_ascii_case("ca") && !self.named.contains_key(name) =>
+                    if name.eq_ignore_ascii_case("ca") && !self.has_named_selection(name) =>
                 {
                     self.evaluate_static(leaf)
                 }
@@ -768,13 +808,15 @@ impl Document {
             &mut |leaf| {
                 let mut entries = Vec::with_capacity(scope.len());
                 for &(instance, topology) in &scope {
-                    let mask = leaf_mask(instance, leaf).ok_or(DocumentError::StaticSelection(
-                        StaticSelectionError::RequiresSceneContext,
-                    ))?;
-                    if mask.len() != topology.atom_count() {
-                        return Err(DocumentError::FrameTopologyMismatch);
-                    }
-                    let atoms = AtomSet::evaluate_predicate(topology, |_, slot| mask[slot]);
+                    let atoms = if let Some(mask) = leaf_mask(instance, leaf) {
+                        if mask.len() != topology.atom_count() {
+                            return Err(DocumentError::FrameTopologyMismatch);
+                        }
+                        AtomSet::evaluate_predicate(topology, |_, slot| mask[slot])
+                    } else {
+                        select::evaluate_with_names(topology, leaf, str::eq_ignore_ascii_case)
+                            .map_err(DocumentError::StaticSelection)?
+                    };
                     entries.push(ScopedAtomSet { instance, atoms });
                 }
                 Ok(SceneAtomSet {
@@ -846,7 +888,7 @@ impl Document {
     ) -> Result<SceneAtomSet, DocumentError> {
         let named = self
             .named
-            .get(name)
+            .get(self.selection_name(name).as_ref())
             .ok_or_else(|| DocumentError::UnknownNamedSelection {
                 name: name.to_owned(),
             })?;

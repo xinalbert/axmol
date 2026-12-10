@@ -5,8 +5,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-use axmol_app::select::SelectionExpr;
-
 use crate::scene::Molecule;
 
 /// Legacy named masks and aliases for recent selection state.
@@ -25,37 +23,6 @@ impl SelStore {
     }
 }
 
-/// Resolves an atom predicate for the document's scene evaluator.
-pub fn leaf_mask(mol: &Molecule, store: &SelStore, expr: &SelectionExpr) -> Option<Vec<bool>> {
-    let atom_count = mol.atoms.len();
-    let atoms = &mol.atoms;
-    let mask = match expr {
-        SelectionExpr::All => vec![true; atom_count],
-        SelectionExpr::None => vec![false; atom_count],
-        SelectionExpr::AuthorChain(id) => {
-            map(atoms, atom_count, |a| a.chain_id.eq_ignore_ascii_case(id))
-        }
-        SelectionExpr::AuthorResidue(r) | SelectionExpr::LabelResidue(r) => {
-            let (lo, hi) = (r.start(), r.end());
-            map(atoms, atom_count, |a| a.residue >= lo && a.residue <= hi)
-        }
-        SelectionExpr::AtomName(name) => {
-            map(atoms, atom_count, |a| a.name.eq_ignore_ascii_case(name))
-        }
-        SelectionExpr::ResidueName(name) => map(atoms, atom_count, |a| {
-            a.residue_name.eq_ignore_ascii_case(name)
-        }),
-        SelectionExpr::Element(e) => {
-            // The loader stores unrecognized elements with atomic number zero.
-            let atomic_number = e.atomic_number().unwrap_or(0);
-            map(atoms, atom_count, |atom| atom.z == atomic_number)
-        }
-        SelectionExpr::Named(name) => named(mol, store, name),
-        _ => return None,
-    };
-    Some(mask)
-}
-
 pub fn expand_residues(mol: &Molecule, mask: &mut [bool]) {
     let residues: HashSet<_> = mol
         .atoms
@@ -69,7 +36,7 @@ pub fn expand_residues(mol: &Molecule, mask: &mut [bool]) {
 }
 
 /// Resolves a bare word the parser could not match to a keyword predicate.
-fn named(mol: &Molecule, store: &SelStore, name: &str) -> Vec<bool> {
+pub(super) fn named(mol: &Molecule, store: &SelStore, name: &str) -> Vec<bool> {
     if name.eq_ignore_ascii_case("sele") {
         return mol.selected.clone();
     }
@@ -160,7 +127,6 @@ pub fn keyword_mask(mol: &Molecule, lw: &str) -> Vec<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axmol_app::select::parse_selection;
     use axmol_io::{ImportFormat, import_text};
 
     const CRAMBIN: &str = include_str!("../../axmol-io/tests/fixtures/rcsb/1crn.pdb");
@@ -198,7 +164,6 @@ mod tests {
         explicit[0] = true;
         store.define("ca", explicit.clone());
 
-        let expression = parse_selection("ca").unwrap();
-        assert_eq!(leaf_mask(&molecule, &store, &expression), Some(explicit));
+        assert_eq!(named(&molecule, &store, "ca"), explicit);
     }
 }

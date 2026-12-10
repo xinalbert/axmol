@@ -53,7 +53,7 @@ pub(super) struct SelectionState {
 
 impl SelectionState {
     pub fn is_empty(&self) -> bool {
-        self.labels.is_empty() && self.saved.is_empty()
+        self.labels.is_empty() && self.saved.values().all(Vec::is_empty)
     }
 
     pub fn label(&self, atom: SceneEndpoint) -> Option<&AtomLabel> {
@@ -173,8 +173,9 @@ impl SelectionState {
     pub fn forget_source(&mut self, node: NodeId) {
         self.labels.retain(|&(source, _), _| source != node);
         self.saved.retain(|_, atoms| {
+            let was_empty = atoms.is_empty();
             atoms.retain(|atom| atom.source != node);
-            !atoms.is_empty()
+            was_empty || !atoms.is_empty()
         });
         self.retain_surfaces();
     }
@@ -206,6 +207,7 @@ impl SelectionState {
             self.labels.insert((node, record), labels);
         }
         self.saved.retain(|_, atoms| {
+            let was_empty = atoms.is_empty();
             atoms.retain_mut(|atom| {
                 if !matches(atom) {
                     return true;
@@ -217,13 +219,55 @@ impl SelectionState {
                     false
                 }
             });
-            !atoms.is_empty()
+            was_empty || !atoms.is_empty()
         });
         self.retain_surfaces();
     }
 }
 
 impl AxmolApp {
+    pub(super) fn record_instances(
+        &self,
+    ) -> impl Iterator<Item = (NodeId, usize, axmol_app::InstanceKey)> {
+        self.displayed_objects().flat_map(|(file, _)| {
+            file.identities
+                .iter()
+                .enumerate()
+                .filter_map(|(record, identity)| {
+                    identity.map(|(_, instance)| (file.node, record, instance))
+                })
+        })
+    }
+
+    /// Resolves the desktop's persisted members in a temporary query document.
+    pub(super) fn script_selection_document(&self) -> Result<axmol_app::Document, String> {
+        let mut document = self.document.clone();
+        document.use_case_insensitive_selection_names();
+        if self.saved_selection.saved.is_empty() {
+            return Ok(document);
+        }
+        let instances: HashMap<_, _> = self
+            .record_instances()
+            .map(|(source, record, instance)| ((source, record), instance))
+            .collect();
+        for (name, atoms) in &self.saved_selection.saved {
+            let mut groups = BTreeMap::<_, Vec<_>>::new();
+            for atom in atoms {
+                let instance = instances
+                    .get(&(atom.source, atom.record))
+                    .ok_or("saved selection source record is no longer loaded")?;
+                groups.entry(*instance).or_default().push(atom.atom);
+            }
+            let snapshot = document
+                .selection_at_atoms(groups)
+                .map_err(|error| error.to_string())?;
+            document
+                .define_named_snapshot(name, snapshot)
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(document)
+    }
+
     pub(super) fn visible_selection_surfaces(&self) -> Vec<crate::render_data::SurfaceLayer> {
         self.visible_objects()
             .flat_map(|(file, view)| {

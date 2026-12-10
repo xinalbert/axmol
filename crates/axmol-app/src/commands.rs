@@ -378,9 +378,7 @@ pub fn execute_document(
 ) -> Result<Option<Outcome>, CommandError> {
     let result = match command {
         Command::Select { name, expression } => {
-            validate_selection_name(name)?;
-            let selection =
-                SelectionQuery(expression).evaluate(document, DistanceMode::Cartesian)?;
+            let selection = prepare_named_selection(document, name, expression)?;
             let count = selection.len();
             document.define_named_snapshot(name, selection)?;
             Outcome::Selected(count)
@@ -402,6 +400,19 @@ pub fn execute_document(
         _ => return Ok(None),
     };
     Ok(Some(result))
+}
+
+/// Validates a selection name and resolves its members before storage.
+///
+/// # Errors
+/// Reports an invalid name or selection expression.
+pub fn prepare_named_selection(
+    document: &Document,
+    name: &str,
+    expression: &str,
+) -> Result<SceneAtomSet, CommandError> {
+    validate_selection_name(name)?;
+    SelectionQuery(expression).evaluate(document, DistanceMode::Cartesian)
 }
 
 fn measurement_position(

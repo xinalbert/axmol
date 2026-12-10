@@ -1,13 +1,15 @@
 //! Adapts the shared script commands to the desktop's live document and view state.
 
-use std::path::Path;
+use std::{collections::HashMap, path::Path};
 
 use axmol_app::{
     ObjectKey,
     commands::{self, Color, Command, CommandError, Invocation, Outcome},
 };
 
-use crate::{AxmolApp, LoadedFile, Molecule, Style, view_edit::History};
+use crate::{
+    AxmolApp, LoadedFile, Molecule, Style, measurement::SceneEndpoint, view_edit::History,
+};
 
 const SAVE_USAGE: &str = "save [PATH] | save PATH.png --width N --height N";
 
@@ -122,12 +124,14 @@ impl AxmolApp {
     }
 
     pub(super) fn execute_ax(&mut self, command: Command<'_>) -> Result<Outcome, String> {
-        if let Some(outcome) = commands::execute_document(&mut self.document, command)
-            .map_err(|error| error.to_string())?
-        {
-            return Ok(outcome);
-        }
         match command {
+            Command::Select { name, expression } => self.ax_select(name, expression),
+            Command::Count { .. } | Command::Distance { .. } => {
+                let mut document = self.script_selection_document()?;
+                commands::execute_document(&mut document, command)
+                    .map_err(|error| error.to_string())?
+                    .ok_or_else(|| "expected a document query".into())
+            }
             Command::Load {
                 path,
                 name,
@@ -159,8 +163,9 @@ impl AxmolApp {
                 show,
             } => self.ax_display(representation, selection, show),
             Command::Color { color, selection } => {
-                let scopes = commands::selection_slots(&self.document, selection)
-                    .map_err(|error| error.to_string())?;
+                let scopes =
+                    commands::selection_slots(&self.script_selection_document()?, selection)
+                        .map_err(|error| error.to_string())?;
                 let atoms = self.edit_ax_view(&scopes, |topology, molecule, _, _, slots| {
                     let palette = color.for_topology(topology);
                     for &slot in slots {
@@ -171,8 +176,9 @@ impl AxmolApp {
                 Ok(Outcome::Colored(atoms))
             }
             Command::Fit { selection } => {
-                let points = commands::selection_fit_points(&self.document, selection)
-                    .map_err(|error| error.to_string())?;
+                let points =
+                    commands::selection_fit_points(&self.script_selection_document()?, selection)
+                        .map_err(|error| error.to_string())?;
                 self.cam = crate::scene::fit_points(
                     &self.cam,
                     points.iter().copied(),
@@ -201,10 +207,35 @@ impl AxmolApp {
                     }
                     .to_string()
                 }),
-            Command::Select { .. } | Command::Count { .. } | Command::Distance { .. } => {
-                unreachable!("handled by execute_document")
-            }
         }
+    }
+
+    fn ax_select(&mut self, name: &str, expression: &str) -> Result<Outcome, String> {
+        let document = self.script_selection_document()?;
+        let selection = commands::prepare_named_selection(&document, name, expression)
+            .map_err(|error| error.to_string())?;
+        let records: HashMap<_, _> = self
+            .record_instances()
+            .map(|(source, record, instance)| (instance, (source, record)))
+            .collect();
+        let atoms = selection
+            .atom_refs(&document)
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .map(|atom| {
+                let &(source, record) = records
+                    .get(&atom.instance())
+                    .ok_or("selected instance has no desktop source record")?;
+                Ok::<_, String>(SceneEndpoint {
+                    source,
+                    record,
+                    atom: atom.atom(),
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let count = atoms.len();
+        self.update_saved_selection(name, Some(atoms), false);
+        Ok(Outcome::Selected(count))
     }
 
     fn ax_display(
@@ -213,8 +244,12 @@ impl AxmolApp {
         selection: Option<&str>,
         show: bool,
     ) -> Result<Outcome, String> {
-        let scopes = commands::representation_slots(&self.document, representation, selection)
-            .map_err(|error| error.to_string())?;
+        let scopes = commands::representation_slots(
+            &self.script_selection_document()?,
+            representation,
+            selection,
+        )
+        .map_err(|error| error.to_string())?;
         let kind = representation.render_kind();
         let order = self.edit_order.saturating_add(1);
         let mut changed = false;
@@ -416,7 +451,7 @@ impl AxmolApp {
                 .ok_or("object has no desktop workspace")?
                 .selections
         };
-        let mut selection_document = self.document.clone();
+        let mut selection_document = self.script_selection_document()?;
         let names = selections
             .named
             .iter()
@@ -435,20 +470,6 @@ impl AxmolApp {
                     .define_named_snapshot(name, selection)
                     .map_err(|error| error.to_string())?;
             }
-        }
-        for (name, atoms) in &self.saved_selection.saved {
-            let mask = crate::saved_selection::saved_mask(file, molecule.atoms.len(), atoms);
-            let selection = selection_document
-                .selection_at_slots(
-                    instance,
-                    mask.into_iter()
-                        .enumerate()
-                        .filter_map(|(slot, selected)| selected.then_some(slot)),
-                )
-                .map_err(|error| error.to_string())?;
-            selection_document
-                .define_named_snapshot(name, selection)
-                .map_err(|error| error.to_string())?;
         }
         Ok(selection_document)
     }
@@ -724,6 +745,68 @@ mod tests {
     }
 
     #[test]
+    fn desktop_and_ax_share_named_mm_cif_selections_across_undo_and_sessions() {
+        let mut app = AxmolApp::new_empty(None, Vec::new(), None, Arc::default());
+        app.load_text(
+            "data_numbering\nloop_\n\
+             _atom_site.group_PDB\n_atom_site.id\n_atom_site.type_symbol\n\
+             _atom_site.label_atom_id\n_atom_site.label_comp_id\n_atom_site.label_asym_id\n\
+             _atom_site.label_seq_id\n_atom_site.auth_asym_id\n_atom_site.auth_seq_id\n\
+             _atom_site.Cartn_x\n_atom_site.Cartn_y\n_atom_site.Cartn_z\n\
+             ATOM 1 C CA GLY A 100 A 10 1 0 0\n\
+             ATOM 2 C CA GLY A 200 A 100 2 0 0\n",
+            axmol_io::ImportFormat::Mmcif,
+            "numbering.cif",
+        );
+        let count = |app: &mut AxmolApp, expression| {
+            let Outcome::Count(count) = app
+                .execute_ax(Command::Count {
+                    selection: Some(expression),
+                })
+                .unwrap()
+            else {
+                panic!("expected an atom count")
+            };
+            count
+        };
+
+        app.run_command("select pocket, label_resi 100");
+        assert_eq!(count(&mut app, "Pocket and resi 10"), 1);
+        assert_eq!(count(&mut app, "Pocket and resi 100"), 0);
+        app.run_command("ax select Reference --expr 'resi 100'");
+        app.run_command("select sele, reference");
+        assert_eq!(app.mol.as_ref().unwrap().selected, [false, true]);
+
+        app.run_command("undo");
+        assert!(!app.saved_selection.saved.contains_key("reference"));
+        app.run_command("redo");
+        assert_eq!(count(&mut app, "reference and label_resi 200"), 1);
+
+        let records = axmol_io::import_text(
+            axmol_io::ImportFormat::Xyz,
+            "1\nfirst\nO 0 0 0\n1\nsecond\nO 0 0 1\n",
+        )
+        .unwrap();
+        app.append_result(records, "records.xyz".into()).unwrap();
+        app.run_command("ax select oxygens --expr 'element O'");
+        assert_eq!(count(&mut app, "oxygens"), 2);
+        app.run_command("select sele, oxygens");
+        assert_eq!(app.selection_count(), 1);
+
+        app.run_command("ax select empty --expr 'label_resi 300'");
+        assert_eq!(count(&mut app, "empty"), 0);
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("numbering.axmol");
+        app.run_command(&format!("save \"{}\"", path.display()));
+        app.run_command("delete selections");
+        app.run_command(&format!("open_session \"{}\"", path.display()));
+        app.wait_for_imports();
+        assert_eq!(count(&mut app, "pocket or reference"), 2);
+        assert_eq!(count(&mut app, "oxygens"), 2);
+        assert!(!app.saved_selection.saved.contains_key("empty"));
+    }
+
+    #[test]
     fn save_axmol_writes_a_compressed_session_that_reopens() {
         let mut app = AxmolApp::new_empty(None, Vec::new(), None, Arc::default());
         app.load_text(
@@ -901,11 +984,12 @@ hide spheres --selection trace
         assert_eq!(app.loaded.as_ref().unwrap().name, "second");
         let original = &app.other_objects[0];
         assert_eq!(original.file.name, "crambin");
+        let document = app.script_selection_document().unwrap();
         let atoms = commands::SelectionQuery("trace")
-            .evaluate(&app.document, DistanceMode::Cartesian)
+            .evaluate(&document, DistanceMode::Cartesian)
             .unwrap();
         let topology = app.document.objects()[0].topology();
-        for atom in atoms.atom_refs(&app.document).unwrap() {
+        for atom in atoms.atom_refs(&document).unwrap() {
             let slot = topology.atom_index(atom.atom()).unwrap().get();
             assert!(original.molecule.representation_at(
                 &original.style,

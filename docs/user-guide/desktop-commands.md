@@ -329,6 +329,8 @@ AXMol 用 `ca` 快速选择名为 `CA` 的原子，已有同名的保存选区�
 
 `select NAME, EXPR` 搜索各对象的当前记录，保存匹配时的原子身份。用同名再次保存会更新成员，零匹配时保留原选区。成员可用于后续表达式，例如 `select shell, byres (pocket)`。坐标帧切换和会话重开后，保存的成员按原子身份恢复。普通 `select EXPR` 更新活动对象的点选，`select (EXPR)` 和 `select sele, EXPR` 更新整个场景。`select NAME` 恢复命名选区中属于当前显示记录的成员。旧脚本里用 `create` 保存选区的地方改用 `select`。
 
+桌面 `ax select NAME --expr EXPR` 与 `select NAME, EXPR` 使用同一份命名选区，可在 **Objects** 面板、控制台和后续 `ax` 命令中互用。`ax select` 的零匹配结果可用于当次运行中的 `ax count` 等命令。`.axmol` 会话保存有原子成员的选区。`resi` 使用 author 编号，`label_resi` 使用 label 编号。
+
 #### 独立对象的 Surface
 
 `create NAME, SELECTION` 复制单个源对象当前显示帧中的选中原子，也可在命名选区或 `(sele)` 行点击 **A → Create object from selection…**。支持表达式、命名选区及当前点选。若选区跨多对象，请用 `object NAME and (SELECTION)` 限定来源。新对象保留匹配原子的链和内部键，可撤销、重做和保存到会话。PDBQT 扭转树暂不支持此操作。

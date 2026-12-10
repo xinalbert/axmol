@@ -143,6 +143,7 @@ impl AxmolApp {
                         {
                             return Some(saved_mask(file, size, atoms));
                         }
+                        return Some(selection::named(molecule, store, name));
                     }
                     SelectionExpr::Object(name) => {
                         let matches = self
@@ -159,7 +160,7 @@ impl AxmolApp {
                     }
                     _ => {}
                 }
-                selection::leaf_mask(molecule, store, leaf)
+                None
             })
             .map_err(|error| error.to_string())?;
         for atom in evaluated
@@ -188,7 +189,7 @@ impl AxmolApp {
         if atoms.is_empty() {
             return Err(format!("selection matches no atoms: {expression}"));
         }
-        self.update_saved_selection(name, Some(atoms));
+        self.update_saved_selection(name, Some(atoms), true);
         Ok(())
     }
 

@@ -25,7 +25,6 @@ impl AxmolApp {
             patch.saved.saved.clear();
             patch.saved.surfaces.clear();
         }
-        patch.document.delete_named_selections(name);
         for (file, view) in self.displayed_objects() {
             if name.is_none_or(|name| name == "sele") {
                 patch
@@ -76,7 +75,6 @@ impl AxmolApp {
         } else {
             patch.tree.clear();
             patch.saved = SelectionState::default();
-            patch.document.delete_named_selections(None);
         }
 
         Ok(())

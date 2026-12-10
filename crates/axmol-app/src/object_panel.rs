@@ -1842,7 +1842,7 @@ impl AxmolApp {
         } else {
             return Err(format!("unknown saved selection {name:?}"));
         };
-        self.update_saved_selection(name, next);
+        self.update_saved_selection(name, next, true);
         Ok(())
     }
 
@@ -1850,6 +1850,7 @@ impl AxmolApp {
         &mut self,
         name: &str,
         mut next: Option<Vec<crate::measurement::SceneEndpoint>>,
+        report: bool,
     ) {
         let name = name.to_ascii_lowercase();
         if let Some(atoms) = &mut next {
@@ -1860,7 +1861,7 @@ impl AxmolApp {
             return;
         }
         let previous = self.saved_selection.exchange_saved(&name, next);
-        let selection_surfaces = if count.is_none() {
+        let selection_surfaces = if count.is_none_or(|count| count == 0) {
             self.saved_selection
                 .surfaces
                 .remove(&name)
@@ -1870,11 +1871,13 @@ impl AxmolApp {
         } else {
             Vec::new()
         };
-        self.say(if let Some(count) = count {
-            format!("saved selection {name}: {count} atoms")
-        } else {
-            format!("deleted selection {name}")
-        });
+        if report {
+            self.say(if let Some(count) = count {
+                format!("saved selection {name}: {count} atoms")
+            } else {
+                format!("deleted selection {name}")
+            });
+        }
         self.record_scene_patch(ScenePatch {
             saved_selection: Some((name, previous)),
             selection_surfaces,
