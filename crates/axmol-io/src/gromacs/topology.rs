@@ -15,8 +15,9 @@ use crate::{
     AtomAnnotation, CoordinateDimension, ImportDiagnostic, ImportDiagnosticCode, ImportFormat,
     ImportProvenance, ImportResult, ImportedStructure, RecordMetadata,
     file::{check_cancelled, read_structure_bytes},
-    gro,
 };
+
+use super::gro;
 
 /// Failure to read, interpret, or bind a GROMACS topology and snapshot.
 #[derive(Debug)]
@@ -89,7 +90,7 @@ pub fn import_gromacs_topology_cancellable(
     result.map_err(|error| at(coordinates.display(), error))
 }
 
-pub(super) fn extension(path: &Path) -> Option<&str> {
+pub(crate) fn extension(path: &Path) -> Option<&str> {
     if path.extension()?.eq_ignore_ascii_case("gz") {
         Path::new(path.file_stem()?).extension()?.to_str()
     } else {
@@ -562,7 +563,7 @@ fn add_molecule(
     Ok(())
 }
 
-pub(super) fn add_bond(
+pub(crate) fn add_bond(
     builder: &mut TopologyBuilder,
     atom_a: AtomKey,
     atom_b: AtomKey,

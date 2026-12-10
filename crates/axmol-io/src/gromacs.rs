@@ -1,3 +1,7 @@
+pub(super) mod gro;
+pub(super) mod topology;
+pub(super) mod tpr;
+
 use std::io::{self, Read};
 
 use axmol_core::UnitCell;

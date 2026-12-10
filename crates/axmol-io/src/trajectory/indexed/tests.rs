@@ -4,7 +4,7 @@ use std::io::Write as _;
 
 use super::*;
 use crate::import_gro_text;
-use crate::xtc::{HEADER_BYTES, PACKED_HEADER_BYTES, XTC_DECODED_BYTE_LIMIT};
+use crate::trajectory::xtc::{HEADER_BYTES, PACKED_HEADER_BYTES, XTC_DECODED_BYTE_LIMIT};
 
 const GRO: &str = include_str!("../../../tests/fixtures/water-topology.gro");
 const XTC: &[u8] = include_bytes!("../../../tests/fixtures/water-trajectory.xtc");

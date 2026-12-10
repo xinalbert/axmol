@@ -9,8 +9,7 @@ use super::{
     Topology, TrajectoryFormat, TrajectoryImportError, TrajectorySource, decoded_frame_bytes,
     invalid, io, trajectory_reference_cell, trajectory_topology,
 };
-use super::{dcd, mdcrd, netcdf};
-use crate::{trr, xtc};
+use super::{dcd, mdcrd, netcdf, trr, xtc};
 
 const FRAME_LIMIT: usize = 1_000_000;
 const CACHE_FRAME_LIMIT: usize = 64;

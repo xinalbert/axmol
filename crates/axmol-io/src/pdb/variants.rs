@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     AtomAnnotation, ImportDiagnostic, ImportDiagnosticCode, ImportFormat, ImportResult,
-    ImportedStructure, PartialChargeSource, RecordMetadata, SecondaryStructureKind, gro,
+    ImportedStructure, PartialChargeSource, RecordMetadata, SecondaryStructureKind, gromacs::gro,
     secondary_structure::Annotation,
 };
 

@@ -14,8 +14,8 @@ use crate::{
     ImportError, ImportFormat, ImportProvenance, ImportResult, ImportedStructure,
     PartialChargeSource, RecordMetadata,
     file::check_cancelled,
+    gromacs::topology::add_bond,
     gromacs::{ANGSTROM_PER_NM, unit_cell_nm},
-    gromacs_topology::add_bond,
 };
 
 const ATOM_LIMIT: usize = 2_000_000;

@@ -5,8 +5,8 @@ use crate::{TrajectoryFormat, import_gro_text};
 
 use super::TRR_MAGIC;
 
-const GRO: &str = include_str!("../../tests/fixtures/water-topology.gro");
-const TRR: &[u8] = include_bytes!("../../tests/fixtures/water-trajectory.trr");
+const GRO: &str = include_str!("../../../tests/fixtures/water-topology.gro");
+const TRR: &[u8] = include_bytes!("../../../tests/fixtures/water-trajectory.trr");
 const ATOMS: i32 = 12;
 
 #[test]

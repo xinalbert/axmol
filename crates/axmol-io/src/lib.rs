@@ -13,24 +13,18 @@ mod dx;
 mod export;
 mod fasta;
 mod file;
-mod gro;
 mod gromacs;
-mod gromacs_topology;
 mod ligand;
 mod md_topology;
 pub mod mmcif;
 mod model_frame;
-mod molecular_graph;
 pub mod pdb;
 mod secondary_structure;
 #[cfg(feature = "session")]
 pub mod session;
 mod structure_edit;
-mod tpr;
 mod trajectory;
 pub use coordinate_store::{CoordinateStore, CoordinateStoreWriter};
-mod trr;
-mod xtc;
 
 use std::{error::Error, fmt, sync::Arc};
 
@@ -51,12 +45,23 @@ pub use fasta::{
 pub use file::{
     FileImportError, TEXT_BYTE_LIMIT, detect_text_format, import_file, import_file_cancellable,
 };
-pub use gro::{GroImportError, import_gro_text};
-pub use gromacs_topology::{
+pub use gromacs::gro::{GroImportError, import_gro_text};
+pub use gromacs::topology::{
     GromacsTopologyError, import_gromacs_topology, import_gromacs_topology_cancellable,
 };
 pub use ligand::cml::import_cml_text;
 pub use ligand::maestro::import_maestro_text;
+pub use ligand::molecular_graph::{
+    GRAPH_RECORD_LIMIT, GRAPH_TOTAL_ATOM_LIMIT, GraphAtom, GraphBond, GraphBondOrder, GraphFormat,
+    MolecularGraphRecord, import_graph_file_cancellable, import_graph_text_cancellable,
+    import_smiles_file_cancellable, import_smiles_text, import_smiles_text_cancellable,
+    is_smiles_path,
+};
+pub use ligand::molecular_graph::{
+    GRAPH_RECORD_LIMIT as SMILES_RECORD_LIMIT, GRAPH_TOTAL_ATOM_LIMIT as SMILES_TOTAL_ATOM_LIMIT,
+    GraphAtom as SmilesAtom, GraphBond as SmilesBond, GraphBondOrder as SmilesBondOrder,
+    MolecularGraphRecord as SmilesRecord,
+};
 pub use ligand::xyz::import_xyz_text;
 pub use ligand::{
     AtomAnnotation, BondAnnotation, CoordinateDimension, LigandImportError, PartialChargeSource,
@@ -65,29 +70,18 @@ pub use ligand::{
 pub use md_topology::{MdTopologyError, import_md_topology, import_md_topology_cancellable};
 pub use mmcif::binary::{BinaryCifImportError, import_binary_cif};
 pub use mmcif::{MmcifImportError, import_mmcif_reader, import_mmcif_text};
-pub use molecular_graph::{
-    GRAPH_RECORD_LIMIT, GRAPH_TOTAL_ATOM_LIMIT, GraphAtom, GraphBond, GraphBondOrder, GraphFormat,
-    MolecularGraphRecord, import_graph_file_cancellable, import_graph_text_cancellable,
-    import_smiles_file_cancellable, import_smiles_text, import_smiles_text_cancellable,
-    is_smiles_path,
-};
-pub use molecular_graph::{
-    GRAPH_RECORD_LIMIT as SMILES_RECORD_LIMIT, GRAPH_TOTAL_ATOM_LIMIT as SMILES_TOTAL_ATOM_LIMIT,
-    GraphAtom as SmilesAtom, GraphBond as SmilesBond, GraphBondOrder as SmilesBondOrder,
-    MolecularGraphRecord as SmilesRecord,
-};
 pub use pdb::variants::{
     PdbVariantImportError, PdbqtBranch, PdbqtTorsionTree, import_pdbqt_text, import_pqr_text,
 };
 pub use pdb::{PdbImportError, import_pdb_reader, import_pdb_text};
 pub use secondary_structure::{SecondaryStructureKind, SecondaryStructureSegment};
 pub use structure_edit::{BondEdit, EditedRecord, NewAtom, RecordEdit};
+pub use trajectory::XTC_DECODED_BYTE_LIMIT;
 pub use trajectory::{
     MdcrdBox, PreparedTrajectory, TrajectoryBinding, TrajectoryFormat, TrajectoryImportError,
     TrajectorySource,
 };
 pub use trajectory::{TrajectoryImportError as XtcImportError, TrajectorySource as XtcSource};
-pub use xtc::XTC_DECODED_BYTE_LIMIT;
 
 /// Source format requested from the format-dispatch entry point.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

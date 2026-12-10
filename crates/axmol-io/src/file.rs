@@ -10,7 +10,9 @@ use std::{
 use flate2::bufread::MultiGzDecoder;
 
 use crate::{
-    ImportError, ImportFormat, ImportResult, gro, import_text_cancellable,
+    ImportError, ImportFormat, ImportResult,
+    gromacs::gro,
+    import_text_cancellable,
     mmcif::{self, binary},
 };
 
@@ -115,7 +117,7 @@ pub fn import_file_cancellable(
     let ccd_directory = env::var_os("AXMOL_CCD_DIR").filter(|path| !path.is_empty());
     let ccd_directory = ccd_directory.as_deref().map(Path::new);
     if extension.as_deref() == Some("tpr") {
-        return crate::tpr::import(&read_structure_bytes(path, cancelled)?, cancelled);
+        return crate::gromacs::tpr::import(&read_structure_bytes(path, cancelled)?, cancelled);
     }
     if extension.as_deref() == Some("bcif") {
         let bytes = read_structure_bytes(path, cancelled)?;

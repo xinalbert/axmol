@@ -3,9 +3,9 @@ use std::fs;
 use super::*;
 use crate::{import_gro_text, import_pdb_text};
 
-const GRO: &str = include_str!("../../tests/fixtures/water-topology.gro");
+const GRO: &str = include_str!("../../../tests/fixtures/water-topology.gro");
 // Produced by MDTraj 1.11.1.post1's XTCTrajectoryFile writer.
-const PACKED: &[u8] = include_bytes!("../../tests/fixtures/water-trajectory.xtc");
+const PACKED: &[u8] = include_bytes!("../../../tests/fixtures/water-trajectory.xtc");
 
 fn close(actual: f64, expected: f64) {
     assert!((actual - expected).abs() < 1e-5, "{actual} != {expected}");

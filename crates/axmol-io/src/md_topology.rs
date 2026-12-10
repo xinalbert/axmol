@@ -15,8 +15,10 @@ use crate::{
     ImportProvenance, ImportResult, ImportedStructure, MdcrdBox, PartialChargeSource,
     RecordMetadata, TrajectoryFormat,
     file::{check_cancelled, read_structure_bytes},
-    gro,
-    gromacs_topology::{add_bond, extension},
+    gromacs::{
+        gro,
+        topology::{add_bond, extension},
+    },
     import_file_cancellable,
 };
 

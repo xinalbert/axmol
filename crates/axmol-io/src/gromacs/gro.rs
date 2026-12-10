@@ -325,7 +325,7 @@ fn title_time(title: &str, diagnostics: &mut Vec<ImportDiagnostic>) -> Option<f6
     time_ps
 }
 
-pub(super) fn infer_element(residue: &str, atom: &str) -> Element {
+pub(crate) fn infer_element(residue: &str, atom: &str) -> Element {
     let residue = residue.to_ascii_uppercase();
     let atom = atom.trim_start_matches(|ch: char| ch.is_ascii_digit());
     let initial = atom.get(..1).unwrap_or_default().to_ascii_uppercase();

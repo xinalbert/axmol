@@ -15,8 +15,11 @@ mod projection;
 pub use indexed::{PreparedTrajectory, TrajectoryBinding};
 mod mdcrd;
 mod netcdf;
+mod trr;
+mod xtc;
 
 pub use mdcrd::MdcrdBox;
+pub use xtc::XTC_DECODED_BYTE_LIMIT;
 
 pub(crate) const DECODED_BYTE_LIMIT: usize = 256 * 1024 * 1024;
 pub(crate) type DecodeError = (Option<usize>, io::Error);
