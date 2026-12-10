@@ -5,7 +5,7 @@
 Cargo workspace 的四个包位于 `crates/`。`axmol-app` 同时提供领域库和桌面程序 `axmol-desktop-app`，选择语法与静态求值通过 `axmol_app::select` 暴露。桌面支持 PDB、基础 mmCIF、SDF/MOL、MOL2 和 GRO 单快照导入，通过 wgpu 绘制球棒、线框、蛋白 cartoon 和 ribbon，并支持原子与残基拾取、测距和 PNG 导出。领域库提供文档与场景选择模型。[文件支持范围](docs/benchmark-grounded-method-research/rust-molecular-viewer/implementation-plan.md#file-format-expansion)
 
 - [开发与 agent 规则](AGENTS.md)
-- [源码布局](crates/README.md)
+- [源码布局与桌面模块导航](crates/README.md)
 - [项目文档](docs/README.md)
 - [架构评估](docs/benchmark-grounded-method-research/rust-molecular-viewer/architecture.md)
 - [实施路线与验收](docs/benchmark-grounded-method-research/rust-molecular-viewer/implementation-plan.md)

@@ -8,23 +8,23 @@
 
 ## 当前会话的实施范围
 
-- 目标 ID：20261210-shared-implementation
-- 目标：统一桌面与脚本选择，复用 PDB／mmCIF 帧装配和 DSSP 后台任务基础设施。
-- 交付物：共享拓扑谓词、桌面统一命名选区、共享模型帧归一化和 `Job<T>` 接入。
+- 目标 ID：20261210-crate-source-layout
+- 目标：按 Cargo 目标和模块职责整理各 crate 的 `src/`。
+- 交付物：分离桌面二进制和应用库源码，归并导入适配器，拆分 Python 绑定，同步源码导航。
 - 本会话状态：实施和验证完成。
 
 ## 上一会话的实施范围
 
-- 目标 ID：20261210-surface-separate
-- 目标：提供一次开启指定对象独立 Surface 的命令。
-- 交付物：对象和组目标解析、统一撤销、命令帮助和 Metal 边界回归。
+- 目标 ID：20261210-shared-implementation
+- 目标：统一桌面与脚本选择，复用 PDB／mmCIF 帧装配和 DSSP 后台任务基础设施。
+- 交付物：共享拓扑谓词、桌面统一命名选区、共享模型帧归一化和 `Job<T>` 接入。
 - 本会话状态：实施和验证完成。
 
 ## 项目边界
 
 - 根目录：`<repo-root>`
 - 当前范围：实施路线中的命令与相机、成键与二级结构、多对象与后台任务、格式扩展、表面拾取及 M5。
-- 依赖：沿用既有 Cargo.lock。本轮使用 Rust 1.97.1、macOS 15.7.4 arm64、Apple M1 Pro Metal；其他平台结果见各项验证记录。
+- 依赖：沿用既有 Cargo.lock。本轮使用 Rust 1.99.0、macOS 15.7.7 arm64、Apple M4 Metal 和 CPython 3.13.7。
 - 不在本轮范围内：改写既有里程碑、扩大格式兼容承诺或改动与缺口无关的功能。
 
 ## 当前状态
@@ -38,6 +38,7 @@
 
 | Step | Status | Deliverable | Verification | Notes |
 | --- | --- | --- | --- | --- |
+| CRATE-SOURCE-LAYOUT | completed | 桌面目标、导入格式和 Python 绑定的源码归位 | 434 项工作区、88 项无桌面、39 项 Rust Metal、9 项 Python 安装测试及 54 项桌面自检通过 | Cargo 目标和 features 与迁移前一致。公开 API 从原入口导出。 |
 | SHARED-IMPLEMENTATION | completed | 共享选择谓词和命名选区、模型帧装配、DSSP 后台任务 | 434 项工作区、88 项无桌面、32 项离屏测试通过，格式检查通过 | 严格 Clippy 排除仓库已有告警类别后通过，零匹配 `ax select` 仅在运行期间保留 |
 | SURFACE-SEPARATE-COMMAND | completed | 一次开启指定对象的独立表面 | 419 项应用与导入、38 项 Metal 离屏测试通过 | 支持对象列表、组及全场景，沿用对象级 Surface 和会话 |
 | SELECTION-SURFACE | completed | 命名选区独立建网、树行显隐和离屏出图 | 418 项应用与导入、88 项无桌面、38 项 Metal 离屏测试通过 | 按源对象分别建网，沿用当前帧坐标和表面计算参数。[桌面命令](../user-guide/desktop-commands.md#多对象表面和测量) |
@@ -254,6 +255,8 @@
 
 ## 验证
 
+- 源码布局：Rust 1.99.0 上通过格式和差异检查。与 `86f6d5d` 对照，工作区全部目标的 Clippy 诊断均为相同的 116 条，严格 Clippy 仍受既有诊断阻断。Apple M4 的 39 项 Rust Metal 测试包括库、桌面二进制内的离屏用例及无桌面 CLI PNG 导出。CPython 3.13.7 安装本轮构建的 `cp311-abi3` wheel，含 Metal PNG 的 9 项测试通过。整窗回归未运行。
+
 - 大对象属性着色：Apple M4 Metal，8,193 项三批样例与解析求和值一致。14,655 原子的原始 9S60 在 `#2` 导出 800 × 800 的两种配色，alpha 一致。单对象和多对象的 1.39 会话通过 Schema，单对象会话重开导出逐像素一致。
 
 - Sticks 原子配色：Apple M4 Metal 渲染 C–O 键时，氧端从 CPK 红色改蓝，碳端像素保持一致。撤销及会话重开后 PNG 逐像素一致。1.38 单源与场景会话通过 Schema，含选区光照的 1.37 会话可恢复。
@@ -313,7 +316,7 @@
 - 最新 sdist 排除了 app 自检报告和截图产物，保留运行时需要的 `mechanics.json`。由该 sdist 重建的 macOS arm64 wheel 在 CPython 3.11.15 与 3.14.9 各通过 8 项安装回归，Metal 离屏 PNG 用例也在两个版本通过。`twine check --strict` 对 sdist 和 wheel 均通过。 [分发构建与验收](../benchmark-grounded-method-research/rust-molecular-viewer/python-release.md) · [安装回归](../../python/tests/test_session.py)
 - 无窗口出图在 Apple M1 Pro Metal 上通过 1CRN 透视 cartoon 和正交青色球体的尺寸、背景、分子像素及行对齐检查。重复导出内容逐字节一致。无 GPU adapter、无坐标和非法尺寸有单独回归。35 项 macOS 原生窗口回归和 19 项无窗口 Metal 渲染测试通过。 [脚本回归](../../crates/axmol-app/tests/script_commands.rs) · [安装回归](../../python/tests/test_session.py)
 - Python 预览的 wheel 可从 sdist 重建。安装回归覆盖独立会话、中文与空格路径、切帧、诊断、公开帮助和类型声明。工作区 258 项默认测试、20 项无桌面 feature 测试、macOS 原生窗口的测量与撤销回归、两种构建配置的严格 Clippy、Ruff、mypy 和包元数据检查通过。 [安装回归](../../python/tests/test_session.py)
-- M5 库层命令通过 257 项工作区默认测试、19 项无桌面 feature 测试和 2 项 macOS 原生窗口回归。格式检查及两种构建配置的严格 Clippy 通过。1CRN 的 46 个 Cα 成员和全体 327 个原子的颜色在桌面与无窗口会话中逐原子一致。 [桌面对照](../../crates/axmol-app/src/command.rs) · [无窗口回归](../../crates/axmol-app/tests/session_commands.rs)
+- M5 库层命令通过 257 项工作区默认测试、19 项无桌面 feature 测试和 2 项 macOS 原生窗口回归。格式检查及两种构建配置的严格 Clippy 通过。1CRN 的 46 个 Cα 成员和全体 327 个原子的颜色在桌面与无窗口会话中逐原子一致。 [桌面对照](../../crates/axmol-app/src/bin/axmol-desktop-app/commands/command.rs) · [无窗口回归](../../crates/axmol-app/tests/session_commands.rs)
 - Maestro 导入通过 251 项工作区默认测试、14 项无桌面功能库测试、34 项 macOS 原生窗口回归、格式检查和工作区严格 Clippy。移走压缩源文件后，第 3 条记录的 Metal 视口 PNG 逐像素一致。1.15 单源及 Maestro 与 CML 混合的 1.6、1.9 会话通过 JSON Schema 校验。
 - CML 导入通过 245 项工作区默认测试、14 项无桌面功能库测试、33 项 macOS 原生窗口回归、格式检查和工作区严格 Clippy。移走 CML 源文件后，第 2 条记录的 Metal 视口 PNG 与保存前逐像素一致。1.14 单源及 CML 和 TPR 混合的 1.6、1.9 场景通过 JSON Schema 校验。
 - SMILES 导入通过 236 项工作区默认测试、14 项无桌面功能库测试和 31 项 macOS 原生窗口回归。两条记录导出的 PNG 像素不同，第二条记录的导出 PNG 与整窗对应区域逐像素一致。格式检查、工作区严格 Clippy 和 Windows x64 MSVC 交叉严格 Clippy 通过。
@@ -396,4 +399,4 @@
 
 ## 最后更新时间
 
-- 2026-12-10 13:46 +0800
+- 2026-12-10 16:02 +0800

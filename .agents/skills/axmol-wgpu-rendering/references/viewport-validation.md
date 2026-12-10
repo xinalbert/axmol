@@ -27,7 +27,7 @@ Run the relevant native-window tests for window compositing, native controls, or
 cargo test --locked -p axmol-app --test viewport_export -- --ignored --test-threads=1
 ```
 
-Check the backend used by the window test. For composition changes, composite the transparent PNG over the preview background and compare it with the corresponding window pixels. [Window regression](../../../../crates/axmol-app/tests/viewport_export.rs) · [Layout and stale picks](../../../../crates/axmol-app/src/viewport.rs)
+Check the backend used by the window test. For composition changes, composite the transparent PNG over the preview background and compare it with the corresponding window pixels. [Window regression](../../../../crates/axmol-app/tests/viewport_export.rs) · [Layout and stale picks](../../../../crates/axmol-app/src/bin/axmol-desktop-app/view/viewport.rs)
 
 ## Rendering benchmarks
 

@@ -102,12 +102,12 @@ as polymer, organic, solvent, or inorganic". Four separate classes. That wording
 
 | Desktop source | Responsibility |
 | --- | --- |
-| `main.rs` | eframe app, camera, command console and panels |
+| [`src/bin/axmol-desktop-app/`](src/bin/axmol-desktop-app/) | Desktop entry point, eframe app, camera, command console and panels |
 | `scene.rs` | atom/bond flattening, `CONNECT_CUTOFF`, `bond_margin()` and `Style` |
 | `raster.rs` | CPU sphere/stick/line rasteriser, RGBA8 and pick IDs |
-| `capture.rs` | readback, viewport cropping and PNG encoding |
-| `selftest.rs` | one measured check per sheet row, `--selftest` (§11) |
-| `selection.rs` | scene-aware evaluator and keyword registry |
+| [`view/capture.rs`](src/bin/axmol-desktop-app/view/capture.rs) | Readback, viewport cropping and PNG encoding |
+| [`selftest.rs`](src/bin/axmol-desktop-app/selftest.rs) | One measured check per sheet row, `--selftest` (§11) |
+| [`interaction/selection.rs`](src/bin/axmol-desktop-app/interaction/selection.rs) | Desktop selection evaluator and keyword registry |
 | `elements.rs` | element table, palette, valence and masses |
 
 The CPU rasteriser writes the molecular layer, depth and a per-pixel atom ID.
@@ -270,7 +270,7 @@ reuse and overlapping `fmov sN,wN` moves), so the row for the filing rule stays 
 On the app side, `axmol_app::select` parses the whole grammar but evaluates only topology-only
 predicates: `crates/axmol-app/src/select.rs:425` documents and line 480 returns
 `StaticSelectionError::RequiresSceneContext` for object, instance, named, within, around and byres. So
-AXMol walks the parsed tree itself in `crates/axmol-app/src/selection.rs` against the live scene, which is what makes
+AXMol walks the parsed tree itself in `crates/axmol-app/src/bin/axmol-desktop-app/interaction/selection.rs` against the live scene, which is what makes
 `within`/`around`/`byres`/`named` work. Three grammar gaps are bridged in `normalize_selection()`: the
 crate spells the element keyword `element` (lib.rs:627) not PyMOL's `elem`; `/chain` and `.resi`
 shorthand are rewritten to `chain C` / `resi 12`; and the crate requires a subject on a distance
@@ -401,17 +401,17 @@ making a false claim of implementation.
 
 The check that ran this project's last round said the sheet was readable but *"no runtime
 measurement was compared with these values"*, and a number copied into a table is not the same
-thing as a program that obeys it. So `crates/axmol-app/src/selftest.rs` (988 lines) turns each of the
-sheet rows into a question asked of the built app, and `--selftest` prints one line per row and
+thing as a program that obeys it. The desktop self-test checks each sheet row against the built app. [Self-test implementation](src/bin/axmol-desktop-app/selftest.rs)
+
+`--selftest` prints one line per row and
 exits non-zero if any fails: **54 of 54 checks pass** (53 rows plus a row-count guard, in debug
 and in the release binary alike), and `cargo test` runs 4 unit tests over the same code.
 
 The check that ran *that* round then said the sheet was readable and the behaviour measured, but
 still *"A source literal or a core-loop self-test alone cannot establish that the build uses"* the
-values — in other words, a passing test only proves the test reads the sheet, not the program. So
-the parser now lives in its own module, `crates/axmol-app/src/sheet.rs` (431 lines), which bakes the file in
-with `include_str!("../mechanics.json")`: the exact JSON the checker reads is inside the
-executable. Two commands in the console (`run_command` in `main.rs`) use it while the program runs:
+values — in other words, a passing test only proves the test reads the sheet, not the program. The desktop sheet parser embeds `mechanics.json` in the executable with `include_str!`. [Sheet parser](src/bin/axmol-desktop-app/sheet.rs)
+
+Two console commands read the embedded sheet at runtime. [Command dispatch](src/bin/axmol-desktop-app/commands/dispatch.rs)
 
 * `> values` prints each group's row count beside the figures this build actually uses — the
   cutoff and the two per-element margins taken from `scene::CONNECT_CUTOFF` and

@@ -9,7 +9,7 @@ Work from the current [rendering architecture](../../../docs/benchmark-grounded-
 
 ## Locate the change
 
-- For pass ordering, GPU resources, camera math, picking or pixel mapping, read the [viewport integration reference](references/viewport-integration.md). Start with [gpu.rs](../../../crates/axmol-app/src/gpu.rs) for GPU work or [viewport.rs](../../../crates/axmol-app/src/viewport.rs) for desktop transport and lifecycle.
+- For pass ordering, GPU resources, camera math, picking or pixel mapping, read the [viewport integration reference](references/viewport-integration.md). Start with [gpu.rs](../../../crates/axmol-app/src/gpu.rs) for GPU work or [viewport.rs](../../../crates/axmol-app/src/bin/axmol-desktop-app/view/viewport.rs) for desktop transport and lifecycle.
 - For image regressions, adapter coverage or performance claims, use the [viewport validation reference](references/viewport-validation.md). Select the checks that exercise the changed behavior.
 - For visibility, representation geometry or scientific ownership, use [axmol-representations](../axmol-representations/SKILL.md) and follow the shared [draw data](../../../crates/axmol-app/src/render_data.rs) into both backends.
 

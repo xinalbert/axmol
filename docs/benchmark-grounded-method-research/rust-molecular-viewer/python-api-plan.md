@@ -10,8 +10,8 @@
 | --- | --- |
 | `axmol_app::commands::Session` | 关闭 `desktop` feature 即可独立执行载入、命名选区、计数、着色、切帧和测距。命令返回类型化结果与错误，使用 `Document` 的场景和原子身份。 [Rust 会话](../../../crates/axmol-app/src/commands.rs) · [Cargo 特性](../../../crates/axmol-app/Cargo.toml) |
 | `axmol.Session` | PyO3 绑定执行上述命令，提供上下文管理、导入诊断、细分异常和类型声明。macOS arm64 预览 wheel 已用 CPython 3.11 和 3.14 安装验证。 [Python 绑定](../../../crates/axmol-python/src/lib.rs) |
-| 桌面控制台和后台载入 | 与无窗口会话共用结构导入和注册、选择语法解析与调色板。`ax` 将共享命令应用到当前桌面对象及其视口样式。既有桌面打开与追加入口负责后台导入。 [桌面适配](../../../crates/axmol-app/src/command_console.rs) · [实施进度](../../project-implementation-tracker/current.md) |
-| `offscreen` feature 与 wgpu renderer | 窗口和离屏导出共用渲染器与相机。无窗口导出独立申请设备，读回颜色纹理并编码 PNG。桌面 `save` 读取 eframe 合成结果。 [离屏导出](../../../crates/axmol-app/src/gpu/offscreen.rs) · [桌面截图](../../../crates/axmol-app/src/capture.rs) |
+| 桌面控制台和后台载入 | 与无窗口会话共用结构导入和注册、选择语法解析与调色板。`ax` 将共享命令应用到当前桌面对象及其视口样式。既有桌面打开与追加入口负责后台导入。 [桌面适配](../../../crates/axmol-app/src/bin/axmol-desktop-app/commands/command_console.rs) · [实施进度](../../project-implementation-tracker/current.md) |
+| `offscreen` feature 与 wgpu renderer | 窗口和离屏导出共用渲染器与相机。无窗口导出独立申请设备，读回颜色纹理并编码 PNG。桌面 `save` 读取 eframe 合成结果。 [离屏导出](../../../crates/axmol-app/src/gpu/offscreen.rs) · [桌面截图](../../../crates/axmol-app/src/bin/axmol-desktop-app/view/capture.rs) |
 
 ## 2. Rust 与 Python 的边界
 

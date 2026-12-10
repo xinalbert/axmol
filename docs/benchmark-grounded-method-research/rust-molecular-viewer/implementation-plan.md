@@ -68,7 +68,7 @@ M2 的 `SET1` 用同一设置表处理桌面 `set`、`get`、`unset`、帮助和
 | 11 | 格式扩展 · io、core、app 文件命令 | 按[文件格式扩展计划](#file-format-expansion)增加压缩结构、配体、对接和 MD 数据入口，分别记录读取、显示和写出范围。 | 逐格式核对原子身份、坐标、键和源属性，并通过桌面打开、选择记录或切帧。 |
 | 12 | M2–M4 · app 表示缓存、渲染、测试 | 分别记录拓扑、坐标、表示参数、颜色、相机变化引起的重算。通过默认 GPU 路径验收每种新表示及其 picking，显式启用 CPU 回退可验证已有回退能力。 | 旋转时几何重建次数为零，换帧时更新对应几何。固定分子、键数、硬件、分辨率与画质，分别报告构建时间、p95 帧时和拾取结果。复用现有视口 PNG 对照，并增加线框与 cartoon 的语义断言。 |
 
-第 8 项的桌面对象身份、多源载入和切帧已实施。追加结构保留原始 Å 坐标，切换活动对象保留各源文件的选区与视图编辑状态。GPU 和 CPU 测试验证相同源 serial 的拾取归属。PDB 导入按化学身份对齐重排的 MODEL，原子集合不同的 MODEL 继续作为独立记录。已对齐的帧可用缺失掩码表达缺坐标。连续轨迹播放随第 11 项的 MD 数据入口推进。[桌面对象与拾取](../../../crates/axmol-app/src/desktop_scene.rs) · [实施记录](../../project-implementation-tracker/current.md)
+第 8 项的桌面对象身份、多源载入和切帧已实施。追加结构保留原始 Å 坐标，切换活动对象保留各源文件的选区与视图编辑状态。GPU 和 CPU 测试验证相同源 serial 的拾取归属。PDB 导入按化学身份对齐重排的 MODEL，原子集合不同的 MODEL 继续作为独立记录。已对齐的帧可用缺失掩码表达缺坐标。连续轨迹播放随第 11 项的 MD 数据入口推进。[桌面对象与拾取](../../../crates/axmol-app/src/bin/axmol-desktop-app/workspace/desktop_scene.rs) · [实施记录](../../project-implementation-tracker/current.md)
 
 第 9 项的视口对象树与多来源会话已接入。组及对象支持嵌套、排序、显隐和批量显示编辑。右栏操作与控制台、启动脚本共用 `scene` 命令。组隐藏按层级生效，组着色和表示应用到现有后代对象。DOC1 按对象绘制与拾取表面，控制台和鼠标可跨对象创建距离、夹角和二面角。场景测量通过 `.axmol` 1.9 保存。 [桌面使用与脚本](../../user-guide/desktop-commands.md#多对象表面和测量) · [会话格式](session-format.md)
 
@@ -164,7 +164,7 @@ Putty 提供对象级的 Cα 属性、最小和最大半径及幂指数。沿用
 
 #### 第 11 项补充：文件格式扩展
 
-11a–11c 已接入 `axmol-io::import_file`、桌面 **Load**、`open` 和 `--open`。含多个记录或坐标帧时，桌面从首项开始显示，可通过侧栏或 `record N`、`frame N` 切换。PDBx/mmCIF 支持 `_atom_site`、`_cell`、`_struct_conn`、`_struct_conf` 的蛋白螺旋和 `_struct_sheet_range`。后缀用于选择解析器，可识别的内容签名用于检查冲突。分子类别由解析后的链、残基、元素和连接等内容确定。[导入入口](../../../crates/axmol-io/src/lib.rs) · [桌面打开路径](../../../crates/axmol-app/src/main.rs) · [格式依据](source-tracking.md#file-format-sources)
+11a–11c 已接入 `axmol-io::import_file`、桌面 **Load**、`open` 和 `--open`。含多个记录或坐标帧时，桌面从首项开始显示，可通过侧栏或 `record N`、`frame N` 切换。PDBx/mmCIF 支持 `_atom_site`、`_cell`、`_struct_conn`、`_struct_conf` 的蛋白螺旋和 `_struct_sheet_range`。后缀用于选择解析器，可识别的内容签名用于检查冲突。分子类别由解析后的链、残基、元素和连接等内容确定。[导入入口](../../../crates/axmol-io/src/lib.rs) · [桌面打开路径](../../../crates/axmol-app/src/bin/axmol-desktop-app/main.rs) · [格式依据](source-tracking.md#file-format-sources)
 
 | 子项 | 格式 | 首次支持范围与验收 |
 | --- | --- | --- |
@@ -192,7 +192,7 @@ Putty 提供对象级的 Cα 属性、最小和最大半径及幂指数。沿用
 
 11f 支持标准 `.xtc`（magic `1995`）、`.trr`（magic `1993`）及下述 DCD、AMBER NetCDF 和 AMBER ASCII 变体显式绑定到已载入的完整 GRO、PDB 或 11g 配套拓扑。配套结构决定原子顺序。XTC 和 TRR 的坐标与盒长度从 nm 换算为 Å。XTC、TRR 和 DCD 扫描帧头及载荷长度建立文件偏移表。各格式索引上限为 100 万源帧。绑定时解码首个坐标帧，其余坐标按需解码。每个轨迹的缓存上限为 256 MiB 和 64 帧，超额逐出最久未访问的帧。读取时检查已打开文件的长度和修改时间，失败保留当前显示。 [GROMACS 2026.4 XTC 格式](https://manual.gromacs.org/2026.4/reference-manual/file-formats.html#xtc) · [索引和缓存回归](../../../crates/axmol-io/src/trajectory/indexed/tests.rs)
 
-TRR 按帧识别单、双精度，读取可选晶胞、坐标、时间（ps）和有符号步号。支持 GROMACS 约定的正交与三斜盒，全零盒按无晶胞处理。缺少坐标的帧跳过并报告。速度、力、virial 和压力只校验块长度并报告省略，lambda 随帧头读取后丢弃。含非零旧式输入、能量、拓扑或对称性块时拒绝绑定。 [GROMACS 2026.4 TRR 格式](https://manual.gromacs.org/2026.4/reference-manual/file-formats.html#trr) · [TRR 回归](../../../crates/axmol-io/src/trr/tests.rs)
+TRR 按帧识别单、双精度，读取可选晶胞、坐标、时间（ps）和有符号步号。支持 GROMACS 约定的正交与三斜盒，全零盒按无晶胞处理。缺少坐标的帧跳过并报告。速度、力、virial 和压力只校验块长度并报告省略，lambda 随帧头读取后丢弃。含非零旧式输入、能量、拓扑或对称性块时拒绝绑定。 [GROMACS 2026.4 TRR 格式](https://manual.gromacs.org/2026.4/reference-manual/file-formats.html#trr) · [TRR 回归](../../../crates/axmol-io/src/trajectory/trr/tests.rs)
 
 DCD 支持大小端的 32 位 Fortran 记录、`CORD` 坐标、CHARMM/NAMD 与 X-PLOR 文件头。按三个 float32 轴记录读入 Å 坐标，使用完整首帧和一基 free atom 列表恢复后续帧，首帧占用一个缓存槽。CHARMM/NAMD 的 48 字节晶胞记录使用长度与角度或角余弦，全零按无晶胞处理。晶胞矩阵变体、额外维度和 64 位记录标记超出支持范围。步号按起始步和间隔计算，时间留空。帧数以文件中完整且边界有效的记录为准，非零头部计数不符时给出诊断。 [VMD DCD 插件源码](https://www.ks.uiuc.edu/Research/vmd/plugins/doxygen/dcdplugin_8c-source.html) · [DCD 回归](../../../crates/axmol-io/src/trajectory/dcd/tests.rs)
 
@@ -200,13 +200,13 @@ AMBER NetCDF（`.nc`）使用经典 CDF-1 或 CDF-2 容器及 AMBER 1.0 轨迹�
 
 AMBER ASCII（`.mdcrd`）在标题行后使用每行最多十个八列坐标字段，坐标单位为 Å。支持无盒、三值盒长和六值盒长与盒角，盒角使用度。三值盒沿用原始 GRO/PDB 的盒角。原结构缺少晶胞时会提示采用 90°。帧索引通过行布局定位，时间和模拟步号留空。文件不带原子数，用户需提供原子顺序一致的结构。桌面默认自动判定盒布局。若多种布局都可成立，可用 `attach_mdcrd --box none "trajectory.mdcrd"`、`--box lengths` 或 `--box lengths-angles` 指定。首版支持普通坐标轨迹，REMD 扩展、合并为一行的自由格式和 AMBER restart 不在支持范围内。 [cpptraj 读写实现](https://raw.githubusercontent.com/Amber-MD/cpptraj/master/src/Traj_AmberCoord.cpp) · [MDTraj 读写实现](https://raw.githubusercontent.com/mdtraj/mdtraj/master/mdtraj/formats/mdcrd.py) · [AMBER ASCII 回归](../../../crates/axmol-io/src/trajectory/mdcrd/tests.rs)
 
-多帧 XTC、TRR、DCD、AMBER NetCDF 和 AMBER ASCII 可用侧栏播放按钮或 `play [FPS]` 顺序播放。初始目标为每秒 30 个坐标帧，支持小数和实时改速，0 使用以毫秒为单位的 `movie_delay`，负数尽可能快播放。播放到末帧停止，再次播放从首帧开始。后台工作线程与手动切帧共用解码缓存，同时只预读下一帧。提前读完时等到换帧期限，错过期限时由读帧完成事件触发更新。暂停、手动切帧或切换对象时废弃在途结果，读帧失败时停在已显示的帧。`--run` 脚本会等播放结束再执行下一条命令。 [播放与预读](../../../crates/axmol-app/src/playback.rs) · [前台换帧间隔](playback-performance.md#前台换帧间隔2026-12-08)
+多帧 XTC、TRR、DCD、AMBER NetCDF 和 AMBER ASCII 可用侧栏播放按钮或 `play [FPS]` 顺序播放。初始目标为每秒 30 个坐标帧，支持小数和实时改速，0 使用以毫秒为单位的 `movie_delay`，负数尽可能快播放。播放到末帧停止，再次播放从首帧开始。后台工作线程与手动切帧共用解码缓存，同时只预读下一帧。提前读完时等到换帧期限，错过期限时由读帧完成事件触发更新。暂停、手动切帧或切换对象时废弃在途结果，读帧失败时停在已显示的帧。`--run` 脚本会等播放结束再执行下一条命令。 [播放与预读](../../../crates/axmol-app/src/bin/axmol-desktop-app/tasks/playback.rs) · [前台换帧间隔](playback-performance.md#前台换帧间隔2026-12-08)
 
 2026-12-07 播放性能跟进已完成：对 326,525 原子、1001 帧实测 Release 原生程序并采样，缓存水分类、合并坐标／边界遍历、去除残基散列和单对象几何复制、复用 GPU 实例数组，并从单帧切片解码 smooth 磁盘坐标。原始 XTC 约 44 → 60 帧/s，smooth 会话约 18 → 28–36 帧/s；不同表示分别与自身基线比较。373 项工作区、79 项无桌面及三项 Metal 回归通过，两类同帧 PNG 均逐像素一致。窗口被系统遮挡，速率不代表屏幕实际呈现 FPS，smooth 仍有波动。 [测量条件、阶段基准与限制](playback-performance.md)
 
 轨迹视频已通过 wgpu 离屏渲染和本机 FFmpeg 管道导出 MP4。首版支持单一轨迹区间、步长、倒放、首尾定格及相机关键帧。后续步骤包括多区段剪辑和会话保存。 [视频与关键帧计划](movie-plan.md)
 
-`smooth selection, passes, window, first, last, ends, cutoff=..., pbc=...` 显式执行 PyMOL 式坐标窗口平均，默认值为 all/1/5/1/0/0/-1/1，不设置勾选控件。实现覆盖端点加权、循环、重复平均、跳跃 cutoff 和正交／三斜 PBC；缺失坐标保持缺失，逐帧元数据和原子身份保留。小记录使用内嵌副本，大索引轨迹使用有界帧缓存与无损磁盘轮次，不修改源文件。处理后播放、测量、导出及会话读取统一的新坐标；场景撤销按对象批次交换原始记录。大索引轨迹后台处理，支持进度、取消、版本核对与共享文件撤销，移除完整记录 32 MiB 和一亿采样限制；内嵌原始撤销数据仍受 32 MiB 合计预算约束。大 XTC 结果通过关联会话 1.26 和无损坐标附属文件恢复。多对象独立处理自己的帧范围和晶胞。 [平均算法](../../../crates/axmol-app/src/smooth.rs) · [桌面命令与撤销](../../../crates/axmol-app/src/trajectory_smooth.rs) · [用法与参数](../../user-guide/desktop-commands.md#轨迹播放与-smooth)
+`smooth selection, passes, window, first, last, ends, cutoff=..., pbc=...` 显式执行 PyMOL 式坐标窗口平均，默认值为 all/1/5/1/0/0/-1/1，不设置勾选控件。实现覆盖端点加权、循环、重复平均、跳跃 cutoff 和正交／三斜 PBC；缺失坐标保持缺失，逐帧元数据和原子身份保留。小记录使用内嵌副本，大索引轨迹使用有界帧缓存与无损磁盘轮次，不修改源文件。处理后播放、测量、导出及会话读取统一的新坐标；场景撤销按对象批次交换原始记录。大索引轨迹后台处理，支持进度、取消、版本核对与共享文件撤销，移除完整记录 32 MiB 和一亿采样限制；内嵌原始撤销数据仍受 32 MiB 合计预算约束。大 XTC 结果通过关联会话 1.26 和无损坐标附属文件恢复。多对象独立处理自己的帧范围和晶胞。 [平均算法](../../../crates/axmol-app/src/smooth.rs) · [桌面命令与撤销](../../../crates/axmol-app/src/bin/axmol-desktop-app/tasks/trajectory_smooth.rs) · [用法与参数](../../user-guide/desktop-commands.md#轨迹播放与-smooth)
 
 轨迹帧沿用结构导出的格式约束。普通会话内嵌全部帧，JSON 载荷上限为 128 MiB。1.3 支持用相对路径链接大型 XTC，保存拓扑、首帧、活动帧 ID 和源文件 SHA-256，重开后按需读取并恢复模拟步号。 [会话规格](session-format.md)
 
@@ -232,7 +232,7 @@ Python 或第三方工具可以用于生成固定回归样本和比较解析输�
 
 #### 第 9 项与 11i 项补充：结构写出与会话保存
 
-桌面能在已加载文件内切换 record 和 frame。`export_structure` 将当前记录、帧索引和可选原子掩码传给 `axmol-io`。`save` 与 `png` 导出 PNG。`save_session` 和 `open_session` 支持自包含的 `.axmol` 1.0 至 1.2 会话及链接 XTC 的 1.3 会话。 [结构命令](../../../crates/axmol-app/src/export_structure.rs) · [会话规格](session-format.md)
+桌面能在已加载文件内切换 record 和 frame。`export_structure` 将当前记录、帧索引和可选原子掩码传给 `axmol-io`。`save` 与 `png` 导出 PNG。`save_session` 和 `open_session` 支持自包含的 `.axmol` 1.0 至 1.2 会话及链接 XTC 的 1.3 会话。 [结构命令](../../../crates/axmol-app/src/bin/axmol-desktop-app/tasks/export_structure.rs) · [会话规格](session-format.md)
 
 | 子项 | 保存范围 | 验收 |
 | --- | --- | --- |

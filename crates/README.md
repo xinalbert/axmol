@@ -1,64 +1,26 @@
 # 源码布局
 
-Rust 源码位于本目录，共用根 virtual workspace 和 `Cargo.lock`。`axmol-app` 同时生成 `axmol_app` 库和 `axmol-desktop-app` 可执行文件。纯领域构建使用 `--no-default-features`，可用 `axmol_app::commands::Session` 执行无窗口命令。选择语法与静态求值位于 `axmol_app::select`。桌面和 `axmol-python` 均启用 `offscreen`，共享分子绘制和 PNG 导出。
+四个 Rust crate 共用仓库根目录的 virtual workspace 和 `Cargo.lock`。
 
-```text
-axmol/
-  Cargo.toml                    # 根 virtual workspace，成员指向 crates/
-  Cargo.lock                    # 应用依赖锁
-  crates/
-    axmol-core/                  # 已实现：身份、拓扑、坐标帧
-      Cargo.toml
-      src/lib.rs
-    axmol-io/                    # 结构和轨迹的导入、归一化及诊断
-      Cargo.toml
-      src/lib.rs
-      src/file.rs                # 路径分派、gzip 解压与文件错误
-      src/export.rs              # PDB、mmCIF、MOL2、SDF/MOL 写出、帧和记录选择、gzip
-      src/ligand/                # MDL 和 Tripos 适配器
-      src/gro.rs                 # GRO 单快照
-      src/xtc.rs                 # XTC 帧解码与显式结构绑定
-      src/trr.rs                 # TRR 单、双精度坐标帧解码
-      src/trajectory/dcd.rs      # DCD 文件头、记录校验和固定原子恢复
-      src/trajectory/mdcrd.rs    # AMBER ASCII 定宽布局、磁盘帧偏移和晶胞
-      src/trajectory/netcdf.rs   # AMBER 约定、时间与晶胞读帧
-      src/trajectory/netcdf/classic.rs  # 经典 NetCDF 文件头和记录布局
-      src/trajectory/indexed.rs  # 轨迹磁盘索引和解码缓存
-      src/gromacs.rs             # GRO、XTC 和 TRR 共用的单位与晶胞转换
-      src/secondary_structure.rs # PDB/mmCIF 注释映射到残基身份
-    axmol-app/                   # 应用领域库与桌面程序
-      Cargo.toml
-      src/lib.rs                # Document、对象/实例、空间与命名选择
-      src/commands.rs           # 无窗口会话、类型化命令与共用导入
-      src/commands/view.rs      # 选区取景、投影和 PNG 命令
-      src/select.rs             # 选择 AST、parser、AtomSet 与静态 topology evaluator
-      src/main.rs               # egui 宿主、视口控件和命令
-      src/playback.rs           # 轨迹播放和有界后台预读
-      src/export_structure.rs   # 活动记录、帧和选区的结构导出
-      src/representation.rs     # 蛋白主链分段、曲线和截面数据
-      src/render_data.rs        # 球棒、线段与主链绘制数据
-      src/gpu.rs                # wgpu 离屏颜色、深度和整数拾取附件
-      src/gpu/offscreen.rs      # 无窗口设备、像素读回与 PNG 编码
-      src/gpu/viewport.wgsl     # 实例化球棒、线段和主链挤出
-      src/viewport.rs           # egui 纹理合成、视口像素映射和拾取调度
-      src/raster.rs             # CPU 光栅参考与回退
-      src/capture.rs            # 已合成画面的整窗保存与视口裁剪
-      assets/                   # 内置演示分子与自检输入
-      mechanics.json            # 自检编译时读取的参数表
-      tools/                    # 截图和验证工具
-    axmol-python/                # PyO3 绑定，依赖无桌面 feature 的应用库
-      Cargo.toml
-      src/lib.rs
-  pyproject.toml                # maturin 构建和包元数据
-  python/
-    axmol/                      # Python 包入口、类型声明
-    tests/                      # 安装 wheel 后的端到端回归
-  docs/
-  .agents/skills/
-```
+| Crate | 职责 | 主要入口 |
+| --- | --- | --- |
+| [axmol-core](axmol-core/src/lib.rs) | 稳定身份、分子拓扑、坐标帧和晶胞 | `identity.rs`、`topology.rs`、`frame.rs`、`unit_cell.rs` |
+| [axmol-io](axmol-io/src/lib.rs) | 格式适配、归一化结构、诊断和读写 | `file.rs` 路由文件，`export/` 写出结构，`gromacs/` 读取 GRO、TOP／ITP 和 TPR，`ligand/` 读取小分子及分子图。`trajectory/` 包含 XTC、TRR、DCD、AMBER 轨迹、磁盘索引和帧投影。 |
+| [axmol-app](axmol-app/src/lib.rs) | 应用库和桌面程序 | 库侧由 `document.rs`、`select.rs` 和 `commands/` 提供场景与命令，`representation/`、`surface/`、`render_data.rs`、`gpu/` 和 `raster/` 提供共享绘制代码。 |
+| [axmol-python](axmol-python/src/lib.rs) | PyO3 原生扩展 | `lib.rs` 注册 `axmol._native`，`session.rs` 管理会话入口，`commands.rs` 桥接应用命令，`reports.rs` 和 `error.rs` 转换返回值与异常。 |
 
-每个 crate 的集成测试放在其 `tests/`，示例放在其 `examples/`，均位于仓库 `crates/` 内。小 fixture 放在所属 crate 的 `tests/fixtures/`；多个 crate 确实共享时可放 `crates/test-data/`，它不是 workspace 成员。测试数据记录来源和预期值，大轨迹及生成结果不作为普通 fixture 入库。
+桌面源码位于 [axmol-desktop-app](axmol-app/src/bin/axmol-desktop-app/main.rs)，使用同一包的应用库。
 
-根 Cargo.toml 不定义可执行 package，不通过自定义 `[lib] path` 绕开各 crate 的常规 `src/lib.rs`。只创建当前功能需要的成员，不提前生成无功能空壳。
+| 桌面模块 | 职责 |
+| --- | --- |
+| `main.rs`、`startup.rs`、`app.rs`、`window.rs` | 应用状态、启动参数、共用应用操作和 eframe 生命周期 |
+| `commands/` | 类型化命令、控制台解析和分派、命令帮助与设置 |
+| `interaction/` | 鼠标模式、选择、测量、标签和原子拖动 |
+| `panels/` | 面板、原生与 egui 菜单、表示控件和颜色输入 |
+| `tasks/` | 导入、导出、DSSP、播放和轨迹平滑任务 |
+| `view/` | 视口输入与合成、拾取、截图、分子图、体数据和视频 |
+| `workspace/`、`session/` | 对象树、桌面场景、撤销历史和会话持久化 |
 
-模块职责与依赖以 [架构设计](../docs/benchmark-grounded-method-research/rust-molecular-viewer/architecture.md) 为准。增加 crate、移动源码或建立可运行入口时同步根 README 和项目地图。
+`axmol-app` 默认启用 `desktop`。通过 `--no-default-features` 可构建 `axmol` 命令行和 `axmol_app::commands::Session`。桌面和 Python 均使用 `offscreen` feature 提供的 wgpu 绘制及 PNG 导出。
+
+Rust 和 WGSL 位于所属 crate 的 `src/`。集成测试、测试数据和示例分别在 `tests/`、`tests/fixtures/` 和 `examples/`。桌面运行时演示数据在 `axmol-app/assets/`。架构边界和导航规则见 [架构设计](../docs/benchmark-grounded-method-research/rust-molecular-viewer/architecture.md)及[项目地图](../docs/project-implementation-tracker/project-map.md)。

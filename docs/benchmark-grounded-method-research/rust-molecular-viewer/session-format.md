@@ -2,7 +2,7 @@
 
 ## 保存范围
 
-`.axmol` 用于重新打开工作现场。各来源保存独立 record、各 record 的全部已导入帧、活动 record 和活动帧。相机、表示、逐原子颜色与显隐、选区和测量随视图保存。普通保存内嵌分子数据，1.3 起可链接外部 XTC。1.6 保存多来源和带编辑的对象树，1.9 保存跨对象测量。PDB、MOL2 等结构导出沿用独立的 writer。撤销历史留在当前运行中。 [桌面状态与切帧入口](../../../crates/axmol-app/src/main.rs) · [结构导出与会话总计划](implementation-plan.md#structure-and-session-save)
+`.axmol` 用于重新打开工作现场。各来源保存独立 record、各 record 的全部已导入帧、活动 record 和活动帧。相机、表示、逐原子颜色与显隐、选区和测量随视图保存。普通保存内嵌分子数据，1.3 起可链接外部 XTC。1.6 保存多来源和带编辑的对象树，1.9 保存跨对象测量。PDB、MOL2 等结构导出沿用独立的 writer。撤销历史留在当前运行中。 [桌面状态与切帧入口](../../../crates/axmol-app/src/bin/axmol-desktop-app/app.rs) · [结构导出与会话总计划](implementation-plan.md#structure-and-session-save)
 
 | 存储组 | 首版数据及约束 |
 | --- | --- |

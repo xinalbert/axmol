@@ -307,13 +307,13 @@ APBS 手册用于确认规则网格记录、Z 最快的标量顺序和 APBS 电�
 
 2026-12-05 核对 GROMACS 2026.4 的 XTC 帧字段、nm 到 Å 的换算，以及 magic `1995` 的短帧和压缩帧编码。压缩参考范围包括混合基数绝对坐标、独立分量位宽、差分序列及顺序恢复。 [格式手册](https://manual.gromacs.org/2026.4/reference-manual/file-formats.html#xtc) · [GROMACS v2026.4 XDR 源码](https://raw.githubusercontent.com/gromacs/gromacs/v2026.4/src/gromacs/fileio/libxdrf.cpp)
 
-`water-trajectory.xtc` 由 MDTraj 1.11.1.post1 的 `XTCTrajectoryFile` 写出并独立回读。合成轨迹有四个三原子水分子，第一帧坐标来自 `water-topology.gro`，第二帧只将第 2 个原子的 x 坐标改为 0.2 nm，第三帧只将第 12 个原子的 x 坐标改为 25 000 nm。步号为 10、20、30，时间为 0、2.5、5 ps。第一帧为正交盒，第二帧为三斜盒，第三帧盒向量为零。MDTraj 写入和回读的坐标容差为 0.00051 nm。AXMol 的固定样本回归逐原子核对坐标和顺序，并独立核对盒长度、角度、时间和步号。 [MDTraj 版本](https://pypi.org/project/mdtraj/1.11.1.post1/) · [测试数据](../../../crates/axmol-io/tests/fixtures/water-topology.gro) · [XTC 回归](../../../crates/axmol-io/src/xtc/tests.rs)
+`water-trajectory.xtc` 由 MDTraj 1.11.1.post1 的 `XTCTrajectoryFile` 写出并独立回读。合成轨迹有四个三原子水分子，第一帧坐标来自 `water-topology.gro`，第二帧只将第 2 个原子的 x 坐标改为 0.2 nm，第三帧只将第 12 个原子的 x 坐标改为 25 000 nm。步号为 10、20、30，时间为 0、2.5、5 ps。第一帧为正交盒，第二帧为三斜盒，第三帧盒向量为零。MDTraj 写入和回读的坐标容差为 0.00051 nm。AXMol 的固定样本回归逐原子核对坐标和顺序，并独立核对盒长度、角度、时间和步号。 [MDTraj 版本](https://pypi.org/project/mdtraj/1.11.1.post1/) · [测试数据](../../../crates/axmol-io/tests/fixtures/water-topology.gro) · [XTC 回归](../../../crates/axmol-io/src/trajectory/xtc/tests.rs)
 
 ## TRR 坐标帧与互操作样本
 
 2026-12-05 核对 GROMACS 2026.4 的 TRR 帧头、XDR 字符串长度、实数精度推断和载荷顺序。AXMol 逐帧识别单、双精度，校验各块声明尺寸和文件边界，并将坐标和盒长度从 nm 换算为 Å。测试覆盖按帧精度切换、跳过无坐标帧及损坏块定位。 [格式手册](https://manual.gromacs.org/2026.4/reference-manual/file-formats.html#trr) · [TRR 源码](https://github.com/gromacs/gromacs/blob/v2026.4/src/gromacs/fileio/trrio.cpp#L48-L188) · [XDR 字符串实现](https://github.com/gromacs/gromacs/blob/v2026.4/src/gromacs/fileio/gmxfio_xdr.cpp#L368-L408)
 
-`water-trajectory.trr` 由 MDTraj 1.11.1.post1 的 `TRRTrajectoryFile` 写出并回读。使用 `water-topology.gro` 的 12 个原子，三帧依次把第 2 个原子的 x 设为 0.10、0.20、0.32 nm，步号为 10、20、30，时间为 0、2.5、5 ps。第一帧为 2 nm 立方盒，第二帧向量为 (2, 0, 0)、(0.5, 2, 0)、(0.25, 0.5, 2) nm，第三帧为全零盒。结果以 float32 精度完整回读。双精度和附加块使用构造帧覆盖。 [MDTraj 版本](https://pypi.org/project/mdtraj/1.11.1.post1/) · [TRR 样本](../../../crates/axmol-io/tests/fixtures/water-trajectory.trr) · [回归](../../../crates/axmol-io/src/trr/tests.rs)
+`water-trajectory.trr` 由 MDTraj 1.11.1.post1 的 `TRRTrajectoryFile` 写出并回读。使用 `water-topology.gro` 的 12 个原子，三帧依次把第 2 个原子的 x 设为 0.10、0.20、0.32 nm，步号为 10、20、30，时间为 0、2.5、5 ps。第一帧为 2 nm 立方盒，第二帧向量为 (2, 0, 0)、(0.5, 2, 0)、(0.25, 0.5, 2) nm，第三帧为全零盒。结果以 float32 精度完整回读。双精度和附加块使用构造帧覆盖。 [MDTraj 版本](https://pypi.org/project/mdtraj/1.11.1.post1/) · [TRR 样本](../../../crates/axmol-io/tests/fixtures/water-trajectory.trr) · [回归](../../../crates/axmol-io/src/trajectory/trr/tests.rs)
 
 ## DCD 坐标帧与互操作样本
 
@@ -374,7 +374,7 @@ AXMol 的固定投影以删除前的零基原子槽为输入，按原顺序裁�
 
 2026-12-07 核查用户指定的 PyMOL 源码树，HEAD `580fce6523f51860661a26d502c1883d53c20535`（3.2.0a）；涉及文件无本地改动。`editing.py:274` 给出 selection/all、passes/1、window/5、first/1、last/0、ends/0、quiet/1、cutoff/-1、pbc/1。`Executive.cpp:6194` 使用上一轮坐标计算窗口平均并写回；偶数 window 使用前后各 window/2 的奇数采样数。ends=0 保留首尾，1 加权端点，2 保留半窗口，3 循环；cutoff 在跳跃两侧延续位置。缺失样本跳过。`ObjectMolecule3.cpp:83–252` 按成键分子中心展开周期边界，处理后按首个有效状态的平均中心包回。 [入口](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pymol/editing.py#L274) · [平均实现](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer3/Executive.cpp#L6194) · [PBC](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer2/ObjectMolecule3.cpp#L83)
 
-实际对照使用本机 PyMOL 3.1.0 Open-Source（构建日期 2026-03-25）。51 组普通坐标覆盖 passes=1/2、window=3/4/5、ends=0/1/2/3、cutoff=-1/2 和正逆帧区间；16 组含 PBC 的三原子七帧用例覆盖正交／三斜晶胞、整组选区／部分选区和全部端点模式。将实际 `cmd.smooth` 输出作为[仓库数值样本](../../../crates/axmol-app/src/smooth/pymol-3.1-golden.txt)，测试容差分别为 1e-5 Å 和 2e-5 Å。AXMol 使用 f64 运算。多对象按各自范围和晶胞处理，区别于参考源码只对首个对象执行 PBC；不声称覆盖任意晶体对称操作、状态矩阵、任意缺帧布局或无限大轨迹。 [回归](../../../crates/axmol-app/src/smooth/tests.rs)
+实际对照使用本机 PyMOL 3.1.0 Open-Source（构建日期 2026-03-25）。51 组普通坐标覆盖 passes=1/2、window=3/4/5、ends=0/1/2/3、cutoff=-1/2 和正逆帧区间；16 组含 PBC 的三原子七帧用例覆盖正交／三斜晶胞、整组选区／部分选区和全部端点模式。将实际 `cmd.smooth` 输出作为[仓库数值样本](../../../crates/axmol-app/tests/fixtures/smooth/pymol-3.1-golden.txt)，测试容差分别为 1e-5 Å 和 2e-5 Å。AXMol 使用 f64 运算。多对象按各自范围和晶胞处理，区别于参考源码只对首个对象执行 PBC；不声称覆盖任意晶体对称操作、状态矩阵、任意缺帧布局或无限大轨迹。 [回归](../../../crates/axmol-app/src/smooth/tests.rs)
 
 <a id="auto-secondary-structure"></a>
 
@@ -382,7 +382,7 @@ AXMol 的固定投影以删除前的零基原子槽为输入，按原顺序裁�
 
 2026-12-07 只读核查 PyMOL `580fce6523f51860661a26d502c1883d53c20535`（3.2.0a），所涉源码无本地改动。`auto_dss` 默认启用；对象加入时，对只有一个坐标状态的分子调用保留既有注释的自动赋值。`dss` 结合主链几何、氢键、连续螺旋和 β 配对规则。氢键候选通过空间索引枚举局部邻域，再计算 φ/ψ 和相邻残基模式；这说明它可以直接从坐标快速赋值，无需下载预测模型。缺少完整 N、Cα、C、O 的残基跳过。其帮助明确说明结果与标准 DSSP 可能不同，不把两者当作同一算法。 [默认设置](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer1/SettingInfo.h#L412) · [加载触发](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer3/Executive.cpp#L14880) · [dss 帮助](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pymol/editing.py#L1772) · [赋值与邻域搜索](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer3/Selector.cpp#L1597)
 
-AXMol 已有内置 Rust DSSP：以双精度 Å 坐标和虚拟酰胺 H 计算主链氢键能，使用 −0.5 kcal/mol 阈值和 9 Å Cα 空间网格筛选，再识别螺旋、β 桥、β 链、turn、bend 和 PPII。既有 1CRN、1UBQ、1TTA、1FHA 的 546 个逐残基原码及 104 个 β 配对对照固定为 DSSP 4.6.1，本轮复跑通过。保留此算法，修复自动调度只处理活动对象、焦点变化丢弃有效结果的问题；所有可见对象按各自当前帧计算，活动对象优先，非活动隐藏对象延后。最多一个在途任务，每个来源只缓存最近一次结果；换帧、坐标修改、记录替换和删除按对象身份与不可变坐标快照拒收旧结果。会话重开重新派生，脚本及 PNG 等待所需对象完成。 [DSSP 4.6.1 算法来源](https://github.com/PDB-REDO/dssp/blob/v4.6.1/libdssp/src/dssp.cpp) · [已有科学对照](../../../crates/axmol-app/tests/fixtures/dssp/README.md) · [调度回归](../../../crates/axmol-app/src/dssp_job/tests.rs)
+AXMol 已有内置 Rust DSSP：以双精度 Å 坐标和虚拟酰胺 H 计算主链氢键能，使用 −0.5 kcal/mol 阈值和 9 Å Cα 空间网格筛选，再识别螺旋、β 桥、β 链、turn、bend 和 PPII。既有 1CRN、1UBQ、1TTA、1FHA 的 546 个逐残基原码及 104 个 β 配对对照固定为 DSSP 4.6.1，本轮复跑通过。保留此算法，修复自动调度只处理活动对象、焦点变化丢弃有效结果的问题；所有可见对象按各自当前帧计算，活动对象优先，非活动隐藏对象延后。最多一个在途任务，每个来源只缓存最近一次结果；换帧、坐标修改、记录替换和删除按对象身份与不可变坐标快照拒收旧结果。会话重开重新派生，脚本及 PNG 等待所需对象完成。 [DSSP 4.6.1 算法来源](https://github.com/PDB-REDO/dssp/blob/v4.6.1/libdssp/src/dssp.cpp) · [已有科学对照](../../../crates/axmol-app/tests/fixtures/dssp/README.md) · [调度回归](../../../crates/axmol-app/src/bin/axmol-desktop-app/tasks/dssp_job/tests.rs)
 
 计算耗时实测使用 Apple M4、macOS 15.7.7 arm64、Rust 1.99.0、Cargo Release 的 app `opt-level=2`。从仓库 PDB 样本删去 HELIX/SHEET，导入后先热身 3 次，再测量 21 次纯赋值调用；不含文件读取、线程调度、几何生成和出图时间。
 
