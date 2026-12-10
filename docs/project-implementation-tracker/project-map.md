@@ -35,6 +35,7 @@
 | `crates/axmol-core/src/unit_cell.rs` | 晶胞校验和最小镜像 | 晶胞参数、周期距离 | 算法接受 Å 位移并返回 Å 距离，搜索超限返回失败 |
 | `crates/axmol-io/src/lib.rs` | 格式适配器入口 | `ImportResult`、diagnostic、格式分派 | 结构读取、写出和体数据导入 |
 | `crates/axmol-io/src/file.rs` | 文件入口 | `import_file`、`detect_text_format` | 后缀、gzip、解压预算和格式冲突 |
+| `crates/axmol-io/src/model_frame.rs` | PDB 与 mmCIF 的模型帧装配 | 身份集合比较、重复身份行号、按拓扑槽位装配 | 按身份对齐坐标、occupancy、B-factor 和晶胞，格式诊断由各适配器生成 |
 | `crates/axmol-io/src/molecular_graph.rs` | SMILES 和 InChI 分子图读取 | `GraphFormat`、`MolecularGraphRecord`、`import_graph_file_cancellable` | 分子图和二维绘图位置、gzip、行号诊断 |
 | `crates/axmol-io/src/ligand/cml.rs` | CML 分子记录读取 | `import_cml_text`、元素式和紧凑属性数组 | 源原子 ID、笛卡尔坐标、显式键和行号诊断 |
 | `crates/axmol-io/src/ligand/maestro.rs` | Maestro 完整 CT 读取 | `import_maestro_text`、`f_m_ct`、原子表和键表 | 多记录、源行号、链和残基身份、可选电荷和行号诊断 |
@@ -81,7 +82,7 @@
 | `crates/axmol-app/src/color_input.rs` | 公共颜色编辑组件 | HEX、0–255 RGB、图形取色器、命名色卡及背景存储转换 | C 菜单、背景、表面及标签三类颜色共用；草稿应用时提交命令 |
 | `crates/axmol-app/src/object_panel/colors.rs` | C 菜单的自定义颜色窗口 | 对象、组、全部、当前与命名选区的范围绑定 | 复用公共组件及类型化着色；保留当前点选 |
 | `crates/axmol-app/src/selection_ui.rs` | 桌面当前选区 | 按稳定身份点选、跨对象 `sele` 表达式、计数与高亮 | 每个来源独立保存当前记录的选中原子，右栏与控制台共用命令 |
-| `crates/axmol-app/src/selection_ui.rs`、`saved_selection.rs`、`session/selections.rs` | 桌面场景选择与原子标签 | 表达式和点选共用命名快照，按来源与记录恢复 | Document 空间求值、1.22 与 1.23 会话、拓扑编辑后的身份映射 |
+| `crates/axmol-app/src/selection_ui.rs`、`saved_selection.rs`、`session/selections.rs` | 桌面场景选择与原子标签 | 控制台、对象树和 `ax` 共用命名成员，按来源与记录恢复 | 拓扑谓词、Document 空间求值、会话与拓扑编辑后的身份映射 |
 | `crates/axmol-app/src/labels.rs`、`labels/command.rs`、`labels/expression.rs` | 视口标签 | `label`、对象名称、残基、链和原子表达式 | 复用对象树与选区设置，自定义文本在命令执行时取值 |
 | `crates/axmol-app/src/graph_view.rs` | 二维分子图和三维视口切换 | `open_smiles`、`open_inchi`、`graph`、PNG 导出 | 使用后台导入结果绘图，保留来源和当前记录 |
 | `crates/axmol-app/src/sequence_panel.rs`、`sequence_panel/fasta.rs` | 视口上方可调高度的序列面板 | 结构链、残基编号、鼠标选区、FASTA 参考记录、`sequence` 命令 | 按稳定残基身份更新共用选区，FASTA 支持切换记录和折行 |
@@ -147,8 +148,8 @@
 ## 刷新规则
 
 - 刷新触发：源码入口、crate 路径、skill 路由或文档位置发生变化。
-- 最近依据：2026-12-08 增加 Surface 连续着色的应用及渲染入口。 [当前进度](current.md)
+- 最近依据：2026-12-10 共享 PDB／mmCIF 模型帧装配，桌面命名选区接入 `ax`。 [当前进度](current.md)
 
 ## 最后更新时间
 
-- 2026-12-08
+- 2026-12-10

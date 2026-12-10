@@ -8,16 +8,16 @@
 
 ## 当前会话的实施范围
 
-- 目标 ID：20261210-surface-separate
-- 目标：提供一次开启指定对象独立 Surface 的命令。
-- 交付物：对象和组目标解析、统一撤销、命令帮助和 Metal 边界回归。
+- 目标 ID：20261210-shared-implementation
+- 目标：统一桌面与脚本选择，复用 PDB／mmCIF 帧装配和 DSSP 后台任务基础设施。
+- 交付物：共享拓扑谓词、桌面统一命名选区、共享模型帧归一化和 `Job<T>` 接入。
 - 本会话状态：实施和验证完成。
 
 ## 上一会话的实施范围
 
-- 目标 ID：20261210-selection-surface
-- 目标：让命名选区的独立 Surface 显示在选区子行中，关联源原子的当前帧。
-- 交付物：控制台与对象树显隐、按选区建网、源原子拾取、撤销和会话恢复。
+- 目标 ID：20261210-surface-separate
+- 目标：提供一次开启指定对象独立 Surface 的命令。
+- 交付物：对象和组目标解析、统一撤销、命令帮助和 Metal 边界回归。
 - 本会话状态：实施和验证完成。
 
 ## 项目边界
@@ -38,6 +38,7 @@
 
 | Step | Status | Deliverable | Verification | Notes |
 | --- | --- | --- | --- | --- |
+| SHARED-IMPLEMENTATION | completed | 共享选择谓词和命名选区、模型帧装配、DSSP 后台任务 | 434 项工作区、88 项无桌面、32 项离屏测试通过，格式检查通过 | 严格 Clippy 排除仓库已有告警类别后通过，零匹配 `ax select` 仅在运行期间保留 |
 | SURFACE-SEPARATE-COMMAND | completed | 一次开启指定对象的独立表面 | 419 项应用与导入、38 项 Metal 离屏测试通过 | 支持对象列表、组及全场景，沿用对象级 Surface 和会话 |
 | SELECTION-SURFACE | completed | 命名选区独立建网、树行显隐和离屏出图 | 418 项应用与导入、88 项无桌面、38 项 Metal 离屏测试通过 | 按源对象分别建网，沿用当前帧坐标和表面计算参数。[桌面命令](../user-guide/desktop-commands.md#多对象表面和测量) |
 | SURFACE-INCREMENTAL | completed | 新网格通过 GPU 校验后替换旧表面，固定网格内复用未变场块和三角面 | 416 项应用与导入、88 项无桌面、36 项 Metal 离屏测试通过。四种网格与完整重算一致，SES 口袋开闭、表面拾取和取消通过 | SES 保留全局探针连通检查。实际大轨迹更新耗时待测。[表面增量更新](../benchmark-grounded-method-research/rust-molecular-viewer/gpu-representation-plan.md#首次显示和轨迹中的表面更新) |
@@ -395,4 +396,4 @@
 
 ## 最后更新时间
 
-- 2026-12-08 17:24 +0800
+- 2026-12-10 13:46 +0800
