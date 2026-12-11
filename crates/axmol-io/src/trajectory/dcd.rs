@@ -1,6 +1,6 @@
 //! Bounded reader for 32-bit record markers and three-axis DCD coordinates.
 
-use std::io::{self, BufReader, Read, Seek};
+use std::io::{self, BufReader, Read, Seek, Write};
 
 use axmol_core::{AtomMask, CoordinateFrame, FrameProperties, Topology, UnitCell};
 
@@ -8,6 +8,72 @@ use super::{FrameLayout, invalid};
 
 const HEADER_BYTES: i32 = 84;
 const CELL_BYTES: i32 = 48;
+
+pub(super) fn write_header(
+    writer: &mut dyn Write,
+    atoms: usize,
+    frames: usize,
+    start: i32,
+    stride: i32,
+) -> io::Result<()> {
+    let mut control = [0_i32; 20];
+    control[0] = i32::try_from(frames).map_err(io::Error::other)?;
+    control[1] = start;
+    control[2] = stride;
+    control[9] = 1.0_f32.to_bits().cast_signed();
+    control[10] = 1; // Write the cell record for every frame, including empty cells.
+    control[19] = 24; // CHARMM-style unit-cell records.
+    writer.write_all(&HEADER_BYTES.to_le_bytes())?;
+    writer.write_all(b"CORD")?;
+    for word in control {
+        writer.write_all(&word.to_le_bytes())?;
+    }
+    writer.write_all(&HEADER_BYTES.to_le_bytes())?;
+    writer.write_all(&84_i32.to_le_bytes())?;
+    writer.write_all(&1_i32.to_le_bytes())?;
+    let mut title = [b' '; 80];
+    title[..5].copy_from_slice(b"AXMol");
+    writer.write_all(&title)?;
+    writer.write_all(&84_i32.to_le_bytes())?;
+    writer.write_all(&4_i32.to_le_bytes())?;
+    writer.write_all(
+        &i32::try_from(atoms)
+            .map_err(io::Error::other)?
+            .to_le_bytes(),
+    )?;
+    writer.write_all(&4_i32.to_le_bytes())
+}
+
+pub(super) fn write_frame(
+    writer: &mut dyn Write,
+    frame: &CoordinateFrame,
+    atoms: usize,
+) -> io::Result<()> {
+    let values = frame.unit_cell().map_or([0.0; 6], |cell| {
+        let [a, b, c] = cell.lengths_angstrom();
+        let [alpha, beta, gamma] = cell.angles_degrees().map(|angle| angle.to_radians().cos());
+        [a, gamma, b, beta, alpha, c]
+    });
+    writer.write_all(&CELL_BYTES.to_le_bytes())?;
+    for value in values {
+        writer.write_all(&value.to_le_bytes())?;
+    }
+    writer.write_all(&CELL_BYTES.to_le_bytes())?;
+    let marker = axis_bytes(atoms)?.to_le_bytes();
+    for axis in 0..3 {
+        writer.write_all(&marker)?;
+        for (_, position) in frame.present_positions() {
+            #[allow(clippy::cast_possible_truncation)]
+            let value = position[axis] as f32;
+            if !value.is_finite() {
+                return Err(invalid("DCD coordinate exceeds float32 range"));
+            }
+            writer.write_all(&value.to_le_bytes())?;
+        }
+        writer.write_all(&marker)?;
+    }
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests;

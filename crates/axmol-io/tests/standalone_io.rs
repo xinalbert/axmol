@@ -5,9 +5,10 @@ use axmol_core::{
     FrameProperties, ResidueNumber, ResidueSpec, TopologyBuilder,
 };
 use axmol_io::{
-    FastaRecord, GraphFormat, ImportFormat, export_fasta_file, export_graph_file,
-    export_structure_file, export_topology_frames, import_fasta_file, import_file,
-    import_graph_file_cancellable, import_smiles_text, import_text, observed_chain_sequences,
+    ExportFrames, FastaRecord, GraphFormat, ImportFormat, TrajectoryFormat, export_fasta_file,
+    export_graph_file, export_structure_file, export_topology_frames, export_trajectory,
+    import_fasta_file, import_file, import_graph_file_cancellable, import_smiles_text, import_text,
+    observed_chain_sequences,
 };
 
 fn fixture(name: &str) -> PathBuf {
@@ -363,5 +364,64 @@ fn pdbqt_and_pqr_exports_keep_atom_annotations() {
             structure.topology().bonds().len(),
             expected.topology().bonds().len()
         );
+    }
+}
+
+#[test]
+fn native_trajectory_writers_round_trip_indexed_frames() {
+    let dir = tempfile::tempdir().unwrap();
+    let topology_path = fixture("water-topology.gro");
+    let mut input = import_file(&topology_path).unwrap();
+    let source_path = fixture("water-trajectory.trr");
+    input
+        .attach_indexed_trajectory(0, &source_path, TrajectoryFormat::Trr)
+        .unwrap();
+    let expected = &input.structures()[0];
+    for (extension, format) in [
+        ("trr", TrajectoryFormat::Trr),
+        ("dcd", TrajectoryFormat::Dcd),
+    ] {
+        let path = dir.path().join(format!("water.{extension}"));
+        assert_eq!(
+            export_trajectory(expected, ExportFrames::All, &path).unwrap(),
+            expected.frame_count()
+        );
+        let mut output = import_file(&topology_path).unwrap();
+        output.attach_indexed_trajectory(0, &path, format).unwrap();
+        let actual = &output.structures()[0];
+        assert_eq!(actual.frame_count(), expected.frame_count());
+        assert_eq!(
+            actual.trajectory_source().unwrap().steps(),
+            expected.trajectory_source().unwrap().steps()
+        );
+        for index in 0..actual.frame_count() {
+            let before = expected.load_frame(index).unwrap();
+            let after = actual.load_frame(index).unwrap();
+            for ((_, left), (_, right)) in before.present_positions().zip(after.present_positions())
+            {
+                assert!(left.iter().zip(right).all(|(l, r)| (l - r).abs() < 1e-5));
+            }
+            match (before.unit_cell(), after.unit_cell()) {
+                (Some(left), Some(right)) => {
+                    assert!(
+                        left.lengths_angstrom()
+                            .iter()
+                            .zip(right.lengths_angstrom())
+                            .all(|(l, r)| (l - r).abs() < 1e-5)
+                    );
+                    assert!(
+                        left.angles_degrees()
+                            .iter()
+                            .zip(right.angles_degrees())
+                            .all(|(l, r)| (l - r).abs() < 1e-5)
+                    );
+                }
+                (None, None) => {}
+                _ => panic!("unit-cell presence changed"),
+            }
+            if format == TrajectoryFormat::Trr {
+                assert_eq!(before.time_ps(), after.time_ps());
+            }
+        }
     }
 }

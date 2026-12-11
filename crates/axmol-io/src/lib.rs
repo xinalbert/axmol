@@ -82,7 +82,7 @@ pub use structure_edit::{BondEdit, EditedRecord, NewAtom, RecordEdit};
 pub use trajectory::XTC_DECODED_BYTE_LIMIT;
 pub use trajectory::{
     MdcrdBox, PreparedTrajectory, TrajectoryBinding, TrajectoryFormat, TrajectoryImportError,
-    TrajectorySource,
+    TrajectorySource, export_trajectory,
 };
 pub use trajectory::{TrajectoryImportError as XtcImportError, TrajectorySource as XtcSource};
 

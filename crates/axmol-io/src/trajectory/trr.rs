@@ -1,6 +1,6 @@
 //! XDR coordinate frames from GROMACS TRR files.
 
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 
 use axmol_core::{AtomMask, CoordinateFrame, FrameProperties, Topology};
 
@@ -9,6 +9,42 @@ use crate::trajectory::FrameLayout;
 
 const TRR_MAGIC: i32 = 1993;
 const VERSION: &[u8; 12] = b"GMX_trn_file";
+
+pub(super) fn write_frame(
+    writer: &mut dyn Write,
+    frame: &CoordinateFrame,
+    atoms: usize,
+    step: i32,
+) -> io::Result<()> {
+    let count = i32::try_from(atoms).map_err(io::Error::other)?;
+    let bytes = count
+        .checked_mul(24)
+        .ok_or_else(|| invalid("TRR coordinate block is too large"))?;
+    for value in [TRR_MAGIC, 13, 12] {
+        writer.write_all(&value.to_be_bytes())?;
+    }
+    writer.write_all(VERSION)?;
+    let cell = frame.unit_cell();
+    let cell_bytes: i32 = if cell.is_some() { 72 } else { 0 };
+    for value in [0, 0, cell_bytes, 0, 0, 0, 0, bytes, 0, 0, count, step, 0] {
+        writer.write_all(&value.to_be_bytes())?;
+    }
+    writer.write_all(&frame.time_ps().unwrap_or(0.0).to_be_bytes())?;
+    writer.write_all(&0.0_f64.to_be_bytes())?;
+    if let Some(cell) = cell {
+        for basis in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] {
+            for value in cell.fractional_to_cartesian(basis) {
+                writer.write_all(&(value / ANGSTROM_PER_NM).to_be_bytes())?;
+            }
+        }
+    }
+    for (_, position) in frame.present_positions() {
+        for value in position {
+            writer.write_all(&(value / ANGSTROM_PER_NM).to_be_bytes())?;
+        }
+    }
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests;
