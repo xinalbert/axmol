@@ -14,6 +14,7 @@ pub(super) mod maestro;
 pub(super) mod mdl;
 pub(super) mod mol2;
 pub(super) mod molecular_graph;
+pub(super) mod repair;
 pub(super) mod xyz;
 
 /// Coordinate dimension supplied by a molecular record.

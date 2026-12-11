@@ -65,6 +65,7 @@ pub use ligand::molecular_graph::{
     GraphAtom as SmilesAtom, GraphBond as SmilesBond, GraphBondOrder as SmilesBondOrder,
     MolecularGraphRecord as SmilesRecord,
 };
+pub use ligand::repair::repair_ligand_sdf;
 pub use ligand::xyz::import_xyz_text;
 pub use ligand::{
     AtomAnnotation, BondAnnotation, CoordinateDimension, LigandImportError, PartialChargeSource,

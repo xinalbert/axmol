@@ -451,6 +451,7 @@ dependencies = [
  "chematic-core",
  "chematic-depict",
  "chematic-inchi",
+ "chematic-smarts",
  "chematic-smiles",
  "flate2",
  "rmp-serde",

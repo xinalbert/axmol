@@ -42,7 +42,7 @@ pub(crate) fn import(format: ImportFormat, text: &str) -> Result<ImportResult> {
     Ok(ImportResult::new(structures, diagnostics))
 }
 
-fn parse_record(
+pub(super) fn parse_record(
     format: ImportFormat,
     lines: &[Line<'_>],
     diagnostics: &mut Vec<ImportDiagnostic>,
