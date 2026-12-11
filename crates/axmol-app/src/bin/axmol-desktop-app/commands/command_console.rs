@@ -842,7 +842,7 @@ mod tests {
             ("existing.pdb", "png PATH"),
             ("existing.cif", "save PATH --width 100 --height 100"),
             ("existing.axmol", "png PATH --width 100 --height 100"),
-            ("existing.xyz", "save PATH"),
+            ("existing.mae", "save PATH"),
         ] {
             let path = directory.path().join(name);
             std::fs::write(&path, "original").unwrap();
@@ -855,6 +855,29 @@ mod tests {
         let path = directory.path().join("dialog.pdb");
         app.save_png_from_ui(&path);
         assert!(!path.exists());
+        assert!(app.viewport_exports.is_empty());
+    }
+
+    #[test]
+    fn save_xyz_round_trips_the_active_frame() {
+        let mut app = AxmolApp::new_empty(None, Vec::new(), None, Arc::default());
+        app.load_text(
+            "1\nprobe\nC 1 2 3\n",
+            axmol_io::ImportFormat::Xyz,
+            "probe.xyz",
+        );
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("structure.xyz.gz");
+        app.run_command(&format!("save \"{}\"", path.display()));
+        let imported = axmol_io::import_file(&path).unwrap();
+        let frame = imported.structures()[0].load_frame(0).unwrap();
+        assert_eq!(
+            frame
+                .present_positions()
+                .map(|(_, point)| point)
+                .collect::<Vec<_>>(),
+            [[1.0, 2.0, 3.0]]
+        );
         assert!(app.viewport_exports.is_empty());
     }
 

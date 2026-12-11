@@ -117,10 +117,10 @@ impl<'a> PdbIdentities<'a> {
     }
 }
 
-struct AtomLabel<'a> {
-    record: &'static str,
+pub(super) struct AtomLabel<'a> {
+    pub(super) record: &'static str,
     name: &'a str,
-    alternate: &'a str,
+    pub(super) alternate: &'a str,
     residue: &'a str,
     chain_key: ChainKey,
     chain: &'a str,
@@ -129,7 +129,7 @@ struct AtomLabel<'a> {
 }
 
 impl<'a> AtomLabel<'a> {
-    fn new(structure: &'a ImportedStructure, row: &ExportAtom<'a>) -> Result<Self> {
+    pub(super) fn new(structure: &'a ImportedStructure, row: &ExportAtom<'a>) -> Result<Self> {
         let invalid_atom = |message: &str| {
             invalid(format!(
                 "{} ({}) {message}",
@@ -198,7 +198,7 @@ impl<'a> AtomLabel<'a> {
         })
     }
 
-    fn residue_columns(&self) -> String {
+    pub(super) fn residue_columns(&self) -> String {
         format!(
             "{:>3} {:1}{:>4}{:1}",
             self.residue, self.chain, self.sequence, self.insertion
@@ -304,7 +304,7 @@ fn write_connections(
     Ok(())
 }
 
-fn write_cell(writer: &mut dyn Write, cell: UnitCell) -> Result<()> {
+pub(super) fn write_cell(writer: &mut dyn Write, cell: UnitCell) -> Result<()> {
     let mut record = String::from("CRYST1");
     for value in cell.lengths_angstrom() {
         record.push_str(&fixed(value, 9, 3, "cell length")?);
@@ -327,7 +327,7 @@ fn write_cell(writer: &mut dyn Write, cell: UnitCell) -> Result<()> {
     Ok(())
 }
 
-fn fixed(value: f64, width: usize, precision: usize, field: &str) -> Result<String> {
+pub(super) fn fixed(value: f64, width: usize, precision: usize, field: &str) -> Result<String> {
     let formatted = format!("{value:>width$.precision$}");
     if !value.is_finite() || formatted.len() > width {
         return Err(invalid(format!("{field} {value} cannot fit PDB columns")));
@@ -335,7 +335,7 @@ fn fixed(value: f64, width: usize, precision: usize, field: &str) -> Result<Stri
     Ok(formatted)
 }
 
-fn optional_number(value: Option<f32>, field: &str) -> Result<String> {
+pub(super) fn optional_number(value: Option<f32>, field: &str) -> Result<String> {
     value.map_or_else(
         || Ok("      ".into()),
         |value| fixed(f64::from(value), 6, 2, field),

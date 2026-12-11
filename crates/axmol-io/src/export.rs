@@ -15,6 +15,9 @@ mod mdl;
 mod mmcif;
 mod mol2;
 mod pdb;
+mod pdbqt;
+mod pqr;
+mod xyz;
 
 #[derive(Debug, Clone, Copy)]
 enum Format {
@@ -23,6 +26,9 @@ enum Format {
     Mol2,
     Mol,
     Sdf,
+    Xyz,
+    Pdbqt,
+    Pqr,
 }
 
 /// Coordinate frames from one topology to include in an export.
@@ -69,7 +75,7 @@ impl From<io::Error> for StructureExportError {
 
 type Result<T> = std::result::Result<T, StructureExportError>;
 
-fn invalid(message: impl Into<String>) -> StructureExportError {
+pub(crate) fn invalid(message: impl Into<String>) -> StructureExportError {
     StructureExportError::Invalid(message.into())
 }
 
@@ -92,16 +98,81 @@ pub fn export_structure_file(
     export_structure_frames(structure, ExportFrames::One(frame_index), selection, path)
 }
 
+/// Writes caller-built topology and matching coordinate frames to PDB, mmCIF,
+/// MOL, SDF or XYZ. Indices are zero-based and positions are in angstroms.
+/// PDB and mmCIF use HETATM by default. Set the per-atom `polymer_atoms`
+/// mask to true for atoms that should use ATOM. MOL and SDF use V3000.
+///
+/// # Errors
+///
+/// Rejects incompatible frames, a mismatched atom mask, missing coordinates,
+/// unrepresentable fields or output failures.
+pub fn export_topology_frames(
+    topology: &Topology,
+    frames: &[CoordinateFrame],
+    polymer_atoms: Option<&[bool]>,
+    path: impl AsRef<Path>,
+) -> Result<usize> {
+    let path = path.as_ref();
+    let (format, _) = output_format(path)?;
+    if matches!(format, Format::Mol2 | Format::Pdbqt | Format::Pqr) {
+        return Err(invalid("output format requires source atom annotations"));
+    }
+    let mut structure = structure_from_frames(topology, frames)?;
+    if polymer_atoms.is_some_and(|mask| mask.len() != topology.atoms().len()) {
+        return Err(invalid(
+            "ATOM record mask differs from the topology atom count",
+        ));
+    }
+    structure.coordinate_records = (0..topology.atoms().len())
+        .map(|index| {
+            if polymer_atoms.is_some_and(|mask| mask[index]) {
+                crate::CoordinateRecord::Atom
+            } else {
+                crate::CoordinateRecord::Hetatm
+            }
+        })
+        .collect();
+    export_structure_frames(&structure, ExportFrames::All, None, path)
+}
+
+pub(crate) fn structure_from_frames(
+    topology: &Topology,
+    frames: &[CoordinateFrame],
+) -> Result<ImportedStructure> {
+    if frames.is_empty()
+        || frames
+            .iter()
+            .any(|frame| !frame.is_compatible_with(topology))
+    {
+        return Err(invalid(
+            "expected at least one frame compatible with the topology",
+        ));
+    }
+    let mut structure = ImportedStructure::new(
+        topology.clone(),
+        frames.to_vec(),
+        crate::ImportProvenance::new(crate::ImportFormat::Xyz, vec![None; frames.len()]),
+    );
+    structure.mdl = Some(crate::ligand::mdl::MdlMetadata {
+        version: crate::ligand::mdl::MdlVersion::V3000,
+        chiral: 0,
+        first_unsupported_line: None,
+    });
+    Ok(structure)
+}
+
 /// Writes frames in original coordinate space and returns the atom count per frame.
 ///
-/// The extension chooses PDB, mmCIF, MOL2, MOL or SDF. A trailing gzip extension compresses
+/// The extension chooses PDB, mmCIF, MOL2, MOL, SDF, XYZ, PQR or PDBQT. PDBQT
+/// requires a source pose and its full atom table. A trailing gzip extension compresses
 /// the result. The optional selection has one flag per topology atom and applies
 /// to every frame.
 ///
 /// # Errors
 ///
 /// Returns an error for unavailable frames, empty or incompatible selections,
-/// changing unit cells, missing selected coordinates, unrepresentable fields,
+/// changing unit cells (except for coordinate-only XYZ), missing selected coordinates, unrepresentable fields,
 /// oversized output, or filesystem failures. Failure preserves the destination.
 pub fn export_structure_frames(
     structure: &ImportedStructure,
@@ -123,12 +194,17 @@ pub fn export_structure_frames(
             "MOL requires one frame; use SDF for multiple frames",
         ));
     }
-    check_cells(structure, format, &frame_indices)?;
+    if !matches!(format, Format::Xyz) {
+        check_cells(structure, format, &frame_indices)?;
+    }
     let ExportRows { atoms, serials } = export_rows(structure.topology(), selection)?;
     write_output(path, gzip, |writer| match format {
         Format::Pdb => pdb::write(writer, structure, &frame_indices, &atoms, serials),
         Format::Mmcif => mmcif::write(writer, structure, &frame_indices, &atoms, &serials),
         Format::Mol2 => mol2::write(writer, structure, &frame_indices, &atoms, &serials),
+        Format::Xyz => xyz::write(writer, structure, frame_indices, &atoms),
+        Format::Pdbqt => pdbqt::write(writer, structure, frame_indices, &atoms),
+        Format::Pqr => pqr::write(writer, structure, frame_indices, &atoms),
         Format::Mol | Format::Sdf => mdl::write(
             writer,
             structure,
@@ -201,9 +277,12 @@ fn output_format(path: &Path) -> Result<(Format, bool)> {
         "mol2" => Format::Mol2,
         "mol" => Format::Mol,
         "sdf" => Format::Sdf,
+        "xyz" => Format::Xyz,
+        "pdbqt" => Format::Pdbqt,
+        "pqr" => Format::Pqr,
         _ => {
             return Err(invalid(
-                "expected .pdb, .ent, .cif, .mmcif, .mol2, .mol or .sdf (optional .gz)",
+                "expected .pdb, .ent, .cif, .mmcif, .mol2, .mol, .sdf, .xyz, .pqr or .pdbqt (optional .gz)",
             ));
         }
     };
@@ -239,10 +318,23 @@ fn export_rows<'a>(topology: &'a Topology, selection: Option<&[bool]>) -> Result
     Ok(ExportRows { atoms, serials })
 }
 
-fn write_output(
+pub(crate) fn write_output(
     path: &Path,
     gzip: bool,
     write_structure: impl FnOnce(&mut dyn Write) -> Result<()>,
+) -> Result<()> {
+    write_atomic(path, gzip, |writer| {
+        write_structure(&mut BoundedOutput {
+            writer,
+            remaining: TEXT_BYTE_LIMIT,
+        })
+    })
+}
+
+pub(crate) fn write_atomic(
+    path: &Path,
+    gzip: bool,
+    write: impl FnOnce(&mut dyn Write) -> Result<()>,
 ) -> Result<()> {
     let parent = path
         .parent()
@@ -250,18 +342,12 @@ fn write_output(
         .unwrap_or(Path::new("."));
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
     let mut output = BufWriter::new(temporary.as_file_mut());
-    let write_bounded = |writer: &mut dyn Write| {
-        write_structure(&mut BoundedOutput {
-            writer,
-            remaining: TEXT_BYTE_LIMIT,
-        })
-    };
     if gzip {
         let mut encoder = GzEncoder::new(&mut output, Compression::default());
-        write_bounded(&mut encoder)?;
+        write(&mut encoder)?;
         encoder.finish()?;
     } else {
-        write_bounded(&mut output)?;
+        write(&mut output)?;
     }
     output.flush()?;
     drop(output);

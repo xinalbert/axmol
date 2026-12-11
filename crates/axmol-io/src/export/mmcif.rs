@@ -143,14 +143,14 @@ impl<'a> AtomLabel<'a> {
             .chain(residue.chain())
             .ok_or_else(|| invalid(format!("{key} has no chain")))?;
         let source_labels = structure.cif_labels.get(row.index.get());
-        let sequence = if source_labels.is_some() {
-            residue
-                .label_sequence()
-                .map(|sequence| sequence.raw().to_owned())
-        } else {
-            // The PDB author sequence and insertion code remain independent.
-            Some(residue.key().get().to_string())
-        };
+        let sequence = residue
+            .label_sequence()
+            .map(|sequence| sequence.raw().to_owned())
+            .or_else(|| {
+                source_labels
+                    .is_none()
+                    .then(|| residue.key().get().to_string())
+            });
         Ok(Self {
             record,
             atom: source_labels.map_or_else(|| row.atom.name(), |source| source.atom.as_str()),

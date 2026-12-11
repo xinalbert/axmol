@@ -36,7 +36,7 @@ pub use diagnostic::{
 pub use dx::{DX_POINT_LIMIT, DxGrid, import_dx_file, import_dx_text};
 pub use export::{
     ExportFrames, StructureExportError, export_sdf_records, export_structure_file,
-    export_structure_frames,
+    export_structure_frames, export_topology_frames,
 };
 pub use fasta::{
     FASTA_RECORD_LIMIT, FastaRecord, import_fasta_file, import_fasta_file_cancellable,
@@ -53,9 +53,9 @@ pub use ligand::cml::import_cml_text;
 pub use ligand::maestro::import_maestro_text;
 pub use ligand::molecular_graph::{
     GRAPH_RECORD_LIMIT, GRAPH_TOTAL_ATOM_LIMIT, GraphAtom, GraphBond, GraphBondOrder, GraphFormat,
-    MolecularGraphRecord, import_graph_file_cancellable, import_graph_text_cancellable,
-    import_smiles_file_cancellable, import_smiles_text, import_smiles_text_cancellable,
-    is_smiles_path,
+    MolecularGraphRecord, export_graph_file, import_graph_file_cancellable,
+    import_graph_text_cancellable, import_smiles_file_cancellable, import_smiles_text,
+    import_smiles_text_cancellable, is_smiles_path,
 };
 pub use ligand::molecular_graph::{
     GRAPH_RECORD_LIMIT as SMILES_RECORD_LIMIT, GRAPH_TOTAL_ATOM_LIMIT as SMILES_TOTAL_ATOM_LIMIT,

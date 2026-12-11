@@ -3,7 +3,7 @@
 use std::{fmt, path::Path, sync::Mutex};
 
 use chematic_core::{BondOrder, Chirality, Molecule};
-use chematic_inchi::rdkit_mol_from_inchi;
+use chematic_inchi::{rdkit_mol_from_inchi, standard_inchi};
 use chematic_smiles::{SmilesParseLimits, parse_with_limits};
 
 use crate::{
@@ -17,6 +17,7 @@ pub const GRAPH_RECORD_LIMIT: usize = 512;
 /// Maximum total number of atoms in a file or desktop collection.
 pub const GRAPH_TOTAL_ATOM_LIMIT: usize = 8192;
 const SOURCE_BYTE_LIMIT: usize = 4096;
+const LINE_BYTE_LIMIT: usize = 8192;
 const ATOM_LIMIT: usize = 512;
 const BOND_LIMIT: usize = 1024;
 
@@ -86,6 +87,244 @@ pub struct MolecularGraphRecord {
     pub bonds: Vec<GraphBond>,
     /// Drawing positions in arbitrary Y-down units, indexed like the atom array.
     pub drawing_positions: Vec<[f64; 2]>,
+}
+
+/// Writes the original molecular identifiers in the requested format, converting
+/// through the chemical graph for records of a different source format.
+///
+/// # Errors
+///
+/// Rejects invalid identifiers, incompatible output paths, conversion errors,
+/// and invalid titles. Failure preserves the destination.
+pub fn export_graph_file(
+    records: &[MolecularGraphRecord],
+    format: GraphFormat,
+    path: impl AsRef<Path>,
+) -> Result<usize, crate::StructureExportError> {
+    use crate::export::{invalid, write_output};
+
+    let path = path.as_ref();
+    if GraphFormat::from_path(path) != Some(format) {
+        return Err(invalid("expected a filename matching the graph format"));
+    }
+    if records.is_empty() || records.len() > GRAPH_RECORD_LIMIT {
+        return Err(invalid("invalid molecular graph record count"));
+    }
+    let gzip = path
+        .extension()
+        .is_some_and(|value| value.eq_ignore_ascii_case("gz"));
+    write_output(path, gzip, |writer| {
+        let mut total_bytes = 0;
+        let mut total_atoms = 0;
+        for record in records {
+            let molecule = record.decode_source()?;
+            let identifier = record.convert_identifier(format, &molecule)?;
+            let name = record.name.as_deref().unwrap_or("").trim();
+            if name.contains(['\r', '\n', '\0'])
+                || (format == GraphFormat::Smiles && name.trim_start().starts_with('|'))
+            {
+                return Err(invalid("invalid molecular identifier title"));
+            }
+            let line_bytes = identifier.len() + if name.is_empty() { 0 } else { name.len() + 1 };
+            total_bytes += line_bytes + 1;
+            total_atoms += molecule.atom_count();
+            if identifier.len() > SOURCE_BYTE_LIMIT
+                || line_bytes > LINE_BYTE_LIMIT
+                || total_bytes > FILE_BYTE_LIMIT
+                || total_atoms > GRAPH_TOTAL_ATOM_LIMIT
+            {
+                return Err(invalid(
+                    "molecular identifier output exceeds its format limits",
+                ));
+            }
+            if name.is_empty() {
+                writeln!(writer, "{identifier}")?;
+            } else {
+                writeln!(writer, "{identifier}\t{name}")?;
+            }
+        }
+        Ok(())
+    })?;
+    Ok(records.len())
+}
+
+impl MolecularGraphRecord {
+    /// Returns an identifier derived from this record's original source string.
+    /// Use the fields on the returned graph for in-memory analysis.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the source cannot be decoded or represented in the target format.
+    pub fn identifier(&self, format: GraphFormat) -> Result<String, crate::StructureExportError> {
+        self.convert_identifier(format, &self.decode_source()?)
+    }
+
+    fn decode_source(&self) -> Result<Molecule, crate::StructureExportError> {
+        use crate::export::invalid;
+
+        if self.source.is_empty() || self.source.chars().any(char::is_whitespace) {
+            return Err(invalid("expected one molecular identifier"));
+        }
+        let molecule = self.format.decode(&self.source).map_err(invalid)?;
+        if molecule.atom_count() == 0
+            || molecule.atom_count() > ATOM_LIMIT
+            || molecule.bond_count() > BOND_LIMIT
+        {
+            return Err(invalid("invalid molecular graph size"));
+        }
+        Ok(molecule)
+    }
+
+    fn convert_identifier(
+        &self,
+        format: GraphFormat,
+        molecule: &Molecule,
+    ) -> Result<String, crate::StructureExportError> {
+        use crate::export::invalid;
+
+        if self.format == format {
+            return Ok(self.source.clone());
+        }
+        match format {
+            GraphFormat::Smiles => Ok(chematic_smiles::write(molecule)),
+            GraphFormat::Inchi => {
+                let _guard = INCHI_DECODER
+                    .lock()
+                    .map_err(|_| invalid("InChI library is unavailable"))?;
+                standard_inchi(molecule).map_err(|error| invalid(error.to_string()))
+            }
+        }
+    }
+
+    /// Writes a V3000 MOL or SDF record with the derived 2D layout in angstroms
+    /// as an XY depiction. Supports ordinary atoms, formal charges, isotopes
+    /// and covalent single, double, triple and aromatic bonds.
+    ///
+    /// # Errors
+    ///
+    /// Rejects features that this 2D conversion cannot preserve, including
+    /// stereo, atom maps, wildcard atoms, radicals and bracket hydrogen counts.
+    pub fn export_mdl_depiction(
+        &self,
+        path: impl AsRef<Path>,
+    ) -> Result<usize, crate::StructureExportError> {
+        use crate::export::invalid;
+
+        let path = path.as_ref();
+        let extension = inner_extension(path);
+        let sdf = extension.is_some_and(|ext| ext.eq_ignore_ascii_case("sdf"));
+        if !sdf && !extension.is_some_and(|ext| ext.eq_ignore_ascii_case("mol")) {
+            return Err(invalid("expected .mol or .sdf (optional .gz)"));
+        }
+        let molecule = self.decode_source()?;
+        let graph = prepare_record(
+            self.format,
+            &self.source,
+            self.name.as_deref().unwrap_or(""),
+            &molecule,
+        )
+        .map_err(invalid)?;
+        if graph.atoms.iter().any(|atom| {
+            atom.atomic_number == 0
+                || atom.chirality.is_some()
+                || atom.atom_map.is_some()
+                || atom.hydrogen_count.is_some()
+        }) || graph
+            .bonds
+            .iter()
+            .any(|bond| bond.direction.is_some() || bond.order == GraphBondOrder::Quadruple)
+        {
+            return Err(invalid("graph contains unsupported 2D MDL features"));
+        }
+        export_graph_depiction(&graph, path)
+    }
+}
+
+fn export_graph_depiction(
+    graph: &MolecularGraphRecord,
+    path: &Path,
+) -> Result<usize, crate::StructureExportError> {
+    use axmol_core::{
+        AtomSpec, BondKind, BondSource, BondSpec, ChainSpec, CoordinateFrame, Element,
+        FrameProperties, ResidueSpec, TopologyBuilder,
+    };
+
+    use crate::export::{invalid, structure_from_frames};
+    use crate::{CoordinateDimension, ExportFrames, RecordMetadata, export_structure_frames};
+
+    let mut builder = TopologyBuilder::new();
+    let chain = builder
+        .add_chain(ChainSpec::default())
+        .map_err(|error| invalid(error.to_string()))?;
+    let residue = builder
+        .add_residue(ResidueSpec {
+            chain,
+            name: "LIG".into(),
+            auth_sequence: None,
+            label_sequence: None,
+            insertion_code: None,
+        })
+        .map_err(|error| invalid(error.to_string()))?;
+    let mut keys = Vec::with_capacity(graph.atoms.len());
+    for (index, atom) in graph.atoms.iter().enumerate() {
+        let element = Element::from_atomic_number(atom.atomic_number)
+            .map_err(|error| invalid(error.to_string()))?;
+        let mut spec = AtomSpec::new(format!("{}{index}", atom.symbol), element, residue);
+        spec.formal_charge = Some(atom.formal_charge);
+        keys.push(
+            builder
+                .add_atom(spec)
+                .map_err(|error| invalid(error.to_string()))?,
+        );
+    }
+    for bond in &graph.bonds {
+        let order = match bond.order {
+            GraphBondOrder::Single => axmol_core::BondOrder::Single,
+            GraphBondOrder::Double => axmol_core::BondOrder::Double,
+            GraphBondOrder::Triple => axmol_core::BondOrder::Triple,
+            GraphBondOrder::Aromatic => axmol_core::BondOrder::Aromatic,
+            GraphBondOrder::Quadruple => return Err(invalid("unsupported MDL bond order")),
+        };
+        let [atom_a, atom_b] = bond.atoms.map(|index| keys[index]);
+        builder
+            .add_bond(BondSpec {
+                atom_a,
+                atom_b,
+                order,
+                kind: BondKind::Covalent,
+                source: BondSource::ExplicitFile,
+            })
+            .map_err(|error| invalid(error.to_string()))?;
+    }
+    let topology = builder
+        .build()
+        .map_err(|error| invalid(error.to_string()))?;
+    let frame = CoordinateFrame::from_optional_positions(
+        &topology,
+        graph
+            .drawing_positions
+            .iter()
+            .map(|&[x, y]| Some([x, y, 0.0]))
+            .collect(),
+        FrameProperties::empty(),
+    )
+    .map_err(|error| invalid(error.to_string()))?;
+    let mut structure = structure_from_frames(&topology, &[frame])?;
+    structure.record = Some(RecordMetadata {
+        name: graph.name.clone().unwrap_or_else(|| "AXMol".into()),
+        dimension: Some(CoordinateDimension::Two),
+        properties: Vec::new(),
+        atoms: graph
+            .atoms
+            .iter()
+            .map(|atom| crate::AtomAnnotation {
+                isotope: atom.isotope,
+                ..Default::default()
+            })
+            .collect(),
+        bonds: Vec::new(),
+    });
+    export_structure_frames(&structure, ExportFrames::All, None, path)
 }
 
 /// Properties of one atom in the parsed or reconstructed graph.
@@ -198,8 +437,11 @@ pub fn import_graph_text_cancellable(
         if records.len() == GRAPH_RECORD_LIMIT {
             return Err(format.invalid(line_number, "record limit exceeded"));
         }
-        if line.len() > 8192 {
-            return Err(format.invalid(line_number, "record exceeds 8192 bytes"));
+        if line.len() > LINE_BYTE_LIMIT {
+            return Err(format.invalid(
+                line_number,
+                format!("record exceeds {LINE_BYTE_LIMIT} bytes"),
+            ));
         }
         let (source, title) = line
             .split_once(char::is_whitespace)

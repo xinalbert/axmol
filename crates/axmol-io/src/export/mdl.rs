@@ -21,36 +21,50 @@ pub(super) fn write(
             "unsupported MDL feature at source line {line}; see import diagnostics"
         )));
     }
-    let record = structure
-        .record()
-        .ok_or_else(|| invalid("missing source MDL record metadata"))?;
-    let bonds = selected_bonds(structure, record, serials, metadata.version)?;
+    let record = structure.record();
+    let source = record.filter(|_| {
+        matches!(
+            structure.provenance().format(),
+            crate::ImportFormat::Mol | crate::ImportFormat::Sdf
+        )
+    });
+    let bonds = selected_bonds(structure, source, serials, metadata.version)?;
     let atoms = atoms
         .iter()
-        .map(|row| MdlAtom::new(row, record))
+        .map(|row| MdlAtom::new(row, record, source.is_some()))
         .collect::<Result<Vec<_>>>()?;
-    let dimension = match record.dimension {
+    let dimension = match record.and_then(|record| record.dimension) {
         Some(CoordinateDimension::Two) => "2D",
         Some(CoordinateDimension::Three) => "3D",
         None => "",
     };
-    if record.name.contains(['\r', '\n']) || record.name.trim() == "$$$$" {
+    let name = record.map_or("AXMol", |record| record.name.as_str());
+    if name.contains(['\r', '\n']) || name.trim() == "$$$$" {
         return Err(invalid("invalid MDL record name"));
     }
     for frame_index in frames {
-        writeln!(writer, "{}\n  AXMol             {dimension}\n", record.name)?;
+        writeln!(writer, "{name}\n  AXMol             {dimension}\n")?;
         let frame = &structure.load_frame(frame_index)?;
         match metadata.version {
             MdlVersion::V2000 => {
                 write_v2000(writer, &atoms, &bonds, frame, frame_index, metadata.chiral)?;
             }
             MdlVersion::V3000 => {
-                write_v3000(writer, &atoms, &bonds, frame, frame_index, metadata.chiral)?;
+                write_v3000(
+                    writer,
+                    &atoms,
+                    &bonds,
+                    frame,
+                    frame_index,
+                    (metadata.chiral, source.is_some()),
+                )?;
             }
         }
         writeln!(writer, "M  END")?;
         if sdf {
-            write_properties(writer, record)?;
+            if let Some(record) = record {
+                write_properties(writer, record)?;
+            }
             writeln!(writer, "$$$$")?;
         }
     }
@@ -66,15 +80,19 @@ struct MdlAtom<'a> {
 }
 
 impl<'a> MdlAtom<'a> {
-    fn new(row: &'a ExportAtom<'a>, record: &RecordMetadata) -> Result<Self> {
+    fn new(row: &'a ExportAtom<'a>, record: Option<&RecordMetadata>, source: bool) -> Result<Self> {
         let atom = row.atom;
-        let annotation = &record.atoms[row.index.get()];
+        let annotation = record.and_then(|record| record.atoms.get(row.index.get()));
+        let isotope = annotation.and_then(|atom| atom.isotope);
+        let stereo = annotation
+            .filter(|_| source)
+            .and_then(|atom| atom.stereo_code);
         let charge = atom.formal_charge();
         let symbol = atom
             .element()
             .symbol()
             .ok_or_else(|| invalid(format!("unsupported MDL atom symbol {:?}", atom.name())))?;
-        if annotation.stereo_code.is_some_and(|code| code > 3) {
+        if stereo.is_some_and(|code| code > 3) {
             return Err(invalid(format!(
                 "invalid MDL atom parity at {}",
                 atom.key()
@@ -86,7 +104,7 @@ impl<'a> MdlAtom<'a> {
                 atom.key()
             )));
         }
-        if annotation.isotope == Some(0) {
+        if isotope == Some(0) {
             return Err(invalid(format!(
                 "invalid MDL isotope mass at {}",
                 atom.key()
@@ -94,14 +112,14 @@ impl<'a> MdlAtom<'a> {
         }
         Ok(Self {
             row,
-            symbol: match (atom.name(), annotation.isotope) {
+            symbol: match (atom.name(), isotope) {
                 ("D", Some(2)) => "D",
                 ("T", Some(3)) => "T",
                 _ => symbol,
             },
             charge,
-            isotope: annotation.isotope,
-            stereo: annotation.stereo_code,
+            isotope,
+            stereo,
         })
     }
 }
@@ -114,26 +132,30 @@ struct MdlBond {
 
 fn selected_bonds(
     structure: &ImportedStructure,
-    record: &RecordMetadata,
+    record: Option<&RecordMetadata>,
     serials: &[Option<usize>],
     version: MdlVersion,
 ) -> Result<Vec<MdlBond>> {
     let topology = structure.topology();
-    let mut stereo_atoms: Vec<_> = record
-        .atoms
-        .iter()
-        .map(|atom| atom.stereo_code.is_some_and(|code| code != 0))
+    let mut stereo_atoms: Vec<_> = (0..topology.atoms().len())
+        .map(|index| {
+            record
+                .and_then(|record| record.atoms.get(index))
+                .and_then(|atom| atom.stereo_code)
+                .is_some_and(|code| code != 0)
+        })
         .collect();
     let mut cut_links = Vec::new();
     let mut bonds = Vec::new();
-    for (bond, annotation) in topology.bonds().iter().zip(&record.bonds) {
+    for (index, bond) in topology.bonds().iter().enumerate() {
+        let annotation = record.and_then(|record| record.bonds.get(index));
         let [Some(first), Some(second)] =
             [bond.atom_a(), bond.atom_b()].map(|key| topology.atom_index(key))
         else {
             return Err(invalid("missing MDL bond endpoint"));
         };
         let endpoints = [first.get(), second.get()];
-        let stereo = annotation.stereo_code;
+        let stereo = annotation.and_then(|annotation| annotation.stereo_code);
         if stereo.is_some_and(|code| code != 0) {
             for index in endpoints {
                 stereo_atoms[index] = true;
@@ -148,15 +170,20 @@ fn selected_bonds(
             );
             continue;
         };
-        let order = match (bond.kind(), bond.source(), bond.order()) {
-            (BondKind::Covalent, BondSource::ExplicitFile, BondOrder::Single) => 1,
-            (BondKind::Covalent, BondSource::ExplicitFile, BondOrder::Double) => 2,
-            (BondKind::Covalent, BondSource::ExplicitFile, BondOrder::Triple) => 3,
-            (BondKind::Covalent, BondSource::ExplicitFile, BondOrder::Aromatic) => 4,
+        if record.is_some() && bond.source() != BondSource::ExplicitFile {
+            return Err(invalid(format!(
+                "unsupported MDL bond source at atoms {first}-{second}"
+            )));
+        }
+        let order = match (bond.kind(), bond.order()) {
+            (BondKind::Covalent, BondOrder::Single) => 1,
+            (BondKind::Covalent, BondOrder::Double) => 2,
+            (BondKind::Covalent, BondOrder::Triple) => 3,
+            (BondKind::Covalent, BondOrder::Aromatic) => 4,
             _ => {
                 return Err(invalid(format!(
-                    "unsupported MDL bond type {}",
-                    annotation.source_type
+                    "unsupported MDL bond type at atoms {first}-{second}{}",
+                    annotation.map_or(String::new(), |value| format!(" ({})", value.source_type))
                 )));
             }
         };
@@ -269,17 +296,22 @@ fn write_v3000(
     bonds: &[MdlBond],
     frame: &CoordinateFrame,
     frame_index: usize,
-    chiral: u8,
+    (chiral, original_ids): (u8, bool),
 ) -> Result<()> {
     let ids = atoms
         .iter()
-        .map(|atom| {
+        .enumerate()
+        .map(|(index, atom)| {
+            if !original_ids {
+                return Ok(std::borrow::Cow::Owned((index + 1).to_string()));
+            }
             atom.row
                 .atom
                 .source_ids()
                 .file_atom_id
                 .as_deref()
                 .filter(|id| *id != "0")
+                .map(std::borrow::Cow::Borrowed)
                 .ok_or_else(|| invalid("V3000 atom requires a positive source ID"))
         })
         .collect::<Result<Vec<_>>>()?;
@@ -319,7 +351,7 @@ fn write_v3000(
     if !bonds.is_empty() {
         writeln!(writer, "M  V30 BEGIN BOND")?;
         for (index, bond) in bonds.iter().enumerate() {
-            let [first, second] = bond.endpoints.map(|id| ids[id - 1]);
+            let [first, second] = bond.endpoints.map(|id| ids[id - 1].as_ref());
             write!(
                 writer,
                 "M  V30 {} {} {first} {second}",
