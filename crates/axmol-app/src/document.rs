@@ -1017,25 +1017,11 @@ impl Document {
         for entry in &selection.entries {
             let instance = self.instance(entry.instance)?;
             let object = self.object(instance.object)?;
-            let mut residues = HashSet::new();
-            for atom_key in entry
-                .atoms
-                .atom_keys(object.topology())
-                .map_err(DocumentError::AtomSet)?
-            {
-                if let Some(atom) = object.topology().atom(atom_key) {
-                    residues.insert(atom.residue());
-                }
-            }
-            let keys = object
-                .topology()
-                .atoms()
-                .iter()
-                .filter(|atom| residues.contains(&atom.residue()))
-                .map(axmol_core::Atom::key);
             entries.push(ScopedAtomSet {
                 instance: entry.instance,
-                atoms: AtomSet::from_atom_keys(object.topology(), keys)
+                atoms: entry
+                    .atoms
+                    .expand_residues(object.topology())
                     .map_err(DocumentError::AtomSet)?,
             });
         }

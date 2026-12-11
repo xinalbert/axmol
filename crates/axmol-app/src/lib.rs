@@ -10,8 +10,9 @@ pub mod commands;
 mod document;
 pub mod elements;
 pub mod residue_class;
-pub mod select;
 pub mod smooth;
+
+pub use axmol_select as select;
 
 #[cfg(feature = "offscreen")]
 #[doc(hidden)]

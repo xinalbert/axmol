@@ -3,13 +3,12 @@
 
 //! Molecular selection syntax and topology-only evaluation for `AXMol`.
 //!
-//! Scene-dependent expressions are parsed here but evaluated by `axmol-app`.
-//! This keeps topology predicates reusable without making this crate depend on
-//! document ownership, coordinate frames, or rendering state.
+//! Evaluation uses a single immutable topology. The parser also accepts
+//! scene-dependent syntax for callers that provide an evaluator for it.
 
-use std::{error::Error, fmt};
+use std::{collections::HashSet, error::Error, fmt};
 
-use axmol_core::{AtomKey, Element, Topology, TopologyId, TopologyRevision};
+use axmol_core::{AtomKey, Element, ResidueKey, Topology, TopologyId, TopologyRevision};
 
 /// A topology-bound collection of selected compact atom slots.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,7 +18,9 @@ pub struct AtomSet {
 }
 
 impl AtomSet {
-    pub(crate) fn storage_bytes(&self) -> usize {
+    /// Returns the number of bytes occupied by the bitmap words.
+    #[must_use]
+    pub fn storage_bytes(&self) -> usize {
         self.words.len() * std::mem::size_of::<u64>()
     }
 
@@ -36,9 +37,7 @@ impl AtomSet {
     #[must_use]
     pub fn all(topology: &Topology) -> Self {
         let mut set = Self::empty(topology);
-        for word in &mut set.words {
-            *word = u64::MAX;
-        }
+        set.words.fill(u64::MAX);
         set.clear_unused_tail_bits();
         set
     }
@@ -123,12 +122,54 @@ impl AtomSet {
             .map(|slot| topology.atoms()[slot].key()))
     }
 
-    pub(crate) fn atom_slots<'a>(
+    /// Returns the selected compact slots in topology order.
+    ///
+    /// # Errors
+    ///
+    /// Returns a topology mismatch if the selection belongs to another topology.
+    pub fn atom_slots<'a>(
         &'a self,
         topology: &Topology,
     ) -> Result<impl Iterator<Item = usize> + 'a, AtomSetError> {
         self.ensure_topology(topology)?;
-        Ok((0..topology.atoms().len()).filter(|&slot| self.contains_slot(slot)))
+        Ok(self.selected_slots())
+    }
+
+    fn selected_slots(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.topology.atom_count).filter(|&slot| self.contains_slot(slot))
+    }
+
+    /// Returns the distinct residues containing the selected atoms.
+    ///
+    /// # Errors
+    ///
+    /// Returns a topology mismatch if the selection belongs to another topology.
+    pub fn residue_keys(&self, topology: &Topology) -> Result<HashSet<ResidueKey>, AtomSetError> {
+        self.ensure_topology(topology)?;
+        Ok(self.selected_residues(topology))
+    }
+
+    fn selected_residues(&self, topology: &Topology) -> HashSet<ResidueKey> {
+        self.selected_slots()
+            .map(|slot| topology.atoms()[slot].residue())
+            .collect()
+    }
+
+    /// Selects every atom in each residue that contains a selected atom.
+    ///
+    /// # Errors
+    ///
+    /// Returns a topology mismatch if the selection belongs to another topology.
+    pub fn expand_residues(&self, topology: &Topology) -> Result<Self, AtomSetError> {
+        self.ensure_topology(topology)?;
+        Ok(self.expand_compatible_residues(topology))
+    }
+
+    fn expand_compatible_residues(&self, topology: &Topology) -> Self {
+        let residues = self.selected_residues(topology);
+        Self::evaluate_predicate(topology, |topology, slot| {
+            residues.contains(&topology.atoms()[slot].residue())
+        })
     }
 
     /// Returns the union of two sets with the same topology binding.
@@ -170,7 +211,9 @@ impl AtomSet {
         complement
     }
 
-    pub(super) fn evaluate_predicate(
+    /// Selects atoms by a predicate called with the topology and each compact atom slot.
+    #[must_use]
+    pub fn evaluate_predicate(
         topology: &Topology,
         predicate: impl Fn(&Topology, usize) -> bool,
     ) -> Self {
@@ -362,7 +405,7 @@ pub enum SelectionExpr {
         /// Inclusive cutoff in angstroms.
         distance_angstrom: f64,
     },
-    /// Expands selected atoms to complete residues within each scene instance.
+    /// Expands selected atoms to complete residues within their topology.
     ByResidue(Box<Self>),
     /// Boolean negation.
     Not(Box<Self>),
@@ -434,8 +477,7 @@ pub fn parse_selection(input: &str) -> Result<SelectionExpr, SelectionParseError
 /// # Errors
 ///
 /// Returns [`StaticSelectionError::RequiresSceneContext`] for object, instance,
-/// spatial, or residue-expansion expressions and named expressions other than
-/// the built-in `ca` shortcut.
+/// spatial expressions and named expressions other than the built-in `ca` shortcut.
 pub fn evaluate_selection(
     topology: &Topology,
     expression: &SelectionExpr,
@@ -443,7 +485,12 @@ pub fn evaluate_selection(
     evaluate_with_names(topology, expression, |actual, expected| actual == expected)
 }
 
-pub(crate) fn evaluate_with_names(
+/// Evaluates a topology selection with a custom comparison for atom and chain names.
+///
+/// # Errors
+///
+/// Returns the same errors as [`evaluate_selection`].
+pub fn evaluate_with_names(
     topology: &Topology,
     expression: &SelectionExpr,
     matches_name: fn(&str, &str) -> bool,
@@ -504,6 +551,10 @@ pub(crate) fn evaluate_with_names(
             evaluate_with_names(topology, right, matches_name)?,
             |left, right| left | right,
         ),
+        SelectionExpr::ByResidue(inner) => {
+            let selection = evaluate_with_names(topology, inner, matches_name)?;
+            selection.expand_compatible_residues(topology)
+        }
         SelectionExpr::Named(name) if name.eq_ignore_ascii_case("ca") => {
             return evaluate_with_names(
                 topology,
@@ -515,8 +566,7 @@ pub(crate) fn evaluate_with_names(
         | SelectionExpr::Instance(_)
         | SelectionExpr::Named(_)
         | SelectionExpr::Within { .. }
-        | SelectionExpr::Around { .. }
-        | SelectionExpr::ByResidue(_) => return Err(StaticSelectionError::RequiresSceneContext),
+        | SelectionExpr::Around { .. } => return Err(StaticSelectionError::RequiresSceneContext),
     };
     Ok(selection)
 }
@@ -1155,11 +1205,34 @@ mod tests {
     }
 
     #[test]
+    fn topology_selection_expands_residues_by_identity() {
+        let topology = topology();
+        let expression = parse_selection("byres (name CA)").unwrap();
+        let selected = evaluate_selection(&topology, &expression).unwrap();
+        assert_eq!(
+            selected.atom_keys(&topology).unwrap().collect::<Vec<_>>(),
+            vec![topology.atoms()[0].key(), topology.atoms()[1].key()]
+        );
+        assert_eq!(
+            selected.residue_keys(&topology).unwrap(),
+            HashSet::from([topology.residues()[0].key()])
+        );
+        assert!(matches!(
+            evaluate_selection(&topology, &parse_selection("byres ligand").unwrap()),
+            Err(StaticSelectionError::RequiresSceneContext)
+        ));
+    }
+
+    #[test]
     fn set_operations_reject_another_topology() {
         let first = topology();
         let second = topology();
         assert!(matches!(
             AtomSet::all(&first).union(&AtomSet::all(&second)),
+            Err(AtomSetError::TopologyMismatch { .. })
+        ));
+        assert!(matches!(
+            AtomSet::all(&first).expand_residues(&second),
             Err(AtomSetError::TopologyMismatch { .. })
         ));
     }

@@ -24,6 +24,7 @@ desktop = [
 [dependencies]
 axmol-core = { path = "../axmol-core" }
 axmol-io = { path = "../axmol-io" }
+axmol-select = { path = "../axmol-select" }
 bytemuck = { version = "1", features = ["derive"], optional = true }
 eframe = { version = "0.36.2", optional = true }
 egui = { version = "0.36", optional = true }
