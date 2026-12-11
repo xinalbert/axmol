@@ -26,6 +26,7 @@ mod sequence;
 pub mod session;
 mod structure_edit;
 mod trajectory;
+pub mod vina;
 pub use coordinate_store::{CoordinateStore, CoordinateStoreWriter};
 
 use std::{error::Error, fmt, sync::Arc};
