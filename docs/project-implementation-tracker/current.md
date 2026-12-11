@@ -8,12 +8,17 @@
 
 ## 当前会话的实施范围
 
+- 目标 ID：20261211-editing-label-drag
+- 目标：编辑模式用 Ctrl＋左键拖动原子、选区和单个标签。
+- 交付物：标签命中、引线跟随、命令回放、撤销与会话恢复。
+- 本会话状态：实施和验证完成。
+
+## 上一会话的实施范围
+
 - 目标 ID：20261211-vina-pdbqt-preparation
 - 目标：从独立 Rust I/O 准备 Vina 所需的配体和刚性受体 PDBQT。
 - 交付物：Meeko 运行时适配器、输入输出约束、错误诊断和真实工具验证。
 - 本会话状态：实施和验证完成。
-
-## 上一会话的实施范围
 
 - 目标 ID：20261210-standalone-io
 - 目标：补齐独立 Rust 调用的序列、分子图、三维结构和轨迹读写。
@@ -38,6 +43,7 @@
 
 | Step | Status | Deliverable | Verification | Notes |
 | --- | --- | --- | --- | --- |
+| EDITING-LABEL-DRAG | completed | Ctrl＋左键拖动原子、选区或单标签，引线随文字边缘调整 | 450 项工作区测试、1 项 Metal 拾取、3 项原生 PNG 回归及 1.43 Schema 通过 | 标签命中优先，偏移按对象、记录与标签身份保存 |
 | LIGAND-SDF-REPAIR | completed | SMILES 模板修复 SDF 键级和形式电荷 | 448 项工作区与 122 项 I/O 全 feature 测试通过，乙醇和苯产物由 Vina 1.2.7 读入 | Chematic 校验模板，拒绝显式氢不匹配和歧义，适用于无显式立体标记的单分子 SDF |
 | VINA-PDBQT-PREP | completed | 单配体和刚性受体的 Meeko 准备入口 | Meeko 0.6.1 和 0.8.0 输出均通过 Vina 1.2.7 读入，445 项工作区和 119 项 I/O 全 feature 测试通过 | 配体为带显式氢的 3D SDF／MOL2，受体为重原子完整的单模型 PDB／ENT |
 | STANDALONE-IO | completed | FASTA、链序列、自建结构、配体、组装与轨迹的公开接口 | 443 项工作区测试、117 项 I/O 全 feature 测试、仓库外 Cargo 调用及格式检查通过 | XTC 和 AMBER 轨迹可读，TRR 和 DCD 可写。组装定义与声明序列从源结构读取。 |
@@ -90,7 +96,7 @@
 | TRAJ-PLAY | completed | 大轨迹逐帧复用显示键及 GRO 小分子元素回退 | 实际 XTC 原生 Release Metal 约 27–30 FPS；8,090 个溶质元素和 8,455 对键端点逐项匹配参考 PDB | GRO 距离补键取首帧，按单键绘制 |
 | UI9 | completed | 对象树下方的鼠标、拾取、帧与任务状态 | 316 项工作区默认测试、egui 点击与回显、macOS Metal 整窗截图 | 左栏仅命令与日志，窄窗口在视口底部保留任务反馈 |
 | SET1 | completed | 桌面 `set`、`get`、`unset`、参数帮助、补全和独立表面颜色 | 工作区默认测试、Metal 分子 PNG 和实际 1.24 Schema 校验通过 | 视口和对象级设置。对象组及 `all` 支持单步撤销 |
-| MOUSE1 | completed | 浏览／编辑模式、PyMOL 三键导航和原子移动键位 | 311 项工作区默认测试、Metal 拖动及 Metal／CPU 窗口回归通过 | 默认浏览，编辑模式按 Ctrl＋Shift＋左键移动原子 |
+| MOUSE1 | completed | 浏览／编辑模式、PyMOL 三键导航和原子移动键位 | 311 项工作区默认测试、Metal 拖动及 Metal／CPU 窗口回归通过 | 默认浏览，当前编辑手势见 EDITING-LABEL-DRAG |
 | SEL-SCENE1 | completed | 统一场景命名选区创建、跨对象距离和显示命令目标 | 309 项工作区默认测试、三项 macOS Metal 窗口回归通过 | 普通 `select EXPR` 沿用活动对象范围，原子成员按会话身份保存 |
 | LABEL-EXPR1 | completed | `label SELECTION, EXPRESSION`、逐原子文本与帮助 | 189 项应用默认测试、三项 macOS Metal 窗口回归、实际 1.22 与 1.23 会话 Schema 校验通过 | 原有短命令继续使用预设字段，表达式在命令执行时生成文本 |
 | HIDE1 | completed | 统一 `show` / `hide` 的 `all` 和命名选区目标，完善 `help hide` | 186 项应用默认测试、两项 macOS Metal 窗口回归、格式和差异检查通过 | 省略表示目标时使用活动对象，批量显隐支持单步撤销 |
@@ -258,6 +264,8 @@
 
 ## 验证
 
+- 编辑拖动通过 450 项工作区测试。egui 在双倍像素比例下核对重叠标签命中、引线换边、Esc 取消、松手回显、撤销和重做。Apple M4 Metal 离屏覆盖选区拖动，三项原生窗口测试覆盖标签偏移及会话重开的 PNG 像素。单独偏移及与命名选区表面共存的会话均通过 1.43 Schema。格式与差异检查通过。Clippy 排除工作区既有告警类别后通过。
+
 - Vina PDBQT：仓库外 Rust 项目分别通过 Meeko 0.6.1 和 0.8.0 准备乙醇和 crambin，Vina 1.2.7 成功读入 4 个配体原子和 394 个受体原子。覆盖 SDF、MOL2 和 gzip 输入，失败回归检查保留已有输出。I/O 严格 Clippy 排除仓库已有告警后通过。
 - RSVina 数据验证：180 个 SDF 均为带显式氢的单分子三维记录，经 Meeko 0.8.0 准备后全部通过 Vina 1.2.7 读入。6 个受体 PDB 中 3 个通过准备及读入，ROR1、DCAF1、PKMYT1 触发残基模板错误。原始 6 个受体 PDBQT 的 `HEADER` 被 Vina 拒绝，仅保留原子行的临时副本全部可读。
 
@@ -407,4 +415,4 @@
 
 ## 最后更新时间
 
-- 2026-12-11 10:58 +0800
+- 2026-12-11 11:32 +0800

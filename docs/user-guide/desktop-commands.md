@@ -59,7 +59,8 @@ macOS 在屏幕顶部显示 AXMol 菜单，Windows 在 AXMol 窗口顶部显示�
 | 中键或 Alt／Option＋左键拖动平移 | `pan 48 -34` 表示相对视口中心向右 48、向上 34 个物理像素。`pan 0 0` 恢复居中。 |
 | 右键拖动或滚轮缩放 | `zoom 1.25` |
 | 切换鼠标模式 | `mouse editing`、`mouse viewing` |
-| 编辑模式下 Ctrl＋Shift＋左键拖动原子或选区 | `move #1:0 1 0 0`，松手后记录对象、原子下标和 Å 位移。 |
+| 编辑模式下 Ctrl＋左键拖动原子或选区 | `move #1:0 1 0 0`，松手后记录对象、原子下标和 Å 位移。 |
+| 编辑模式下 Ctrl＋左键拖动标签 | `label move #1:1:0 residue 48 -24`，松手后记录单个标签的偏移。 |
 | 点选原子或残基、点空白清除 | `sele toggle 2 15`、`unselect` |
 | 在序列条拖选 | `sequence select 8-14`、`sequence add 8-14` |
 | 选择测量类型、开始测量、拾取测量点 | `measure kind distance`、`measure pick gap distance`、`measure point #2:15` |
@@ -218,6 +219,10 @@ set bg_rgb, rgb(32,48,64)
 
 标签底色默认透明。需要底色时，在对象行的 **L → Label style…** 勾选 **Label background** 并选择颜色。显式设置的底色随标签进入视口 PNG。选区标签绑定到添加时选中的原子，取消选择后仍显示，并使用所属对象的样式。重新选中这些原子后可用 `label clear, sele` 清除标签，或用对象行的 **L → Clear labels** 清除该对象上的所有标签。对象和选区标签均可随会话保存。组样式应用到当前所有后代对象。偏移以视口逻辑点计，正值向右、向下。
 
+切到 **Editing** 后，按住 **Ctrl**（macOS 也可用 **⌘**），用左键从文字框内拖动单个标签。重叠时移动最上层标签。勾选 **Connector line** 后，引线随锚点和文字框移动，自动连接最近的边或角。锚点进入文字框时收起引线。松手提交一次，**Esc** 或切回 **Viewing** 可取消，`undo` 可撤销已提交的移动。偏移随 `.axmol` 会话保存，也会反映在普通 `save PATH` 的视口 PNG 中。
+
+`label move #1 name 48 -24` 定位对象名称标签。`label move #1:1:0 residue 48 -24` 定位对象 1 的记录 1 中第一个残基。记录从 1 开始，原子、残基和链索引从 0 开始。类型使用 `atom`、`residue`、`chain` 或带 `selection-` 前缀的对应类型。单标签偏移叠加在对象样式的偏移上，设为 `0 0` 可恢复到对象样式位置。
+
 `help label` 列出完整语法、字段、目标、样式参数和示例。用 `help label fields` 查预设字段，`help label targets` 查目标写法，`help label style` 或 `label style --help` 查看文字、底色、引线和偏移。已有的 `scene label` 和 `sele label` 写法仍可执行。
 
 ### 自定义原子标签
@@ -238,7 +243,7 @@ label resi 200, ""
 
 ## 编辑结构
 
-切到 **Editing** 后，先按住 **Ctrl＋Shift**（macOS 也可用 **⌘＋Shift**），再用左键从原子上拖动。按下鼠标时确定手势。拖动已选中的原子会平移同一对象里的选区，位移沿屏幕平面。松开左键提交当前帧坐标。按 **Esc** 或切回 **Viewing** 取消预览，用 `undo` 撤销已提交的移动。若当前只显示分子表面，可用 `show sticks` 或 `show spheres` 显示可拖动的原子。输入 `help mouse` 查看按键说明。
+切到 **Editing** 后，先按住 **Ctrl**（macOS 也可用 **⌘**），再用左键从原子上拖动。按下鼠标时确定目标，文字框优先于下方原子。拖动已选中的原子会平移同一对象里的选区，位移沿屏幕平面。松开左键提交当前帧坐标。按 **Esc** 或切回 **Viewing** 取消预览，用 `undo` 撤销已提交的移动。若当前只显示分子表面，可用 `show sticks` 或 `show spheres` 显示可拖动的原子。输入 `help mouse` 查看按键说明。
 
 也可选中原子后直接输入 `move 1 0 0`，沿结构 X 轴平移 1 Å。三个参数分别为 X、Y、Z 位移，支持小数和负数。输入 `help move` 查看用法。跨对象选区可通过拖动分别移动，每次只编辑被拖动的对象。轨迹外链和 PDBQT 的编辑限制同下。
 

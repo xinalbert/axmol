@@ -23,7 +23,7 @@ M5 的 `EDIT1` 覆盖单对象删除和按选择编辑原子与残基。共享�
 
 M5 的 `EDIT2` 覆盖按双原子选择新增键、设置键级和删除键。桌面、脚本和 Python 共用执行。桌面会话保留距离推断排除项。构象构建仍待实施。 [桌面编辑命令](../../user-guide/desktop-commands.md#编辑结构)
 
-M5 的 `EDIT3` 和 `MOUSE1` 提供桌面 `move` 短命令，以及编辑模式下的 Ctrl＋Shift＋左键拖动。移动对象中单个原子或当前选区，松手只提交一次当前帧坐标编辑，支持命令重放、撤销和会话恢复。 [桌面结构编辑](../../user-guide/desktop-commands.md#编辑结构)
+M5 的 `EDIT3` 和 `MOUSE1` 提供桌面 `move` 命令。编辑模式用 Ctrl＋左键拖动单个原子、当前选区或单个标签。文字命中优先，松手提交一次坐标移动或标签偏移，支持命令重放、撤销和会话恢复。 [桌面结构编辑](../../user-guide/desktop-commands.md#编辑结构) · [标签](../../user-guide/desktop-commands.md#标签)
 
 M2 的桌面相机支持 `turn` 按当前视图轴转动。M5 的桌面 `align` 对两个对象各选一条蛋白链，按 BLOSUM62 比对后拟合当前帧，可只报告 RMSD 或应用可撤销的刚体变换。 [相机取景](../../user-guide/desktop-commands.md#相机取景) · [蛋白结构对齐](../../user-guide/desktop-commands.md#蛋白结构对齐)
 

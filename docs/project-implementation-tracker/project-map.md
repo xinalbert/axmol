@@ -88,7 +88,7 @@
 | `crates/axmol-app/src/bin/axmol-desktop-app/panels/object_panel/colors.rs` | C 菜单的自定义颜色窗口 | 对象、组、全部、当前与命名选区的范围绑定 | 复用公共组件及类型化着色；保留当前点选 |
 | `crates/axmol-app/src/bin/axmol-desktop-app/interaction/selection_ui.rs` | 桌面当前选区 | 按稳定身份点选、跨对象 `sele` 表达式、计数与高亮 | 每个来源独立保存当前记录的选中原子，右栏与控制台共用命令 |
 | `crates/axmol-app/src/bin/axmol-desktop-app/interaction/selection_ui.rs`、`bin/axmol-desktop-app/workspace/saved_selection.rs`、`bin/axmol-desktop-app/session/selections.rs` | 桌面场景选择与原子标签 | 控制台、对象树和 `ax` 共用命名成员，按来源与记录恢复 | 拓扑谓词、Document 空间求值、会话与拓扑编辑后的身份映射 |
-| `crates/axmol-app/src/bin/axmol-desktop-app/interaction/labels.rs`、`bin/axmol-desktop-app/interaction/labels/command.rs`、`bin/axmol-desktop-app/interaction/labels/expression.rs` | 视口标签 | `label`、对象名称、残基、链和原子表达式 | 复用对象树与选区设置，自定义文本在命令执行时取值 |
+| `crates/axmol-app/src/bin/axmol-desktop-app/interaction/labels.rs`、`bin/axmol-desktop-app/interaction/labels/` | 视口标签 | `label`、`label move`、对象名称、残基、链和原子表达式 | 文字布局供绘制与命中共用，单标签偏移由应用保存，表达式文本在命令执行时取值 |
 | `crates/axmol-app/src/bin/axmol-desktop-app/view/graph_view.rs` | 二维分子图和三维视口切换 | `open_smiles`、`open_inchi`、`graph`、PNG 导出 | 使用后台导入结果绘图，保留来源和当前记录 |
 | `crates/axmol-app/src/bin/axmol-desktop-app/panels/sequence_panel.rs`、`bin/axmol-desktop-app/panels/sequence_panel/fasta.rs` | 视口上方可调高度的序列面板 | 结构链、残基编号、鼠标选区、FASTA 参考记录、`sequence` 命令 | 按稳定残基身份更新共用选区，FASTA 支持切换记录和折行 |
 | `crates/axmol-app/src/bin/axmol-desktop-app/workspace/alignment.rs`、`bin/axmol-desktop-app/workspace/alignment/` | 桌面蛋白结构对齐 | `AlignCommand`、单链序列比对、原子配对及刚体拟合 | 使用当前帧的双精度坐标，并复用结构坐标编辑和撤销 |
@@ -103,7 +103,7 @@
 | `crates/axmol-app/src/bin/axmol-desktop-app/tasks/export_structure.rs` | 桌面结构导出命令 | `export_structure`、`--selected`、`--frame`、`--all-frames` | 活动记录、原子选择和用户帧号 |
 | `crates/axmol-app/src/bin/axmol-desktop-app/interaction/measurement.rs`、`bin/axmol-desktop-app/interaction/measurement/scene.rs` | 距离、夹角和二面角 | 各对象活动帧的双精度坐标、顺序拾取、视口标注 | 原子槽位及跨对象端点的来源、记录与原子身份 |
 | `crates/axmol-app/src/bin/axmol-desktop-app/workspace/view_edit.rs` | 桌面视图编辑与撤销 | 全局表示、局部掩码、命名测量 | GUI 与控制台共用有界历史 |
-| `crates/axmol-app/src/bin/axmol-desktop-app/session.rs` | 桌面会话与文件读写 | `save_session`、`open_session`、多来源对象树、表示、选区与场景测量 | 读取已定义的 1.0–1.42 格式，全量校验后切换工作现场 |
+| `crates/axmol-app/src/bin/axmol-desktop-app/session.rs` | 桌面会话与文件读写 | `save_session`、`open_session`、多来源对象树、表示、选区与场景测量 | 读取已定义的 1.0–1.43 格式，全量校验后切换工作现场 |
 | `crates/axmol-app/src/bin/axmol-desktop-app/session/trajectory.rs` | 会话外部 XTC 引用 | 相对路径、帧数和 SHA-256 验证 | 复用已索引文件和源原子顺序 |
 | `crates/axmol-io/src/session.rs` | 会话结构快照 | 持久 ID、拓扑、帧与导入注释 | `session` feature，归一化结构重建 |
 | `crates/axmol-app/src/representation.rs` | 主链表示数据 | `Backbone`、分段、纵向采样、Cartoon 截面、末端箭头、螺旋轴线及标量半径 | 蛋白 Cartoon、Ribbon 和 Putty |
@@ -153,7 +153,7 @@
 ## 刷新规则
 
 - 刷新触发：源码入口、crate 路径、skill 路由或文档位置发生变化。
-- 最近依据：2026-12-11 独立 Rust I/O 接口与 Vina PDBQT 准备。 [当前进度](current.md)
+- 最近依据：2026-12-11 编辑模式标签拖动与 1.43 会话。 [当前进度](current.md)
 
 ## 最后更新时间
 

@@ -345,7 +345,7 @@ AXMol 的文本 mmCIF 与 BinaryCIF adapter 读取组件键级，mmCIF 写出保
 
 ## PyMOL 浏览与编辑鼠标模式
 
-2026-12-07 核查本地 PyMOL `580fce6523f51860661a26d502c1883d53c20535` 的三键浏览、编辑绑定和 Qt 修饰键映射。两个模式均以左键旋转、中键平移、右键沿视深缩放，Alt＋左键用于平移。原子移动在三键编辑模式绑定 Ctrl＋Shift＋左键。Qt 输入将 Control 和 Meta 映射到同一个内部 Ctrl 位。AXMol 对齐这些键位，并保留滚轮缩放。 [按键绑定](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pymol/controlling.py#L320) · [Qt 键位转换](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pmg_qt/keymapping.py#L44)
+2026-12-07 核查本地 PyMOL `580fce6523f51860661a26d502c1883d53c20535` 的三键浏览、编辑绑定和 Qt 修饰键映射。两个模式均以左键旋转、中键平移、右键沿视深缩放，Alt＋左键用于平移。PyMOL 在三键编辑模式绑定 Ctrl＋Shift＋左键用于原子移动，Qt 将 Control 和 Meta 映射到同一个内部 Ctrl 位。AXMol 于 2026-12-11 将编辑拖动调整为 Ctrl＋左键，macOS 也接受 ⌘。 [按键绑定](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pymol/controlling.py#L320) · [Qt 键位转换](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/modules/pmg_qt/keymapping.py#L44)
 
 <a id="pymol-row-menus"></a>
 
