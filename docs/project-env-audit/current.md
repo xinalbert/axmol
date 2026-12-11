@@ -2,8 +2,8 @@
 
 ## 项目类型
 
-- 根目录是独立 Cargo virtual workspace，由 `axmol-app`、`axmol-core`、`axmol-io` 和 `axmol-python` 共用 `Cargo.lock`。
-- 默认 Cargo 成员为桌面与领域库三个包。Python 绑定由 maturin 构建，单包构建启用应用库的 `offscreen` feature。
+- 根目录是独立 Cargo virtual workspace，由 `axmol-app`、`axmol-core`、`axmol-io`、`axmol-select` 和 `axmol-python` 共用 `Cargo.lock`。
+- 默认 Cargo 成员为应用、core、I/O 和 select 四个包。Python 绑定由 maturin 构建，单包构建启用应用库的 `offscreen` feature。
 
 ## 运行环境
 

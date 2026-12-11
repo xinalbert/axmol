@@ -267,16 +267,12 @@ That means the target's organic test is a **bonded-neighbour** test, not "the re
 carbon". I have not walked the raw disassembly of that region (the pseudocode is mangled by stack-slot
 reuse and overlapping `fmov sN,wN` moves), so the row for the filing rule stays `estimated`.
 
-On the app side, `axmol_app::select` parses the whole grammar but evaluates only topology-only
-predicates: `crates/axmol-app/src/select.rs:425` documents and line 480 returns
-`StaticSelectionError::RequiresSceneContext` for object, instance, named, within, around and byres. So
-AXMol walks the parsed tree itself in `crates/axmol-app/src/bin/axmol-desktop-app/interaction/selection.rs` against the live scene, which is what makes
-`within`/`around`/`byres`/`named` work. Three grammar gaps are bridged in `normalize_selection()`: the
-crate spells the element keyword `element` (lib.rs:627) not PyMOL's `elem`; `/chain` and `.resi`
-shorthand are rewritten to `chain C` / `resi 12`; and the crate requires a subject on a distance
-predicate (lib.rs:610), so a bare leading `within` gets `all ` prepended while `around` is left alone
-(it parses postfix, lib.rs:619). A bare `sel` is not built in: `main.rs` defines `sel` and `previous`
-from the current mask before evaluating each new expression.
+The application re-exports `axmol-select` as `axmol_app::select`. The parser accepts scene
+expressions, and the standalone evaluator handles topology predicates and residue expansion.
+The application `Document` resolves objects, instances, named selections and spatial predicates
+against the scene. The parser accepts `element` and `elem`. Desktop normalization rewrites `/chain`
+and `.resi` shorthand to `chain C` and `resi 12`, and adds `all` before a leading `within`. The
+desktop evaluator resolves `sel` and `previous` from the current and previous selection masks.
 
 ## 6. Drawing parameters, and proof that one of them matters — `observed`
 

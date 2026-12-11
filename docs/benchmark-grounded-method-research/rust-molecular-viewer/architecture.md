@@ -1,6 +1,6 @@
 # AXMol：Rust 分子可视化软件评估与架构建议
 
-截至 2026-12-07，四个包共用根 workspace。`axmol-app` 的桌面二进制通过 `axmol-io` 导入，并使用同包 `axmol_app::select` 解析表达式、在本地 scene 上求值，再由 wgpu 默认绘制分子。库目标提供文档、场景选择和独立会话。`axmol-python` 向 CPython 提供同一套无窗口命令。eframe 管理桌面 wgpu 后端，分子图层用于透明 PNG 和窗口预览。基础 mmCIF adapter 覆盖 `_atom_site`、`_cell`、`_struct_conn` 和蛋白二级结构注释，显式 PBC 限同一未平移实例和相容 cell。
+五个包共用根 workspace。`axmol-app` 的桌面二进制通过 `axmol-io` 导入，并使用 `axmol-select` 解析表达式、在应用层场景上求值，再由 wgpu 默认绘制分子。库目标提供文档、场景选择和独立会话。`axmol-python` 向 CPython 提供同一套无窗口命令。eframe 管理桌面 wgpu 后端，分子图层用于透明 PNG 和窗口预览。基础 mmCIF adapter 覆盖 `_atom_site`、`_cell`、`_struct_conn` 和蛋白二级结构注释，显式 PBC 限同一未平移实例和相容 cell。
 
 本文以项目初始空仓库为起点，以用户提供的本地 PyMOL 源码为主要行为参考。原始证据、文件位置和版本见 [来源记录](source-tracking.md)，任务顺序和完成条件见 [实施计划](implementation-plan.md)。标为“建议”的内容是本项目的设计决策，不代表已有实现或实测结论。项目规则见 [AGENTS.md](../../../AGENTS.md)，源码位置以 [源码布局](../../../crates/README.md) 为准。
 
@@ -53,14 +53,14 @@
 
 ## 4. 推荐架构与 crate 边界
 
-workspace 内有四个 Cargo 包。应用领域库与桌面二进制是同一包的两个目标，桌面专用源码位于 `axmol-app/src/bin/axmol-desktop-app/`。
+workspace 内有五个 Cargo 包。应用领域库与桌面二进制是同一包的两个目标，桌面专用源码位于 `axmol-app/src/bin/axmol-desktop-app/`。
 
 ```text
 axmol/
   Cargo.toml                         # virtual workspace
   crates/axmol-core/                    # ID、拓扑、坐标、属性、科学基础运算
   crates/axmol-io/                      # 格式适配、导入诊断、帧源
-  crates/axmol-app/src/select.rs        # 选择 AST、parser、AtomSet 与静态求值
+  crates/axmol-select/src/lib.rs        # 选择 AST、parser、AtomSet 与静态求值
   crates/axmol-app/src/document.rs      # Document 与 scene selection，由 lib.rs 导出
   crates/axmol-app/src/bin/axmol-desktop-app/   # eframe/egui 宿主（desktop feature）
   crates/axmol-app/src/gpu.rs           # wgpu 分子颜色、深度和 atom ID
@@ -73,7 +73,7 @@ axmol/
 
 `axmol-app` 内部先安排 `representation/`，其中几何计算不能依赖 egui/wgpu。到 cartoon 阶段，若需要独立基准与离线复用，再抽出 `axmol-repr`。暂不为 sphere、stick、cartoon 各建 crate。
 
-`core` 不依赖其他项目 crate。`io` 依赖 `core`。`app` 依赖 `core/io`。`axmol-python` 依赖关闭默认 feature 的 `axmol-app`。选择 parser、AST、`AtomSet` 和静态 topology evaluator 位于 `axmol-app::select`，scene evaluator 属于应用库。桌面目标使用 wgpu 默认绘制，CPU 光栅器提供回退，eframe 负责合成。
+`core` 不依赖其他项目 crate。`io` 和 `select` 各自只依赖一个项目 crate `core`。`app` 依赖 `core/io/select`。`axmol-python` 依赖关闭默认 feature 的 `axmol-app`。选择 parser、AST、`AtomSet` 和静态拓扑求值位于 `axmol-select`，应用库通过 `axmol_app::select` 继续导出它们并负责场景求值。桌面目标使用 wgpu 默认绘制，CPU 光栅器提供回退，eframe 负责合成。
 
 ```mermaid
 flowchart TD
@@ -214,7 +214,7 @@ Maestro 解析器以完整 `f_m_ct` 为独立结构记录，将表行号作为�
 
 建议采用 `tokens -> AST -> query plan -> AtomSet`，先用递归下降或现成 parser 库处理明确的小语法。`AtomSet` 按对象存位图，附 topology revision，不能跨不同原子顺序直接做位运算。
 
-当前 `axmol-app::select` 提供 topology-bound `AtomSet`、递归下降 parser 和静态 evaluator。应用库的 `Document` 实现 object/instance scene、冻结或显式 live 的 named query、`within`/`around`/`byres` 与 PBC evaluator。已支持 `all`、`none`、`chain`、`resi`、`label_resi`、`name`、`element`、`object`、`instance`、bare named reference、括号和 `not/and/or`，优先级为 `not > and > or`。`chain` 与 `resi` 默认匹配 author 字段，`label_resi` 显式匹配 label 编号。空间计算使用 scene coordinate 和 angstrom。`around` 排除 source，`within` 包含临界值。显式 PBC 仅适用于同一未平移实例，且当前帧须带有晶胞。缺失坐标的原子跳过空间计算，仍可因拓扑属性匹配而计入选区。没有空间索引、任意矩阵变换或 active-altloc 策略。
+当前 `axmol-select` 提供拓扑绑定的 `AtomSet`、递归下降 parser 和静态求值，支持返回匹配残基键以及按 `byres` 扩展整残基。应用库的 `Document` 实现 object/instance scene、冻结或显式 live 的 named query、`within`/`around`/`byres` 与 PBC evaluator。已支持 `all`、`none`、`chain`、`resi`、`label_resi`、`name`、`element`、`object`、`instance`、bare named reference、括号和 `not/and/or`，优先级为 `not > and > or`。`chain` 与 `resi` 默认匹配 author 字段，`label_resi` 显式匹配 label 编号。空间计算使用 scene coordinate 和 angstrom。`around` 排除 source，`within` 包含临界值。显式 PBC 仅适用于同一未平移实例，且当前帧须带有晶胞。缺失坐标的原子跳过空间计算，仍可因拓扑属性匹配而计入选区。没有空间索引、任意矩阵变换或 active-altloc 策略。
 
 最小语义契约：
 

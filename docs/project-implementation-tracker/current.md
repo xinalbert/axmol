@@ -8,12 +8,17 @@
 
 ## 当前会话的实施范围
 
+- 目标 ID：20261211-standalone-molecular-selection
+- 目标：其他 Rust 项目可独立筛选原子和残基、查询规范化拓扑中的键，并将选择结果交给已有的结构编辑接口。
+- 交付物：仅依赖 core 的选择 crate、成对键查询、外部 Cargo 使用示例和兼容性验证。
+- 本会话状态：实施和验证完成。
+
+## 上一会话的实施范围
+
 - 目标 ID：20261211-editing-label-drag
 - 目标：编辑模式用 Ctrl＋左键拖动原子、选区和单个标签。
 - 交付物：标签命中、引线跟随、命令回放、撤销与会话恢复。
 - 本会话状态：实施和验证完成。
-
-## 上一会话的实施范围
 
 - 目标 ID：20261211-vina-pdbqt-preparation
 - 目标：从独立 Rust I/O 准备 Vina 所需的配体和刚性受体 PDBQT。
@@ -43,6 +48,7 @@
 
 | Step | Status | Deliverable | Verification | Notes |
 | --- | --- | --- | --- | --- |
+| STANDALONE-SELECTION | completed | 独立拓扑选择、残基展开和键查询 | 452 项工作区、80 项无桌面及 2 项仓库外集成测试通过 | 保留 `axmol_app::select` 路径 |
 | EDITING-LABEL-DRAG | completed | Ctrl＋左键拖动原子、选区或单标签，引线随文字边缘调整 | 450 项工作区测试、1 项 Metal 拾取、3 项原生 PNG 回归及 1.43 Schema 通过 | 标签命中优先，偏移按对象、记录与标签身份保存 |
 | LIGAND-SDF-REPAIR | completed | SMILES 模板修复 SDF 键级和形式电荷 | 448 项工作区与 122 项 I/O 全 feature 测试通过，乙醇和苯产物由 Vina 1.2.7 读入 | Chematic 校验模板，拒绝显式氢不匹配和歧义，适用于无显式立体标记的单分子 SDF |
 | VINA-PDBQT-PREP | completed | 单配体和刚性受体的 Meeko 准备入口 | Meeko 0.6.1 和 0.8.0 输出均通过 Vina 1.2.7 读入，445 项工作区和 119 项 I/O 全 feature 测试通过 | 配体为带显式氢的 3D SDF／MOL2，受体为重原子完整的单模型 PDB／ENT |
@@ -257,12 +263,14 @@
 - 桌面 `--all-records` 可按源文件顺序输出独立的 SDF 分子记录，包含该记录的数据项。
 - `--capture-foreground` 允许 CLI 截图激活 AXMol 窗口。原生窗口回归通过该选项运行。
 - `.axmol` 1.0 已接入 Load 面板、`--open` 和控制台。它保存内嵌记录和帧、活动视图、相机、选区及测量端点。
-- 选择表达式解析器、AST、`AtomSet` 与静态求值已并入 `axmol-app::select`。桌面选择命令共用表达式解析器，语法错误会报告位置并保留选区。 [选择表达式](../user-guide/desktop-commands.md#选择表达式)
+- `axmol-select` 提供表达式解析、`AtomSet` 与单拓扑求值，原有 `axmol_app::select` 路径继续可用。桌面选择命令共用表达式解析器，语法错误会报告位置并保留选区。 [选择表达式](../user-guide/desktop-commands.md#选择表达式)
 - [JSON Schema 1.0](../benchmark-grounded-method-research/rust-molecular-viewer/session-1.0.schema.json) 和[固定样本](../../crates/axmol-app/tests/fixtures/session-1.0.axmol) 已落地。
 - 桌面面板与控制台支持命名距离、夹角和二面角。切帧后按双精度坐标重新计算，表示开关、局部掩码和命名测量编辑支持基础撤销。
 - 含命名测量的会话按持久原子 ID 写为 1.1。[JSON Schema 1.1](../benchmark-grounded-method-research/rust-molecular-viewer/session-1.1.schema.json) · [固定样本](../../crates/axmol-app/tests/fixtures/session-1.1.axmol)
 
 ## 验证
+
+- 独立拓扑选择：仓库外 Cargo 项目通过路径依赖从 1CRN mmCIF 选出链 A 的 ARG 10 共 11 个原子，删除该残基后保留 316 个原子。SDF 反向端点查得文件声明的共价双键。依赖树包含 core、select 和 I/O。工作区与无桌面测试、格式检查、差异检查通过。Clippy 排除工作区七类既有告警后通过。
 
 - 编辑拖动通过 450 项工作区测试。egui 在双倍像素比例下核对重叠标签命中、引线换边、Esc 取消、松手回显、撤销和重做。Apple M4 Metal 离屏覆盖选区拖动，三项原生窗口测试覆盖标签偏移及会话重开的 PNG 像素。单独偏移及与命名选区表面共存的会话均通过 1.43 Schema。格式与差异检查通过。Clippy 排除工作区既有告警类别后通过。
 
@@ -415,4 +423,4 @@
 
 ## 最后更新时间
 
-- 2026-12-11 11:32 +0800
+- 2026-12-11 12:11 +0800

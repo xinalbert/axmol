@@ -24,7 +24,7 @@ axmol run ─> .axm 解析器 ────┘                         │
                                            桌面 GPU 或离屏 GPU
 ```
 
-- 在 `axmol-app` 库增加会话执行入口。`Document` 管对象、帧及选区，应用会话管相机、样式与命令执行。文本入口负责解析，Python 参数直接构造同一类型化命令。渲染器读取场景快照。沿用 `axmol-core`、`axmol-io` 和 `axmol_app::select` 的数据及科学语义。提取时用同一 fixture 核对桌面当前选区、命名选区和场景选区的行为，明确每个新命令的作用域。
+- 在 `axmol-app` 库增加会话执行入口。`Document` 管对象、帧及选区，应用会话管相机、样式与命令执行。文本入口负责解析，Python 参数直接构造同一类型化命令。渲染器读取场景快照。沿用 `axmol-core`、`axmol-io` 和 `axmol-select` 的数据及科学语义。提取时用同一 fixture 核对桌面当前选区、命名选区和场景选区的行为，明确每个新命令的作用域。
 - 用 PyO3 把 Rust 包成进程内扩展，maturin 构建 wheel 和 sdist。新增 `crates/axmol-python` 作为薄绑定，包入口在根 `pyproject.toml`，`python/axmol/` 存放公开 API、CLI 和类型信息。绑定模块为 `axmol._native`，通过 `manifest-path`、`python-source` 和 `module-name` 定位。版本从绑定 crate 的发布版本派生。`axmol` CLI 通过 `[project.scripts]` 注册，`python -m axmol` 使用同一个入口。 [maturin 混合布局](https://www.maturin.rs/project_layout) · [PyO3 构建与分发](https://pyo3.rs/main/building-and-distribution)
 - 每个 `Session` 持有自己的 Rust 状态。`with Session()` 管理生命周期，`close()` 可重复调用，关闭后调用返回明确错误。导入模块或创建会话时无需窗口和 GPU。首版命令同步返回，同一会话串行执行。纯 Rust 的导入、分析及读回可以释放 GIL，确保同会话操作的顺序，并在获取 Python 对象前释放 Rust 锁。 [PyO3 线程与锁](https://pyo3.rs/main/free-threading.html)
 - GPU 在首次导出时初始化。无窗口 adapter 创建渲染目标，沿用桌面的表示和相机。PNG 编码使用去除行填充后的 RGBA 像素。导出尺寸以像素计，画面包含 3D 场景。设备不可用时返回诊断。
@@ -48,7 +48,7 @@ axmol run ─> .axm 解析器 ────┘                         │
 | `export structure PATH --object NAME` | `export_structure(path, object_name=...)` | 扩展阶段复用 `axmol-io` 写出能力，文档按格式列出保留字段和帧范围。 |
 | `session save PATH`、`session open PATH` | `save_session(path)`、`open_session(path)` | DOC1 完成后接入 `.axmol` 多对象往返，验证对象、帧、样式、选区及相机。 |
 
-`--expr` 和 `--selection` 共用场景选择解析。其中 `chain` 对应作者链 ID，`resi` 对应作者残基编号，`label_resi` 对应标签残基编号。`object NAME` 可缩小到特定对象。新选区可替换同名选区，保留字禁止用作选区名。命名选区按实例及拓扑原子身份保存，切帧和追加对象后仍指向原来的成员。成员即使在活动帧缺少坐标，仍计入 `count`。替换同名对象后，引用旧对象成员的选区报告失效。临时求值结果仍由场景版本校验。 [AXMol 选择语法](../../../crates/axmol-app/src/select.rs) · [场景选择执行](../../../crates/axmol-app/src/lib.rs)
+`--expr` 和 `--selection` 共用场景选择解析。其中 `chain` 对应作者链 ID，`resi` 对应作者残基编号，`label_resi` 对应标签残基编号。`object NAME` 可缩小到特定对象。新选区可替换同名选区，保留字禁止用作选区名。命名选区按实例及拓扑原子身份保存，切帧和追加对象后仍指向原来的成员。成员即使在活动帧缺少坐标，仍计入 `count`。替换同名对象后，引用旧对象成员的选区报告失效。临时求值结果仍由场景版本校验。 [AXMol 选择语法](../../../crates/axmol-select/src/lib.rs) · [场景选择执行](../../../crates/axmol-app/src/lib.rs)
 
 单条命令先验证再提交。载入和导出错误包含路径及原因，选择错误包含表达式和可用的解析位置。Python 映射到 `AXMolError` 系列异常，CLI 报告失败退出码，桌面显示同一诊断。脚本失败时报文件名和行号并停止，之前成功执行的命令仍然生效。源代码入口共用命令定义与帮助元数据。
 

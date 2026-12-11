@@ -1,13 +1,54 @@
 # 源码布局
 
-四个 Rust crate 共用仓库根目录的 virtual workspace 和 `Cargo.lock`。
+五个 Rust crate 共用仓库根目录的 virtual workspace 和 `Cargo.lock`。
 
 | Crate | 职责 | 主要入口 |
 | --- | --- | --- |
 | [axmol-core](axmol-core/src/lib.rs) | 稳定身份、分子拓扑、坐标帧和晶胞 | `identity.rs`、`topology.rs`、`frame.rs`、`unit_cell.rs` |
+| [axmol-select](axmol-select/src/lib.rs) | 单拓扑原子与残基选择 | 表达式、拓扑绑定的 `AtomSet`、`byres` 和稳定身份 |
 | [axmol-io](axmol-io/src/lib.rs) | 格式适配、归一化结构、诊断和读写 | `file.rs` 路由文件，`export/` 写出结构，`gromacs/` 读取 GRO、TOP／ITP 和 TPR，`ligand/` 读取小分子及分子图。`trajectory/` 包含 XTC、TRR、DCD、AMBER 轨迹、磁盘索引和帧投影。 |
-| [axmol-app](axmol-app/src/lib.rs) | 应用库和桌面程序 | 库侧由 `document.rs`、`select.rs` 和 `commands/` 提供场景与命令，`representation/`、`surface/`、`render_data.rs`、`gpu/` 和 `raster/` 提供共享绘制代码。 |
+| [axmol-app](axmol-app/src/lib.rs) | 应用库和桌面程序 | `document.rs` 和 `commands/` 提供场景与命令，`axmol_app::select` 继续导出 `axmol-select`。表示及绘制位于 `representation/`、`surface/`、`render_data.rs`、`gpu/` 和 `raster/`。 |
 | [axmol-python](axmol-python/src/lib.rs) | PyO3 原生扩展 | `lib.rs` 注册 `axmol._native`，`session.rs` 管理会话入口，`commands.rs` 桥接应用命令，`reports.rs` 和 `error.rs` 转换返回值与异常。 |
+
+## 在其他 Rust 项目中选择、编辑和查键
+
+在调用方的 `Cargo.toml` 使用路径依赖。已有内存拓扑的程序只需 `axmol-select`，直接构建拓扑或引用 `BondOrder` 等类型时可另外声明 `axmol-core`。读取文件和编辑导入记录时加入 `axmol-io`。
+
+```toml
+[dependencies]
+axmol-select = { path = "path/to/axmol/crates/axmol-select" }
+axmol-io = { path = "path/to/axmol/crates/axmol-io" }
+```
+
+```rust
+use axmol_io::{RecordEdit, import_file};
+use axmol_select::{evaluate_selection, parse_selection};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let result = import_file("structure.cif")?;
+    let structure = result.structures().first().ok_or("no structure records")?;
+    let topology = structure.topology();
+    let expression = parse_selection("byres (chain A and resi 10 and name CA)")?;
+    let atoms = evaluate_selection(topology, &expression)?;
+    let residues = atoms.residue_keys(topology)?;
+    let keys: Vec<_> = atoms.atom_keys(topology)?.collect();
+    println!("{} atoms in {} residues", keys.len(), residues.len());
+    for bond in topology.bonds() {
+        if atoms.contains_atom(topology, bond.atom_a())?
+            && atoms.contains_atom(topology, bond.atom_b())?
+        {
+            println!("{:?} {:?} {:?}", bond.kind(), bond.order(), bond.source());
+        }
+    }
+    if !residues.is_empty() {
+        let edited = structure.edited(0, RecordEdit::DeleteResidues(&residues))?;
+        println!("{} atoms after deletion", edited.structure.topology().atom_count());
+    }
+    Ok(())
+}
+```
+
+`chain` 和 `resi` 使用作者编号，`label_resi` 使用标签残基编号。`byres` 按稳定残基身份扩展。命名选区、对象以及距离表达式由应用层场景求值。按两个原子键查连接可用 `Topology::bond_between(a, b)`，两种端点顺序等价。键级可为 `Unknown`，连接类型可为共价或配位，来源字段记录文件、组分字典或几何推断。查询范围是拓扑已存储的键，桌面显示时才推断的连接不在其中。编辑返回新记录，后续查询使用新记录的拓扑和原子键。 [选择 API](axmol-select/src/lib.rs) · [拓扑 API](axmol-core/src/topology.rs) · [记录编辑](axmol-io/src/structure_edit.rs)
 
 ## 在其他 Rust 项目中使用 I/O
 

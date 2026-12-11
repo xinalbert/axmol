@@ -1822,16 +1822,15 @@
    "help"
   ],
   "selection_grammar": "chain A | /A  |  elem C | element C  |  name CA  |  resi 10-20 | .10  |  protein, polymer, organic, inorganic, solvent, het, ions, all, none  |  and / or / not  |  all within 4.0 of X  |  X around 5.0 (postfix)  |  byres X  |  a name made with 'create'",
-  "notes": "axmol_app::select parses the grammar but evaluates only topology-only predicates, and returns RequiresSceneContext for object/named/within/around. crates/axmol-app/src/selection.rs evaluates the parsed tree against the live scene, which is what makes within/around/byres work.",
+  "notes": "axmol-select parses the grammar and evaluates topology predicates and byres. The application re-exports it as axmol_app::select. crates/axmol-app/src/document.rs resolves object, instance, named and spatial predicates against the scene.",
   "grammar_gaps_bridged": {
    "source": "observed",
-   "where": "crates/axmol-app/src/main.rs normalize_selection()",
+   "where": "crates/axmol-app/src/bin/axmol-desktop-app/main.rs normalize_selection()",
    "details": [
-    "the keyword is 'element' (crates/axmol-app/src/select.rs:627), not PyMOL's 'elem' - 'elem' is rewritten",
     "the /C and .12 shorthand is not in the crate grammar - rewritten to 'chain C' and 'resi 12'",
-    "the crate needs a subject on a distance predicate (lib.rs:610 parses 'subject within d of target'), so a bare leading 'within' gets 'all ' prepended",
-    "'around' is parsed postfix (lib.rs:619, 'chain A around 5') so it is left alone",
-    "'sel' is not built in - main.rs defines 'sel' and 'previous' from the current selection mask before evaluating each expression"
+    "the parser expects 'subject within d of target', so desktop normalization prepends 'all' to a leading 'within'",
+    "'around' is parsed as a postfix operator, such as 'chain A around 5'",
+    "the desktop evaluator resolves 'sel' and 'previous' from the desktop selection state"
    ]
   },
   "tested_counts": {

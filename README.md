@@ -2,7 +2,7 @@
 
 使用 Rust 构建的分子三维可视化桌面项目，逐步实现 PyMOL 风格的分子显示、选择、命令和科研交互。
 
-Cargo workspace 的四个包位于 `crates/`。`axmol-app` 同时提供领域库和桌面程序 `axmol-desktop-app`，选择语法与静态求值通过 `axmol_app::select` 暴露。桌面支持 PDB、基础 mmCIF、SDF/MOL、MOL2 和 GRO 单快照导入，通过 wgpu 绘制球棒、线框、蛋白 cartoon 和 ribbon，并支持原子与残基拾取、测距和 PNG 导出。领域库提供文档与场景选择模型。[文件支持范围](docs/benchmark-grounded-method-research/rust-molecular-viewer/implementation-plan.md#file-format-expansion)
+Cargo workspace 的五个包位于 `crates/`。`axmol-app` 同时提供领域库和桌面程序 `axmol-desktop-app`，`axmol-select` 提供可独立使用的原子和残基选择。桌面支持 PDB、基础 mmCIF、SDF/MOL、MOL2 和 GRO 单快照导入，通过 wgpu 绘制球棒、线框、蛋白 cartoon 和 ribbon，并支持原子与残基拾取、测距和 PNG 导出。领域库提供文档与场景选择模型。[文件支持范围](docs/benchmark-grounded-method-research/rust-molecular-viewer/implementation-plan.md#file-format-expansion)
 
 - [开发与 agent 规则](AGENTS.md)
 - [源码布局与桌面模块导航](crates/README.md)
@@ -72,6 +72,8 @@ set surface_opacity 0.5
 ```sh
 cargo run --locked -p axmol-app -- --capture-foreground --run "dist 0 1" --run "save view.png" --screenshot window.png
 ```
+
+其他 Rust 项目可直接使用 `axmol-select` 筛选原子与残基，使用 `axmol-core` 查询规范化键。 [独立调用示例](crates/README.md#在其他-rust-项目中选择编辑和查键)
 
 Rust 调用者可使用 `axmol_app::commands::Session` 加载结构、保存和计数选区、着色、切帧和测距。依赖声明中使用 `default-features = false` 可关闭桌面依赖。运行 `cargo test --locked -p axmol-app --no-default-features` 验证无窗口用法。 [Rust 示例与回归](crates/axmol-app/tests/session_commands.rs)
 
