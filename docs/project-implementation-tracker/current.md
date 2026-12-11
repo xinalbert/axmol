@@ -8,16 +8,16 @@
 
 ## 当前会话的实施范围
 
-- 目标 ID：20261210-standalone-io
-- 目标：补齐独立 Rust 调用的序列、分子图、三维结构和轨迹读写。
-- 交付物：FASTA 双向 I/O、链序列提取、自建结构写出、配体和轨迹写出、文件声明的生物组装展开。
+- 目标 ID：20261211-vina-pdbqt-preparation
+- 目标：从独立 Rust I/O 准备 Vina 所需的配体和刚性受体 PDBQT。
+- 交付物：Meeko 运行时适配器、输入输出约束、错误诊断和真实工具验证。
 - 本会话状态：实施和验证完成。
 
 ## 上一会话的实施范围
 
-- 目标 ID：20261210-crate-source-layout
-- 目标：按 Cargo 目标和模块职责整理各 crate 的 `src/`。
-- 交付物：分离桌面二进制和应用库源码，归并导入适配器，拆分 Python 绑定，同步源码导航。
+- 目标 ID：20261210-standalone-io
+- 目标：补齐独立 Rust 调用的序列、分子图、三维结构和轨迹读写。
+- 交付物：FASTA 双向 I/O、链序列提取、自建结构写出、配体和轨迹写出、文件声明的生物组装展开。
 - 本会话状态：实施和验证完成。
 
 ## 项目边界
@@ -38,6 +38,8 @@
 
 | Step | Status | Deliverable | Verification | Notes |
 | --- | --- | --- | --- | --- |
+| LIGAND-SDF-REPAIR | completed | SMILES 模板修复 SDF 键级和形式电荷 | 448 项工作区与 122 项 I/O 全 feature 测试通过，乙醇和苯产物由 Vina 1.2.7 读入 | Chematic 校验模板，拒绝显式氢不匹配和歧义，适用于无显式立体标记的单分子 SDF |
+| VINA-PDBQT-PREP | completed | 单配体和刚性受体的 Meeko 准备入口 | Meeko 0.6.1 和 0.8.0 输出均通过 Vina 1.2.7 读入，445 项工作区和 119 项 I/O 全 feature 测试通过 | 配体为带显式氢的 3D SDF／MOL2，受体为重原子完整的单模型 PDB／ENT |
 | STANDALONE-IO | completed | FASTA、链序列、自建结构、配体、组装与轨迹的公开接口 | 443 项工作区测试、117 项 I/O 全 feature 测试、仓库外 Cargo 调用及格式检查通过 | XTC 和 AMBER 轨迹可读，TRR 和 DCD 可写。组装定义与声明序列从源结构读取。 |
 | CRATE-SOURCE-LAYOUT | completed | 桌面目标、导入格式和 Python 绑定的源码归位 | 434 项工作区、88 项无桌面、39 项 Rust Metal、9 项 Python 安装测试及 54 项桌面自检通过 | Cargo 目标和 features 与迁移前一致。公开 API 从原入口导出。 |
 | SHARED-IMPLEMENTATION | completed | 共享选择谓词和命名选区、模型帧装配、DSSP 后台任务 | 434 项工作区、88 项无桌面、32 项离屏测试通过，格式检查通过 | 严格 Clippy 排除仓库已有告警类别后通过，零匹配 `ax select` 仅在运行期间保留 |
@@ -256,6 +258,9 @@
 
 ## 验证
 
+- Vina PDBQT：仓库外 Rust 项目分别通过 Meeko 0.6.1 和 0.8.0 准备乙醇和 crambin，Vina 1.2.7 成功读入 4 个配体原子和 394 个受体原子。覆盖 SDF、MOL2 和 gzip 输入，失败回归检查保留已有输出。I/O 严格 Clippy 排除仓库已有告警后通过。
+- RSVina 数据验证：180 个 SDF 均为带显式氢的单分子三维记录，经 Meeko 0.8.0 准备后全部通过 Vina 1.2.7 读入。6 个受体 PDB 中 3 个通过准备及读入，ROR1、DCAF1、PKMYT1 触发残基模板错误。原始 6 个受体 PDBQT 的 `HEADER` 被 Vina 拒绝，仅保留原子行的临时副本全部可读。
+
 - 独立 I/O：PDB、mmCIF 与 BinaryCIF 中的 1CRN 链序列和组装一致。仓库外 Cargo 项目通过路径依赖导入 1CRN，将 46 个残基写成 gzip FASTA 并读回。依赖树包含 `axmol-core`，无需桌面和 Python 绑定。I/O 严格 Clippy 排除四类既有诊断后通过。
 
 - 源码布局：Rust 1.99.0 上通过格式和差异检查。与 `86f6d5d` 对照，工作区全部目标的 Clippy 诊断均为相同的 116 条，严格 Clippy 仍受既有诊断阻断。Apple M4 的 39 项 Rust Metal 测试包括库、桌面二进制内的离屏用例及无桌面 CLI PNG 导出。CPython 3.13.7 安装本轮构建的 `cp311-abi3` wheel，含 Metal PNG 的 9 项测试通过。整窗回归未运行。
@@ -402,4 +407,4 @@
 
 ## 最后更新时间
 
-- 2026-12-11 09:08 +0800
+- 2026-12-11 10:58 +0800

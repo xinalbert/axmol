@@ -258,6 +258,8 @@ Python 或第三方工具可以用于生成固定回归样本和比较解析输�
 
 独立 Rust I/O 已补充 FASTA 写出、结构链序列、自建拓扑写出、SMILES／InChI 互转和二维 MOL/SDF。PDB、mmCIF 与 BinaryCIF 可读取并展开源文件声明的生物组装。结构写出另支持 XYZ、PQR 和 PDBQT，TRR 与 DCD 提供按帧写出。具体数据范围和入口见 [Rust I/O 用法](../../../crates/README.md#在其他-rust-项目中使用-io)。
 
+Vina 输入由 `axmol_io::vina::Meeko` 准备。单个三维 SDF／MOL2 配体和单模型 PDB 刚性受体分别调用 Meeko，保留生成的 PDBQT 并在写出前检查结构。 [Rust 调用示例](../../../crates/README.md#为-autodock-vina-准备-pdbqt)
+
 第 9 项已接入活动记录的距离、夹角、二面角、命名测量与基础撤销。`measure` 和桌面点选共用命名测量状态，切帧按原坐标重新计算。全局表示、局部掩码和测量增删替换共用撤销历史，最多保留 32 次编辑和 32 MiB 掩码数据。切换记录或重新打开会话会开启一段新历史。 [测量与会话字段](session-format.md)
 
 ## 2. M0 的具体任务

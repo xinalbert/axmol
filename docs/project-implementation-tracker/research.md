@@ -308,6 +308,16 @@
 - 对实施计划的影响：第一阶段交付轨迹区间导出，第二阶段增加两条可独立编辑并共用预览与导出求值的轨道。 [视频方案](../benchmark-grounded-method-research/rust-molecular-viewer/movie-plan.md)
 - 未解决问题：应用内长视频吞吐量、跨平台编码能力、会话持久化及标注的合成范围待实现与验收。
 
+## 2026-12-11 Vina 的 PDBQT 准备
+
+- 时间：2026-12-11 09:45 +0800
+- 检索问题：如何为 Vina 生成配体和刚性受体 PDBQT，供独立 Rust 调用。
+- 检索原因：现有 PDBQT 写出复用输入的 AutoDock 原子类型、部分电荷和扭转树，需要专门的化学准备工具为普通结构分配这些参数。
+- 来源列表：[Vina 基本对接](https://autodock-vina.readthedocs.io/en/latest/docking_basic.html) · [Meeko 配体输入](https://meeko.readthedocs.io/en/develop/lig_prep_basic.html) · [Meeko 受体模板](https://meeko.readthedocs.io/en/develop/rec_overview.html) · [Open Babel PDBQT 写出](https://openbabel.org/docs/FileFormats/AutoDock_PDBQT_format.html) · [ADFR 刚性受体准备](https://ccsb.scripps.edu/adfr/how-to-create-a-pdbqt-for-my-receptor/)
+- 关键结论：Vina 官方基本流程使用 Meeko。配体提供完整显式氢和三维坐标，受体依赖残基模板匹配重原子。Open Babel 有刚性写出选项。ADFR Suite 提供单独的准备脚本。Meeko 0.6.1 和 0.8.0 在本机均能处理测试用乙醇和 crambin，输出由 Vina 1.2.7 成功读入。
+- 对实施计划的影响：通过 Meeko 命令行接入单配体和刚性 PDB 受体准备，将 RDKit 和残基模板留在运行时环境。代入现有 PDBQT 读入器检查输出角色，保留源工具生成的完整文本。
+- 未解决问题：柔性受体和 mmCIF 受体的工作流另行验证。
+
 ## 2026-12-08 Discovery Studio 与 ChimeraX 的属性着色
 
 - 时间：2026-12-08 11:44 +0800

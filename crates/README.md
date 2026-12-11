@@ -23,6 +23,31 @@
 
 结构和轨迹的 Rust 帧索引从零开始，坐标以 Å 表示。组装定义和声明序列从源结构文件读取。结构写出保存展开后的坐标，文件声明和会话字段沿用各格式的支持范围。 [接口文档](axmol-io/src/lib.rs) · [往返示例](axmol-io/tests/standalone_io.rs)
 
+### 为 AutoDock Vina 准备 PDBQT
+
+`axmol_io::vina::Meeko` 调用已安装的 Meeko 来分配 AutoDock 原子类型、部分电荷和配体扭转树。配体使用带显式氢的单分子三维 SDF 或 MOL2。刚性受体使用重原子完整的单模型 PDB 或 ENT，残基构象和质子化方案由调用方确定。输入可带 `.gz`，输出为 Vina 可读取的未压缩 `.pdbqt`。 [Vina 官方流程](https://autodock-vina.readthedocs.io/en/latest/docking_basic.html) · [Meeko 配体输入](https://meeko.readthedocs.io/en/develop/lig_prep_basic.html) · [Meeko 受体模板](https://meeko.readthedocs.io/en/develop/rec_overview.html)
+
+```rust
+use axmol_io::vina::{Meeko, PreparationError};
+
+fn prepare() -> Result<(), PreparationError> {
+    let meeko = Meeko::default();
+    meeko.prepare_ligand("ligand-3d-with-hydrogens.sdf", "ligand.pdbqt")?;
+    meeko.prepare_rigid_receptor("receptor.pdb", "receptor.pdbqt")?;
+    Ok(())
+}
+```
+
+`Meeko::default()` 从 PATH 查找两个准备脚本，`Meeko::new(ligand_script, receptor_script)` 可指向指定 Python 环境。输出经 PDBQT 读入器检查后按原文写入，失败保留已有文件。 [Rust 接口](axmol-io/src/vina.rs)
+
+单配体入口会拒绝含多条记录的 SDF 或 MOL2。遇到化合价错误，返回 RDKit 的原子索引和报错。可以按索引核对源结构的键级、形式电荷和显式氢。 [RDKit 化合价规则](https://www.rdkit.org/docs/RDKit_Book.html#valence-calculation-and-allowed-valences)
+
+### 用 SMILES 模板修复配体
+
+`axmol_io::repair_ligand_sdf("bad.sdf", "CCO", "repaired.sdf")?` 通过 Chematic 校验乙醇模板，匹配重原子连接，并转移键级和形式电荷。SDF 和模板需描述同一个连通分子，逐原子显式氢数量和同位素应与模板一致。存在多个匹配时，各匹配必须给出相同的修改结果。 [修复接口](axmol-io/src/ligand/repair.rs) · [Chematic SMARTS](https://docs.rs/crate/chematic-smarts/1.2.13)
+
+当前接受闭壳层有机小分子的单条三维 SDF，可读写 `.sdf.gz`。原子顺序、三维坐标和 SDF 数据字段随修复结果写出。带显式立体标记的模板和 SDF 会报告错误。修复仅需 Rust 依赖，之后可用 Meeko 将修复后的 SDF 转成 PDBQT。
+
 ## 桌面源码
 
 桌面源码位于 [axmol-desktop-app](axmol-app/src/bin/axmol-desktop-app/main.rs)，使用同一包的应用库。

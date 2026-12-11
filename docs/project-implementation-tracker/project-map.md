@@ -42,6 +42,8 @@
 | `crates/axmol-io/src/fasta.rs`、`src/sequence.rs` | FASTA 读写与结构链序列 | `FastaRecord`、`export_fasta_file`、`observed_chain_sequences` | 多记录、gzip、声明序列与观察序列、组分转换 |
 | `crates/axmol-io/src/assembly.rs`、`src/pdb/assembly.rs`、`src/mmcif/assembly.rs` | 生物组装 | `assembly_ids`、`expand_assembly` | 源操作矩阵及链匹配、独立拓扑和帧 |
 | `crates/axmol-io/src/trajectory/write.rs` | 二进制轨迹写出 | `export_trajectory` | TRR 与 DCD，按帧读取及原子替换目标文件 |
+| `crates/axmol-io/src/vina.rs` | Vina 输入准备 | `Meeko::prepare_ligand`、`prepare_rigid_receptor` | 调用已安装的 Meeko，验证单配体或刚性受体，完整写入原始 PDBQT |
+| `crates/axmol-io/src/ligand/repair.rs` | 模板修复配体键级与形式电荷 | `repair_ligand_sdf` | Chematic 校验、重原子匹配、保留坐标和显式氢 |
 | `crates/axmol-io/src/mmcif/binary.rs`、`mmcif/binary/encoding.rs` | BinaryCIF 解码 | `import_binary_cif`、列变换、mask | 将数据块接入共享 mmCIF 归一化 |
 | `crates/axmol-io/src/mmcif/crystal.rs`、`mmcif/crystal/symmetry.rs` | coreCIF 单晶胞导入 | 分数坐标、对称操作、位点去重、显式键 | 共享 CIF 词法，晶胞换算使用 `axmol-core::UnitCell` |
 | `crates/axmol-io/src/pdb/variants.rs`、`pdb/variants/torsion.rs` | PDBQT 和 PQR 读取 | `import_pdbqt_text`、`import_pqr_text`、扭转树 | 独立 pose、源原子类型、部分电荷和 Å 半径 |
@@ -151,7 +153,7 @@
 ## 刷新规则
 
 - 刷新触发：源码入口、crate 路径、skill 路由或文档位置发生变化。
-- 最近依据：2026-12-11 独立 Rust I/O 接口和格式往返回归。 [当前进度](current.md)
+- 最近依据：2026-12-11 独立 Rust I/O 接口与 Vina PDBQT 准备。 [当前进度](current.md)
 
 ## 最后更新时间
 
