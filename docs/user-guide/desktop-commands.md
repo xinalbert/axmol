@@ -611,18 +611,19 @@ undo
 
 ## 保存结构、会话与压缩
 
-`save PATH` 根据扩展名选择格式。`.pdb` / `.ent`、`.cif` / `.mmcif`、`.mol2`、`.mol` 和 `.sdf` 写出活动结构当前帧的标准文本，只有显式使用 `.gz`（如 `model.pdb.gz`）才 gzip 压缩。`.axmol` 使用 AXMol 压缩会话容器，保留场景与视图状态。`.png` 保存分子图像，省略路径时默认 `axmol_view.png`。
+`save PATH` 根据扩展名选择格式。`.pdb` / `.ent`、`.cif` / `.mmcif`、`.mol2`、`.mol`、`.sdf`、`.xyz`、`.pqr` 和 `.pdbqt` 写出活动结构当前帧的标准文本，只有显式使用 `.gz`（如 `model.pdb.gz`）才 gzip 压缩。`.axmol` 使用 AXMol 压缩会话容器，保留场景与视图状态。`.png` 保存分子图像，省略路径时默认 `axmol_view.png`。
 
 ```text
 save model.pdb
 save model.cif
 save ligand.mol
+save model.xyz.gz
 save model.pdb.gz
 save work.axmol
 save figure.png
 ```
 
-结构写出沿用各格式的字段和来源约束；不支持的格式或字段会报告错误并保留原文件。需要选择或指定帧时使用 `export_structure --selected --frame 2 model.pdb`，需要链接外部 XTC 时用 `save_session --external-xtc work.axmol`。`png PATH.png` 和 **Save Viewport PNG** 只接受 `.png`，尺寸选项也只适用于 PNG。
+XYZ 写出元素和坐标。PQR 需要部分电荷和原子半径，PDBQT 需要完整导入的 pose。遇到不支持的格式或字段，命令报告错误并保留原文件。需要选择或指定帧时使用 `export_structure --selected --frame 2 model.pdb`，需要链接外部 XTC 时用 `save_session --external-xtc work.axmol`。`png PATH.png` 和 **Save Viewport PNG** 只接受 `.png`，尺寸选项也只适用于 PNG。
 
 ## 从结构到 PNG
 

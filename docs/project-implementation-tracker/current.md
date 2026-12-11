@@ -8,16 +8,16 @@
 
 ## 当前会话的实施范围
 
-- 目标 ID：20261210-crate-source-layout
-- 目标：按 Cargo 目标和模块职责整理各 crate 的 `src/`。
-- 交付物：分离桌面二进制和应用库源码，归并导入适配器，拆分 Python 绑定，同步源码导航。
+- 目标 ID：20261210-standalone-io
+- 目标：补齐独立 Rust 调用的序列、分子图、三维结构和轨迹读写。
+- 交付物：FASTA 双向 I/O、链序列提取、自建结构写出、配体和轨迹写出、文件声明的生物组装展开。
 - 本会话状态：实施和验证完成。
 
 ## 上一会话的实施范围
 
-- 目标 ID：20261210-shared-implementation
-- 目标：统一桌面与脚本选择，复用 PDB／mmCIF 帧装配和 DSSP 后台任务基础设施。
-- 交付物：共享拓扑谓词、桌面统一命名选区、共享模型帧归一化和 `Job<T>` 接入。
+- 目标 ID：20261210-crate-source-layout
+- 目标：按 Cargo 目标和模块职责整理各 crate 的 `src/`。
+- 交付物：分离桌面二进制和应用库源码，归并导入适配器，拆分 Python 绑定，同步源码导航。
 - 本会话状态：实施和验证完成。
 
 ## 项目边界
@@ -38,6 +38,7 @@
 
 | Step | Status | Deliverable | Verification | Notes |
 | --- | --- | --- | --- | --- |
+| STANDALONE-IO | completed | FASTA、链序列、自建结构、配体、组装与轨迹的公开接口 | 443 项工作区测试、117 项 I/O 全 feature 测试、仓库外 Cargo 调用及格式检查通过 | XTC 和 AMBER 轨迹可读，TRR 和 DCD 可写。组装定义与声明序列从源结构读取。 |
 | CRATE-SOURCE-LAYOUT | completed | 桌面目标、导入格式和 Python 绑定的源码归位 | 434 项工作区、88 项无桌面、39 项 Rust Metal、9 项 Python 安装测试及 54 项桌面自检通过 | Cargo 目标和 features 与迁移前一致。公开 API 从原入口导出。 |
 | SHARED-IMPLEMENTATION | completed | 共享选择谓词和命名选区、模型帧装配、DSSP 后台任务 | 434 项工作区、88 项无桌面、32 项离屏测试通过，格式检查通过 | 严格 Clippy 排除仓库已有告警类别后通过，零匹配 `ax select` 仅在运行期间保留 |
 | SURFACE-SEPARATE-COMMAND | completed | 一次开启指定对象的独立表面 | 419 项应用与导入、38 项 Metal 离屏测试通过 | 支持对象列表、组及全场景，沿用对象级 Surface 和会话 |
@@ -255,6 +256,8 @@
 
 ## 验证
 
+- 独立 I/O：PDB、mmCIF 与 BinaryCIF 中的 1CRN 链序列和组装一致。仓库外 Cargo 项目通过路径依赖导入 1CRN，将 46 个残基写成 gzip FASTA 并读回。依赖树包含 `axmol-core`，无需桌面和 Python 绑定。I/O 严格 Clippy 排除四类既有诊断后通过。
+
 - 源码布局：Rust 1.99.0 上通过格式和差异检查。与 `86f6d5d` 对照，工作区全部目标的 Clippy 诊断均为相同的 116 条，严格 Clippy 仍受既有诊断阻断。Apple M4 的 39 项 Rust Metal 测试包括库、桌面二进制内的离屏用例及无桌面 CLI PNG 导出。CPython 3.13.7 安装本轮构建的 `cp311-abi3` wheel，含 Metal PNG 的 9 项测试通过。整窗回归未运行。
 
 - 大对象属性着色：Apple M4 Metal，8,193 项三批样例与解析求和值一致。14,655 原子的原始 9S60 在 `#2` 导出 800 × 800 的两种配色，alpha 一致。单对象和多对象的 1.39 会话通过 Schema，单对象会话重开导出逐像素一致。
@@ -399,4 +402,4 @@
 
 ## 最后更新时间
 
-- 2026-12-10 16:02 +0800
+- 2026-12-11 09:08 +0800

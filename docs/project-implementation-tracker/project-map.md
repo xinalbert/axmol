@@ -39,7 +39,9 @@
 | `crates/axmol-io/src/ligand/molecular_graph.rs` | SMILES 和 InChI 分子图读取 | `GraphFormat`、`MolecularGraphRecord`、`import_graph_file_cancellable` | 分子图和二维绘图位置、gzip、行号诊断 |
 | `crates/axmol-io/src/ligand/cml.rs` | CML 分子记录读取 | `import_cml_text`、元素式和紧凑属性数组 | 源原子 ID、笛卡尔坐标、显式键和行号诊断 |
 | `crates/axmol-io/src/ligand/maestro.rs` | Maestro 完整 CT 读取 | `import_maestro_text`、`f_m_ct`、原子表和键表 | 多记录、源行号、链和残基身份、可选电荷和行号诊断 |
-| `crates/axmol-io/src/fasta.rs` | FASTA 参考序列读取 | `FastaRecord`、`import_fasta_file`、`import_fasta_text` | 多记录、符号保留、行号诊断和取消 |
+| `crates/axmol-io/src/fasta.rs`、`src/sequence.rs` | FASTA 读写与结构链序列 | `FastaRecord`、`export_fasta_file`、`observed_chain_sequences` | 多记录、gzip、声明序列与观察序列、组分转换 |
+| `crates/axmol-io/src/assembly.rs`、`src/pdb/assembly.rs`、`src/mmcif/assembly.rs` | 生物组装 | `assembly_ids`、`expand_assembly` | 源操作矩阵及链匹配、独立拓扑和帧 |
+| `crates/axmol-io/src/trajectory/write.rs` | 二进制轨迹写出 | `export_trajectory` | TRR 与 DCD，按帧读取及原子替换目标文件 |
 | `crates/axmol-io/src/mmcif/binary.rs`、`mmcif/binary/encoding.rs` | BinaryCIF 解码 | `import_binary_cif`、列变换、mask | 将数据块接入共享 mmCIF 归一化 |
 | `crates/axmol-io/src/mmcif/crystal.rs`、`mmcif/crystal/symmetry.rs` | coreCIF 单晶胞导入 | 分数坐标、对称操作、位点去重、显式键 | 共享 CIF 词法，晶胞换算使用 `axmol-core::UnitCell` |
 | `crates/axmol-io/src/pdb/variants.rs`、`pdb/variants/torsion.rs` | PDBQT 和 PQR 读取 | `import_pdbqt_text`、`import_pqr_text`、扭转树 | 独立 pose、源原子类型、部分电荷和 Å 半径 |
@@ -54,7 +56,7 @@
 | `crates/axmol-io/src/trajectory/netcdf.rs` | AMBER NetCDF 轨迹 | CDF-1/CDF-2 文件布局、坐标、时间及晶胞 | 用记录跨度直接定位帧 |
 | `crates/axmol-io/src/trajectory/indexed.rs` | 轨迹索引与缓存 | `attach_indexed_trajectory`、文件偏移、源帧号 | 校验文件结构，按需解码坐标 |
 | `crates/axmol-io/src/gromacs.rs` | GRO/XTC/TRR 共享转换 | `unit_cell_nm`、`ANGSTROM_PER_NM` | 统一晶胞校验和坐标单位 |
-| `crates/axmol-io/src/export.rs`、`src/export/` | 结构、帧和独立记录写出 | `export_structure_frames`、`export_sdf_records` | 模型编号、源身份、选区、gzip 和目标替换 |
+| `crates/axmol-io/src/export.rs`、`src/export/` | 结构、帧和独立记录写出 | `export_structure_frames`、`export_sdf_records` | 导出帧号、自建拓扑、源身份、选区、gzip 和目标替换 |
 | `crates/axmol-io/src/structure_edit.rs` | 按明确编辑请求重建记录 | `RecordEdit`、`EditedRecord` | 同步映射拓扑、嵌入帧及源字段，检查外部轨迹和格式约束 |
 | `crates/axmol-io/src/export/mdl.rs` | SDF/MOL 写出 | V2000、V3000 和 SDF 数据项 | 源版本、手性标志、显式立体标记与零键记录 |
 | `crates/axmol-io/src/ligand/` | 小分子与普通 XYZ 读取 | MDL V2000/V3000、Tripos MOL2、XYZ | 显式键表、逐记录属性、独立 XYZ 数据块 |
@@ -149,8 +151,8 @@
 ## 刷新规则
 
 - 刷新触发：源码入口、crate 路径、skill 路由或文档位置发生变化。
-- 最近依据：2026-12-10 桌面目标、应用库、导入适配器和 Python 绑定的源码迁移。 [当前进度](current.md)
+- 最近依据：2026-12-11 独立 Rust I/O 接口和格式往返回归。 [当前进度](current.md)
 
 ## 最后更新时间
 
-- 2026-12-10
+- 2026-12-11

@@ -165,7 +165,7 @@ altloc 必须保留，并给出明确活动构象策略。同一残基关联原�
 
 建议统一入口返回 `ImportResult { structures, warnings, provenance }`。warnings 包含格式、字段/记录位置、严重程度和是否影响科学解释；遇到不支持的必需语义时应失败或降级并明确报告。
 
-当前 `axmol-io` 的 mmCIF adapter 已实现 tokenizer、loop 表和 `_atom_site` 归一化，并保留 author/label 编号、插入码、altloc、source ID、元素、formal charge、model correspondence、`_cell`、显式 `_struct_conn`、`_struct_conf` 蛋白螺旋和 `_struct_sheet_range`。fractional coordinates、`chem_comp_bond`、组装操作和写出属于后续任务。
+当前 `axmol-io` 的 mmCIF adapter 已实现 tokenizer、loop 表和 `_atom_site` 归一化，并保留 author/label 编号、插入码、altloc、source ID、元素、formal charge、model correspondence、`_cell`、显式 `_struct_conn`、`_struct_conf` 蛋白螺旋和 `_struct_sheet_range`。小分子分数坐标使用 coreCIF 适配器。`chem_comp_bond` 支持组件键级，源文件声明的生物组装可按帧展开。
 
 PDB/mmCIF 先做解析器评估。pdbtbx 可作为纯 Rust 候选，但其 README 明确列出多类元数据与连接/二级结构支持缺口，因此不能仅凭“支持 mmCIF”就认定满足 PyMOL 类需求。[E7]
 
@@ -173,7 +173,7 @@ PDB/mmCIF 先做解析器评估。pdbtbx 可作为纯 Rust 候选，但其 READM
 
 路径入口通过 flate2 的 `zlib-rs` 后端解压 gzip，按内层格式交给对应的 reader。SDF/MOL 和 MOL2 复用现有拓扑和坐标帧，数据项、部分电荷、源原子/键类型及源立体标记随结构记录返回。桌面尊重配体文件的显式键表，并通过同一入口切换记录和帧。后续结构、轨迹、序列和写出任务见[实施计划第 11 项](implementation-plan.md#file-format-expansion)。
 
-FASTA 读取复用有界文本和 gzip 文件入口，返回独立的 `FastaRecord` 序列列表。桌面在导入工作线程完成读取后，将记录交给序列栏，由 `sequence` 命令切换当前记录和视图。
+FASTA 读写复用有界文本和 gzip 文件入口，使用独立的 `FastaRecord` 序列列表。结构读取可保留 PDB SEQRES 与 mmCIF／BinaryCIF 的组分声明，调用方也可从拓扑提取观察序列。桌面在导入工作线程完成读取后，将记录交给序列栏，由 `sequence` 命令切换当前记录和视图。
 
 SMILES 和 InChI 导入共用 `axmol-io::MolecularGraphRecord`。SMILES 保留原子输入顺序，InChI 使用 IUPAC 参考库还原的原子顺序。记录保留来源标识和分子图字段，附带绘图用的位置。桌面导入线程负责解码、解析和生成二维布局，egui 合成显示并复用视口 PNG 导出。二维列表的生命周期为本次桌面运行，三维结构和会话使用有坐标的 `Document`。
 

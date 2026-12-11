@@ -9,6 +9,22 @@
 | [axmol-app](axmol-app/src/lib.rs) | 应用库和桌面程序 | 库侧由 `document.rs`、`select.rs` 和 `commands/` 提供场景与命令，`representation/`、`surface/`、`render_data.rs`、`gpu/` 和 `raster/` 提供共享绘制代码。 |
 | [axmol-python](axmol-python/src/lib.rs) | PyO3 原生扩展 | `lib.rs` 注册 `axmol._native`，`session.rs` 管理会话入口，`commands.rs` 桥接应用命令，`reports.rs` 和 `error.rs` 转换返回值与异常。 |
 
+## 在其他 Rust 项目中使用 I/O
+
+在调用方的 `Cargo.toml` 添加 `axmol-io = { path = "path/to/axmol/crates/axmol-io" }`。构建自有拓扑时也可直接引用同一工作区的 `axmol-core`。
+
+| 用途 | Rust 入口 | 格式与边界 |
+| --- | --- | --- |
+| 序列读写 | `import_fasta_file`、`import_fasta_text`、`export_fasta_file` | 多条 FASTA，支持 gzip。可用 `FastaRecord::new` 构建记录。 |
+| 链序列提取 | `declared_chain_sequences`、`observed_chain_sequences`、`ChainSequence::to_fasta` | PDB SEQRES 或 mmCIF／BinaryCIF 聚合物字段可包含缺坐标位置。观察序列从拓扑识别聚合物。FASTA 中无法归并的组分写作 X。 |
+| 分子标识和二维图 | `import_graph_file_cancellable`、`export_graph_file`、`MolecularGraphRecord::identifier`、`export_mdl_depiction` | SMILES 与 InChI 支持读写及转换。可表达的二维图可写成 V3000 MOL/SDF。 |
+| 结构和生物组装 | `import_file`、`assembly_ids`、`expand_assembly`、`export_structure_frames`、`export_topology_frames` | 从 PDB、mmCIF、BinaryCIF 的源声明按指定帧展开组装。结构支持 PDB、mmCIF、MOL/SDF、MOL2、XYZ、PQR、PDBQT 写出。PDBQT 需要完整源 pose，PQR 需要部分电荷和原子半径。XYZ 只保留原子元素和坐标。 |
+| 固定拓扑轨迹 | `attach_indexed_trajectory`、`load_frame`、`export_trajectory` | 索引读取 XTC、TRR、DCD、AMBER NetCDF 和 MDCRD。TRR 和 DCD 可逐帧写出，分开提供同一原子顺序的拓扑。TRR 保留时间与晶胞，缺时间写零。DCD 使用单精度坐标和等步长。 |
+
+结构和轨迹的 Rust 帧索引从零开始，坐标以 Å 表示。组装定义和声明序列从源结构文件读取。结构写出保存展开后的坐标，文件声明和会话字段沿用各格式的支持范围。 [接口文档](axmol-io/src/lib.rs) · [往返示例](axmol-io/tests/standalone_io.rs)
+
+## 桌面源码
+
 桌面源码位于 [axmol-desktop-app](axmol-app/src/bin/axmol-desktop-app/main.rs)，使用同一包的应用库。
 
 | 桌面模块 | 职责 |
