@@ -28,6 +28,7 @@ impl AxmolApp {
         let changed = self.viewport.set_layout(layout);
         if changed {
             self.cancel_atom_drag();
+            self.label_drag = None;
             self.viewport_press = None;
         }
         if layout.size.contains(&0) {
@@ -40,7 +41,16 @@ impl AxmolApp {
         let visible_rect = rect.intersect(ui.clip_rect());
         let [w, h] = layout.size.map(|dim| dim as f32);
         let pointer_on_viewport = resp.contains_pointer() && ui.rect_contains_pointer(visible_rect);
-        self.move_viewport_camera(ui, &resp, visible_rect, pointer_on_viewport);
+        if let Some(origin) = self.capture_drag_button(ui, &resp, visible_rect) {
+            self.begin_label_drag(ui, rect, visible_rect, [w, h], origin);
+        }
+        let label_gesture = self.update_label_drag(ui, &resp);
+        if label_gesture {
+            self.viewport_scrolling = false;
+            self.finish_camera_gestures(false, false);
+        } else {
+            self.move_viewport_camera(ui, &resp, visible_rect, pointer_on_viewport);
+        }
         self.refresh_atom_preview(ui, h);
         if pointer_on_viewport && resp.secondary_clicked() {
             let action = if self.measure_pick.is_some() {
@@ -162,7 +172,8 @@ impl AxmolApp {
         }
 
         self.request_atom_pick(layout, [w, h]);
-        if self.atom_drag.is_none()
+        if !label_gesture
+            && self.atom_drag.is_none()
             && pointer_on_viewport
             && resp.clicked_by(egui::PointerButton::Primary)
             && let Some(pos) = resp.interact_pointer_pos()
@@ -183,6 +194,7 @@ impl AxmolApp {
             && !self.dirty
             && !self.sele.needs_redraw
             && self.atom_drag.is_none()
+            && self.label_drag.is_none()
             && !self.viewport.surface_status_pending();
         self.capture_viewport(ui.painter(), first, visible, ready);
         if self.dirty || self.sele.needs_redraw {
@@ -236,7 +248,6 @@ impl AxmolApp {
         visible_rect: egui::Rect,
         pointer_on_viewport: bool,
     ) {
-        self.capture_drag_button(ui, response, visible_rect);
         let (has_pointer, wheel_moved, scroll) = ui.input(|input| {
             let wheel_moved = input.events.iter().any(|event| {
                 matches!(
@@ -284,10 +295,10 @@ impl AxmolApp {
         ui: &egui::Ui,
         response: &egui::Response,
         visible: egui::Rect,
-    ) {
+    ) -> Option<egui::Pos2> {
         if ui.input(|input| !input.focused || input.key_pressed(egui::Key::Escape)) {
             self.viewport_press = None;
-            return;
+            return None;
         }
         if let Some((pos, button, modifiers)) = ui.input(|input| {
             input.events.iter().rev().find_map(|event| match event {
@@ -306,7 +317,11 @@ impl AxmolApp {
                 .flatten()
                 .filter(|_| ui.ctx().layer_id_at(pos) == Some(response.layer_id))
                 .map(|action| (button, action));
+            if self.viewport_press == Some((button, DragAction::MoveAtoms)) {
+                return Some(pos);
+            }
         }
+        None
     }
 
     fn preview_zoom(&mut self, factor: f32) {

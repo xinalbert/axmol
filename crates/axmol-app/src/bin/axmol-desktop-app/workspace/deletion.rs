@@ -428,6 +428,20 @@ fn remap_removed_record(patch: &mut DeletePatch, node: NodeId, record: usize) {
             .map(|point| ((point.source, point.record), labels))
         })
         .collect();
+    patch.saved.label_offsets = mem::take(&mut patch.saved.label_offsets)
+        .into_iter()
+        .filter_map(|(mut target, offset)| {
+            if target.source == node
+                && let Some((index, selection, site)) = target.member
+            {
+                if index == record {
+                    return None;
+                }
+                target.member = Some((index - usize::from(index > record), selection, site));
+            }
+            Some((target, offset))
+        })
+        .collect();
     patch.measurements = mem::take(&mut patch.measurements)
         .into_iter()
         .filter_map(|(name, value)| {

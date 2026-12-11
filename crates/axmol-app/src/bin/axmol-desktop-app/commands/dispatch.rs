@@ -723,7 +723,7 @@ impl AxmolApp {
             "move" => &[
                 "move [#ID:SLOT[,SLOT...]] X Y Z   translate atoms in Cartesian Å",
                 "Example: move 1 0 0   move the current selection 1 Å along X",
-                "Use mouse editing, then Ctrl + Shift + left drag to move atoms. Press Escape to cancel or use undo after moving.",
+                "Use mouse editing, then Ctrl + left drag to move atoms. Press Escape to cancel or use undo after moving.",
             ],
             "orientation" => &[
                 "orientation RX RY RZ UX UY UZ BX BY BZ   set right, up, and back camera axes",

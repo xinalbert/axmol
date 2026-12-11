@@ -920,6 +920,7 @@ impl AxmolApp {
 
     pub(crate) fn record_command(&mut self, line: &str) {
         self.cancel_atom_drag();
+        self.label_drag = None;
         self.finish_camera_gestures(false, false);
         self.flush_control_command();
         self.echo_command(line);

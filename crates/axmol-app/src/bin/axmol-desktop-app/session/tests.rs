@@ -32,6 +32,54 @@ fn payload(path: &Path) -> Value {
 }
 
 #[test]
+fn label_offsets_follow_surviving_groups_and_restore_persistent_ids() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("label-offsets.axmol");
+    let mut viewer = app();
+    viewer.load_text(MODELS, ImportFormat::Pdb, "frames.pdb");
+    viewer.save_session(&path, false).unwrap();
+    viewer.open_session(&path).unwrap();
+    viewer.run_command("label name");
+    viewer.run_command("label residues");
+    viewer.run_command("label move #1 name 5 -4");
+    viewer.run_command("label move #1:1:0 residue 103 -80");
+    viewer.run_command("label move #1:1:0 chain 7 3");
+    viewer.run_command("label move #1:1:0 atom 4 9");
+    viewer.run_command("label move #1:1:1 selection-atom 10 15");
+    viewer.run_command("label move #1:1:0 atom NaN 5");
+    assert_eq!(viewer.saved_selection.label_offsets.len(), 5);
+    viewer.run_command("remove name C1");
+    assert_eq!(viewer.saved_selection.label_offsets.len(), 4);
+    assert_eq!(viewer.mol.as_ref().unwrap().atoms[0].name, "C2");
+    viewer.save_session(&path, false).unwrap();
+    let saved = payload(&path);
+    assert_eq!(saved["schema_minor"], LABEL_OFFSETS_MINOR);
+    let offsets = saved["label_offsets"].as_array().unwrap();
+    assert!(offsets.iter().any(|row| row["kind"] == "residue"
+        && row["member"]["id"] == "residue-1"
+        && row["offset"] == json!([103.0, -80.0])));
+    assert!(offsets.iter().any(|row| row["kind"] == "selection-atom"
+        && row["member"]["id"] == "atom-1"
+        && row["offset"] == json!([10.0, 15.0])));
+
+    let mut reopened = app();
+    reopened.open_session(&path).unwrap();
+    reopened.save_session(&path, false).unwrap();
+    assert_eq!(payload(&path)["label_offsets"], saved["label_offsets"]);
+
+    let mut invalid = saved;
+    invalid["label_offsets"][1]["member"]["id"] = json!("missing");
+    container::write(&path, &invalid).unwrap();
+    assert!(
+        reopened
+            .open_session(&path)
+            .unwrap_err()
+            .contains("unknown label offset member")
+    );
+    assert_eq!(reopened.saved_selection.label_offsets.len(), 4);
+}
+
+#[test]
 fn text_atom_labels_round_trip_with_saved_evaluation_and_legacy_fields() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("text-labels.axmol");

@@ -131,6 +131,16 @@ impl StructureIds {
         &self.atoms
     }
 
+    /// File-local IDs in topology residue order.
+    pub fn residues(&self) -> &[String] {
+        &self.residues
+    }
+
+    /// File-local IDs in topology chain order.
+    pub fn chains(&self) -> &[String] {
+        &self.chains
+    }
+
     /// Explicit file-local IDs in frame order. An indexed record stores its seed ID.
     pub fn frames(&self) -> &[String] {
         &self.frames
@@ -302,6 +312,16 @@ impl StructureSnapshot {
     /// File-local atom ID at a zero-based topology index.
     pub fn atom_id(&self, index: usize) -> Option<&str> {
         self.atoms.get(index).map(|atom| atom.id.as_str())
+    }
+
+    /// File-local residue ID at a zero-based topology index.
+    pub fn residue_id(&self, index: usize) -> Option<&str> {
+        self.residues.get(index).map(|residue| residue.id.as_str())
+    }
+
+    /// File-local chain ID at a zero-based topology index.
+    pub fn chain_id(&self, index: usize) -> Option<&str> {
+        self.chains.get(index).map(|chain| chain.id.as_str())
     }
 
     /// Capture one immutable structure using its assigned persistent IDs.

@@ -108,6 +108,7 @@ impl AxmolApp {
             mouse_mode: mouse_mode::MouseMode::default(),
             viewport_press: None,
             atom_drag: None,
+            label_drag: None,
             viewport_scrolling: false,
             pending_orientation: None,
             pending_pan: None,

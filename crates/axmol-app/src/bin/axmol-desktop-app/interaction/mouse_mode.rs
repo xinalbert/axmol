@@ -17,10 +17,10 @@ impl MouseMode {
         "Viewing is the startup mode. Left click selects, and left drag rotates the scene.",
         "Middle drag or Alt + left drag pans. Right drag or the wheel zooms.",
         "Viewing also accepts Ctrl + left drag for panning.",
-        "In Editing, hold Ctrl + Shift when pressing the left button on an atom, then drag to move it or its selection.",
-        "macOS also accepts Command + Shift for moving atoms and Option + left drag for panning.",
+        "In Editing, hold Ctrl when pressing the left button. Drag label text to move that label, or drag an atom to move it or its selection.",
+        "macOS also accepts Command for editing and Option + left drag for panning.",
         "Release the mouse button to commit. Escape or switching modes cancels an unfinished drag.",
-        "Use undo to revert a committed move. The move command is available in both modes.",
+        "Use undo to revert a committed move. The move and label move commands are available in both modes.",
     ];
 
     pub(crate) const fn name(self) -> &'static str {
@@ -51,7 +51,7 @@ impl MouseMode {
     pub(crate) fn drag(self, button: PointerButton, modifiers: Modifiers) -> Option<DragAction> {
         let control = modifiers.ctrl || modifiers.mac_cmd;
         match (button, modifiers.shift, control, modifiers.alt) {
-            (PointerButton::Primary, true, true, false) if self == Self::Editing => {
+            (PointerButton::Primary, false, true, false) if self == Self::Editing => {
                 Some(DragAction::MoveAtoms)
             }
             (PointerButton::Primary, false, false, false) => Some(DragAction::Rotate),
@@ -80,6 +80,7 @@ impl AxmolApp {
             && mode != self.mouse_mode
         {
             self.cancel_atom_drag();
+            self.label_drag = None;
             self.viewport_drag = None;
             self.viewport_press = None;
             self.finish_camera_gestures(false, false);
@@ -124,9 +125,9 @@ impl AxmolApp {
                     ui.end_row();
                 }
                 if self.mouse_mode == MouseMode::Editing {
-                    ui.label(egui::RichText::new("Ctrl+Shift+left").size(11.0))
-                        .on_hover_text("Drag an atom with Ctrl+Shift held. macOS also accepts ⌘+Shift. Release to commit, or press Esc to cancel.");
-                    ui.label(egui::RichText::new("Move atoms").size(11.0));
+                    ui.label(egui::RichText::new("Ctrl+left drag").size(11.0))
+                        .on_hover_text("Drag a label or an atom with Ctrl held. macOS also accepts ⌘. Release to commit, or press Esc to cancel.");
+                    ui.label(egui::RichText::new("Move").size(11.0));
                     ui.end_row();
                 }
             });

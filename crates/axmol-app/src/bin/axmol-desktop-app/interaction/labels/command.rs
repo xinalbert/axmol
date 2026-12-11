@@ -5,6 +5,7 @@ use crate::{
     object_tree::LabelStyleProperty,
 };
 
+use super::placement::LabelMove;
 use super::{LabelContent, expression::LabelExpression};
 
 const USAGE: &str = "usage: label FIELD|name|clear|style PROPERTY [VALUE] [, TARGET]";
@@ -86,6 +87,9 @@ impl AxmolApp {
                 "label SELECTION, EXPRESSION  set atom labels using fields and formatting",
                 "label name [on|off] [, TARGET]   show or hide the object name (default on)",
                 "label clear [, TARGET]       remove configured labels",
+                "label move #SOURCE name X Y   move an object name label",
+                "label move #SOURCE:RECORD:INDEX KIND X Y   move a single molecular label",
+                "Records start at 1. Atom, residue and chain indices start at 0. Use selection-atom, selection-residue or selection-chain for selection labels. Use X Y = 0 0 to reset.",
                 "Use hide labels, TARGET and show labels, TARGET to toggle visibility and keep the field and style.",
                 "Use help label expressions, help label fields, help label style, or help label targets.",
                 "Examples",
@@ -279,10 +283,17 @@ pub(crate) enum LabelCommand<'a> {
         target: SceneTarget<'a>,
     },
     Expression(LabelExpression<'a>),
+    Move(LabelMove),
 }
 
 impl<'a> LabelCommand<'a> {
     pub(crate) fn parse(arguments: &'a str) -> Result<Self, String> {
+        if let Some((word, rest)) = arguments.split_once(char::is_whitespace)
+            && word == "move"
+            && split_at_top_level_comma(arguments).is_none()
+        {
+            return LabelMove::parse(rest).map(Self::Move);
+        }
         if let Some((selection, expression)) = split_at_top_level_comma(arguments) {
             let selection = selection.trim();
             let (word, value) = selection
@@ -339,6 +350,7 @@ impl<'a> LabelCommand<'a> {
         let (action, target) = match self {
             Self::Preset { action, target } => (action, target),
             Self::Expression(expression) => return expression.console_text(),
+            Self::Move(edit) => return edit.console_text(),
         };
         let action = match action {
             LabelAction::Content(content) => content.name().to_owned(),
@@ -358,6 +370,7 @@ impl<'a> LabelCommand<'a> {
         let (action, target) = match self {
             Self::Preset { action, target } => (action, target),
             Self::Expression(expression) => return expression.execute(app),
+            Self::Move(edit) => return edit.execute(app),
         };
         if matches!(target, SceneTarget::Selected) {
             let selection = match action {

@@ -61,6 +61,7 @@ const LARGE_SURFACE_FIELDS_MINOR: u16 = 39;
 const LAYERED_COLORS_MINOR: u16 = 40;
 const WATER_DOT_STYLE_MINOR: u16 = 41;
 const SELECTION_SURFACES_MINOR: u16 = 42;
+const LABEL_OFFSETS_MINOR: u16 = 43;
 const SOURCE_SCHEMA_MINOR: u16 = WATER_DOT_STYLE_MINOR;
 const PROPERTY_COLORS: &str = "property_colors";
 const SURFACE_FIELDS: &str = "surface_fields";
@@ -94,6 +95,7 @@ const DISPLAY_CONTROLS: &str = "display_controls";
 const LABEL_BACKGROUND: &str = "label_background";
 const SELECTION_STATE: &str = "selection_state";
 const SELECTION_SURFACES: &str = "selection_surfaces";
+const LABEL_OFFSETS: &str = "label_offsets";
 const LABEL_TEXT: &str = "label_text";
 const SURFACE_COLORS: &str = "surface_colors";
 const OBJECT_TREE: &str = "object_tree";
@@ -292,6 +294,11 @@ impl Version {
                 selection_state.has_selection_surfaces(),
                 SELECTION_SURFACES,
                 SELECTION_SURFACES_MINOR,
+            ),
+            (
+                selection_state.has_label_offsets(),
+                LABEL_OFFSETS,
+                LABEL_OFFSETS_MINOR,
             ),
         ] {
             if enabled {

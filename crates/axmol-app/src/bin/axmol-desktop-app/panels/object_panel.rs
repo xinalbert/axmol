@@ -455,6 +455,7 @@ pub(crate) struct ScenePatch {
     objects: Vec<ObjectPatch>,
     measurement: Option<(String, Option<crate::measurement::SceneMeasurement>)>,
     selection_labels: LabelPatch,
+    label_offset: Option<(crate::labels::LabelTarget, Option<[f32; 2]>)>,
     saved_selection: Option<SavedSelectionPatch>,
     selection_surfaces: Vec<SelectionSurfacePatch>,
     object_labels: Vec<(NodeId, bool)>,
@@ -465,6 +466,16 @@ pub(crate) struct ScenePatch {
 }
 
 impl ScenePatch {
+    pub(crate) fn label_offset(
+        target: crate::labels::LabelTarget,
+        previous: Option<[f32; 2]>,
+    ) -> Self {
+        Self {
+            label_offset: Some((target, previous)),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn deletion(patch: crate::deletion::DeletePatch) -> Self {
         Self {
             deletion: Some(Box::new(patch)),
@@ -924,6 +935,7 @@ impl PatchSize for ScenePatch {
             .as_ref()
             .map_or(0, |(name, value)| name.len() + std::mem::size_of_val(value));
         tree + measurement
+            + self.label_offset.as_ref().map_or(0, mem::size_of_val)
             + self.deletion.as_ref().map_or(0, |patch| patch.bytes())
             + self
                 .smoothing
@@ -1898,6 +1910,7 @@ impl AxmolApp {
         if entry.patch.tree.is_some()
             || entry.patch.measurement.is_some()
             || !entry.patch.selection_labels.is_empty()
+            || entry.patch.label_offset.is_some()
             || entry.patch.saved_selection.is_some()
             || !entry.patch.selection_surfaces.is_empty()
             || !entry.patch.object_labels.is_empty()
@@ -1936,6 +1949,12 @@ impl AxmolApp {
         }
         for (atom, previous) in &mut patch.selection_labels {
             *previous = self.saved_selection.exchange_label(*atom, previous.take());
+        }
+        if let Some((target, previous)) = &mut patch.label_offset {
+            *previous = self
+                .saved_selection
+                .exchange_label_offset(*target, previous.take());
+            return Ok(());
         }
         if let Some((name, previous)) = &mut patch.saved_selection {
             *previous = self.saved_selection.exchange_saved(name, previous.take());
@@ -2864,48 +2883,6 @@ impl AxmolApp {
     }
 }
 
-pub(crate) fn paint_label(
-    painter: &egui::Painter,
-    anchor: egui::Pos2,
-    text: &str,
-    style: LabelStyle,
-    default_size: f32,
-    padding: f32,
-) {
-    let size = style.size.unwrap_or(default_size);
-    let font = match style.font {
-        LabelFont::Sans => egui::FontId::proportional(size),
-        LabelFont::Monospace => egui::FontId::monospace(size),
-    };
-    let color = crate::color_input::to_color32(style.color);
-    let galley = painter.layout_no_wrap(text.to_owned(), font, color);
-    let [x, y] = style.offset;
-    let gap = if style.leader { 12.0 } else { 0.0 };
-    let position = egui::Align2::CENTER_BOTTOM
-        .anchor_size(anchor + egui::vec2(x, y - gap), galley.size())
-        .min;
-    let bounds = egui::Rect::from_min_size(position, galley.size()).expand(padding);
-    if style.leader {
-        let endpoint = egui::pos2(
-            anchor.x.clamp(bounds.left(), bounds.right()),
-            anchor.y.clamp(bounds.top(), bounds.bottom()),
-        );
-        if anchor != endpoint {
-            painter.line_segment(
-                [anchor, endpoint],
-                egui::Stroke::new(
-                    style.leader_width,
-                    crate::color_input::to_color32(style.leader_color),
-                ),
-            );
-        }
-    }
-    if let Some(rgb) = style.background {
-        painter.rect_filled(bounds, 2.0, crate::color_input::to_color32(rgb));
-    }
-    painter.galley(position, galley, color);
-}
-
 fn row_name_width(ui: &egui::Ui) -> f32 {
     (ui.available_width() - 5.0 * (ACTION_WIDTH + ui.spacing().item_spacing.x)).max(12.0)
 }
@@ -3440,8 +3417,8 @@ mod tests {
         for label in ["Editing", "Pick atoms", "Frame 2 / 3"] {
             assert!(label_bounds(&shapes, label).is_some(), "missing {label}");
         }
-        assert!(label_bounds(&shapes, "Ctrl+Shift+left").is_some());
-        assert!(label_bounds(&shapes, "Move atoms").is_some());
+        assert!(label_bounds(&shapes, "Ctrl+left drag").is_some());
+        assert!(label_bounds(&shapes, "Move").is_some());
         click(&mut app, "\u{25b6}");
         assert!(app.playback.is_playing());
         click(&mut app, "\u{23f8}");

@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use axmol_core::{AtomKey, Topology};
 use serde::{Deserialize, Serialize};
 
+use crate::labels::{LabelSite, LabelTarget};
 use crate::{AxmolApp, labels::LabelContent, measurement::SceneEndpoint, object_tree::NodeId};
 
 pub(crate) const MAX_LABEL_TEXT_CHARS: usize = 1024;
@@ -46,6 +47,7 @@ pub(crate) struct SelectionSurface {
 #[derive(Clone, Default)]
 pub(crate) struct SelectionState {
     pub labels: BTreeMap<(NodeId, usize), BTreeMap<AtomKey, AtomLabel>>,
+    pub label_offsets: BTreeMap<LabelTarget, [f32; 2]>,
     pub saved: BTreeMap<String, Vec<SceneEndpoint>>,
     pub surfaces: BTreeMap<String, SelectionSurface>,
     next_surface_id: u32,
@@ -53,7 +55,20 @@ pub(crate) struct SelectionState {
 
 impl SelectionState {
     pub fn is_empty(&self) -> bool {
-        self.labels.is_empty() && self.saved.values().all(Vec::is_empty)
+        self.labels.is_empty()
+            && self.label_offsets.is_empty()
+            && self.saved.values().all(Vec::is_empty)
+    }
+
+    pub fn exchange_label_offset(
+        &mut self,
+        target: LabelTarget,
+        value: Option<[f32; 2]>,
+    ) -> Option<[f32; 2]> {
+        match value {
+            Some(offset) => self.label_offsets.insert(target, offset),
+            None => self.label_offsets.remove(&target),
+        }
     }
 
     pub fn label(&self, atom: SceneEndpoint) -> Option<&AtomLabel> {
@@ -172,6 +187,7 @@ impl SelectionState {
 
     pub fn forget_source(&mut self, node: NodeId) {
         self.labels.retain(|&(source, _), _| source != node);
+        self.label_offsets.retain(|target, _| target.source != node);
         self.saved.retain(|_, atoms| {
             let was_empty = atoms.is_empty();
             atoms.retain(|atom| atom.source != node);
@@ -189,6 +205,7 @@ impl SelectionState {
         previous_slots: &[Option<usize>],
     ) {
         let matches = |atom: &SceneEndpoint| (atom.source, atom.record) == (node, record);
+        self.remap_label_offsets(node, record, before, after, previous_slots);
         let labels = self.labels.remove(&(node, record)).unwrap_or_default();
         if labels.is_empty() && !self.saved.values().flatten().any(matches) {
             return;
@@ -222,6 +239,46 @@ impl SelectionState {
             was_empty || !atoms.is_empty()
         });
         self.retain_surfaces();
+    }
+
+    fn remap_label_offsets(
+        &mut self,
+        node: NodeId,
+        record: usize,
+        before: &Topology,
+        after: &Topology,
+        previous_slots: &[Option<usize>],
+    ) {
+        let belongs = |target: &LabelTarget| {
+            target.source == node && target.member.is_some_and(|member| member.0 == record)
+        };
+        let offsets: Vec<_> = self
+            .label_offsets
+            .extract_if(.., |target, _| belongs(target))
+            .collect();
+        if offsets.is_empty() {
+            return;
+        }
+        let mut sites = HashMap::new();
+        for (atom, previous) in after.atoms().iter().zip(previous_slots) {
+            let Some(previous) = previous else { continue };
+            let old = &before.atoms()[*previous];
+            sites.insert(LabelSite::Atom(old.key()), LabelSite::Atom(atom.key()));
+            if let (Some(old), Some(new)) =
+                (before.residue(old.residue()), after.residue(atom.residue()))
+            {
+                sites.insert(LabelSite::Residue(old.key()), LabelSite::Residue(new.key()));
+                sites.insert(LabelSite::Chain(old.chain()), LabelSite::Chain(new.chain()));
+            }
+        }
+        for (mut target, offset) in offsets {
+            if let Some((record, selection, site)) = target.member
+                && let Some(&mapped) = sites.get(&site)
+            {
+                target.member = Some((record, selection, mapped));
+                self.label_offsets.insert(target, offset);
+            }
+        }
     }
 }
 

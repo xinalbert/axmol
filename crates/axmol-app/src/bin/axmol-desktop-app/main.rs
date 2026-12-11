@@ -189,6 +189,7 @@ struct AxmolApp {
     mouse_mode: mouse_mode::MouseMode,
     viewport_press: Option<(egui::PointerButton, DragAction)>,
     atom_drag: Option<atom_move::AtomDrag>,
+    label_drag: Option<labels::LabelDrag>,
     viewport_scrolling: bool,
     pending_orientation: Option<[[f32; 3]; 3]>,
     pending_pan: Option<[f32; 2]>,

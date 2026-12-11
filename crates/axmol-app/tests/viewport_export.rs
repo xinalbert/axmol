@@ -1332,6 +1332,11 @@ fn assert_desktop_scene_labels_round_trip(label_command: &str) {
     } else {
         "sele save pair"
     };
+    let move_label = if label_command.starts_with("scene label ") {
+        "label move #1 name 52 70"
+    } else {
+        "label move #1:1:0 selection-atom 52 70"
+    };
     for action in [
         "append right.xyz",
         "scene group Complex",
@@ -1354,6 +1359,8 @@ fn assert_desktop_scene_labels_round_trip(label_command: &str) {
         "zoom 3",
         "scene hide 2",
         "scene list",
+        "save initial-position.png",
+        move_label,
         "save original.png",
         "label style background red, #3",
         "save colored.png",
@@ -1420,6 +1427,11 @@ fn assert_desktop_scene_labels_round_trip(label_command: &str) {
 
 fn assert_scene_label_exports(path: &Path) {
     let original = Image::read(&path.join("original.png"));
+    let initial = Image::read(&path.join("initial-position.png"));
+    assert_ne!(
+        original.rgba, initial.rgba,
+        "moving the label must affect the viewport"
+    );
     let colored = Image::read(&path.join("colored.png"));
     let restored = Image::read(&path.join("restored.png"));
     let unlabelled = Image::read(&path.join("unlabelled.png"));
@@ -1446,8 +1458,14 @@ fn assert_scene_label_exports(path: &Path) {
         original.rgba, unlabelled.rgba,
         "label did not affect the viewport"
     );
-    assert_eq!(Image::read(&path.join("hidden.png")).rgba, unlabelled.rgba);
-    assert_eq!(Image::read(&path.join("shown.png")).rgba, original.rgba);
+    assert!(
+        Image::read(&path.join("hidden.png")).rgba == unlabelled.rgba,
+        "hidden and cleared labels differ"
+    );
+    assert!(
+        Image::read(&path.join("shown.png")).rgba == original.rgba,
+        "showing labels changed their position or style"
+    );
     assert!(
         Image::read(&path.join("blank.png"))
             .rgba

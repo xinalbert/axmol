@@ -125,5 +125,9 @@ fn metadata_bytes(
         .sum::<usize>();
     tree.saturating_add(selections)
         .saturating_add(labels)
+        .saturating_add(
+            saved.label_offsets.len()
+                * (mem::size_of::<(crate::labels::LabelTarget, [f32; 2])>() + 64),
+        )
         .saturating_add(measurements)
 }

@@ -940,7 +940,7 @@ mod tests {
             ("help open_topology", "open_topology"),
             ("help projection", "perspective|orthographic"),
             ("help", "See help mouse for 3D dragging."),
-            ("help mouse", "In Editing, hold Ctrl + Shift"),
+            ("help mouse", "In Editing, hold Ctrl"),
             ("help surface_mode", "surface_mode vdw|sas|ses|gaussian"),
             ("help save", "--width 2400 --height 1600"),
             ("scene group --help", "create a named group"),

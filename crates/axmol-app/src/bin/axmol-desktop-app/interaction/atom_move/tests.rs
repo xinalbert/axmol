@@ -8,7 +8,7 @@ use super::*;
 use crate::{scene::ProjectionMode, viewport::Viewport};
 
 const SAMPLE: &str = "3\nasymmetric\nC 0 0 0\nO 2 0 0\nN 0 2 0\n";
-const EDIT_KEYS: Modifiers = Modifiers::CTRL.plus(Modifiers::SHIFT);
+const EDIT_KEYS: Modifiers = Modifiers::CTRL;
 
 fn viewer() -> AxmolApp {
     let mut app = AxmolApp::new_empty(None, Vec::new(), None, Arc::default());
@@ -69,6 +69,7 @@ fn coordinate_drag_requires_editing_mode_and_chord_at_button_press() {
     for (mode, press_keys) in [
         ("viewing", EDIT_KEYS),
         ("editing", Modifiers::SHIFT),
+        ("editing", Modifiers::CTRL.plus(Modifiers::SHIFT)),
         ("editing", Modifiers::NONE),
     ] {
         app.run_command(&format!("mouse {mode}"));

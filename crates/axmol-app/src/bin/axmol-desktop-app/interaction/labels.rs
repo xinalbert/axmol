@@ -2,8 +2,11 @@
 
 mod command;
 mod expression;
+mod placement;
 
 pub(crate) use command::{LABEL_HELP_TOPICS, LabelAction, LabelCommand};
+pub(crate) use placement::{LabelKind, LabelSite, LabelTarget, valid_offset};
+use placement::{LabelMove, OFFSET_LIMIT};
 
 use std::{
     borrow::Cow,
@@ -14,8 +17,10 @@ use axmol_core::{CoordinateFrame, Topology};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AxmolApp, LoadedFile, Molecule, object_panel::paint_label, object_tree::LabelStyle,
-    saved_selection::AtomLabelContent, scene::AtomView,
+    AxmolApp, LoadedFile, Molecule,
+    object_tree::{LabelFont, LabelStyle, NodeId},
+    saved_selection::AtomLabelContent,
+    scene::AtomView,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -131,6 +136,8 @@ struct LabelViewport<'a> {
     scale: f32,
     camera: &'a crate::scene::Camera,
     center: [f32; 3],
+    app: &'a AxmolApp,
+    visit: &'a mut dyn FnMut(LabelTarget, LabelLayout),
 }
 
 #[derive(Clone, Copy)]
@@ -138,6 +145,46 @@ struct LabelData<'a> {
     molecule: &'a Molecule,
     topology: &'a Topology,
     frame: &'a CoordinateFrame,
+    source: NodeId,
+    record: usize,
+}
+
+struct LabelLayout {
+    anchor: egui::Pos2,
+    position: egui::Pos2,
+    bounds: egui::Rect,
+    galley: std::sync::Arc<egui::Galley>,
+    color: egui::Color32,
+    style: LabelStyle,
+}
+
+impl LabelLayout {
+    fn paint(self, painter: &egui::Painter) {
+        if self.style.leader {
+            let endpoint = self.anchor.clamp(self.bounds.min, self.bounds.max);
+            if self.anchor != endpoint {
+                painter.line_segment(
+                    [self.anchor, endpoint],
+                    egui::Stroke::new(
+                        self.style.leader_width,
+                        crate::color_input::to_color32(self.style.leader_color),
+                    ),
+                );
+            }
+        }
+        if let Some(rgb) = self.style.background {
+            painter.rect_filled(self.bounds, 2.0, crate::color_input::to_color32(rgb));
+        }
+        painter.galley(self.position, self.galley, self.color);
+    }
+}
+
+pub(crate) struct LabelDrag {
+    target: LabelTarget,
+    origin: egui::Pos2,
+    initial: [f32; 2],
+    offset: [f32; 2],
+    moved: bool,
 }
 
 impl LabelViewport<'_> {
@@ -151,17 +198,61 @@ impl LabelViewport<'_> {
             .then_some(point)
     }
 
-    fn paint_atoms(
-        &self,
+    fn label(&mut self, target: LabelTarget, anchor: egui::Pos2, text: &str, style: LabelStyle) {
+        let (default_size, padding) = if target.member.is_some() {
+            (11.0, 1.0)
+        } else {
+            (12.0, 2.0)
+        };
+        let size = style.size.unwrap_or(default_size);
+        let font = match style.font {
+            LabelFont::Sans => egui::FontId::proportional(size),
+            LabelFont::Monospace => egui::FontId::monospace(size),
+        };
+        let color = crate::color_input::to_color32(style.color);
+        let galley = self.painter.layout_no_wrap(text.to_owned(), font, color);
+        let offset = self
+            .app
+            .label_drag
+            .as_ref()
+            .filter(|drag| drag.target == target)
+            .map_or_else(|| self.app.label_offset(target), |drag| drag.offset);
+        let [x, y] = style.offset;
+        let gap = if style.leader { 12.0 } else { 0.0 };
+        let position = egui::Align2::CENTER_BOTTOM
+            .anchor_size(
+                anchor + egui::vec2(x + offset[0], y + offset[1] - gap),
+                galley.size(),
+            )
+            .min;
+        let bounds = egui::Rect::from_min_size(position, galley.size()).expand(padding);
+        (self.visit)(
+            target,
+            LabelLayout {
+                anchor,
+                position,
+                bounds,
+                galley,
+                color,
+                style,
+            },
+        );
+    }
+
+    fn visit_atoms(
+        &mut self,
         data: LabelData<'_>,
         content: LabelContent,
         style: LabelStyle,
         slots: &(impl Iterator<Item = usize> + Clone),
+        selection: bool,
     ) {
         let LabelData {
             molecule,
             topology,
             frame,
+            source,
+            record,
         } = data;
         let candidates = |preferred| {
             slots
@@ -180,8 +271,9 @@ impl LabelViewport<'_> {
             let Some(point) = self.project(atom.pos) else {
                 continue;
             };
-            match content {
+            let site = match content {
                 LabelContent::Residues if !seen_residues.insert(atom.residue_key) => continue,
+                LabelContent::Residues => LabelSite::Residue(atom.residue_key),
                 LabelContent::Chains => {
                     let Some(residue) = topology.residue(atom.residue_key) else {
                         continue;
@@ -189,13 +281,22 @@ impl LabelViewport<'_> {
                     if !seen_chains.insert(residue.chain()) {
                         continue;
                     }
+                    LabelSite::Chain(residue.chain())
                 }
-                _ => {}
-            }
+                _ => LabelSite::Atom(topology.atoms()[slot].key()),
+            };
             let Some(text) = content.text(atom, slot, topology, frame) else {
                 continue;
             };
-            paint_label(self.painter, point, &text, style, 11.0, 1.0);
+            self.label(
+                LabelTarget {
+                    source,
+                    member: Some((record, selection, site)),
+                },
+                point,
+                &text,
+                style,
+            );
         }
     }
 }
@@ -210,12 +311,15 @@ impl AxmolApp {
         file: &'a LoadedFile,
         molecule: &'a Molecule,
     ) -> Option<LabelData<'a>> {
-        let topology = file.result.structures().get(file.active?.0)?.topology();
+        let (record, _) = file.active?;
+        let topology = file.result.structures().get(record)?.topology();
         let (key, _) = file.identity()?;
         Some(LabelData {
             molecule,
             topology,
             frame: self.document.object(key).ok()?.frame(),
+            source: file.node,
+            record,
         })
     }
 
@@ -226,26 +330,57 @@ impl AxmolApp {
         pixel_size: [f32; 2],
         scale: f32,
     ) {
+        self.visit_scene_labels(painter, rect, pixel_size, scale, |_, label| {
+            label.paint(painter);
+        });
+    }
+
+    fn visit_scene_labels(
+        &self,
+        painter: &egui::Painter,
+        rect: egui::Rect,
+        pixel_size: [f32; 2],
+        scale: f32,
+        mut visit: impl FnMut(LabelTarget, LabelLayout),
+    ) {
         let Some(active) = self.mol.as_ref() else {
             return;
         };
-        let viewport = LabelViewport {
+        let mut viewport = LabelViewport {
             painter,
             rect,
             pixel_size,
             scale,
             camera: &self.cam,
             center: active.center,
+            app: self,
+            visit: &mut visit,
         };
         for (file, object) in self.visible_objects() {
+            let molecule = self
+                .atom_drag
+                .as_ref()
+                .and_then(crate::atom_move::AtomDrag::preview)
+                .and_then(|preview| preview.for_node(file.node))
+                .map_or(object.molecule, |preview| {
+                    preview.render_object(object).molecule
+                });
             let Ok(node) = self.object_tree.node(file.node) else {
                 continue;
             };
             if node.label
                 && !node.labels_hidden
-                && let Some(anchor) = viewport.project(object.molecule.center)
+                && let Some(anchor) = viewport.project(molecule.center)
             {
-                paint_label(painter, anchor, &node.name, node.label_style, 12.0, 2.0);
+                viewport.label(
+                    LabelTarget {
+                        source: file.node,
+                        member: None,
+                    },
+                    anchor,
+                    &node.name,
+                    node.label_style,
+                );
             }
             let object_content = node.label_content.filter(|_| !node.labels_hidden);
             let Some((record, _)) = file.active else {
@@ -255,15 +390,16 @@ impl AxmolApp {
             if object_content.is_none() && atom_labels.is_none() {
                 continue;
             }
-            let Some(data) = self.label_data(file, object.molecule) else {
+            let Some(data) = self.label_data(file, molecule) else {
                 continue;
             };
             if let Some(content) = object_content {
-                viewport.paint_atoms(
+                viewport.visit_atoms(
                     data,
                     content,
                     node.label_style,
                     &(0..data.molecule.atoms.len()),
+                    false,
                 );
             }
             let mut by_content = BTreeMap::<_, Vec<_>>::new();
@@ -277,12 +413,20 @@ impl AxmolApp {
                             .or_insert_with(Vec::new)
                             .push(slot.get()),
                         AtomLabelContent::Text { text } => {
-                            let atom = &data.molecule.atoms[slot.get()];
-                            if atom.present
+                            let view_atom = &data.molecule.atoms[slot.get()];
+                            if view_atom.present
                                 && data.molecule.visible[slot.get()]
-                                && let Some(point) = viewport.project(atom.pos)
+                                && let Some(point) = viewport.project(view_atom.pos)
                             {
-                                paint_label(painter, point, text, node.label_style, 11.0, 1.0);
+                                viewport.label(
+                                    LabelTarget {
+                                        source: file.node,
+                                        member: Some((record, true, LabelSite::Atom(atom))),
+                                    },
+                                    point,
+                                    text,
+                                    node.label_style,
+                                );
                             }
                         }
                     }
@@ -290,15 +434,212 @@ impl AxmolApp {
             }
             for (content, mut slots) in by_content {
                 slots.sort_unstable();
-                viewport.paint_atoms(data, content, node.label_style, &slots.into_iter());
+                viewport.visit_atoms(data, content, node.label_style, &slots.into_iter(), true);
             }
         }
+    }
+
+    fn label_offset(&self, target: LabelTarget) -> [f32; 2] {
+        self.saved_selection
+            .label_offsets
+            .get(&target)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn begin_label_drag(
+        &mut self,
+        ui: &egui::Ui,
+        rect: egui::Rect,
+        visible: egui::Rect,
+        size: [f32; 2],
+        origin: egui::Pos2,
+    ) {
+        let mut hit = None;
+        self.visit_scene_labels(
+            &ui.painter().with_clip_rect(visible),
+            rect,
+            size,
+            ui.pixels_per_point(),
+            |target, label| {
+                if label.bounds.contains(origin) {
+                    hit = Some(target);
+                }
+            },
+        );
+        if let Some(target) = hit {
+            let initial = self.label_offset(target);
+            self.viewport_press = None;
+            self.viewport.cancel_picks();
+            self.label_drag = Some(LabelDrag {
+                target,
+                origin,
+                initial,
+                offset: initial,
+                moved: false,
+            });
+        }
+    }
+
+    pub(crate) fn update_label_drag(&mut self, ui: &egui::Ui, response: &egui::Response) -> bool {
+        let Some(mut drag) = self.label_drag.take() else {
+            return false;
+        };
+        if ui.input(|input| !input.focused || input.key_pressed(egui::Key::Escape)) {
+            return true;
+        }
+        let button = egui::PointerButton::Primary;
+        drag.moved |= response.dragged_by(button);
+        if drag.moved
+            && let Some(pointer) = response.interact_pointer_pos()
+        {
+            let delta = pointer - drag.origin;
+            drag.offset = std::array::from_fn(|axis| {
+                (drag.initial[axis] + delta[axis]).clamp(-OFFSET_LIMIT, OFFSET_LIMIT)
+            });
+        }
+        if response.drag_stopped_by(button) {
+            if drag.offset.map(f32::to_bits) != drag.initial.map(f32::to_bits) {
+                self.submit(crate::Command::Label(LabelCommand::Move(LabelMove::new(
+                    drag.target,
+                    drag.offset,
+                ))));
+            }
+        } else if response.is_pointer_button_down_on() {
+            self.label_drag = Some(drag);
+        }
+        true
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn draw(
+        app: &mut AxmolApp,
+        context: &egui::Context,
+        events: Vec<egui::Event>,
+    ) -> Vec<egui::epaint::ClippedShape> {
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(500.0, 360.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(2.0);
+        let mut output = context.run_ui(input, |ui| app.draw_viewport(ui));
+        output.textures_delta.clear();
+        output.shapes
+    }
+
+    #[test]
+    fn editing_ctrl_drag_moves_top_label_and_switches_connector_edge() {
+        use egui::{Event, Modifiers, PointerButton};
+
+        let mut app = AxmolApp::new_empty(None, Vec::new(), None, std::sync::Arc::default());
+        app.load_text(
+            "1\nprobe\nC 0 0 0\n",
+            axmol_io::ImportFormat::Xyz,
+            "probe.xyz",
+        );
+        app.run_command("label element");
+        app.run_command("select sele, all");
+        app.run_command("label element, sele");
+        app.run_command("label style line show");
+        app.run_command("mouse editing");
+        let ctx = egui::Context::default();
+        let text_positions = |shapes: &[egui::epaint::ClippedShape]| {
+            shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) => Some(text.pos),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let connectors = |shapes: &[egui::epaint::ClippedShape]| {
+            shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::LineSegment { points, .. } => Some(*points),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let original = draw(&mut app, &ctx, Vec::new());
+        let label = original
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.visual_bounding_rect().center()),
+                _ => None,
+            })
+            .unwrap();
+        let delta = egui::vec2(0.0, 64.0);
+        let end = label + delta;
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            pressed,
+            button: PointerButton::Primary,
+            modifiers: Modifiers::CTRL,
+        };
+        let gesture = |app: &mut AxmolApp| {
+            draw(app, &ctx, vec![Event::PointerMoved(label)]);
+            draw(app, &ctx, vec![button(label, true)]);
+            draw(app, &ctx, vec![Event::PointerMoved(end)])
+        };
+
+        let preview = gesture(&mut app);
+        let text = text_positions(&original);
+        assert_eq!(text_positions(&preview), [text[0], text[1] + delta]);
+        let lines = connectors(&preview);
+        assert!(lines[0][1].y < lines[0][0].y);
+        assert!(lines[1][1].y > lines[1][0].y);
+        assert_eq!(lines[0][0], lines[1][0]);
+        assert!(app.atom_drag.is_none() && app.saved_selection.label_offsets.is_empty());
+
+        draw(
+            &mut app,
+            &ctx,
+            vec![Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::CTRL,
+            }],
+        );
+        let cancelled = draw(&mut app, &ctx, vec![button(end, false)]);
+        assert_eq!(text_positions(&cancelled), text);
+        assert!(app.saved_selection.label_offsets.is_empty());
+
+        gesture(&mut app);
+        let committed = draw(&mut app, &ctx, vec![button(end, false)]);
+        assert_eq!(text_positions(&committed), [text[0], text[1] + delta]);
+        let logged: Vec<_> = app
+            .log
+            .iter()
+            .filter(|line| line.starts_with("> label move"))
+            .cloned()
+            .collect();
+        assert_eq!(logged, ["> label move #1:1:0 selection-atom 0 64"]);
+        app.run_command("undo");
+        assert_eq!(text_positions(&draw(&mut app, &ctx, Vec::new())), text);
+        app.run_command("redo");
+        assert_eq!(app.saved_selection.label_offsets.len(), 1);
+        app.run_command("undo");
+        app.run_command(logged[0].trim_start_matches("> "));
+        assert_eq!(
+            text_positions(&draw(&mut app, &ctx, Vec::new())),
+            [text[0], text[1] + delta]
+        );
+    }
 
     #[test]
     fn demo_labels_cover_all_protein_residues() {

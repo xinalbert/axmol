@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use axmol_core::AtomKey;
 use serde::{Deserialize, Serialize};
 
+use crate::labels::{LabelKind, LabelSite, LabelTarget, valid_offset};
 use crate::saved_selection::{AtomLabel, AtomLabelContent, MAX_LABEL_TEXT_CHARS};
 
 use super::{
@@ -18,6 +19,8 @@ pub(super) struct SelectionRows {
     saved_selections: BTreeMap<String, Vec<SceneEndpointRow>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     selection_surfaces: BTreeMap<String, bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    label_offsets: Vec<LabelOffsetRow>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -25,6 +28,91 @@ pub(super) struct SelectionRows {
 struct AtomLabelRow {
     target: SceneEndpointRow,
     label: AtomLabel,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LabelOffsetRow {
+    source: NodeId,
+    kind: LabelKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    member: Option<LabelMemberRow>,
+    offset: [f32; 2],
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LabelMemberRow {
+    record: String,
+    id: String,
+}
+
+impl LabelOffsetRow {
+    fn capture(target: LabelTarget, offset: [f32; 2], source: &Session) -> Result<Self, String> {
+        let member = if let Some((record, _, site)) = target.member {
+            let record = source
+                .records
+                .get(record)
+                .ok_or("unknown label offset record")?;
+            let slot = LabelTarget::slot(site);
+            let id = match site {
+                LabelSite::Atom(_) => record.atom_id(slot),
+                LabelSite::Residue(_) => record.residue_id(slot),
+                LabelSite::Chain(_) => record.chain_id(slot),
+            }
+            .ok_or("unknown label offset member")?;
+            Some(LabelMemberRow {
+                record: record.record_id().into(),
+                id: id.into(),
+            })
+        } else {
+            None
+        };
+        Ok(Self {
+            source: target.source,
+            kind: target.kind(),
+            member,
+            offset,
+        })
+    }
+
+    fn restore(&self, file: &LoadedFile) -> Result<LabelTarget, String> {
+        let member = if let Some(member) = &self.member {
+            let records = &file
+                .session
+                .as_ref()
+                .ok_or("missing source session IDs")?
+                .ids;
+            let (record, ids) = records
+                .iter()
+                .enumerate()
+                .find(|(_, ids)| ids.record() == member.record)
+                .ok_or("unknown label offset record")?;
+            let ids = match self.kind {
+                LabelKind::Atom | LabelKind::SelectionAtom => ids.atoms(),
+                LabelKind::Residue | LabelKind::SelectionResidue => ids.residues(),
+                LabelKind::Chain | LabelKind::SelectionChain => ids.chains(),
+                LabelKind::Name => return Err("name label offset must have no member".into()),
+            };
+            let slot = ids
+                .iter()
+                .position(|id| *id == member.id)
+                .ok_or("unknown label offset member")?;
+            let (selection, site) = self
+                .kind
+                .resolve(file.result.structures()[record].topology(), slot)
+                .ok_or("invalid label offset member")?;
+            Some((record, selection, site))
+        } else if self.kind == LabelKind::Name {
+            None
+        } else {
+            return Err("molecular label offset requires a member".into());
+        };
+        Ok(LabelTarget {
+            source: self.source,
+            member,
+        })
+    }
 }
 
 impl SelectionRows {
@@ -40,6 +128,10 @@ impl SelectionRows {
 
     pub(super) fn has_selection_surfaces(&self) -> bool {
         !self.selection_surfaces.is_empty()
+    }
+
+    pub(super) fn has_label_offsets(&self) -> bool {
+        !self.label_offsets.is_empty()
     }
 
     pub(super) fn capture(
@@ -87,6 +179,13 @@ impl SelectionRows {
             .iter()
             .map(|(name, surface)| (name.clone(), surface.shown))
             .collect();
+        for (&target, &offset) in &state.label_offsets {
+            let source = sources
+                .get(&target.source)
+                .ok_or("unknown label offset source")?;
+            rows.label_offsets
+                .push(LabelOffsetRow::capture(target, offset, source)?);
+        }
         Ok(rows)
     }
 
@@ -108,6 +207,21 @@ impl SelectionRows {
             restore_atom(file, records, row)
         };
         let mut state = SelectionState::default();
+        for row in self.label_offsets {
+            cancel.check()?;
+            if !valid_offset(row.offset) || row.offset.into_iter().all(|value| value == 0.0) {
+                return Err("invalid label offset in session".into());
+            }
+            let file = files
+                .get(&row.source)
+                .ok_or("unknown label offset source")?;
+            if state
+                .exchange_label_offset(row.restore(file)?, Some(row.offset))
+                .is_some()
+            {
+                return Err("duplicate label offset in session".into());
+            }
+        }
         for row in self.atom_labels {
             if let AtomLabelContent::Text { text } = &row.label.content
                 && (text.is_empty() || text.chars().count() > MAX_LABEL_TEXT_CHARS)
