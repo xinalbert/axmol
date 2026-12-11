@@ -10,6 +10,10 @@ use std::{collections::HashSet, error::Error, fmt};
 
 use axmol_core::{AtomKey, Element, ResidueKey, Topology, TopologyId, TopologyRevision};
 
+mod spatial;
+
+pub use spatial::{AtomContact, AtomNeighbor, NeighborSearch, ResidueContact, SpatialQueryError};
+
 /// A topology-bound collection of selected compact atom slots.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AtomSet {
@@ -133,6 +137,18 @@ impl AtomSet {
     ) -> Result<impl Iterator<Item = usize> + 'a, AtomSetError> {
         self.ensure_topology(topology)?;
         Ok(self.selected_slots())
+    }
+
+    /// Returns one selection flag per topology slot, suitable for structure export.
+    ///
+    /// # Errors
+    ///
+    /// Returns a topology mismatch if the selection belongs to another topology.
+    pub fn to_mask(&self, topology: &Topology) -> Result<Vec<bool>, AtomSetError> {
+        self.ensure_topology(topology)?;
+        Ok((0..topology.atom_count())
+            .map(|slot| self.contains_slot(slot))
+            .collect())
     }
 
     fn selected_slots(&self) -> impl Iterator<Item = usize> + '_ {

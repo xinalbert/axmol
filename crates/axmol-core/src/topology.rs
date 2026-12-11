@@ -1,4 +1,10 @@
-use std::{collections::HashSet, error::Error, fmt, num::NonZeroU32};
+use std::{
+    collections::HashSet,
+    error::Error,
+    fmt,
+    num::NonZeroU32,
+    sync::{Arc, OnceLock},
+};
 
 use crate::{
     AtomIndex, AtomKey, ChainKey, ResidueKey, TopologyId, TopologyRevision,
@@ -425,6 +431,13 @@ pub struct Topology {
     residues: Vec<Residue>,
     atoms: Vec<Atom>,
     bonds: Vec<Bond>,
+    hierarchy: OnceLock<Arc<Hierarchy>>,
+}
+
+#[derive(Debug)]
+struct Hierarchy {
+    chain_residues: Vec<Vec<usize>>,
+    residue_atoms: Vec<Vec<usize>>,
 }
 
 impl Topology {
@@ -456,6 +469,83 @@ impl Topology {
     #[must_use]
     pub fn atoms(&self) -> &[Atom] {
         &self.atoms
+    }
+
+    /// Iterates the chain's residues in topology order, or returns `None` for an unknown key.
+    pub fn residues_in_chain(
+        &self,
+        chain: ChainKey,
+    ) -> Option<impl ExactSizeIterator<Item = &Residue>> {
+        let slot = chain.local_index(Some(self.identity))?;
+        self.chains.get(slot)?;
+        Some(
+            self.hierarchy().chain_residues[slot]
+                .iter()
+                .map(|&slot| &self.residues[slot]),
+        )
+    }
+
+    /// Finds all residues in a chain with the exact author number and insertion code.
+    ///
+    /// `None` for the insertion code matches residues without an insertion code.
+    /// The iterator keeps distinct residues with the same source identifiers.
+    pub fn residues_by_author_id<'a>(
+        &'a self,
+        chain: ChainKey,
+        number: &'a str,
+        insertion_code: Option<&'a str>,
+    ) -> Option<impl Iterator<Item = &'a Residue>> {
+        Some(self.residues_in_chain(chain)?.filter(move |residue| {
+            residue
+                .auth_sequence()
+                .is_some_and(|seq| seq.raw() == number)
+                && residue.insertion_code() == insertion_code
+        }))
+    }
+
+    /// Iterates the residue's atoms in topology order, or returns `None` for an unknown key.
+    pub fn atoms_in_residue(
+        &self,
+        residue: ResidueKey,
+    ) -> Option<impl ExactSizeIterator<Item = &Atom>> {
+        let slot = residue.local_index(Some(self.identity))?;
+        self.residues.get(slot)?;
+        Some(
+            self.hierarchy().residue_atoms[slot]
+                .iter()
+                .map(|&slot| &self.atoms[slot]),
+        )
+    }
+
+    /// Iterates shared atoms and atoms with the given alternate-location label.
+    ///
+    /// Passing `None` returns only shared atoms. Labels are matched exactly.
+    pub fn atoms_in_conformer<'a>(
+        &'a self,
+        residue: ResidueKey,
+        altloc: Option<&'a str>,
+    ) -> Option<impl Iterator<Item = &'a Atom>> {
+        Some(self.atoms_in_residue(residue)?.filter(move |atom| {
+            atom.alternate_location()
+                .is_none_or(|label| Some(label) == altloc)
+        }))
+    }
+
+    fn hierarchy(&self) -> &Hierarchy {
+        self.hierarchy.get_or_init(|| {
+            let mut chain_residues = vec![Vec::new(); self.chains.len()];
+            for (slot, residue) in self.residues.iter().enumerate() {
+                chain_residues[residue.chain.get() as usize - 1].push(slot);
+            }
+            let mut residue_atoms = vec![Vec::new(); self.residues.len()];
+            for (slot, atom) in self.atoms.iter().enumerate() {
+                residue_atoms[atom.residue.get() as usize - 1].push(slot);
+            }
+            Arc::new(Hierarchy {
+                chain_residues,
+                residue_atoms,
+            })
+        })
     }
 
     /// Returns all bonds in stable insertion order.
@@ -646,6 +736,7 @@ impl TopologyBuilder {
             residues: self.residues,
             atoms: self.atoms,
             bonds: self.bonds,
+            hierarchy: OnceLock::new(),
         })
     }
 

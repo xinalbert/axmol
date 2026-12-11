@@ -448,6 +448,21 @@ impl CoordinateFrame {
             .then(|| self.positions_angstrom[index.get()])
     }
 
+    /// Resolves a stable atom key to its coordinates in Å.
+    ///
+    /// Returns `None` for an incompatible topology, an unknown atom, or missing coordinates.
+    #[must_use]
+    pub fn position_by_key(
+        &self,
+        topology: &Topology,
+        atom: crate::AtomKey,
+    ) -> Option<PositionAngstrom> {
+        if !self.is_compatible_with(topology) {
+            return None;
+        }
+        self.position(topology.atom_index(atom)?)
+    }
+
     /// Copies this frame with updated positions for the given present atoms.
     ///
     /// # Errors

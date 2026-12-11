@@ -7,11 +7,13 @@
 //! Import crates normalize file data into [`Topology`] and [`CoordinateFrame`];
 //! later layers derive selections and render packets from those immutable values.
 
+mod bond_graph;
 mod frame;
 mod identity;
 mod topology;
 mod unit_cell;
 
+pub use bond_graph::BondGraph;
 pub use frame::{
     Angstrom, AtomMask, AtomMaskError, BoundsAngstrom, CoordinateAxis, CoordinateFrame,
     CoordinateFrameError, FrameProperties, FramePropertiesError, PositionAngstrom,

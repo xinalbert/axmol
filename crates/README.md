@@ -4,8 +4,8 @@
 
 | Crate | 职责 | 主要入口 |
 | --- | --- | --- |
-| [axmol-core](axmol-core/src/lib.rs) | 稳定身份、分子拓扑、坐标帧和晶胞 | `identity.rs`、`topology.rs`、`frame.rs`、`unit_cell.rs` |
-| [axmol-select](axmol-select/src/lib.rs) | 单拓扑原子与残基选择 | 表达式、拓扑绑定的 `AtomSet`、`byres` 和稳定身份 |
+| [axmol-core](axmol-core/src/lib.rs) | 稳定身份、分子拓扑、坐标帧和晶胞 | `topology.rs` 的层级遍历、`bond_graph.rs` 的成键邻居、`frame.rs` 的坐标帧 |
+| [axmol-select](axmol-select/src/lib.rs) | 单拓扑选择与单帧空间查询 | 表达式、拓扑绑定的 `AtomSet`、`byres` 和 `NeighborSearch` |
 | [axmol-io](axmol-io/src/lib.rs) | 格式适配、归一化结构、诊断和读写 | `file.rs` 路由文件，`export/` 写出结构，`gromacs/` 读取 GRO、TOP／ITP 和 TPR，`ligand/` 读取小分子及分子图。`trajectory/` 包含 XTC、TRR、DCD、AMBER 轨迹、磁盘索引和帧投影。 |
 | [axmol-app](axmol-app/src/lib.rs) | 应用库和桌面程序 | `document.rs` 和 `commands/` 提供场景与命令，`axmol_app::select` 继续导出 `axmol-select`。表示及绘制位于 `representation/`、`surface/`、`render_data.rs`、`gpu/` 和 `raster/`。 |
 | [axmol-python](axmol-python/src/lib.rs) | PyO3 原生扩展 | `lib.rs` 注册 `axmol._native`，`session.rs` 管理会话入口，`commands.rs` 桥接应用命令，`reports.rs` 和 `error.rs` 转换返回值与异常。 |
@@ -49,6 +49,55 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 `chain` 和 `resi` 使用作者编号，`label_resi` 使用标签残基编号。`byres` 按稳定残基身份扩展。命名选区、对象以及距离表达式由应用层场景求值。按两个原子键查连接可用 `Topology::bond_between(a, b)`，两种端点顺序等价。键级可为 `Unknown`，连接类型可为共价或配位，来源字段记录文件、组分字典或几何推断。查询范围是拓扑已存储的键，桌面显示时才推断的连接不在其中。编辑返回新记录，后续查询使用新记录的拓扑和原子键。 [选择 API](axmol-select/src/lib.rs) · [拓扑 API](axmol-core/src/topology.rs) · [记录编辑](axmol-io/src/structure_edit.rs)
+
+### 查询结构层级和配体邻域
+
+`Topology::residues_in_chain` 和 `atoms_in_residue` 按拓扑顺序遍历。`residues_by_author_id(chain, "42", Some("A"))` 精确匹配编号与插入码。`atoms_in_conformer` 返回共享原子及指定 altloc 的原子，例如 `Some("A")`。`CoordinateFrame::position_by_key` 用稳定原子键取坐标。 [层级 API](axmol-core/src/topology.rs) · [坐标帧](axmol-core/src/frame.rs)
+
+调用方在上一节的 Cargo 依赖中加上 `axmol-core = { path = "path/to/axmol/crates/axmol-core" }`。下面的程序接收输入文件、配体表达式、周围原子的表达式和输出文件，导出配体及距离它 5 Å 内的整残基。
+
+```rust
+use axmol_core::BondGraph;
+use axmol_io::{export_structure_file, import_file};
+use axmol_select::{AtomSet, NeighborSearch, evaluate_selection, parse_selection};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let [input, ligand_expr, environment_expr, output] = args.as_slice() else {
+        return Err("usage: pocket INPUT LIGAND_EXPR ENVIRONMENT_EXPR OUTPUT".into());
+    };
+    let imported = import_file(input)?;
+    let structure = imported.structures().first().ok_or("no structure records")?;
+    let topology = structure.topology();
+    let frame = structure.load_frame(0)?;
+    let ligand = evaluate_selection(topology, &parse_selection(ligand_expr)?)?;
+    let environment = evaluate_selection(topology, &parse_selection(environment_expr)?)?
+        .difference(&ligand)?;
+    if ligand.is_empty() {
+        return Err("ligand selection is empty".into());
+    }
+
+    let graph = BondGraph::new(topology);
+    for atom in ligand.atom_keys(topology)? {
+        for (neighbor, bond) in graph.neighbors(atom).into_iter().flatten() {
+            if atom < neighbor && ligand.contains_atom(topology, neighbor)? {
+                println!("{atom} – {neighbor}: {:?} {:?}", bond.order(), bond.source());
+            }
+        }
+    }
+
+    let search = NeighborSearch::new(topology, &frame)?;
+    let contacts = search.contacts_between(&ligand, &environment, 5.0)?;
+    let neighbors = AtomSet::from_atom_keys(topology, contacts.iter().map(|hit| hit.second))?
+        .expand_residues(topology)?;
+    let mask = ligand.union(&neighbors)?.to_mask(topology)?;
+    let atoms = export_structure_file(structure, 0, Some(&mask), output)?;
+    println!("wrote {atoms} atoms to {output}");
+    Ok(())
+}
+```
+
+`BondGraph::connected_components` 可遍历全部已存储的键，或只按指定连接类型分组。孤立原子各自成组。`NeighborSearch` 在指定帧使用笛卡尔距离，单位是 Å，包含截止距离上的原子并跳过缺坐标原子。原子接触去除重复对和同一残基内互斥的 altloc 对。残基接触返回各对的最短原子距离。每个坐标帧可复用一个索引。 [键图](axmol-core/src/bond_graph.rs) · [空间查询](axmol-select/src/spatial.rs)
 
 ## 在其他 Rust 项目中使用 I/O
 

@@ -18,7 +18,7 @@
 | `Cargo.toml` | Rust virtual workspace | 构建或新增 crate | 成员为 `axmol-app`、`axmol-core`、`axmol-io`、`axmol-python`、`axmol-select`，要求 Rust 1.97 |
 | `crates/axmol-core/` | 领域数据模型 | 拓扑、坐标帧、identity 变更 | 零依赖；不可依赖 UI、GPU 或文件格式 crate |
 | `crates/axmol-io/` | 文件格式 adapter | 结构导入和写出、diagnostic 或 provenance 变更 | 项目依赖 core，gzip 使用 flate2 的 `zlib-rs` 后端。mmCIF 范围见 adapter，包括蛋白二级结构区间 |
-| `crates/axmol-select/` | 单拓扑查询 | 原子与残基选择、语法及位图 | 仅依赖 core，供独立 Rust 程序使用 |
+| `crates/axmol-select/` | 单拓扑和单帧查询 | 选择表达式、位图、原子邻域和残基接触 | 仅依赖 core，供独立 Rust 程序使用 |
 | `crates/axmol-app/` | 应用领域库与桌面二进制 | 对象/实例、场景选择、egui 和 wgpu 分子视口 | `lib.rs` 依赖 core/io/select，`select` 是兼容导出，`src/bin/axmol-desktop-app/` 需要 desktop feature |
 | `crates/axmol-python/` | CPython 扩展 | Python 会话、绑定与异常 | 应用库启用 `offscreen`，打包使用 CPython 3.11 的稳定 ABI |
 | `pyproject.toml`、`python/` | Python 构建、公共包与安装回归 | 构建 wheel、类型声明及 Python 测试 | maturin 构建 `axmol._native`，`python/axmol` 提供公开入口 |
@@ -33,6 +33,7 @@
 | --- | --- | --- | --- |
 | `AGENTS.md` | 项目通用规则 | 源码布局、架构边界、skill 路由 | 开始项目工作 |
 | `crates/axmol-core/src/lib.rs` | core crate 入口 | public API 与模块边界 | 导出 topology、identity、frame 和晶胞类型 |
+| `crates/axmol-core/src/topology.rs`、`crates/axmol-core/src/bond_graph.rs` | 结构层级与连接关系 | 链到残基、残基到原子、精确作者编号、altloc、`BondGraph` | 拓扑身份、邻接、连通分量及键来源 |
 | `crates/axmol-core/src/unit_cell.rs` | 晶胞校验和最小镜像 | 晶胞参数、周期距离 | 算法接受 Å 位移并返回 Å 距离，搜索超限返回失败 |
 | `crates/axmol-io/src/lib.rs` | 格式适配器入口 | `ImportResult`、diagnostic、格式分派 | 结构读取、写出和体数据导入 |
 | `crates/axmol-io/src/file.rs` | 文件入口 | `import_file`、`detect_text_format` | 后缀、gzip、解压预算和格式冲突 |
@@ -68,6 +69,7 @@
 | `crates/axmol-io/src/dx.rs` | OpenDX 标量网格 | `DxGrid`、原点、轴间距、样本和源场名 | 规则体数据导入与预算 |
 | `crates/axmol-io/tests/fixtures/rcsb/` | 公开导入 fixture | 1CRN PDB/mmCIF snapshot 和来源说明 | 读取 adapter 兼容边界或更新导入回归时 |
 | `crates/axmol-select/src/lib.rs` | 静态选择 API | `AtomSet`、AST、parser、topology evaluator | author/label 编号、拓扑兼容性和整残基扩展 |
+| `crates/axmol-select/src/spatial.rs` | 单帧空间查询 | `NeighborSearch`、原子及残基接触 | 包含截止距离、跳过缺坐标、重叠选区去重 |
 | `crates/axmol-app/src/lib.rs`、`document.rs` | 应用领域库与 scene selection | `Document`、object/instance、named selection、PBC | scene revision 与空间求值边界 |
 | `crates/axmol-app/src/commands.rs`、`crates/axmol-app/src/commands/color.rs` | 无窗口会话与桌面共用的部分操作 | `Session`、`Command`、`Outcome`、`SelectionQuery`、`Color` | 共用导入、结构注册、选择解析与调色板。在 `tests/session_commands.rs` 验证命名选区身份和失败回滚 |
 | `crates/axmol-app/src/commands/edit.rs` | 桌面、脚本与 Python 的结构编辑 | `StructureEdit`、`prepare_edit` | 在指定对象上解析表达式和命名选区，检查目标数量 |
@@ -154,7 +156,7 @@
 ## 刷新规则
 
 - 刷新触发：源码入口、crate 路径、skill 路由或文档位置发生变化。
-- 最近依据：2026-12-11 独立拓扑选择与键查询。 [当前进度](current.md)
+- 最近依据：2026-12-11 独立结构层级与空间接触。 [当前进度](current.md)
 
 ## 最后更新时间
 

@@ -147,6 +147,8 @@ pub struct AtomRef {
 
 导入记录与桌面 Document 通过 `Arc<Topology>` 共享同一份不可变拓扑。
 
+独立 Rust 调用可从同一拓扑按稳定键遍历链和残基、按作者编号与插入码查找残基，以及按指定 altloc 读取同一残基的共享原子和对应构象。`BondGraph` 按需索引已存储的键，保留键级、连接类型和来源，并按全部连接或指定连接类型遍历连通分量。
+
 ### 5.3 元数据和化学语义
 
 残基需要同时保存内部 ID、`auth_seq_id`、`label_seq_id`、插入码；链保存 `auth_asym_id` 和 `label_asym_id`。字符串编号和缺失值应原样保留，数值范围比较使用可解析的数值投影。不要把所有 chain 压成一个 char。[P6]
@@ -214,7 +216,9 @@ Maestro 解析器以完整 `f_m_ct` 为独立结构记录，将表行号作为�
 
 建议采用 `tokens -> AST -> query plan -> AtomSet`，先用递归下降或现成 parser 库处理明确的小语法。`AtomSet` 按对象存位图，附 topology revision，不能跨不同原子顺序直接做位运算。
 
-当前 `axmol-select` 提供拓扑绑定的 `AtomSet`、递归下降 parser 和静态求值，支持返回匹配残基键以及按 `byres` 扩展整残基。应用库的 `Document` 实现 object/instance scene、冻结或显式 live 的 named query、`within`/`around`/`byres` 与 PBC evaluator。已支持 `all`、`none`、`chain`、`resi`、`label_resi`、`name`、`element`、`object`、`instance`、bare named reference、括号和 `not/and/or`，优先级为 `not > and > or`。`chain` 与 `resi` 默认匹配 author 字段，`label_resi` 显式匹配 label 编号。空间计算使用 scene coordinate 和 angstrom。`around` 排除 source，`within` 包含临界值。显式 PBC 仅适用于同一未平移实例，且当前帧须带有晶胞。缺失坐标的原子跳过空间计算，仍可因拓扑属性匹配而计入选区。没有空间索引、任意矩阵变换或 active-altloc 策略。
+当前 `axmol-select` 提供拓扑绑定的 `AtomSet`、递归下降 parser 和静态求值，支持返回匹配残基键以及按 `byres` 扩展整残基。应用库的 `Document` 实现 object/instance scene、冻结或显式 live 的 named query、`within`/`around`/`byres` 与 PBC evaluator。已支持 `all`、`none`、`chain`、`resi`、`label_resi`、`name`、`element`、`object`、`instance`、bare named reference、括号和 `not/and/or`，优先级为 `not > and > or`。`chain` 与 `resi` 默认匹配 author 字段，`label_resi` 显式匹配 label 编号。空间计算使用 scene coordinate 和 angstrom。`around` 排除 source，`within` 包含临界值。显式 PBC 仅适用于同一未平移实例，且当前帧须带有晶胞。缺失坐标的原子跳过空间计算，仍可因拓扑属性匹配而计入选区。场景求值目前采用逐对距离计算，实例变换限于平移。
+
+`axmol-select::NeighborSearch` 可在应用场景之外复用同一坐标帧的 k-d 树。它支持点邻域、两个选区间的原子接触及残基最短接触距离。距离采用帧内笛卡尔坐标，单位为 Å，包含截止距离并跳过缺失坐标。`AtomSet::to_mask` 校验拓扑后可接入选区写出。
 
 最小语义契约：
 
