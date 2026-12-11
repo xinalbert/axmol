@@ -1,8 +1,10 @@
 //! mmCIF tokenizer and normalization adapter.
 
+mod assembly;
 pub(super) mod binary;
 mod ccd;
 mod crystal;
+mod polymer;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -44,7 +46,7 @@ pub fn import_mmcif_reader(mut reader: impl Read) -> Result<ImportResult, MmcifI
 ///
 /// Supports scalar `_cell` values, looped `_atom_site`, `_struct_conn` and
 /// `_chem_comp_bond` categories, and protein ranges in `_struct_conf` and
-/// `_struct_sheet_range`.
+/// `_struct_sheet_range`. Polymer sequence declarations are retained by chain.
 /// Text blocks with coreCIF atom-site labels and fractional coordinates use
 /// the small-molecule crystal adapter. Each structure block has separate records.
 ///
@@ -168,12 +170,16 @@ fn normalize_cif(
     }
 
     let annotations = parse_secondary_structure(document);
+    let sequences = polymer::read(document, &mut diagnostics);
+    let assemblies = assembly::read(document, &mut diagnostics);
     let structures = groups
         .into_iter()
         .map(|group| {
             let mut structure = group.into_structure();
             structure.secondary_structure =
                 secondary_structure::resolve(structure.topology(), &annotations, &mut diagnostics);
+            structure.declared_sequences = sequences.clone();
+            structure.assemblies = assemblies.clone();
             structure
         })
         .collect();
@@ -460,6 +466,23 @@ struct CifDocument {
 }
 
 impl CifDocument {
+    fn category_rows<const N: usize>(&self, tags: [&str; N]) -> Vec<[Option<&CifToken>; N]> {
+        let mut rows = Vec::new();
+        for data in self.loops.iter().filter(|data| data.has_column(tags[0])) {
+            let indices = tags.map(|tag| data.columns.get(tag).copied());
+            rows.extend(
+                data.rows
+                    .iter()
+                    .map(|row| indices.map(|index| index.and_then(|i| row.get(i)))),
+            );
+        }
+        let scalar = tags.map(|tag| self.items.get(tag));
+        if scalar[0].is_some() {
+            rows.push(scalar);
+        }
+        rows
+    }
+
     fn parse(tokens: &[CifToken]) -> Result<Self, MmcifImportError> {
         let mut items = HashMap::new();
         let mut loops = Vec::new();

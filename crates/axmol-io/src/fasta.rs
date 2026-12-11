@@ -1,9 +1,10 @@
-//! Sequence-only FASTA input. Records retain their source order and letter case.
+//! Sequence-only FASTA I/O. Records retain their order and letter case.
 
 use std::path::Path;
 
 use crate::{
-    FileImportError, TEXT_BYTE_LIMIT,
+    FileImportError, StructureExportError, TEXT_BYTE_LIMIT,
+    export::{invalid as invalid_output, write_output},
     file::{check_cancelled, inner_extension, read_structure_bytes},
 };
 
@@ -11,13 +12,37 @@ use crate::{
 pub const FASTA_RECORD_LIMIT: usize = 100_000;
 
 /// A FASTA definition line and its concatenated sequence.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FastaRecord {
     header: String,
     sequence: String,
 }
 
 impl FastaRecord {
+    /// Constructs a FASTA record with a definition and unwrapped sequence.
+    ///
+    /// # Errors
+    ///
+    /// Rejects invalid definitions, empty sequences and unsupported symbols.
+    pub fn new(
+        header: impl Into<String>,
+        sequence: impl Into<String>,
+    ) -> Result<Self, FileImportError> {
+        let header = header.into();
+        let sequence = sequence.into();
+        let header = header.trim();
+        if !valid_header(header) {
+            return Err(invalid(1, "empty or invalid definition"));
+        }
+        if sequence.is_empty() || !sequence.bytes().all(sequence_symbol) {
+            return Err(invalid(2, "empty sequence or invalid sequence symbol"));
+        }
+        Ok(Self {
+            header: header.into(),
+            sequence,
+        })
+    }
+
     /// Definition line without the marker or leading and trailing whitespace.
     pub fn header(&self) -> &str {
         &self.header
@@ -27,6 +52,40 @@ impl FastaRecord {
     pub fn sequence(&self) -> &str {
         &self.sequence
     }
+}
+
+/// Writes FASTA records in order and wraps sequences at 60 symbols per line.
+/// A final `.gz` enables compression.
+///
+/// # Errors
+///
+/// Rejects invalid suffixes, empty or oversized collections and I/O failures.
+/// Failure preserves the destination.
+pub fn export_fasta_file(
+    records: &[FastaRecord],
+    path: impl AsRef<Path>,
+) -> Result<usize, StructureExportError> {
+    let path = path.as_ref();
+    if !is_fasta_path(path) {
+        return Err(invalid_output("expected .fa or .fasta (optional .gz)"));
+    }
+    if records.is_empty() || records.len() > FASTA_RECORD_LIMIT {
+        return Err(invalid_output("invalid FASTA record count"));
+    }
+    let gzip = path
+        .extension()
+        .is_some_and(|value| value.eq_ignore_ascii_case("gz"));
+    write_output(path, gzip, |writer| {
+        for record in records {
+            writeln!(writer, ">{}", record.header)?;
+            for line in record.sequence.as_bytes().chunks(60) {
+                writer.write_all(line)?;
+                writer.write_all(b"\n")?;
+            }
+        }
+        Ok(())
+    })?;
+    Ok(records.len())
 }
 
 /// Recognizes `.fasta` and `.fa`, including gzip-wrapped and mixed-case filenames.
@@ -91,7 +150,7 @@ fn parse(text: &str, cancelled: &impl Fn() -> bool) -> Result<Vec<FastaRecord>, 
                 return Err(invalid(line_number, "sequence record limit exceeded"));
             }
             let header = header.trim();
-            if header.is_empty() || header.chars().any(|ch| ch.is_control() && ch != '\t') {
+            if !valid_header(header) {
                 return Err(invalid(line_number, "empty or invalid definition"));
             }
             records.push(FastaRecord {
@@ -106,7 +165,7 @@ fn parse(text: &str, cancelled: &impl Fn() -> bool) -> Result<Vec<FastaRecord>, 
             for chunk in line.as_bytes().chunks(64 * 1024) {
                 check_cancelled(cancelled)?;
                 for &byte in chunk {
-                    if byte.is_ascii_alphabetic() || matches!(byte, b'-' | b'*') {
+                    if sequence_symbol(byte) {
                         record.sequence.push(char::from(byte));
                     } else if !byte.is_ascii_whitespace() {
                         return Err(invalid(line_number, "invalid sequence symbol"));
@@ -121,6 +180,14 @@ fn parse(text: &str, cancelled: &impl Fn() -> bool) -> Result<Vec<FastaRecord>, 
     }
     check_record(&records, definition_line)?;
     Ok(records)
+}
+
+fn valid_header(header: &str) -> bool {
+    !header.is_empty() && header.chars().all(|ch| !ch.is_control() || ch == '\t')
+}
+
+fn sequence_symbol(byte: u8) -> bool {
+    byte.is_ascii_alphabetic() || matches!(byte, b'-' | b'*')
 }
 
 fn check_record(records: &[FastaRecord], line: usize) -> Result<(), FileImportError> {

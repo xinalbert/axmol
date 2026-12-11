@@ -5,14 +5,190 @@ use axmol_core::{
     FrameProperties, ResidueNumber, ResidueSpec, TopologyBuilder,
 };
 use axmol_io::{
-    GraphFormat, export_graph_file, export_structure_file, export_topology_frames, import_file,
-    import_graph_file_cancellable, import_smiles_text,
+    FastaRecord, GraphFormat, ImportFormat, export_fasta_file, export_graph_file,
+    export_structure_file, export_topology_frames, import_fasta_file, import_file,
+    import_graph_file_cancellable, import_smiles_text, import_text, observed_chain_sequences,
 };
 
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
         .join(name)
+}
+
+#[test]
+fn fasta_exports_wrapped_records_and_gzip() {
+    let dir = tempfile::tempdir().unwrap();
+    let records = [
+        FastaRecord::new("example description", "AtG-".repeat(16)).unwrap(),
+        FastaRecord::new("second", "M*-").unwrap(),
+    ];
+    for name in ["records.fasta", "records.fa.gz"] {
+        let path = dir.path().join(name);
+        assert_eq!(export_fasta_file(&records, &path).unwrap(), 2);
+        assert_eq!(import_fasta_file(&path).unwrap(), records);
+        let before = fs::read(&path).unwrap();
+        assert!(export_fasta_file(&[], &path).is_err());
+        assert_eq!(fs::read(path).unwrap(), before);
+    }
+    let text = fs::read_to_string(dir.path().join("records.fasta")).unwrap();
+    assert_eq!(
+        text.lines().map(str::len).collect::<Vec<_>>(),
+        [20, 60, 4, 7, 3]
+    );
+    assert!(FastaRecord::new("bad\nheader", "AC").is_err());
+}
+
+#[test]
+fn declared_sequences_and_assemblies_agree_on_public_structures() {
+    for filename in ["rcsb/1crn.pdb", "rcsb/1crn.cif", "rcsb/1crn.bcif.gz"] {
+        let result = import_file(fixture(filename)).unwrap();
+        let structure = &result.structures()[0];
+        let [sequence] = structure.declared_chain_sequences() else {
+            panic!("expected one declared chain in {filename}");
+        };
+        assert_eq!(sequence.author_chain(), Some("A"));
+        let letters = sequence.to_fasta("A").unwrap();
+        assert_eq!(letters.sequence().len(), 46);
+        assert_eq!(
+            observed_chain_sequences(structure.topology())[0]
+                .to_fasta("A")
+                .unwrap(),
+            letters,
+        );
+        assert_eq!(
+            structure.assembly_ids().collect::<Vec<_>>(),
+            ["1"],
+            "{filename}"
+        );
+        let expanded = structure.expand_assembly("1", 0).unwrap();
+        assert_eq!(
+            expanded.topology().atom_count(),
+            structure.topology().atom_count()
+        );
+        assert_eq!(
+            expanded.frames()[0]
+                .present_positions()
+                .map(|(_, p)| p)
+                .collect::<Vec<_>>(),
+            structure.frames()[0]
+                .present_positions()
+                .map(|(_, p)| p)
+                .collect::<Vec<_>>()
+        );
+        assert!(expanded.frames()[0].unit_cell().is_none());
+        assert!(structure.expand_assembly("missing", 0).is_err());
+    }
+}
+
+#[test]
+fn pdb_declares_residues_with_no_coordinates() {
+    let text = concat!(
+        "SEQRES   1 A    3  ALA GLY SER\n",
+        "ATOM      1  CA  ALA A   1       1.000   0.000   0.000  1.00  0.00           C\n",
+        "END\n",
+    );
+    let result = import_text(ImportFormat::Pdb, text).unwrap();
+    let structure = &result.structures()[0];
+    assert_eq!(
+        structure.declared_chain_sequences()[0]
+            .to_fasta("A")
+            .unwrap()
+            .sequence(),
+        "AGS"
+    );
+    assert_eq!(
+        observed_chain_sequences(structure.topology())[0]
+            .to_fasta("A")
+            .unwrap()
+            .sequence(),
+        "A"
+    );
+}
+
+#[test]
+fn cif_sequence_alternatives_and_assembly_operator_products() {
+    let input = r"data_simple
+_struct_asym.id L
+_struct_asym.entity_id 1
+loop_
+_entity_poly_seq.entity_id
+_entity_poly_seq.num
+_entity_poly_seq.mon_id
+1 1 ALA
+1 2 GLY
+1 2 SER
+1 3 THR
+loop_
+_atom_site.group_PDB
+_atom_site.id
+_atom_site.type_symbol
+_atom_site.label_atom_id
+_atom_site.label_comp_id
+_atom_site.label_asym_id
+_atom_site.label_seq_id
+_atom_site.auth_asym_id
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+ATOM 1 C CA ALA L 1 A 1 0 0
+loop_
+_pdbx_struct_oper_list.id
+_pdbx_struct_oper_list.matrix[1][1]
+_pdbx_struct_oper_list.matrix[1][2]
+_pdbx_struct_oper_list.matrix[1][3]
+_pdbx_struct_oper_list.vector[1]
+_pdbx_struct_oper_list.matrix[2][1]
+_pdbx_struct_oper_list.matrix[2][2]
+_pdbx_struct_oper_list.matrix[2][3]
+_pdbx_struct_oper_list.vector[2]
+_pdbx_struct_oper_list.matrix[3][1]
+_pdbx_struct_oper_list.matrix[3][2]
+_pdbx_struct_oper_list.matrix[3][3]
+_pdbx_struct_oper_list.vector[3]
+1 0 -1 0 0 1 0 0 0 0 0 1 0
+2 1 0 0 5 0 1 0 0 0 0 1 0
+3 1 0 0 0 0 1 0 0 0 0 1 9
+loop_
+_pdbx_struct_assembly_gen.assembly_id
+_pdbx_struct_assembly_gen.oper_expression
+_pdbx_struct_assembly_gen.asym_id_list
+first '(1,3)(2)' L
+second 2 Q
+invalid 999 L
+";
+    let result = import_text(ImportFormat::Mmcif, input).unwrap();
+    let structure = &result.structures()[0];
+    let sequence = &structure.declared_chain_sequences()[0];
+    assert_eq!(sequence.author_chain(), Some("A"));
+    assert_eq!(sequence.label_chain(), Some("L"));
+    assert_eq!(sequence.monomers()[1], ["GLY", "SER"]);
+    assert_eq!(sequence.to_fasta("A").unwrap().sequence(), "AXT");
+    assert_eq!(
+        structure.assembly_ids().collect::<Vec<_>>(),
+        ["first", "second"]
+    );
+    assert!(structure.expand_assembly("second", 0).is_err());
+    let expanded = structure.expand_assembly("first", 0).unwrap();
+    assert_eq!(expanded.topology().chains().len(), 2);
+    assert_eq!(expanded.declared_chain_sequences().len(), 2);
+    assert_eq!(
+        expanded.frames()[0]
+            .present_positions()
+            .map(|(_, p)| p)
+            .collect::<Vec<_>>(),
+        [[0.0, 6.0, 0.0], [6.0, 0.0, 9.0]],
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("assembly.cif");
+    export_structure_file(&expanded, 0, None, &path).unwrap();
+    assert_eq!(
+        import_file(&path).unwrap().structures()[0]
+            .topology()
+            .chains()
+            .len(),
+        2
+    );
 }
 
 fn caller_topology(order: BondOrder) -> axmol_core::Topology {

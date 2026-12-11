@@ -187,6 +187,8 @@ impl ImportedStructure {
                 previous_slots,
             });
         }
+        structure.declared_sequences = self.declared_sequences.clone();
+        structure.assemblies = self.assemblies.clone();
         if let Some(source) = &self.trajectory_source {
             structure.trajectory_source = Some(if source.is_indexed() {
                 source.project_atoms(self, structure.shared_topology(), &previous_slots)?

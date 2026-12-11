@@ -1,5 +1,6 @@
 //! PDB fixed-column reader and normalization adapter.
 
+mod assembly;
 pub(crate) mod variants;
 
 use std::{
@@ -18,8 +19,8 @@ use axmol_core::{
 use crate::SecondaryStructureKind;
 use crate::secondary_structure::{self, Annotation, Endpoint};
 use crate::{
-    ImportDiagnostic, ImportDiagnosticCode, ImportFormat, ImportProvenance, ImportResult,
-    ImportedStructure,
+    ChainSequence, ImportDiagnostic, ImportDiagnosticCode, ImportFormat, ImportProvenance,
+    ImportResult, ImportedStructure,
 };
 
 /// Imports PDB text from a byte reader.
@@ -38,7 +39,7 @@ pub fn import_pdb_reader(mut reader: impl Read) -> Result<ImportResult, PdbImpor
 
 /// Imports PDB fixed-column text into normalized `AXMol` structures.
 ///
-/// Supports ATOM/HETATM, MODEL/ENDMDL, CRYST1, CONECT, TER, HELIX and SHEET.
+/// Supports ATOM/HETATM, MODEL/ENDMDL, CRYST1, CONECT, TER, HELIX, SHEET and SEQRES.
 /// Retains source numbering, insertion code, altloc, occupancy, B-factor and
 /// explicit connection provenance.
 ///
@@ -87,9 +88,17 @@ pub fn import_pdb_text(text: &str) -> Result<ImportResult, PdbImportError> {
         return Err(PdbImportError::EmptyStructure);
     }
 
+    let sequences: std::sync::Arc<[_]> = parsed.sequences.into();
+    let assemblies = std::sync::Arc::new(parsed.assemblies);
     let structures = groups
         .into_iter()
-        .map(|group| group.into_structure(ImportFormat::Pdb, &parsed.annotations, &mut diagnostics))
+        .map(|group| {
+            let mut structure =
+                group.into_structure(ImportFormat::Pdb, &parsed.annotations, &mut diagnostics);
+            structure.declared_sequences = sequences.clone();
+            structure.assemblies = assemblies.clone();
+            structure
+        })
         .collect();
     Ok(ImportResult::new(structures, diagnostics))
 }
@@ -214,6 +223,8 @@ struct ParsedDocument {
     connections: Vec<PdbConnection>,
     unit_cell: Option<UnitCell>,
     annotations: Vec<Annotation>,
+    sequences: Vec<ChainSequence>,
+    assemblies: crate::assembly::Assemblies,
 }
 
 #[derive(Debug)]
@@ -379,6 +390,8 @@ fn parse_document(
     let mut connections = Vec::new();
     let mut unit_cell = None;
     let mut annotations = Vec::new();
+    let mut sequence_lines = Vec::new();
+    let mut remarks = Vec::new();
 
     for (zero_based_line, line) in text.lines().enumerate() {
         let line_number = zero_based_line + 1;
@@ -453,6 +466,10 @@ fn parse_document(
                 [21, 32],
                 1,
             )),
+            "SEQRES" => sequence_lines.push((line_number, line)),
+            "REMARK" if fixed_field(line, 7, 10) == "350" => {
+                remarks.push((line_number, line.get(10..).unwrap_or("").trim()));
+            }
             "END" => break,
             _ => {}
         }
@@ -464,7 +481,63 @@ fn parse_document(
         connections,
         unit_cell,
         annotations,
+        sequences: parse_seqres(sequence_lines, diagnostics),
+        assemblies: assembly::read(remarks, diagnostics),
     })
+}
+
+fn parse_seqres(
+    lines: Vec<(usize, &str)>,
+    diagnostics: &mut Vec<ImportDiagnostic>,
+) -> Vec<ChainSequence> {
+    use std::collections::BTreeMap;
+
+    let mut chains = BTreeMap::<_, (usize, usize, Vec<_>)>::new();
+    for (line_number, line) in lines {
+        let chain = fixed_field(line, 11, 12).trim();
+        let entry = chains.entry(chain).or_insert((line_number, 0, Vec::new()));
+        let row = fixed_field(line, 7, 10).trim().parse::<usize>();
+        let count = fixed_field(line, 13, 17).trim().parse::<usize>();
+        if let (Ok(row), Ok(count)) = (row, count) {
+            let names = fixed_field(line, 19, 70).split_ascii_whitespace();
+            entry.1 = if entry.1 == 0 || entry.1 == count {
+                count
+            } else {
+                usize::MAX
+            };
+            entry
+                .2
+                .push((row, names.map(str::to_owned).collect::<Vec<_>>()));
+        } else {
+            entry.1 = usize::MAX;
+        }
+    }
+    chains
+        .into_iter()
+        .filter_map(|(chain, (line, count, mut rows))| {
+            rows.sort_by_key(|(row, _)| *row);
+            let consecutive = rows.iter().enumerate().all(|(index, (row, names))| {
+                *row == index + 1 && !names.is_empty() && names.len() <= 13
+            });
+            let monomers: Vec<_> = rows
+                .into_iter()
+                .flat_map(|(_, names)| names.into_iter().map(|name| vec![name]))
+                .collect();
+            if !consecutive || monomers.is_empty() || monomers.len() != count {
+                diagnostics.push(ImportDiagnostic::warning(
+                    ImportDiagnosticCode::InvalidOptionalField,
+                    line,
+                    format!("invalid SEQRES rows or residue count for chain {chain:?}"),
+                ));
+                return None;
+            }
+            Some(ChainSequence {
+                author_chain: (!chain.is_empty()).then(|| chain.into()),
+                label_chain: None,
+                monomers: monomers.into(),
+            })
+        })
+        .collect()
 }
 
 fn parse_annotation(

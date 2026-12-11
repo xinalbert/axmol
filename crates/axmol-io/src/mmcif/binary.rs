@@ -179,6 +179,11 @@ pub(crate) fn import_cancellable(
                     | "_chem_comp_bond"
                     | "_struct_conf"
                     | "_struct_sheet_range"
+                    | "_entity_poly_seq"
+                    | "_struct_asym"
+                    | "_pdbx_poly_seq_scheme"
+                    | "_pdbx_struct_assembly_gen"
+                    | "_pdbx_struct_oper_list"
             ) {
                 continue;
             }

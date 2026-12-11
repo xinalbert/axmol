@@ -7,6 +7,7 @@
 //! topology and coordinate-frame values. No PDB or mmCIF parser type appears in
 //! the returned domain model.
 
+mod assembly;
 mod coordinate_store;
 mod diagnostic;
 mod dx;
@@ -20,6 +21,7 @@ pub mod mmcif;
 mod model_frame;
 pub mod pdb;
 mod secondary_structure;
+mod sequence;
 #[cfg(feature = "session")]
 pub mod session;
 mod structure_edit;
@@ -39,8 +41,8 @@ pub use export::{
     export_structure_frames, export_topology_frames,
 };
 pub use fasta::{
-    FASTA_RECORD_LIMIT, FastaRecord, import_fasta_file, import_fasta_file_cancellable,
-    import_fasta_text, is_fasta_path,
+    FASTA_RECORD_LIMIT, FastaRecord, export_fasta_file, import_fasta_file,
+    import_fasta_file_cancellable, import_fasta_text, is_fasta_path,
 };
 pub use file::{
     FileImportError, TEXT_BYTE_LIMIT, detect_text_format, import_file, import_file_cancellable,
@@ -75,6 +77,7 @@ pub use pdb::variants::{
 };
 pub use pdb::{PdbImportError, import_pdb_reader, import_pdb_text};
 pub use secondary_structure::{SecondaryStructureKind, SecondaryStructureSegment};
+pub use sequence::{ChainSequence, observed_chain_sequences};
 pub use structure_edit::{BondEdit, EditedRecord, NewAtom, RecordEdit};
 pub use trajectory::XTC_DECODED_BYTE_LIMIT;
 pub use trajectory::{
@@ -190,6 +193,8 @@ pub struct ImportedStructure {
     coordinate_revision: Arc<()>,
     bond_inference_override: Option<bool>,
     suppressed_bonds: Vec<[axmol_core::AtomKey; 2]>,
+    declared_sequences: Arc<[ChainSequence]>,
+    assemblies: Arc<assembly::Assemblies>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,6 +233,8 @@ impl ImportedStructure {
             coordinate_revision: Arc::new(()),
             bond_inference_override: None,
             suppressed_bonds: Vec::new(),
+            declared_sequences: Arc::default(),
+            assemblies: Arc::default(),
         }
     }
 
