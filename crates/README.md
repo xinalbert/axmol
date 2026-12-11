@@ -99,6 +99,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 `BondGraph::connected_components` 可遍历全部已存储的键，或只按指定连接类型分组。孤立原子各自成组。`NeighborSearch` 在指定帧使用笛卡尔距离，单位是 Å，包含截止距离上的原子并跳过缺坐标原子。原子接触去除重复对和同一残基内互斥的 altloc 对。残基接触返回各对的最短原子距离。每个坐标帧可复用一个索引。 [键图](axmol-core/src/bond_graph.rs) · [空间查询](axmol-select/src/spatial.rs)
 
+### 测量坐标和叠合结构
+
+`axmol_core::geometry` 提供笛卡尔距离、夹角、有符号二面角和刚体最小二乘叠合。距离和 RMSD 用 Å，角度用度。叠合接收调用方已经匹配好的 `PointPair`，至少需要三对能确定旋转的坐标。已有对应原子键时，可用 `CoordinateFrame::position_by_key` 提取坐标。
+
+```rust
+use axmol_core::geometry::{PointPair, superpose};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mobile = [[0.0, 0.0, 0.0], [3.0, 0.0, 0.0], [0.0, 4.0, 0.0]];
+    let pairs = mobile.map(|[x, y, z]| PointPair {
+        mobile: [x, y, z],
+        target: [9.0 - y, x - 2.0, z + 4.0],
+    });
+    let fit = superpose(&pairs)?;
+    println!("RMSD {:.6} Å over {} pairs", fit.rmsd, fit.pairs);
+    println!("R = {:?}, t = {:?}", fit.transform.rotation(), fit.transform.translation());
+    Ok(())
+}
+```
+
+`RigidTransform::apply_to_frame` 返回更新后的帧，保留缺坐标标记、占有率、时间和原晶胞参考轴。`refine_superposition` 可按 Å 截止距离剔除离群点并重新拟合。桌面的 `align` 先配对蛋白链，再调用相同的拟合接口。 [测量 API](axmol-core/src/geometry.rs) · [拟合 API](axmol-core/src/geometry/superposition.rs)
+
 ## 在其他 Rust 项目中使用 I/O
 
 在调用方的 `Cargo.toml` 添加 `axmol-io = { path = "path/to/axmol/crates/axmol-io" }`。构建自有拓扑时也可直接引用同一工作区的 `axmol-core`。

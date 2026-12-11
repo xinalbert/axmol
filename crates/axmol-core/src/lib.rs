@@ -9,6 +9,7 @@
 
 mod bond_graph;
 mod frame;
+pub mod geometry;
 mod identity;
 mod topology;
 mod unit_cell;

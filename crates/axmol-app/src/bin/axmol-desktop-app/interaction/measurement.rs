@@ -6,7 +6,10 @@ pub(crate) use scene::{SceneEndpoint, SceneMeasurement};
 #[cfg(test)]
 mod tests;
 
-use axmol_core::{CoordinateFrame, PositionAngstrom, Topology};
+use axmol_core::{
+    CoordinateFrame, PositionAngstrom, Topology,
+    geometry::{angle_degrees, cartesian_distance, dihedral_degrees},
+};
 use egui::{Align2, Color32, FontId, Painter, Rect, Stroke, Ui, vec2};
 use serde::{Deserialize, Serialize};
 
@@ -125,30 +128,17 @@ impl<T> Measurement<T> {
         position: impl Fn(T) -> Result<PositionAngstrom, String>,
     ) -> Result<f64, String> {
         let value = match self {
-            Self::Distance([a, b]) => axmol_app::cartesian_distance(position(a)?, position(b)?),
+            Self::Distance([a, b]) => cartesian_distance(position(a)?, position(b)?),
             Self::Angle([a, b, c]) => {
                 let middle = position(b)?;
-                let left = direction(sub(position(a)?, middle))?;
-                let right = direction(sub(position(c)?, middle))?;
-                length(cross(left, right))
-                    .atan2(dot(left, right))
-                    .to_degrees()
+                angle_degrees([position(a)?, middle, position(c)?])
+                    .map_err(|error| error.to_string())?
             }
             Self::Dihedral([a, b, c, d]) => {
                 let b = position(b)?;
                 let c = position(c)?;
-                let axis = direction(sub(c, b))?;
-                let ab = direction(sub(position(a)?, b))?;
-                let cd = direction(sub(position(d)?, c))?;
-                let left_normal = cross(axis, ab);
-                let right_normal = cross(axis, cd);
-                // Plane normals are undefined when either side is collinear with B-C.
-                if length(left_normal) <= 1.0e-12 || length(right_normal) <= 1.0e-12 {
-                    return Err("dihedral plane is undefined for collinear atoms".into());
-                }
-                dot(axis, cross(left_normal, right_normal))
-                    .atan2(dot(left_normal, right_normal))
-                    .to_degrees()
+                dihedral_degrees([position(a)?, b, c, position(d)?])
+                    .map_err(|error| error.to_string())?
             }
         };
         if value.is_finite() {
@@ -204,35 +194,6 @@ pub(crate) fn valid_name(name: &str) -> bool {
         && name
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-}
-
-fn sub(a: PositionAngstrom, b: PositionAngstrom) -> PositionAngstrom {
-    std::array::from_fn(|axis| a[axis] - b[axis])
-}
-
-fn length([x, y, z]: PositionAngstrom) -> f64 {
-    x.hypot(y).hypot(z)
-}
-
-fn direction(v: PositionAngstrom) -> Result<PositionAngstrom, String> {
-    let scale = v.into_iter().map(f64::abs).fold(0.0, f64::max);
-    if scale == 0.0 || !scale.is_finite() {
-        return Err("measurement needs distinct positions and finite displacement".into());
-    }
-    let normal = v.map(|coordinate| coordinate / scale);
-    Ok(normal.map(|coordinate| coordinate / length(normal)))
-}
-
-fn dot(left: PositionAngstrom, right: PositionAngstrom) -> f64 {
-    left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
-}
-
-fn cross(left: PositionAngstrom, right: PositionAngstrom) -> PositionAngstrom {
-    [
-        left[1] * right[2] - left[2] * right[1],
-        left[2] * right[0] - left[0] * right[2],
-        left[0] * right[1] - left[1] * right[0],
-    ]
 }
 
 pub(crate) struct PickDraft {

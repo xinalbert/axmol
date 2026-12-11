@@ -1,13 +1,15 @@
 //! Desktop protein alignment using the coordinates in the displayed frames.
 
-mod fit;
 mod sequence;
 #[cfg(test)]
 mod tests;
 
 use std::collections::{BTreeMap, HashMap};
 
-use axmol_core::{CoordinateFrame, Element, PositionAngstrom, Residue, ResidueKey, Topology};
+use axmol_core::{
+    CoordinateFrame, Element, PositionAngstrom, Residue, ResidueKey, Topology,
+    geometry::{PointPair, refine_superposition},
+};
 
 use crate::{
     AxmolApp, LoadedFile,
@@ -182,14 +184,15 @@ impl AxmolApp {
                     .iter()
                     .filter_map(move |(identity, &mobile_position)| {
                         let target_position = *target_atoms.get(identity)?;
-                        Some(fit::Pair {
+                        Some(PointPair {
                             mobile: mobile_position,
                             target: target_position,
                         })
                     })
             })
             .collect::<Vec<_>>();
-        let aligned = fit::refine(pairs, command.cutoff, command.cycles)?;
+        let aligned = refine_superposition(pairs, command.cutoff, command.cycles)
+            .map_err(|error| error.to_string())?;
         if command.transform {
             let previous = mobile_structure
                 .frame()

@@ -1215,12 +1215,6 @@ fn subtract(left: PositionAngstrom, right: PositionAngstrom) -> PositionAngstrom
     [left[0] - right[0], left[1] - right[1], left[2] - right[2]]
 }
 
-/// Returns the Euclidean distance in Å between two Cartesian scene positions.
-#[must_use]
-pub fn cartesian_distance(first: PositionAngstrom, second: PositionAngstrom) -> f64 {
-    let [x, y, z] = subtract(first, second);
-    x.hypot(y).hypot(z)
-}
 fn dot(left: PositionAngstrom, right: PositionAngstrom) -> f64 {
     left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
 }

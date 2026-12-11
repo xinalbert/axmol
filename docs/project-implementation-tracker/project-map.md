@@ -35,6 +35,7 @@
 | `crates/axmol-core/src/lib.rs` | core crate 入口 | public API 与模块边界 | 导出 topology、identity、frame 和晶胞类型 |
 | `crates/axmol-core/src/topology.rs`、`crates/axmol-core/src/bond_graph.rs` | 结构层级与连接关系 | 链到残基、残基到原子、精确作者编号、altloc、`BondGraph` | 拓扑身份、邻接、连通分量及键来源 |
 | `crates/axmol-core/src/unit_cell.rs` | 晶胞校验和最小镜像 | 晶胞参数、周期距离 | 算法接受 Å 位移并返回 Å 距离，搜索超限返回失败 |
+| `crates/axmol-core/src/geometry.rs`、`geometry/superposition.rs` | 笛卡尔测量和刚体拟合 | 距离、夹角、二面角、旋转和平移、RMSD 和离群点剔除 | 外部 Rust 调用和桌面测量共用 |
 | `crates/axmol-io/src/lib.rs` | 格式适配器入口 | `ImportResult`、diagnostic、格式分派 | 结构读取、写出和体数据导入 |
 | `crates/axmol-io/src/file.rs` | 文件入口 | `import_file`、`detect_text_format` | 后缀、gzip、解压预算和格式冲突 |
 | `crates/axmol-io/src/model_frame.rs` | PDB 与 mmCIF 的模型帧装配 | 身份集合比较、重复身份行号、按拓扑槽位装配 | 按身份对齐坐标、occupancy、B-factor 和晶胞，格式诊断由各适配器生成 |
@@ -156,7 +157,7 @@
 ## 刷新规则
 
 - 刷新触发：源码入口、crate 路径、skill 路由或文档位置发生变化。
-- 最近依据：2026-12-11 独立结构层级与空间接触。 [当前进度](current.md)
+- 最近依据：2026-12-11 独立笛卡尔测量和刚体叠合。 [当前进度](current.md)
 
 ## 最后更新时间
 

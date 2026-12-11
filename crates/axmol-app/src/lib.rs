@@ -12,6 +12,7 @@ pub mod elements;
 pub mod residue_class;
 pub mod smooth;
 
+pub use axmol_core::geometry::cartesian_distance;
 pub use axmol_select as select;
 
 #[cfg(feature = "offscreen")]
@@ -34,5 +35,5 @@ pub mod surface;
 
 pub use document::{
     DistanceMode, Document, DocumentError, InstanceKey, InstanceTransform, MolecularObject,
-    ObjectKey, SceneAtomRef, SceneAtomSet, SceneRevision, cartesian_distance,
+    ObjectKey, SceneAtomRef, SceneAtomSet, SceneRevision,
 };
