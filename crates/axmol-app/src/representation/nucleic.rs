@@ -2,10 +2,12 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use axmol_core::Atom;
+
 use super::{
-    Atom, Backbone, CoordinateFrame, MAX_SPANS, Molecule, Point, Residue, ResidueKey, Ring,
-    SAMPLES, Span, Topology, add, adjacent, cross, dot, index, perpendicular, sample, scale,
-    sequence, sort_chain, spline_tangent, sub, transported_right, unit,
+    Backbone, CoordinateFrame, MAX_SPANS, Molecule, Point, Residue, ResidueKey, Ring, SAMPLES,
+    Span, Topology, add, adjacent, cross, dot, index, perpendicular, sample, scale, sequence,
+    sort_chain, spline_tangent, sub, transported_right, unit,
 };
 
 const PURINE: [&str; 9] = ["N9", "C8", "N7", "C5", "C6", "N1", "C2", "N3", "C4"];

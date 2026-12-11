@@ -1,209 +1,52 @@
-//! Frame-local protein secondary structure and cartoon annotation.
+//! Maps computed secondary structure to molecular representations.
 
-use std::{collections::HashSet, sync::atomic::AtomicBool};
-
-use axmol_core::{CoordinateFrame, PositionAngstrom, ResidueKey, Topology};
+use axmol_core::{CoordinateFrame, ResidueKey, Topology};
 use axmol_io::SecondaryStructureKind;
 
-use super::{Annotation, choose_guide, index, protein_atom_slots, protein_chains, sort_chain};
+use axmol_analysis::dssp::ResidueState;
+pub use axmol_analysis::dssp::{Assignment, calculate};
 
-mod rules;
+use super::{Annotation, index};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Code(u8);
-
-impl Code {
-    fn shape(self) -> Option<SecondaryStructureKind> {
-        match self.0 {
-            b'H' | b'G' | b'I' | b'P' => Some(SecondaryStructureKind::Helix),
-            b'B' | b'E' => Some(SecondaryStructureKind::Strand),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-enum ResidueState {
-    NonProtein,
-    MissingBackbone,
-    Complete { alt: Option<String>, code: Code },
-}
-
-#[derive(Clone)]
-pub struct Assignment {
-    pub version: &'static str,
-    states: Vec<ResidueState>,
-    segments: Vec<Vec<usize>>,
-}
-
-impl Assignment {
-    pub fn assigned_count(&self) -> usize {
-        self.states
-            .iter()
-            .filter(|state| matches!(state, ResidueState::Complete { .. }))
-            .count()
-    }
-
-    pub fn describe(&self, key: ResidueKey) -> Option<String> {
-        match &self.states[index(key)] {
-            ResidueState::NonProtein => None,
-            ResidueState::MissingBackbone => Some("missing backbone".into()),
-            ResidueState::Complete { alt, code } => {
-                let code = match code {
-                    Code(b' ') => "coil".into(),
-                    Code(code) => char::from(*code).to_string(),
-                };
-                Some(match alt {
-                    Some(alt) => format!("{code} (alt {alt})"),
-                    None => code,
-                })
-            }
-        }
-    }
-
-    pub(super) fn annotate(&self, shapes: &mut [Option<Annotation>]) {
-        let mut segment = 0;
-        for chain in &self.segments {
-            let mut previous: Option<(usize, SecondaryStructureKind)> = None;
-            for &slot in chain {
-                let shape = match self.states[slot] {
-                    ResidueState::Complete { code, .. } => code.shape(),
+pub(super) fn annotate(assignment: &Assignment, shapes: &mut [Option<Annotation>]) {
+    let mut segment = 0;
+    for chain in assignment.segments() {
+        let mut previous: Option<(usize, SecondaryStructureKind)> = None;
+        for key in chain {
+            let slot = index(key);
+            let shape = match assignment.state(key) {
+                Some(ResidueState::Complete { code, .. }) => match code.as_char() {
+                    'H' | 'G' | 'I' | 'P' => Some(SecondaryStructureKind::Helix),
+                    'B' | 'E' => Some(SecondaryStructureKind::Strand),
                     _ => None,
-                };
-                if let Some(kind) = shape {
-                    if let Some((previous_slot, previous_kind)) = previous
-                        && previous_kind == kind
-                        && let Some(annotation) = &mut shapes[previous_slot]
-                    {
-                        annotation.last = false;
-                    } else {
-                        segment += 1;
-                    }
-                    shapes[slot] = Some(Annotation {
-                        kind,
-                        segment,
-                        last: true,
-                    });
+                },
+                _ => None,
+            };
+            if let Some(kind) = shape {
+                if let Some((previous_slot, previous_kind)) = previous
+                    && previous_kind == kind
+                    && let Some(annotation) = &mut shapes[previous_slot]
+                {
+                    annotation.last = false;
+                } else {
+                    segment += 1;
                 }
-                previous = shape.map(|kind| (slot, kind));
-            }
-        }
-    }
-}
-
-struct Input {
-    states: Vec<ResidueState>,
-    segments: Vec<Vec<usize>>,
-    backbone: Vec<rules::Backbone>,
-}
-
-impl Input {
-    fn new(
-        topology: &Topology,
-        frame: &CoordinateFrame,
-        terminated: &[ResidueKey],
-        cancelled: &AtomicBool,
-    ) -> Result<Self, String> {
-        let mut input = Self {
-            states: topology
-                .residues()
-                .iter()
-                .map(|_| ResidueState::NonProtein)
-                .collect(),
-            segments: Vec::new(),
-            backbone: Vec::new(),
-        };
-        let atoms = protein_atom_slots(topology);
-        let terminated: HashSet<_> = terminated.iter().copied().collect();
-        let position = |slot: usize| {
-            topology
-                .atom_index(topology.atoms()[slot].key())
-                .and_then(|i| frame.position(i))
-        };
-        for residues in protein_chains(topology).values_mut() {
-            sort_chain(residues);
-            let mut previous = None;
-            let mut segment = Vec::new();
-            for residue in residues {
-                rules::check_cancelled(cancelled)?;
-                let slot = index(residue.key());
-                let complete = choose_guide(&atoms[slot], frame, true).and_then(|guide| {
-                    Some((
-                        [
-                            position(guide.n?)?,
-                            position(guide.ca)?,
-                            position(guide.c?)?,
-                            position(guide.o?)?,
-                        ],
-                        guide.alt,
-                    ))
+                shapes[slot] = Some(Annotation {
+                    kind,
+                    segment,
+                    last: true,
                 });
-                let Some(([nitrogen, alpha, carbon, oxygen], alt)) = complete else {
-                    input.states[slot] = ResidueState::MissingBackbone;
-                    previous = None;
-                    continue;
-                };
-                let continuous = previous.is_some_and(
-                    |(carbon, previous_alt): (PositionAngstrom, Option<&str>)| {
-                        !matches!((previous_alt, alt), (Some(a), Some(b)) if a != b)
-                            && (0.81..=3.61).contains(&rules::distance_squared(carbon, nitrogen))
-                    },
-                );
-                if !continuous && !segment.is_empty() {
-                    input.segments.push(std::mem::take(&mut segment));
-                }
-                input.backbone.push(rules::Backbone {
-                    n: nitrogen,
-                    ca: alpha,
-                    c: carbon,
-                    o: oxygen,
-                    segment: input.segments.len(),
-                    proline: residue.name().eq_ignore_ascii_case("PRO"),
-                });
-                input.states[slot] = ResidueState::Complete {
-                    alt: alt.map(str::to_owned),
-                    code: Code(b' '),
-                };
-                segment.push(slot);
-                previous = (!terminated.contains(&residue.key())).then_some((carbon, alt));
             }
-            if !segment.is_empty() {
-                input.segments.push(segment);
-            }
-        }
-        Ok(input)
-    }
-
-    fn assignment(mut self, codes: Vec<Code>) -> Assignment {
-        for (slot, code) in self.segments.iter().flatten().zip(codes) {
-            if let ResidueState::Complete { code: value, .. } = &mut self.states[*slot] {
-                *value = code;
-            }
-        }
-        Assignment {
-            version: "Rust",
-            states: self.states,
-            segments: self.segments,
+            previous = shape.map(|kind| (slot, kind));
         }
     }
 }
 
-pub fn calculate(
-    topology: &Topology,
-    frame: &CoordinateFrame,
-    terminated: &[ResidueKey],
-    cancelled: &AtomicBool,
-) -> Result<Assignment, String> {
-    rules::check_cancelled(cancelled)?;
-    let input = Input::new(topology, frame, terminated, cancelled)?;
-    let codes = rules::classify(&input.backbone, cancelled)?.codes;
-    Ok(input.assignment(codes))
-}
-
-/// Calculates a reference-frame assignment using an application job's cancellation token.
+/// Assigns secondary structure and checks the background job's cancellation flag.
 ///
 /// # Errors
-/// Reports cancellation or inconsistent topology and frame data.
+///
+/// Reports cancellation or incompatible input.
 pub fn calculate_cancellable(
     topology: &Topology,
     frame: &CoordinateFrame,
@@ -214,4 +57,43 @@ pub fn calculate_cancellable(
 }
 
 #[cfg(test)]
-mod tests;
+#[test]
+fn annotations_map_dssp_codes_to_cartoon_shapes() {
+    use std::sync::atomic::AtomicBool;
+
+    use crate::{representation::Backbone, scene::Molecule};
+
+    let pdb = include_str!("../../../axmol-io/tests/fixtures/rcsb/1crn.pdb");
+    let imported = axmol_io::import_pdb_text(pdb).unwrap();
+    let structure = &imported.structures()[0];
+    let assignment = calculate(
+        structure.topology(),
+        &structure.frames()[0],
+        structure.chain_terminations(0),
+        &AtomicBool::default(),
+    )
+    .unwrap();
+    let mut shapes = vec![None; 46];
+    annotate(&assignment, &mut shapes);
+    assert!(
+        shapes[33].is_some_and(|shape| shape.kind == SecondaryStructureKind::Strand && shape.last)
+    );
+    assert!(shapes[41].is_some_and(|shape| shape.kind == SecondaryStructureKind::Helix));
+    assert!(shapes[0].is_none());
+    let molecule = Molecule::from_structure(structure, 0, "1CRN");
+    let backbone = Backbone::build_frame(
+        structure,
+        0,
+        &structure.frames()[0],
+        &molecule,
+        Some(&assignment),
+    )
+    .unwrap();
+    assert!(!backbone.spans.is_empty());
+
+    let other = axmol_io::import_pdb_text(pdb).unwrap();
+    let other = &other.structures()[0];
+    assert!(
+        Backbone::build_frame(other, 0, &other.frames()[0], &molecule, Some(&assignment)).is_err()
+    );
+}

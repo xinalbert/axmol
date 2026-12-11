@@ -107,7 +107,7 @@ class SessionTests(unittest.TestCase):
     def test_installed_wheel_retains_bundled_notices(self) -> None:
         installed = distribution("axmol")
         notices = {
-            "crates/axmol-app/src/representation/dssp/DSSP-LICENSE": "Copyright (c) 2020 NKI/AVL, Netherlands Cancer Institute",
+            "crates/axmol-analysis/src/dssp/DSSP-LICENSE": "Copyright (c) 2020 NKI/AVL, Netherlands Cancer Institute",
             "licenses/InChI-LICENSE.txt": "Copyright (c) 2024 InChI Project",
         }
         recorded_files = installed.files or []

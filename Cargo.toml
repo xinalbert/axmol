@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/axmol-analysis",
     "crates/axmol-app",
     "crates/axmol-core",
     "crates/axmol-io",
@@ -8,6 +9,7 @@ members = [
 ]
 # Desktop and Rust library checks can run without a Python interpreter.
 default-members = [
+    "crates/axmol-analysis",
     "crates/axmol-app",
     "crates/axmol-core",
     "crates/axmol-io",

@@ -30,5 +30,5 @@ The Rust DSSP tests read the fixed reference tables locally without invoking
 a `TER` record after A:25 while retaining the original coordinates.
 
 ```sh
-cargo test --locked -p axmol-app --bin axmol-desktop-app representation::dssp::tests
+cargo test --locked -p axmol-analysis dssp::tests
 ```

@@ -6,12 +6,12 @@
 
 先读 [项目地图](docs/project-implementation-tracker/project-map.md) 与 [当前进度](docs/project-implementation-tracker/current.md)，再定位任务文件与适用 skill。小改动只读取相关章节，不每次扫描完整 PyMOL 工作树或全部文档。
 
-当前根 workspace 包含五个 Cargo 包。`axmol-select` 只依赖 `axmol-core`，提供单拓扑表达式求值、原子和残基选择。`axmol-app` 的库目标提供 Document、scene selection、公开的 `select` 模块和 `commands::Session`。用 `--no-default-features` 可构建无窗口命令入口，读取结构、保存和计数选区、着色、切帧及测距。`axmol-python` 将该会话提供给 CPython 3.11 及以上版本。桌面目标 `axmol-desktop-app` 与库共用导入、结构注册、选择解析和调色板。`desktop` feature 默认启用，桌面使用 eframe 和 wgpu 分子视口，附有 CPU 回退。分子 PNG 在透明目标上合成，整窗截图记录带预览背景的应用界面。桌面球棒、线框、cartoon、ribbon 和表面使用整数附件异步拾取。mmCIF 支持 adapter 明列的 `_atom_site`、`_cell`、`_struct_conn`、`_struct_conf` 蛋白螺旋与 `_struct_sheet_range`。显式 PBC 属于 `axmol-app`，仅适用于同一未平移实例和相容 unit cell。
+当前根 workspace 包含六个 Cargo 包。`axmol-analysis` 只依赖 `axmol-core`，提供独立的 DSSP 和 SASA 计算。`axmol-select` 只依赖 `axmol-core`，提供单拓扑表达式求值、原子和残基选择。`axmol-app` 的库目标提供 Document、scene selection、公开的 `select` 模块和 `commands::Session`。用 `--no-default-features` 可构建无窗口命令入口，读取结构、保存和计数选区、着色、切帧及测距。`axmol-python` 将该会话提供给 CPython 3.11 及以上版本。桌面目标 `axmol-desktop-app` 与库共用导入、结构注册、选择解析和调色板。`desktop` feature 默认启用，桌面使用 eframe 和 wgpu 分子视口，附有 CPU 回退。分子 PNG 在透明目标上合成，整窗截图记录带预览背景的应用界面。桌面球棒、线框、cartoon、ribbon 和表面使用整数附件异步拾取。mmCIF 支持 adapter 明列的 `_atom_site`、`_cell`、`_struct_conn`、`_struct_conf` 蛋白螺旋与 `_struct_sheet_range`。显式 PBC 属于 `axmol-app`，仅适用于同一未平移实例和相容 unit cell。
 
 ## 源码与模块边界
 
 - workspace 成员位于 `crates/`，各包的 Rust 源码和 WGSL 放在包内 `src/`，集成测试和示例分别放在包内 `tests/` 和 `examples/`；根目录 `Cargo.toml` 是 virtual workspace。路径以 [源码布局](crates/README.md) 为准。
-- `core` 不依赖其他项目 crate。`io` 与 `select` 依赖 `core`。`app` 依赖 `core/io/select`，并通过 `axmol_app::select` 继续导出选择 API。桌面和 Python 在 `offscreen` feature 中复用 wgpu 出图，纯领域构建可关闭默认 feature。eframe 负责桌面的合成显示和截图。不得产生循环依赖。
+- `core` 不依赖其他项目 crate。`io`、`select` 与 `analysis` 依赖 `core`。`app` 依赖 `core/io/select/analysis`，并通过 `axmol_app::select` 继续导出选择 API。桌面和 Python 在 `offscreen` feature 中复用 wgpu 出图，纯领域构建可关闭默认 feature。eframe 负责桌面的合成显示和截图。不得产生循环依赖。
 - GUI 不解析分子文件，不直接修改领域状态；业务修改进入 typed Command。Renderer 不推断化学语义、不查询或修改 Document。
 - 改变场景、相机、表示、测量、播放或面板设置的鼠标操作必须有等价的控制台命令，提交时在左栏以 `> 命令` 回显，整行可复制重放。拖动、滚轮和滑块实时更新，手势结束时记录最终值。悬停、滚动浏览及系统窗口管理属于界面导航。
 - 拓扑、坐标帧、显示配置、派生缓存分开；稳定身份、数组索引、GPU pick ID 分开。

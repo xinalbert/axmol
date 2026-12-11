@@ -1,46 +1,15 @@
-//! Solvent-accessible area estimated by sampling expanded atomic spheres.
+//! Solvent-accessible areas for the displayed molecule.
 
-use std::{collections::HashMap, f64::consts::PI};
+use axmol_analysis::sasa::{AtomSphere, SasaOptions, calculate_spheres};
 
 use crate::{jobs::Cancellation, scene::Molecule, surface::SurfaceKind};
-
-const SAMPLES: u32 = 960;
-
-#[derive(Clone, Copy)]
-struct Sphere {
-    center: [f64; 3],
-    radius: f64,
-}
-
-type Cell = [i64; 3];
-
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "integer cells from finite model coordinates"
-)]
-fn cell(center: [f64; 3], width: f64) -> Cell {
-    center.map(|value| (value / width).floor() as i64)
-}
-
-fn directions(samples: u32) -> Vec<[f64; 3]> {
-    let angle = PI * (3.0 - 5.0_f64.sqrt());
-    (0..samples)
-        .map(|index| {
-            let index = f64::from(index);
-            let z = 1.0 - (2.0 * index + 1.0) / f64::from(samples);
-            let radial = (1.0 - z * z).sqrt();
-            let (sine, cosine) = (angle * index).sin_cos();
-            [radial * cosine, radial * sine, z]
-        })
-        .collect()
-}
 
 pub(in crate::representation) fn areas(
     molecule: &Molecule,
     selected: &[bool],
     cancel: &Cancellation,
 ) -> Result<Vec<Option<f64>>, String> {
-    areas_at_resolution(molecule, selected, cancel, SAMPLES)
+    areas_at_resolution(molecule, selected, cancel, SasaOptions::default().samples)
 }
 
 fn areas_at_resolution(
@@ -54,101 +23,30 @@ fn areas_at_resolution(
         .iter()
         .map(|atom| {
             (atom.present && atom.z != 0 && atom.vdw.is_finite() && atom.vdw > 0.0).then(|| {
-                Sphere {
-                    center: atom.pos.map(f64::from),
-                    radius: f64::from(atom.vdw) + f64::from(SurfaceKind::Sas.probe_radius()),
+                AtomSphere {
+                    center_angstrom: atom.pos.map(f64::from),
+                    radius_angstrom: f64::from(atom.vdw),
                 }
             })
         })
         .collect();
-    let width = 2.0
-        * spheres
-            .iter()
-            .flatten()
-            .map(|sphere| sphere.radius)
-            .fold(1.0_f64, f64::max);
-    let mut cells: HashMap<Cell, Vec<usize>> = HashMap::new();
-    for (slot, sphere) in spheres.iter().enumerate() {
-        if slot.is_multiple_of(1024) {
-            cancel.check()?;
-        }
-        if let Some(sphere) = sphere {
-            cells
-                .entry(cell(sphere.center, width))
-                .or_default()
-                .push(slot);
-        }
-    }
-
-    let directions = directions(samples);
-    let mut areas = vec![None; spheres.len()];
-    let mut neighbors = Vec::new();
-    'atoms: for (slot, sphere) in spheres.iter().enumerate() {
-        if slot.is_multiple_of(32) {
-            cancel.check()?;
-        }
-        let Some(sphere) = sphere.filter(|_| selected[slot]) else {
-            continue;
-        };
-        neighbors.clear();
-        let [x, y, z] = cell(sphere.center, width);
-        for dx in -1..=1 {
-            for dy in -1..=1 {
-                for dz in -1..=1 {
-                    let neighbor = [
-                        x.saturating_add(dx),
-                        y.saturating_add(dy),
-                        z.saturating_add(dz),
-                    ];
-                    if let Some(slots) = cells.get(&neighbor) {
-                        for &other in slots {
-                            let candidate = spheres[other].expect("indexed occupied sphere");
-                            if other == slot {
-                                continue;
-                            }
-                            let displacement: [f64; 3] =
-                                std::array::from_fn(|i| candidate.center[i] - sphere.center[i]);
-                            let distance_squared: f64 = displacement.iter().map(|d| d * d).sum();
-                            let radius_gap = candidate.radius - sphere.radius;
-                            if radius_gap > 0.0 && distance_squared <= radius_gap.powi(2)
-                                || distance_squared == 0.0 && radius_gap == 0.0 && other < slot
-                            {
-                                areas[slot] = Some(0.0);
-                                continue 'atoms;
-                            }
-                            if distance_squared > radius_gap.powi(2)
-                                && distance_squared < (sphere.radius + candidate.radius).powi(2)
-                            {
-                                // A sphere covers directions inside a spherical cap.
-                                let threshold = (distance_squared + sphere.radius.powi(2)
-                                    - candidate.radius.powi(2))
-                                    / (2.0 * sphere.radius);
-                                neighbors.push((displacement, threshold));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        let mut visible = 0;
-        for direction in &directions {
-            if !neighbors.iter().any(|(delta, threshold)| {
-                delta[0] * direction[0] + delta[1] * direction[1] + delta[2] * direction[2]
-                    > *threshold
-            }) {
-                visible += 1;
-            }
-        }
-        areas[slot] =
-            Some(4.0 * PI * sphere.radius.powi(2) * f64::from(visible) / f64::from(samples));
-    }
-    Ok(areas)
+    calculate_spheres(
+        &spheres,
+        Some(selected),
+        SasaOptions {
+            probe_radius_angstrom: f64::from(SurfaceKind::Sas.probe_radius()),
+            samples,
+        },
+        cancel.flag(),
+    )
+    .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use axmol_io::{ImportFormat, import_text};
+    use std::f64::consts::PI;
 
     #[test]
     fn solvent_area_matches_isolated_sphere_and_overlap_approximation() {

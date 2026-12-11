@@ -22,6 +22,7 @@ desktop = [
 ]
 
 [dependencies]
+axmol-analysis = { path = "../axmol-analysis" }
 axmol-core = { path = "../axmol-core" }
 axmol-io = { path = "../axmol-io" }
 axmol-select = { path = "../axmol-select" }

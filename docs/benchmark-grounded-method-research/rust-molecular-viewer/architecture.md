@@ -1,6 +1,6 @@
 # AXMol：Rust 分子可视化软件评估与架构建议
 
-五个包共用根 workspace。`axmol-app` 的桌面二进制通过 `axmol-io` 导入，并使用 `axmol-select` 解析表达式、在应用层场景上求值，再由 wgpu 默认绘制分子。库目标提供文档、场景选择和独立会话。`axmol-python` 向 CPython 提供同一套无窗口命令。eframe 管理桌面 wgpu 后端，分子图层用于透明 PNG 和窗口预览。基础 mmCIF adapter 覆盖 `_atom_site`、`_cell`、`_struct_conn` 和蛋白二级结构注释，显式 PBC 限同一未平移实例和相容 cell。
+六个包共用根 workspace。`axmol-app` 的桌面二进制通过 `axmol-io` 导入，并使用 `axmol-select` 解析表达式、在应用层场景上求值，再由 wgpu 默认绘制分子。库目标提供文档、场景选择和独立会话。`axmol-python` 向 CPython 提供同一套无窗口命令。eframe 管理桌面 wgpu 后端，分子图层用于透明 PNG 和窗口预览。基础 mmCIF adapter 覆盖 `_atom_site`、`_cell`、`_struct_conn` 和蛋白二级结构注释，显式 PBC 限同一未平移实例和相容 cell。
 
 本文以项目初始空仓库为起点，以用户提供的本地 PyMOL 源码为主要行为参考。原始证据、文件位置和版本见 [来源记录](source-tracking.md)，任务顺序和完成条件见 [实施计划](implementation-plan.md)。标为“建议”的内容是本项目的设计决策，不代表已有实现或实测结论。项目规则见 [AGENTS.md](../../../AGENTS.md)，源码位置以 [源码布局](../../../crates/README.md) 为准。
 
@@ -53,13 +53,14 @@
 
 ## 4. 推荐架构与 crate 边界
 
-workspace 内有五个 Cargo 包。应用领域库与桌面二进制是同一包的两个目标，桌面专用源码位于 `axmol-app/src/bin/axmol-desktop-app/`。
+workspace 内有六个 Cargo 包。应用领域库与桌面二进制是同一包的两个目标，桌面专用源码位于 `axmol-app/src/bin/axmol-desktop-app/`。
 
 ```text
 axmol/
   Cargo.toml                         # virtual workspace
   crates/axmol-core/                    # ID、拓扑、坐标、属性、科学基础运算
   crates/axmol-io/                      # 格式适配、导入诊断、帧源
+  crates/axmol-analysis/src/lib.rs      # DSSP 与 SASA
   crates/axmol-select/src/lib.rs        # 选择 AST、parser、AtomSet 与静态求值
   crates/axmol-app/src/document.rs      # Document 与 scene selection，由 lib.rs 导出
   crates/axmol-app/src/bin/axmol-desktop-app/   # eframe/egui 宿主（desktop feature）
@@ -73,7 +74,9 @@ axmol/
 
 `axmol-app` 内部先安排 `representation/`，其中几何计算不能依赖 egui/wgpu。到 cartoon 阶段，若需要独立基准与离线复用，再抽出 `axmol-repr`。暂不为 sphere、stick、cartoon 各建 crate。
 
-`core` 不依赖其他项目 crate。`io` 和 `select` 各自只依赖一个项目 crate `core`。`app` 依赖 `core/io/select`。`axmol-python` 依赖关闭默认 feature 的 `axmol-app`。选择 parser、AST、`AtomSet` 和静态拓扑求值位于 `axmol-select`，应用库通过 `axmol_app::select` 继续导出它们并负责场景求值。桌面目标使用 wgpu 默认绘制，CPU 光栅器提供回退，eframe 负责合成。
+`core` 不依赖其他项目 crate。`io`、`select` 与 `analysis` 各自只依赖一个项目 crate `core`。`app` 依赖 `core/io/select/analysis`。`axmol-python` 依赖关闭默认 feature 的 `axmol-app`。选择 parser、AST、`AtomSet` 和静态拓扑求值位于 `axmol-select`，应用库通过 `axmol_app::select` 继续导出它们并负责场景求值。桌面目标使用 wgpu 默认绘制，CPU 光栅器提供回退，eframe 负责合成。
+
+`axmol-analysis` 以拓扑和单个坐标帧为输入，计算按稳定残基键索引的 DSSP 赋值及按原子、残基、链汇总的 SASA。导入器提供源文件的链终止记录，应用层将 DSSP 赋值转为 Cartoon 样式，并将 SASA 标量送入属性色阶。调用方可独立配置 SASA 的探针、采样数及参与遮挡的原子。 [Rust 接口示例](../../../crates/README.md#计算-dssp-和溶剂可及面积)
 
 ```mermaid
 flowchart TD

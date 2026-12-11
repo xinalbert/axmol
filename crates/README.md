@@ -1,11 +1,12 @@
 # 源码布局
 
-五个 Rust crate 共用仓库根目录的 virtual workspace 和 `Cargo.lock`。
+六个 Rust crate 共用仓库根目录的 virtual workspace 和 `Cargo.lock`。
 
 | Crate | 职责 | 主要入口 |
 | --- | --- | --- |
 | [axmol-core](axmol-core/src/lib.rs) | 稳定身份、分子拓扑、坐标帧和晶胞 | `topology.rs` 的层级遍历、`bond_graph.rs` 的成键邻居、`frame.rs` 的坐标帧 |
 | [axmol-select](axmol-select/src/lib.rs) | 单拓扑选择与单帧空间查询 | 表达式、拓扑绑定的 `AtomSet`、`byres` 和 `NeighborSearch` |
+| [axmol-analysis](axmol-analysis/src/lib.rs) | 单帧结构分析 | DSSP 蛋白二级结构、逐原子 SASA 及残基和链汇总 |
 | [axmol-io](axmol-io/src/lib.rs) | 格式适配、归一化结构、诊断和读写 | `file.rs` 路由文件，`export/` 写出结构，`gromacs/` 读取 GRO、TOP／ITP 和 TPR，`ligand/` 读取小分子及分子图。`trajectory/` 包含 XTC、TRR、DCD、AMBER 轨迹、磁盘索引和帧投影。 |
 | [axmol-app](axmol-app/src/lib.rs) | 应用库和桌面程序 | `document.rs` 和 `commands/` 提供场景与命令，`axmol_app::select` 继续导出 `axmol-select`。表示及绘制位于 `representation/`、`surface/`、`render_data.rs`、`gpu/` 和 `raster/`。 |
 | [axmol-python](axmol-python/src/lib.rs) | PyO3 原生扩展 | `lib.rs` 注册 `axmol._native`，`session.rs` 管理会话入口，`commands.rs` 桥接应用命令，`reports.rs` 和 `error.rs` 转换返回值与异常。 |
@@ -120,6 +121,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 `RigidTransform::apply_to_frame` 返回更新后的帧，保留缺坐标标记、占有率、时间和原晶胞参考轴。`refine_superposition` 可按 Å 截止距离剔除离群点并重新拟合。桌面的 `align` 先配对蛋白链，再调用相同的拟合接口。 [测量 API](axmol-core/src/geometry.rs) · [拟合 API](axmol-core/src/geometry/superposition.rs)
+
+### 计算 DSSP 和溶剂可及面积
+
+添加 `axmol-analysis = { path = "path/to/axmol/crates/axmol-analysis" }`。已有拓扑和坐标的程序可直接调用分析函数。以下示例另用 `axmol-io` 读入结构文件。
+
+```rust
+use std::sync::atomic::AtomicBool;
+
+use axmol_analysis::{dssp, sasa};
+use axmol_io::import_file;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let path = std::env::args().nth(1).ok_or("usage: analyze STRUCTURE")?;
+    let imported = import_file(path)?;
+    let record = imported.structures().first().ok_or("no structure records")?;
+    let topology = record.topology();
+    let frame = record.load_frame(0)?;
+    let cancelled = AtomicBool::new(false);
+    let ss = dssp::calculate(topology, &frame, record.chain_terminations(0), &cancelled)?;
+    let area = sasa::calculate(topology, &frame, None, sasa::SasaOptions::default(), &cancelled)?;
+
+    println!("DSSP assigned {} residues", ss.assigned_count());
+    for (key, area) in area.residues() {
+        if let Some(dssp::ResidueState::Complete { code, .. }) = ss.state(key) {
+            println!("{key}\t{}\t{area:.2} Å²", code.as_char());
+        }
+    }
+    println!("total {:.2} Å²", area.total());
+    Ok(())
+}
+```
+
+DSSP 使用一帧的 N、Cα、C、O 坐标，按残基返回原码、所用 altloc 或缺失主链状态。SASA 默认使用 1.4 Å 探针和每原子 960 个采样方向，结果以 Å² 表示。若同一残基的参与原子含多个 altloc，请传入包含共享原子及一个指定构象的掩码。这个掩码同时决定参与遮挡和报告的原子。使用自定义半径，或仅限制报告范围时，可调用 `sasa::calculate_spheres`。两项分析都使用提供的笛卡尔坐标。 [DSSP API](axmol-analysis/src/dssp.rs) · [SASA API](axmol-analysis/src/sasa.rs)
 
 ## 在其他 Rust 项目中使用 I/O
 

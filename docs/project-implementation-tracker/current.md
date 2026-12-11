@@ -8,12 +8,17 @@
 
 ## 当前会话的实施范围
 
+- 目标 ID：20261211-standalone-structural-analysis
+- 目标：从输入拓扑和坐标帧独立计算 DSSP 与逐原子、残基、链 SASA。
+- 交付物：分析 crate、桌面复用、沿用参考样本和外部 Rust 示例。
+- 本会话状态：实施和验证完成。
+
+## 上一会话的实施范围
+
 - 目标 ID：20261211-standalone-geometry
 - 目标：外部 Rust 程序可直接测量坐标、应用刚体变换并拟合已匹配的点对。
 - 交付物：core 几何与 RMSD 接口、桌面命令复用和独立运行示例。
 - 本会话状态：实施和验证完成。
-
-## 上一会话的实施范围
 
 - 目标 ID：20261211-structural-queries
 - 目标：独立 Rust 调用可遍历结构层级、查询成键邻居及空间接触，并导出选区。
@@ -58,6 +63,7 @@
 
 | Step | Status | Deliverable | Verification | Notes |
 | --- | --- | --- | --- | --- |
+| STRUCTURAL-ANALYSIS | completed | 独立 DSSP 与 SASA，桌面共用计算 | 463 项工作区、76 项无桌面、9 项 Python 安装测试和仓库外 1CRN 示例通过 | 分析库仅依赖 core |
 | STANDALONE-GEOMETRY | completed | 公开测量、刚体变换和已匹配点对的叠合 | 459 项工作区、80 项无桌面和仓库外 1CRN 验证通过 | 桌面测量和 `align` 共用 core |
 | STRUCTURAL-QUERIES | completed | 层级与连接图、单帧邻域和接触、选区导出 | 456 项工作区、80 项无桌面和 2 项仓库外测试通过 | 单帧笛卡尔距离，保留拓扑键来源 |
 | STANDALONE-SELECTION | completed | 独立拓扑选择、残基展开和键查询 | 452 项工作区、80 项无桌面及 2 项仓库外集成测试通过 | 保留 `axmol_app::select` 路径 |
@@ -152,7 +158,7 @@
 | RING1 | completed | 按已知键级绘制 sticks 的双/三键和五/六元环共轭线，读取并写出 mmCIF 组件键表 | 合成环 CPU、Metal 渲染；文本和 BinaryCIF 导入、mmCIF 往返；OK8 真实组件原子表与 CCD 核对 | 用户原始 CIF 缺少 `_chem_comp_bond` 和 `_struct_conn`，本地字典查找见 BOND2 |
 | DSSP1 | completed | `mkdssp` 逐帧计算、来源切换和 cartoon 接入 | 1CRN 的 46 个原码全部吻合，缺失主链和旧任务失效回归及 Metal 双帧 PNG 通过 | 参考版本 4.6.1，保留原文件注释 |
 | DSSP2 | completed | 无二级结构注释的蛋白记录默认计算 DSSP | 文件注释优先、配体跳过、默认逐帧 PNG、命令切换 | 使用已有后台计算 |
-| DSSP3 | completed | 5b、5c 的独立 DSSP 边界样本与断链修复 | 500 个残基、104 个 β 配对与公开 4.6.1 结果一致。链断点、供体及双帧 PNG 回归通过 | [样本和复跑命令](../../crates/axmol-app/tests/fixtures/dssp/README.md) |
+| DSSP3 | completed | 5b、5c 的独立 DSSP 边界样本与断链修复 | 500 个残基、104 个 β 配对与公开 4.6.1 结果一致。链断点、供体及双帧 PNG 回归通过 | [样本和复跑命令](../../crates/axmol-analysis/tests/fixtures/dssp/README.md) |
 | DSSP4 | completed | 内置 Rust DSSP，接入桌面 Auto 与 `dssp on` | 546 个残基原码与 4.6.1 一致。turn、104 个 β 配对、断链与 Metal 双帧 PNG 通过 | 1HQ3 内置计算赋值 755 个残基，无需外部程序 |
 | CMD2 | completed | 支持按链和元素的 `color by` 写法，补充缺少 `mkdssp` 时的配置提示 | 应用测试、严格 Clippy、1HQ3 原生窗口复跑通过 | 在 DSSP 4.6.1 环境中赋值 755 个残基 |
 | REPR1 | completed | 桌面新结构默认 cartoon | 1CRN 混合场景和 1HQ3 的默认与显式 cartoon 的 Metal PNG 一致，22 项原生窗口回归通过 | 无可绘制 cartoon 时用 spheres |
@@ -282,6 +288,7 @@
 
 ## 验证
 
+- 独立结构分析：DSSP 4.6.1 核对 546 个残基原码、3/4/5-turn 及 104 个 β 配对。SASA 验证孤立球、遮挡、缺坐标、构象掩码和三种聚合。仓库外 Rust 项目读取 1CRN，赋值 46 个残基并算得总 SASA 2970.15 Å²。macOS arm64 从 sdist 重建 wheel 并在 CPython 3.13 干净环境运行 9 项测试，含 DSSP 许可与 Metal PNG。 [Rust 接口示例](../../crates/README.md#计算-dssp-和溶剂可及面积)
 - 独立几何：仓库外 Rust 项目对 1CRN 的 46 个 Cα 拟合已知刚体变换，RMSD 为 2.813×10⁻¹⁵ Å。变换整个 327 原子坐标帧，最大误差为 5.329×10⁻¹⁵ Å。覆盖有符号二面角、退化输入、离群点剔除、缺坐标与帧元数据保留，并通过桌面 `align` 报告、应用和撤销回归。
 
 - 独立结构查询：1CRN 的 3,648 对 5 Å 原子接触与逐对检查一致。仓库外示例从 mmCIF 选择配体和邻近残基，导出后读回 3 个残基、13 个原子和 11 条键。另验证插入码、altloc、截止距离、缺坐标和跨拓扑输入。工作区 Clippy 排除既有告警后通过。
@@ -381,7 +388,7 @@
 - 对象树通过小窗口布局、宽度调整、egui 拖放、批量样式撤销及旧会话兼容测试。工作区默认测试、无桌面 feature 库测试、应用严格 Clippy、23 项 macOS 原生窗口回归及一个独立 Metal 拾取回归通过。1CRN 终端脚本完成分组、着色、隐藏、保存及截图，生成的多来源会话通过 JSON Schema 校验。
 - 视口输入回归覆盖侧栏、浮窗与拖动越界后重新进入。macOS 原生窗口中，滚动左栏前后的视口 PNG 逐像素一致，滚动右侧视口后结构缩放。130 项应用测试通过，含 22 项 macOS 原生窗口测试。macOS 与 Windows x64 MSVC 严格 Clippy 通过。
 - 底部控制台通过 720 × 480 长日志、启动自动聚焦、连续提交、历史草稿恢复及输入焦点切换回归。macOS 原生窗口通过键盘提交、方向键回调历史、场景菜单操作与整窗截图核对。应用共 129 项测试通过，含 22 项 macOS 原生窗口回归，跳过性能基准。macOS 和 Windows x64 MSVC 均通过严格 Clippy，Windows 窗口交互待实机验收。
-- 内置 Rust DSSP 的 546 个残基原码与 PDB-REDO 4.6.1 参考结果一致，另核对 3/4/5-turn 标记与 104 个 β 配对的方向。macOS Metal 上 129 项应用测试通过，含双帧 PNG 与 22 项原生窗口回归。1HQ3 在外部 DSSP 路径无效时完成 755 个残基赋值和 PNG 导出。Windows x64 MSVC 交叉严格 Clippy 通过。 [样本和复跑命令](../../crates/axmol-app/tests/fixtures/dssp/README.md)
+- 内置 Rust DSSP 的 546 个残基原码与 PDB-REDO 4.6.1 参考结果一致，另核对 3/4/5-turn 标记与 104 个 β 配对的方向。macOS Metal 上 129 项应用测试通过，含双帧 PNG 与 22 项原生窗口回归。1HQ3 在外部 DSSP 路径无效时完成 755 个残基赋值和 PNG 导出。Windows x64 MSVC 交叉严格 Clippy 通过。 [样本和复跑命令](../../crates/axmol-analysis/tests/fixtures/dssp/README.md)
 - 按需侧栏通过 egui 交互回归。全 workspace 通过 210 项测试，含 22 项 macOS 原生窗口回归，跳过性能基准。macOS AppKit 菜单操作及 Windows x64 MSVC 严格 Clippy 复测通过。
 - macOS AppKit 自动操作菜单，核对实际菜单层级、全选、投影及 Cartoon 勾选同步，验证原生打开对话框弹出、取消及取消后菜单继续响应。129 项应用测试通过，含 22 项 macOS 原生窗口回归。格式检查、macOS 严格 Clippy、Windows x64 MSVC 交叉检查及严格 Clippy、无桌面 feature 领域测试通过。
 - 使用 `mkdssp 4.6.1` 复算 1CRN，A 链的 46 个原码与上游公开结果逐残基一致。Metal 双帧回归中，移开部分主链后 THR 2 从 E 变为 coil，两个帧的导出均反映各自的计算结果。恢复文件模式并回到首帧后，PNG 与首帧初始画面逐像素一致。 [1CRN 上游记录](https://pdb-redo.eu/dssp/db/pdb_00001crn/legacy)
@@ -439,4 +446,4 @@
 
 ## 最后更新时间
 
-- 2026-12-11 13:45 +0800
+- 2026-12-11 14:22 +0800

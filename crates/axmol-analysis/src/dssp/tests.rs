@@ -3,8 +3,8 @@ use std::{collections::BTreeMap, fmt::Write as _};
 use super::*;
 use axmol_io::{ImportFormat, import_text};
 
-const PDB: &str = include_str!("../../../../axmol-io/tests/fixtures/rcsb/1crn.pdb");
-const UBIQUITIN: &str = include_str!("../../../tests/fixtures/dssp/1ubq.pdb");
+const PDB: &str = include_str!("../../../axmol-io/tests/fixtures/rcsb/1crn.pdb");
+const UBIQUITIN: &str = include_str!("../../tests/fixtures/dssp/1ubq.pdb");
 // PDB-REDO's 1CRN DSSP 4.6.1 table, chain A, author residues 1–46.
 // https://pdb-redo.eu/dssp/db/pdb_00001crn/legacy
 const REFERENCE: &[u8] = b" EE SSHHHHHHHHHHHTTT  HHHHHHHHS EE SSS   GGG  ";
@@ -14,7 +14,7 @@ const REFERENCE: &[u8] = b" EE SSHHHHHHHHHHHTTT  HHHHHHHHS EE SSS   GGG  ";
 fn benchmark_unannotated_proteins() {
     for (name, pdb) in [
         ("1CRN", PDB),
-        ("1TII", include_str!("../../../assets/1tii.pdb")),
+        ("1TII", include_str!("../../../axmol-app/assets/1tii.pdb")),
     ] {
         let text = pdb
             .lines()
@@ -95,7 +95,7 @@ fn missing_oxygen_breaks_a_segment_and_ca_only_is_unassigned() {
 }
 
 #[test]
-fn rust_dssp_matches_all_reference_residues_and_shapes() {
+fn rust_dssp_matches_all_reference_residues() {
     let imported = import_text(ImportFormat::Pdb, PDB).unwrap();
     let structure = &imported.structures()[0];
     let frame = &structure.frames()[0];
@@ -122,13 +122,6 @@ fn rust_dssp_matches_all_reference_residues_and_shapes() {
         String::from_utf8_lossy(&actual),
         String::from_utf8_lossy(REFERENCE)
     );
-    let mut shapes = vec![None; 46];
-    assignment.annotate(&mut shapes);
-    assert!(
-        shapes[33].is_some_and(|value| value.kind == SecondaryStructureKind::Strand && value.last)
-    );
-    assert!(shapes[41].is_some_and(|value| value.kind == SecondaryStructureKind::Helix));
-    assert!(shapes[0].is_none());
 }
 
 #[test]
@@ -137,17 +130,17 @@ fn rust_dssp_matches_public_helix_turns_and_beta_bridge_partners() {
         (
             "1UBQ",
             UBIQUITIN,
-            include_str!("../../../tests/fixtures/dssp/1ubq.tsv"),
+            include_str!("../../tests/fixtures/dssp/1ubq.tsv"),
         ),
         (
             "1TTA",
-            include_str!("../../../tests/fixtures/dssp/1tta.pdb"),
-            include_str!("../../../tests/fixtures/dssp/1tta.tsv"),
+            include_str!("../../tests/fixtures/dssp/1tta.pdb"),
+            include_str!("../../tests/fixtures/dssp/1tta.tsv"),
         ),
         (
             "1FHA",
-            include_str!("../../../tests/fixtures/dssp/1fha.pdb"),
-            include_str!("../../../tests/fixtures/dssp/1fha.tsv"),
+            include_str!("../../tests/fixtures/dssp/1fha.pdb"),
+            include_str!("../../tests/fixtures/dssp/1fha.tsv"),
         ),
     ] {
         let imported = import_text(ImportFormat::Pdb, pdb).unwrap();
@@ -164,9 +157,7 @@ fn rust_dssp_matches_public_helix_turns_and_beta_bridge_partners() {
         let sites = author_sites(topology);
         let slots: Vec<_> = input.segments.iter().flatten().copied().collect();
         let classification = rules::classify(&input.backbone, &cancelled).unwrap();
-        let assignment = input.assignment(classification.codes);
-        let mut shapes = vec![None; sites.len()];
-        assignment.annotate(&mut shapes);
+        let assignment = input.assignment(topology, classification.codes);
         let mut remaining: BTreeMap<_, _> = reference
             .lines()
             .filter(|line| !line.starts_with('#'))
@@ -207,16 +198,6 @@ fn rust_dssp_matches_public_helix_turns_and_beta_bridge_partners() {
             assert_eq!(
                 format!("{code}\t{turns}\t{partners}"),
                 expected,
-                "{name} {site}"
-            );
-            let expected_shape = match expected.as_bytes()[0] {
-                b'H' | b'G' | b'I' | b'P' => Some(SecondaryStructureKind::Helix),
-                b'E' | b'B' => Some(SecondaryStructureKind::Strand),
-                _ => None,
-            };
-            assert_eq!(
-                shapes[slot].map(|shape| shape.kind),
-                expected_shape,
                 "{name} {site}"
             );
         }

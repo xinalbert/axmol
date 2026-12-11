@@ -5,16 +5,16 @@ mod nucleic;
 pub mod property_color;
 pub mod surface_fields;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
-use axmol_core::{
-    Atom, AtomIndex, BondKind, ChainKey, CoordinateFrame, Residue, ResidueKey, Topology,
+use axmol_analysis::protein::{
+    Guide, choose_guide, protein_atom_slots, protein_chains, sequence, sort_chain,
 };
+use axmol_core::{BondKind, CoordinateFrame, Residue, ResidueKey, Topology};
 use axmol_io::{ImportedStructure, SecondaryStructureKind};
 
 use crate::{
     render_data::Point,
-    residue_class::is_protein_residue,
     scalar_color::normalized_fraction,
     scene::{BackboneSampling, CartoonStyle, HelixMode, HelixProfile, Molecule, PuttyStyle},
 };
@@ -52,30 +52,17 @@ pub struct Backbone {
     pub bases: Vec<nucleic::Base>,
 }
 
-#[derive(Clone, Copy)]
-struct Guide<'a> {
-    ca: usize,
-    n: Option<usize>,
-    c: Option<usize>,
-    o: Option<usize>,
-    alt: Option<&'a str>,
-}
-
-impl Guide<'_> {
-    fn trace_only(self) -> bool {
-        self.n.is_none()
-    }
-
-    fn orientation(self, mol: &Molecule) -> Option<Point> {
-        self.c.and_then(|c| {
-            self.o
-                .map(|o| sub(mol.atoms[o].pos, mol.atoms[c].pos))
-                .or_else(|| {
-                    self.n
-                        .map(|n| sub(mol.atoms[n].pos, mol.atoms[self.ca].pos))
-                })
-        })
-    }
+fn guide_orientation(guide: Guide<'_>, mol: &Molecule) -> Option<Point> {
+    guide.c.and_then(|c| {
+        guide
+            .o
+            .map(|o| sub(mol.atoms[o].pos, mol.atoms[c].pos))
+            .or_else(|| {
+                guide
+                    .n
+                    .map(|n| sub(mol.atoms[n].pos, mol.atoms[guide.ca].pos))
+            })
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -134,7 +121,10 @@ impl Backbone {
         let atom_slots = protein_atom_slots(topology);
         let mut shapes = vec![None; topology.residues().len()];
         if let Some(assignment) = dssp {
-            assignment.annotate(&mut shapes);
+            if !assignment.is_compatible_with(topology) {
+                return Err("DSSP assignment does not match representation topology".into());
+            }
+            dssp::annotate(assignment, &mut shapes);
         } else {
             for (segment, annotation) in structure.secondary_structure().iter().enumerate() {
                 for &key in &annotation.residues {
@@ -244,7 +234,7 @@ impl Backbone {
                 self.spans.push(Span {
                     first_ring: self.rings.len() + i * usize::from(samples) + usize::from(step),
                     owner: owner.0.key(),
-                    trace_only: owner.1.trace_only(),
+                    trace_only: owner.1.n.is_none(),
                     nucleic: false,
                     helix_tube: false,
                 });
@@ -356,7 +346,7 @@ fn sample_run(
                 .map_or_else(|| sample_parameter(step, samples), |(_, exact)| exact);
             let (center, tangent) = sample([start, end], tangents, t);
             let owner = i + usize::from(step >= samples / 2);
-            let hint = run[owner].1.orientation(mol);
+            let hint = guide_orientation(run[owner].1, mol);
             let transported = transported_right(tangent, previous_frame, hint);
             let right = round_helix_right(helix_directions, t, tangent, transported);
             let up = unit(cross(tangent, right)).unwrap_or_else(|| perpendicular(tangent));
@@ -620,20 +610,6 @@ pub fn index(key: ResidueKey) -> usize {
     key.get() as usize - 1
 }
 
-fn sort_chain(residues: &mut [&Residue]) -> bool {
-    let label = residues
-        .iter()
-        .all(|residue| sequence(residue, true).0.is_some());
-    if label
-        || residues
-            .iter()
-            .all(|residue| sequence(residue, false).0.is_some())
-    {
-        residues.sort_by_key(|residue| sequence(residue, label));
-    }
-    label
-}
-
 fn adjacent(
     a_sequence: (Option<i32>, Option<&str>),
     b_sequence: (Option<i32>, Option<&str>),
@@ -644,92 +620,6 @@ fn adjacent(
         }
         _ => false,
     }
-}
-
-fn sequence(residue: &Residue, label: bool) -> (Option<i32>, Option<&str>) {
-    let id = if label {
-        residue.label_sequence()
-    } else {
-        residue.auth_sequence()
-    };
-    (
-        id.and_then(axmol_core::ResidueNumber::numeric),
-        residue.insertion_code(),
-    )
-}
-
-fn protein_chains(topology: &Topology) -> BTreeMap<ChainKey, Vec<&Residue>> {
-    let mut chains = BTreeMap::<_, Vec<_>>::new();
-    for residue in topology
-        .residues()
-        .iter()
-        .filter(|r| is_protein_residue(r.name()))
-    {
-        chains.entry(residue.chain()).or_default().push(residue);
-    }
-    chains
-}
-
-type BackboneAtom<'a> = (usize, AtomIndex, &'a Atom);
-
-fn protein_atom_slots(topology: &Topology) -> Vec<Vec<BackboneAtom<'_>>> {
-    let mut slots = vec![Vec::new(); topology.residues().len()];
-    for atom in topology.atoms() {
-        let kind = match (atom.name(), atom.element().atomic_number()) {
-            ("N", Some(7)) => 0,
-            ("CA", Some(6)) => 1,
-            ("C", Some(6)) => 2,
-            ("O", Some(8)) => 3,
-            _ => continue,
-        };
-        if let Some(atom_slot) = topology.atom_index(atom.key()) {
-            slots[index(atom.residue())].push((kind, atom_slot, atom));
-        }
-    }
-    slots
-}
-
-fn choose_guide<'a>(
-    slots: &[BackboneAtom<'a>],
-    frame: &CoordinateFrame,
-    require_complete: bool,
-) -> Option<Guide<'a>> {
-    let mut variants = BTreeMap::<Option<&str>, [Option<AtomIndex>; 4]>::new();
-    let mut has_peptide_atoms = false;
-    for &(kind, slot, atom) in slots {
-        has_peptide_atoms |= kind == 0 || kind == 2;
-        if frame.present().contains(slot) {
-            variants.entry(atom.alternate_location()).or_default()[kind].get_or_insert(slot);
-        }
-    }
-    let shared = variants.get(&None).copied().unwrap_or_default();
-    let mut best = None;
-    let mut best_score = f32::NEG_INFINITY;
-    for (&alt, by_kind) in &variants {
-        let [n, ca, c, o] = std::array::from_fn(|kind| by_kind[kind].or(shared[kind]));
-        let Some(ca) = ca else { continue };
-        if ((has_peptide_atoms || require_complete) && (n.is_none() || c.is_none()))
-            || (require_complete && o.is_none())
-        {
-            continue;
-        }
-        let score = [n, Some(ca), c, require_complete.then_some(o).flatten()]
-            .into_iter()
-            .flatten()
-            .map(|slot| frame.occupancy(slot).unwrap_or(1.0))
-            .sum();
-        if score > best_score {
-            best_score = score;
-            best = Some(Guide {
-                ca: ca.get(),
-                n: n.map(AtomIndex::get),
-                c: c.map(AtomIndex::get),
-                o: o.map(AtomIndex::get),
-                alt,
-            });
-        }
-    }
-    best
 }
 
 fn continuous(

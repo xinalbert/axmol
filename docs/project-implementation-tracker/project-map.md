@@ -3,7 +3,7 @@
 ## 项目概览
 
 - 用途：Rust 分子三维可视化软件 AXMol。支持 PDB、基础 mmCIF 和常用配体格式导入，提供文档场景选择、wgpu 球棒、蛋白与标准核酸 cartoon、ribbon、Putty、VdW/SAS/SES/Gaussian 表面、原子标量着色、异步拾取及 PNG 导出。
-- 主要入口：`README.md`、`AGENTS.md`、`Cargo.toml`、`crates/axmol-core/src/lib.rs`、`crates/axmol-io/src/lib.rs`、`crates/axmol-select/src/lib.rs`、`crates/axmol-app/src/lib.rs`、`crates/axmol-app/src/bin/axmol-desktop-app/main.rs`、`docs/README.md`。
+- 主要入口：`README.md`、`AGENTS.md`、`Cargo.toml`、`crates/axmol-core/src/lib.rs`、`crates/axmol-io/src/lib.rs`、`crates/axmol-select/src/lib.rs`、`crates/axmol-analysis/src/lib.rs`、`crates/axmol-app/src/lib.rs`、`crates/axmol-app/src/bin/axmol-desktop-app/main.rs`、`docs/README.md`。
 
 ## 索引范围
 
@@ -15,14 +15,15 @@
 
 | Path | Purpose | Open When | Notes |
 | --- | --- | --- | --- |
-| `Cargo.toml` | Rust virtual workspace | 构建或新增 crate | 成员为 `axmol-app`、`axmol-core`、`axmol-io`、`axmol-python`、`axmol-select`，要求 Rust 1.97 |
+| `Cargo.toml` | Rust virtual workspace | 构建或新增 crate | 成员为 `axmol-app`、`axmol-core`、`axmol-io`、`axmol-python`、`axmol-select`、`axmol-analysis`，要求 Rust 1.97 |
 | `crates/axmol-core/` | 领域数据模型 | 拓扑、坐标帧、identity 变更 | 零依赖；不可依赖 UI、GPU 或文件格式 crate |
 | `crates/axmol-io/` | 文件格式 adapter | 结构导入和写出、diagnostic 或 provenance 变更 | 项目依赖 core，gzip 使用 flate2 的 `zlib-rs` 后端。mmCIF 范围见 adapter，包括蛋白二级结构区间 |
 | `crates/axmol-select/` | 单拓扑和单帧查询 | 选择表达式、位图、原子邻域和残基接触 | 仅依赖 core，供独立 Rust 程序使用 |
-| `crates/axmol-app/` | 应用领域库与桌面二进制 | 对象/实例、场景选择、egui 和 wgpu 分子视口 | `lib.rs` 依赖 core/io/select，`select` 是兼容导出，`src/bin/axmol-desktop-app/` 需要 desktop feature |
+| `crates/axmol-analysis/` | 单帧结构分析 | DSSP 二级结构和 SASA | 仅依赖 core，与应用共用计算 |
+| `crates/axmol-app/` | 应用领域库与桌面二进制 | 对象/实例、场景选择、egui 和 wgpu 分子视口 | `lib.rs` 依赖 core/io/select/analysis，`select` 是兼容导出，`src/bin/axmol-desktop-app/` 需要 desktop feature |
 | `crates/axmol-python/` | CPython 扩展 | Python 会话、绑定与异常 | 应用库启用 `offscreen`，打包使用 CPython 3.11 的稳定 ABI |
 | `pyproject.toml`、`python/` | Python 构建、公共包与安装回归 | 构建 wheel、类型声明及 Python 测试 | maturin 构建 `axmol._native`，`python/axmol` 提供公开入口 |
-| `licenses/`、`crates/axmol-app/src/representation/dssp/DSSP-LICENSE` | Python 制品随附声明 | InChI 参考库、DSSP Rust 实现的上游声明 | `pyproject.toml` 的 `license-files` 收录到 sdist 和 wheel |
+| `licenses/`、`crates/axmol-analysis/src/dssp/DSSP-LICENSE` | Python 制品随附声明 | InChI 参考库、DSSP Rust 实现的上游声明 | `pyproject.toml` 的 `license-files` 收录到 sdist 和 wheel |
 | `.agents/skills/` | 按领域选择的项目技能 | 相应实现或评审任务 | 四个技能由 AGENTS 路由。wgpu 技能按需加载集成和验证参考 |
 | `docs/benchmark-grounded-method-research/rust-molecular-viewer/` | 架构、路线与文献证据 | 查询决策依据 | 已有评估，本轮同步路径并补文献 |
 | `docs/project-implementation-tracker/` | 当前计划、地图与历史 | 跨会话继续工作 | 不把长期路线阶段标为已实现 |
@@ -111,9 +112,11 @@
 | `crates/axmol-app/src/bin/axmol-desktop-app/session/trajectory.rs` | 会话外部 XTC 引用 | 相对路径、帧数和 SHA-256 验证 | 复用已索引文件和源原子顺序 |
 | `crates/axmol-io/src/session.rs` | 会话结构快照 | 持久 ID、拓扑、帧与导入注释 | `session` feature，归一化结构重建 |
 | `crates/axmol-app/src/representation.rs` | 主链表示数据 | `Backbone`、分段、纵向采样、Cartoon 截面、末端箭头、螺旋轴线及标量半径 | 蛋白 Cartoon、Ribbon 和 Putty |
-| `crates/axmol-app/src/representation/dssp.rs` | 内置 DSSP 与 cartoon 衔接 | `Assignment`、主链构象、连续段 | 残基身份映射、缺失主链和样式映射 |
-| `crates/axmol-app/src/representation/dssp/rules.rs` | 帧内 DSSP 赋值 | 氢键、β 梯状配对、螺旋、turn、bend、PPII | 当前帧的 Å 坐标、可取消计算 |
-| `crates/axmol-app/tests/fixtures/dssp/` | 独立 DSSP 边界样本 | 1UBQ、1TTA、1FHA 主链坐标与公开 4.6.1 参考表 | 螺旋起止、孤立和跨链 β 配对、断链首残基 |
+| `crates/axmol-app/src/representation/dssp.rs` | DSSP 与 Cartoon 衔接 | 移交后台取消标记、赋值到样式映射 | 调度和显示行为 |
+| `crates/axmol-analysis/src/dssp.rs` | 独立 DSSP 入口 | `calculate`、`Assignment`、`ResidueState` | 单帧蛋白二级结构、拓扑身份、缺失主链与 altloc |
+| `crates/axmol-analysis/src/dssp/rules.rs` | 帧内 DSSP 赋值 | 氢键、β 梯状配对、螺旋、turn、bend、PPII | 当前帧的 Å 坐标、可取消计算 |
+| `crates/axmol-analysis/tests/fixtures/dssp/` | 独立 DSSP 边界样本 | 1UBQ、1TTA、1FHA 主链坐标与公开 4.6.1 参考表 | 螺旋起止、孤立和跨链 β 配对、断链首残基 |
+| `crates/axmol-analysis/src/sasa.rs` | 独立溶剂可及面积 | `calculate`、`calculate_spheres`、`SasaOptions` | 按结构层级聚合、参与原子和自定义半径 |
 | `crates/axmol-app/src/representation/nucleic.rs` | 核酸表示几何 | C4′/P 锚点、链断点、支杆与碱基底板 | 核酸 cartoon 和残基归属 |
 | `crates/axmol-app/src/surface.rs` | 表面场前置数据 | 半径、探针、Gaussian 参数、网格预算、空间分桶、缓存键 | VdW/SAS/SES/Gaussian 网格输入或科学边界变化 |
 | `crates/axmol-app/src/surface/ses.rs` | SES 探针中心 | 外部连通、边界样本与 CPU 几何对照 | 探针可达性、空腔或距离场输入变化 |

@@ -1,20 +1,4 @@
-/// Standard amino-acid residues plus the modified and alias forms the target
-/// accepts. Transcribed branch by branch from `AtomInfoKnownProteinResName`
-/// @0x1ab5d4 in `_cmd.cpython-311-darwin.so`: a binary trie on the first
-/// character with per-letter nodes, three of which are bitmasks on the third
-/// character (`0xfd` for AS{N,P}, `0x881` for GL{N,U,Y}, `0x9003` for
-/// HI{D,E,P,S}); the M node accepts MET/MEE/MSE and the P node PHE/PRO/PTR. See MECHANICS.md section 4; evidence
-/// `ev_0e28b8fc633e69a8dac8158434a6cc22744aa0b2182058421dc2c4ba710d1396`.
-/// Label: observed. The target compares uppercase ASCII only (case-sensitive);
-/// we match case-insensitively on purpose so lowercase input still works.
-pub fn is_protein_residue(name: &str) -> bool {
-    const AA: [&str; 27] = [
-        "ALA", "ARG", "ASN", "ASP", "CYS", "CYX", "GLN", "GLU", "GLY", "HID", "HIE", "HIP", "HIS",
-        "ILE", "LEU", "LYS", "MET", "MEE", "MSE", "PHE", "PRO", "PTR", "SER", "THR", "TRP", "TYR",
-        "VAL",
-    ];
-    AA.iter().any(|a| a.eq_ignore_ascii_case(name))
-}
+pub use axmol_analysis::protein::is_protein_residue;
 
 /// Water and the common water models, from `AtomInfoKnownWaterResName`
 /// @0x1ab420 (MECHANICS.md section 4). Label: observed.

@@ -2,7 +2,7 @@
 
 使用 Rust 构建的分子三维可视化桌面项目，逐步实现 PyMOL 风格的分子显示、选择、命令和科研交互。
 
-Cargo workspace 的五个包位于 `crates/`。`axmol-app` 同时提供领域库和桌面程序 `axmol-desktop-app`，`axmol-select` 提供可独立使用的原子和残基选择。桌面支持 PDB、基础 mmCIF、SDF/MOL、MOL2 和 GRO 单快照导入，通过 wgpu 绘制球棒、线框、蛋白 cartoon 和 ribbon，并支持原子与残基拾取、测距和 PNG 导出。领域库提供文档与场景选择模型。[文件支持范围](docs/benchmark-grounded-method-research/rust-molecular-viewer/implementation-plan.md#file-format-expansion)
+Cargo workspace 的六个包位于 `crates/`。`axmol-app` 同时提供领域库和桌面程序 `axmol-desktop-app`，`axmol-select` 提供可独立使用的原子和残基选择。桌面支持 PDB、基础 mmCIF、SDF/MOL、MOL2 和 GRO 单快照导入，通过 wgpu 绘制球棒、线框、蛋白 cartoon 和 ribbon，并支持原子与残基拾取、测距和 PNG 导出。领域库提供文档与场景选择模型。[文件支持范围](docs/benchmark-grounded-method-research/rust-molecular-viewer/implementation-plan.md#file-format-expansion)
 
 - [开发与 agent 规则](AGENTS.md)
 - [源码布局与桌面模块导航](crates/README.md)

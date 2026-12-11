@@ -9,7 +9,7 @@ description = "Windowless AXMol sessions for loading, selecting, coloring, measu
 readme = "docs/user-guide/python-quickstart.md"
 requires-python = ">=3.11"
 license-files = [
-    "crates/axmol-app/src/representation/dssp/DSSP-LICENSE",
+    "crates/axmol-analysis/src/dssp/DSSP-LICENSE",
     "licenses/InChI-LICENSE.txt",
 ]
 classifiers = [
