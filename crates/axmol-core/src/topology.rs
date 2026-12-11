@@ -464,6 +464,18 @@ impl Topology {
         &self.bonds
     }
 
+    /// Finds a stored bond between two stable atom keys in either endpoint order.
+    ///
+    /// Returns `None` for an unconnected pair or keys from another topology.
+    /// This scans the stored bonds and accepts every recorded kind and order.
+    #[must_use]
+    pub fn bond_between(&self, first: AtomKey, second: AtomKey) -> Option<&Bond> {
+        self.bonds.iter().find(|bond| {
+            (bond.atom_a == first && bond.atom_b == second)
+                || (bond.atom_a == second && bond.atom_b == first)
+        })
+    }
+
     /// Returns the number of atoms expected by every compatible coordinate frame.
     #[must_use]
     pub const fn atom_count(&self) -> usize {
@@ -905,6 +917,29 @@ mod tests {
                 atom_b: second,
             })
         );
+    }
+
+    #[test]
+    fn topology_finds_stored_bond_metadata_in_either_order() {
+        let (mut builder, first, second) = builder_with_two_atoms();
+        let (_, foreign, _) = builder_with_two_atoms();
+        builder
+            .add_bond(BondSpec {
+                atom_a: first,
+                atom_b: second,
+                order: BondOrder::Unknown,
+                kind: BondKind::Coordination,
+                source: BondSource::ExplicitFile,
+            })
+            .unwrap();
+        let topology = builder.build().unwrap();
+        let bond = topology.bond_between(second, first).unwrap();
+        assert_eq!(topology.bond_between(first, second), Some(bond));
+        assert_eq!(bond.order(), BondOrder::Unknown);
+        assert_eq!(bond.kind(), BondKind::Coordination);
+        assert_eq!(bond.source(), BondSource::ExplicitFile);
+        assert!(topology.bond_between(first, first).is_none());
+        assert!(topology.bond_between(foreign, second).is_none());
     }
 
     #[test]

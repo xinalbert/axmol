@@ -774,10 +774,7 @@ fn validate_target(topology: &Topology, edit: RecordEdit<'_>) -> Result<(), Stri
             if a == b || topology.atom(a).is_none() || topology.atom(b).is_none() {
                 return Err("bond editing requires two distinct atoms from this topology".into());
             }
-            let existing = topology
-                .bonds()
-                .iter()
-                .find(|bond| same_endpoints(bond, [a, b]));
+            let existing = topology.bond_between(a, b);
             match (action, existing) {
                 (BondEdit::Add(_), Some(_)) => {
                     return Err("a bond already connects the selected atoms".into());
@@ -795,11 +792,7 @@ fn validate_target(topology: &Topology, edit: RecordEdit<'_>) -> Result<(), Stri
             if a == b || topology.atom(a).is_none() || topology.atom(b).is_none() {
                 return Err("bond editing requires two distinct atoms from this topology".into());
             }
-            if topology
-                .bonds()
-                .iter()
-                .any(|bond| same_endpoints(bond, [a, b]))
-            {
+            if topology.bond_between(a, b).is_some() {
                 return Err("delete the topology bond before suppressing distance bonding".into());
             }
         }
