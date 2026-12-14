@@ -8,12 +8,17 @@
 
 ## 当前会话的实施范围
 
+- 目标 ID：20261214-surface-build-performance
+- 目标：缩短 Surface 首次建网的 CPU 准备和 GPU 提取耗时。
+- 交付物：SES 膨胀原子场并行采样、GPU 同号单元跳过、CPU 逐位对照及 Metal 离屏验证。
+- 本会话状态：实施和验证完成。
+
+## 上一会话的实施范围
+
 - 目标 ID：20261214-scene-selection-scaling
 - 目标：降低多实例布尔选择、桌面命名选区和稀疏位图遍历的开销，验证正交晶胞的周期邻域索引。
 - 交付物：保持选区成员和显式最小镜像语义的实现、回归测试和性能对照。
 - 本会话状态：实施和验证完成。
-
-## 上一会话的实施范围
 
 - 目标 ID：20261214-scene-spatial-selection
 - 目标：提高大场景笛卡尔 `within` 和 `around` 查询速度。
@@ -87,6 +92,7 @@
 | SHARED-IMPLEMENTATION | completed | 共享选择谓词和命名选区、模型帧装配、DSSP 后台任务 | 434 项工作区、88 项无桌面、32 项离屏测试通过，格式检查通过 | 严格 Clippy 排除仓库已有告警类别后通过，零匹配 `ax select` 仅在运行期间保留 |
 | SURFACE-SEPARATE-COMMAND | completed | 一次开启指定对象的独立表面 | 419 项应用与导入、38 项 Metal 离屏测试通过 | 支持对象列表、组及全场景，沿用对象级 Surface 和会话 |
 | SELECTION-SURFACE | completed | 命名选区独立建网、树行显隐和离屏出图 | 418 项应用与导入、88 项无桌面、38 项 Metal 离屏测试通过 | 按源对象分别建网，沿用当前帧坐标和表面计算参数。[桌面命令](../user-guide/desktop-commands.md#多对象表面和测量) |
+| SURFACE-BUILD-PERFORMANCE | completed | SES 膨胀原子场分片并行，GPU 跳过角点同号的单元 | 1TII 的 SES CPU 准备 101.63 → 48.99 ms，GPU 完成 81.43 → 77.32 ms。串并行场采样逐位一致 | [实测条件和验证](../benchmark-grounded-method-research/rust-molecular-viewer/gpu-representation-plan.md#并行准备与同号单元跳过) |
 | SURFACE-INCREMENTAL | completed | 新网格通过 GPU 校验后替换旧表面，固定网格内复用未变场块和三角面 | 416 项应用与导入、88 项无桌面、36 项 Metal 离屏测试通过。四种网格与完整重算一致，SES 口袋开闭、表面拾取和取消通过 | SES 保留全局探针连通检查。实际大轨迹更新耗时待测。[表面增量更新](../benchmark-grounded-method-research/rust-molecular-viewer/gpu-representation-plan.md#首次显示和轨迹中的表面更新) |
 | SURFACE-OBJECT-BOUNDARIES | completed | 从选区或对象树菜单创建独立分子对象并复用对象级 Surface 网格 | 416 项应用与导入测试、32 项 Metal 离屏测试通过。验证链间 SES 连续、跨对象独立拾取、撤销和会话重开 | 复制单个源对象的当前显示帧。[命令用法](../user-guide/desktop-commands.md#独立对象的-surface) |
 | HOLLOW-HELIX | completed | 直／弯螺旋管、独立 loop 接头 | 302 项应用测试及 28 项 Apple M4 Metal 回归通过 | 沿用圆柱模式和外半径，内径为外径的 80% |
@@ -322,7 +328,7 @@
 
 - 选区光照：原生 Metal 验证 1CRN 加配体的单 PDB。调光只改变配体棒或表面像素，蛋白 Cartoon 保持一致。重开会话和撤销后棒的 PNG 逐像素一致。单来源与多来源会话通过 1.37 Schema 校验。 [桌面命令](../user-guide/desktop-commands.md#视口选区光照与背景)
 
-- Surface 首显：1TII 0.5 Å 的 SES 约 399 万格点。Apple M4 Release 的 CPU 准备、GPU 完成中位数分别由 95.45／69.63 ms 变为 87.13／68.00 ms。12 个非规则格点体素的连通分类与逐体素参考一致。 [分段测量和轨迹方案](../benchmark-grounded-method-research/rust-molecular-viewer/gpu-representation-plan.md#首次显示和轨迹中的表面更新)
+- Surface 首显：1TII 0.50 Å 的 SES 约 399 万格点。Apple M4 Metal、Release 测得 CPU 准备 101.63 → 48.99 ms，GPU 完成 81.43 → 77.32 ms。逐位对照涵盖复用分桶，Metal 离屏覆盖网格、空腔、拾取、透明和 OpenDX。 [分段测量](../benchmark-grounded-method-research/rust-molecular-viewer/gpu-representation-plan.md#并行准备与同号单元跳过)
 
 - Surface 旋转：Apple M4 Metal、Release、1TII 1280 × 720 的 MLP 重绘 p50／p95 从 386.93／395.51 ms 降至 3.89／4.40 ms。时段包括编码、GPU 提交和等待完成。1CRN 的四种模式 RGBA 完全一致，Coulombic 单像素相差 1 级，alpha 均一致。两帧 PDB 轨迹切帧后自动更新 MLP，重应用与返回首帧均逐像素复现。 [测量条件](../benchmark-grounded-method-research/rust-molecular-viewer/property-color-research.md#表面采样缓存与旋转实测)
 
@@ -458,4 +464,4 @@
 
 ## 最后更新时间
 
-- 2026-12-14 11:07 +0800
+- 2026-12-14 13:50 +0800
