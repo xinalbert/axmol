@@ -435,8 +435,17 @@ fn main_surface(@builtin(global_invocation_id) global_id: vec3u) {
     if any(cell >= dimensions) {
         return;
     }
-    let index = flatten_point(cell, dimensions);
     let point_dims = params.cells.xyz + vec3u(1u);
+    var inside_mask = 0u;
+    for (var corner = 0u; corner < 8u; corner += 1u) {
+        let point = cell + CUBE_CORNERS[corner];
+        let inside = field[field_index(point, point_dims)].distance < 0.0;
+        inside_mask |= select(0u, 1u << corner, inside);
+    }
+    if inside_mask == 0u || inside_mask == 255u {
+        return;
+    }
+    let index = flatten_point(cell, dimensions);
     for (var tetra_index = 0u; tetra_index < 6u; tetra_index += 1u) {
         let tetrahedron = CUBE_TETRAHEDRA[tetra_index];
         var inside = array<u32, 4>(0u, 0u, 0u, 0u);
@@ -445,8 +454,7 @@ fn main_surface(@builtin(global_invocation_id) global_id: vec3u) {
         var outside_count = 0u;
         for (var vertex = 0u; vertex < 4u; vertex += 1u) {
             let corner = tetrahedron[vertex];
-            let point = cell + CUBE_CORNERS[corner];
-            if field[field_index(point, point_dims)].distance < 0.0 {
+            if (inside_mask & (1u << corner)) != 0u {
                 inside[inside_count] = corner;
                 inside_count += 1u;
             } else {
