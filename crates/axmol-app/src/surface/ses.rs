@@ -1,8 +1,11 @@
 //! Exterior probe-center connectivity and subvoxel boundary samples.
 
 use super::{BIN_CELLS, Cancellation, PreparedSurface, SurfaceError, flatten};
+use std::thread;
 
 const MAX_SEEDS: usize = 2_000_000;
+const MAX_FIELD_WORKERS: usize = 8;
+const MIN_POINTS_PER_WORKER: usize = 256 * 1024;
 const OCCUPIED: u8 = 0;
 const VACANT: u8 = 1;
 const EXTERIOR: u8 = 2;
@@ -64,59 +67,119 @@ impl SesSeeds {
     }
 }
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "the bounded grid has at most four million samples"
-)]
 fn expanded_field(
     surface: &PreparedSurface,
     dims: [u32; 3],
     reuse: Option<&(&[f32], Vec<bool>)>,
     cancel: &Cancellation,
 ) -> Result<Vec<f32>, SurfaceError> {
+    let workers_by_size =
+        (surface.point_count() / MIN_POINTS_PER_WORKER).clamp(1, MAX_FIELD_WORKERS);
+    let workers = if workers_by_size > 1 {
+        workers_by_size.min(thread::available_parallelism().map_or(1, usize::from))
+    } else {
+        1
+    };
+    sample_expanded_field(surface, dims, reuse, cancel, workers)
+}
+
+fn sample_expanded_field(
+    surface: &PreparedSurface,
+    dims: [u32; 3],
+    reuse: Option<&(&[f32], Vec<bool>)>,
+    cancel: &Cancellation,
+    workers: usize,
+) -> Result<Vec<f32>, SurfaceError> {
+    cancel.check()?;
+    let mut field = vec![0.0; surface.point_count()];
+    let plane_len = dims[0] as usize * dims[1] as usize;
+    let planes_per_slab = (dims[2] as usize).div_ceil(workers);
+    let slab_len = planes_per_slab * plane_len;
+    let (first, rest) = field.split_at_mut(slab_len);
+    if rest.is_empty() {
+        fill_expanded_slab(surface, dims, reuse, cancel, 0, first)?;
+        return Ok(field);
+    }
+
+    // Sample disjoint Z slabs. Connectivity is still evaluated on the joined field.
+    thread::scope(|scope| {
+        let mut jobs = Vec::with_capacity(workers - 1);
+        for (index, slab) in rest.chunks_mut(slab_len).enumerate() {
+            let first_z = (index + 1) * planes_per_slab;
+            jobs.push(
+                thread::Builder::new()
+                    .spawn_scoped(scope, move || {
+                        fill_expanded_slab(surface, dims, reuse, cancel, first_z, slab)
+                    })
+                    .map_err(|error| format!("cannot start SES field worker: {error}"))?,
+            );
+        }
+        let mut result = fill_expanded_slab(surface, dims, reuse, cancel, 0, first);
+        for job in jobs {
+            let worker_result = job
+                .join()
+                .map_err(|_| SurfaceError::from("SES field worker stopped unexpectedly"))
+                .and_then(|result| result);
+            result = result.and(worker_result);
+        }
+        result
+    })?;
+    Ok(field)
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "the bounded grid has at most four million samples"
+)]
+fn fill_expanded_slab(
+    surface: &PreparedSurface,
+    dims: [u32; 3],
+    reuse: Option<&(&[f32], Vec<bool>)>,
+    cancel: &Cancellation,
+    first_z: usize,
+    slab: &mut [f32],
+) -> Result<(), SurfaceError> {
     let grid = surface.grid;
-    let mut field = Vec::with_capacity(surface.point_count());
-    for z in 0..dims[2] {
+    let width = dims[0] as usize;
+    let height = dims[1] as usize;
+    let first_z = u32::try_from(first_z).expect("bounded grid dimension");
+    let upper_distance = 2.0 * grid.spacing;
+    for (z, plane) in (first_z..).zip(slab.chunks_exact_mut(width * height)) {
         cancel.check()?;
-        for y in 0..dims[1] {
+        let point_z = grid.origin[2] + z as f32 * grid.spacing;
+        for (y, row) in (0..dims[1]).zip(plane.chunks_exact_mut(width)) {
             let point_y = grid.origin[1] + y as f32 * grid.spacing;
-            let point_z = grid.origin[2] + z as f32 * grid.spacing;
-            for first_x in (0..dims[0]).step_by(BIN_CELLS as usize) {
-                let end_x = (first_x + BIN_CELLS).min(dims[0]);
-                let bin = flatten(
-                    [first_x / BIN_CELLS, y / BIN_CELLS, z / BIN_CELLS],
-                    grid.bins,
-                );
+            for (bin_x, samples) in (0..).zip(row.chunks_mut(BIN_CELLS as usize)) {
+                let first_x = bin_x * BIN_CELLS;
+                let bin = flatten([bin_x, y / BIN_CELLS, z / BIN_CELLS], grid.bins);
                 if let Some((old, changed)) = reuse
                     && !changed[bin]
                 {
-                    let start = field.len();
-                    field.extend_from_slice(&old[start..start + (end_x - first_x) as usize]);
+                    let start = (z as usize * height + y as usize) * width + first_x as usize;
+                    samples.copy_from_slice(&old[start..start + samples.len()]);
                     continue;
                 }
                 let start = surface.bin_offsets[bin] as usize;
                 let end = surface.bin_offsets[bin + 1] as usize;
-                let upper_distance = 2.0 * grid.spacing;
                 let atoms = &surface.bin_atom_indices[start..end];
                 if atoms.is_empty() {
-                    field.resize(field.len() + (end_x - first_x) as usize, upper_distance);
+                    samples.fill(upper_distance);
                     continue;
                 }
-                for x in first_x..end_x {
+                for (x, sample) in (first_x..).zip(samples) {
                     let point = [grid.origin[0] + x as f32 * grid.spacing, point_y, point_z];
-                    let signed = atoms
+                    *sample = atoms
                         .iter()
                         .map(|&index| {
                             let atom = surface.atoms[index as usize];
                             super::distance_squared(point, atom.center).sqrt() - atom.radius
                         })
                         .fold(upper_distance, f32::min);
-                    field.push(signed);
                 }
             }
         }
     }
-    Ok(field)
+    Ok(())
 }
 
 fn mark_exterior(
@@ -237,6 +300,41 @@ mod tests {
     use super::super::{PreparedSurface, SurfaceKind, tests::molecule};
     use super::*;
     use crate::scene::Style;
+
+    #[test]
+    fn parallel_field_matches_serial_sampling_and_reused_bins() {
+        let imported = axmol_io::import_text(
+            axmol_io::ImportFormat::Xyz,
+            "4\nfixed bounds and moving atoms\nC -11 -12 -13\nC 11 12 13\nC -1.95 0 0\nC 1.95 0 0\n",
+        )
+        .unwrap();
+        let mut molecule =
+            crate::scene::Molecule::from_structure(&imported.structures()[0], 0, "surface");
+        let style = Style {
+            surface: true,
+            surface_kind: SurfaceKind::Ses,
+            ..Style::default()
+        };
+        let previous = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
+        molecule.atoms[3].pos = [2.15, 0.15, -0.1];
+        let current = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
+        let changed = current.changed_atom_bins(&previous).unwrap();
+        assert!(changed.contains(&false) && changed.contains(&true));
+        let reuse = (previous.ses.as_ref().unwrap().expanded.as_slice(), changed);
+        let dims = current.grid.cells.map(|cells| cells + 1);
+        let cancel = Cancellation::default();
+        let serial = sample_expanded_field(&current, dims, None, &cancel, 1).unwrap();
+        for reuse in [None, Some(&reuse)] {
+            let parallel = sample_expanded_field(&current, dims, reuse, &cancel, 8).unwrap();
+            assert_eq!(parallel.len(), serial.len());
+            assert!(
+                parallel
+                    .iter()
+                    .zip(&serial)
+                    .all(|(left, right)| left.to_bits() == right.to_bits())
+            );
+        }
+    }
 
     #[test]
     fn enclosed_probe_centers_require_a_face_connected_route() {
