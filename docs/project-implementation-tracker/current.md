@@ -78,6 +78,7 @@
 
 | Step | Status | Deliverable | Verification | Notes |
 | --- | --- | --- | --- | --- |
+| VINA-PDBQT-EXPORT | completed | 已准备 PDBQT 的单配体和刚性受体写出模式 | Vina 1.2.7 对 PKMYT1、ROR1、DCAF1 的逐项评分与原始输入一致，124 项 I/O 全 feature 测试通过 | [字段范围与实测](changes/2026/12.md#2026-12-14-vina-兼容-pdbqt-写出) |
 | SCENE-SELECTION-SCALING | completed | 多实例布尔选择、命名选区、稀疏位图和正交周期邻域 | 469 项工作区、80 项无桌面测试通过，覆盖实例顺序、命名选区恢复和周期截止值 | 8,192 个实例的布尔查询由 29.31 ms 降至 0.68 ms，8,192 原子的正交周期查询由 234.02 ms 降至 1.63 ms。 [测量条件](changes/2026/12.md#2026-12-14-多实例与周期选择扩展) |
 | SCENE-SPATIAL-SELECTION | completed | 场景 `within` 和 `around` 复用 k-d 树 | 464 项工作区、77 项无桌面测试通过，按原子和实例身份对照逐对结果 | 90,944 原子的 4 Å 查询在 Apple M4 Release 上由 328.65 ms 降至 10.24 ms。 [测量条件](changes/2026/12.md#2026-12-14-场景空间选择索引) |
 | STRUCTURAL-ANALYSIS | completed | 独立 DSSP 与 SASA，桌面共用计算 | 463 项工作区、76 项无桌面、9 项 Python 安装测试和仓库外 1CRN 示例通过 | 分析库仅依赖 core |
