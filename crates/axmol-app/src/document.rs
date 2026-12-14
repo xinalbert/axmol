@@ -14,6 +14,10 @@ use crate::select::{
     evaluate_selection,
 };
 
+mod periodic;
+
+use periodic::OrthogonalPositionIndex;
+
 /// Stable runtime identity for a document object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ObjectKey(u32);
@@ -1050,23 +1054,40 @@ impl Document {
         self.ensure_selection_revision(subject)?;
         self.ensure_selection_revision(target)?;
         let targets = self.positions(target)?;
+        let use_index = targets.len() >= MIN_INDEXED_ATOMS && subject.len() >= MIN_INDEXED_ATOMS;
         let cutoff_squared = cutoff * cutoff;
-        let target_index = (mode == DistanceMode::Cartesian
-            && cutoff_squared.is_finite()
-            && targets.len() >= MIN_INDEXED_ATOMS
-            && subject.len() >= MIN_INDEXED_ATOMS)
-            .then(|| {
-                CartesianPositionIndex::new(targets.iter().map(|point| point.position).collect())
-            });
+        let target_index = (use_index
+            && mode == DistanceMode::Cartesian
+            && cutoff_squared.is_finite())
+        .then(|| CartesianPositionIndex::new(targets.iter().map(|point| point.position).collect()));
+        let periodic_index = if use_index && mode == DistanceMode::MinimumImage {
+            let instance = self.instance(targets[0].instance)?;
+            let cell = self.object(instance.object)?.frame().unit_cell();
+            cell.filter(|_| instance.transform.is_identity())
+                .and_then(|cell| OrthogonalPositionIndex::new(&targets, cell, cutoff))
+        } else {
+            None
+        };
         let mut entries = Vec::new();
         for entry in &subject.entries {
             let instance = self.instance(entry.instance)?;
             let object = self.object(instance.object)?;
             let cell = object.frame().unit_cell();
+            let periodic_index = periodic_index
+                .as_ref()
+                .filter(|index| index.instance == entry.instance);
             let mut keys = Vec::new();
             for point in self.positions_for_entry(entry)? {
                 if let Some(index) = &target_index {
                     if index.has_neighbor(point.position, cutoff_squared) {
+                        keys.push(point.atom);
+                    }
+                    continue;
+                }
+                if let Some(nearby) =
+                    periodic_index.and_then(|index| index.has_neighbor(point.position))
+                {
+                    if nearby {
                         keys.push(point.atom);
                     }
                     continue;
@@ -1693,6 +1714,153 @@ pub(crate) mod tests {
                 .unwrap()
                 .len(),
             1
+        );
+    }
+
+    fn periodic_structure() -> (Document, ObjectKey, UnitCell) {
+        let mut builder = TopologyBuilder::new();
+        let chain = builder.add_chain(ChainSpec::default()).unwrap();
+        let residue = builder
+            .add_residue(ResidueSpec {
+                chain,
+                name: "GLY".into(),
+                auth_sequence: None,
+                label_sequence: None,
+                insertion_code: None,
+            })
+            .unwrap();
+        let carbon = axmol_core::Element::from_symbol("C").unwrap();
+        let cell = UnitCell::new([10.0, 40.0, 40.0], [90.0; 3]).unwrap();
+        let mut coordinates = Vec::new();
+        for pair in 0..32 {
+            let y = 4.0 * f64::from(pair % 8);
+            let z = 4.0 * f64::from(pair / 8);
+            let (source_x, probe_x) = match pair % 4 {
+                0 => (0.25, 9.75),
+                1 => (-9.75, 20.25),
+                2 => (9990.25, -10_250.25),
+                _ => (0.25, 8.75),
+            };
+            builder
+                .add_atom(AtomSpec::new("CA", carbon, residue))
+                .unwrap();
+            builder
+                .add_atom(AtomSpec::new("CB", carbon, residue))
+                .unwrap();
+            coordinates.extend([
+                Some([source_x, y, z]),
+                (pair != 31).then_some([probe_x, y, z]),
+            ]);
+        }
+        let topology = Arc::new(builder.build().unwrap());
+        let frame = Arc::new(
+            CoordinateFrame::from_optional_positions(
+                &topology,
+                coordinates,
+                FrameProperties::empty(),
+            )
+            .unwrap()
+            .with_unit_cell(cell),
+        );
+        let mut document = Document::new();
+        let object = document.add_object("cell", topology, frame).unwrap();
+        (document, object, cell)
+    }
+
+    #[test]
+    fn indexed_orthogonal_selection_matches_pairwise_across_periodic_seams() {
+        let (document, _, cell) = periodic_structure();
+        let mode = DistanceMode::MinimumImage;
+        let source = document
+            .evaluate(&parse_selection("name CA").unwrap(), mode)
+            .unwrap();
+        let targets = document.positions(&source).unwrap();
+        let points = document.positions(&document.all_atoms()).unwrap();
+        let source_members = source.atom_refs(&document).unwrap();
+        for cutoff in [0.0, 0.5_f64.next_down(), 0.5, 0.5_f64.next_up(), 3.0, 50.0] {
+            assert_eq!(
+                OrthogonalPositionIndex::new(&targets, cell, cutoff).is_some(),
+                cutoff < 50.0
+            );
+            let expected: Vec<_> = points
+                .iter()
+                .filter(|point| {
+                    targets.iter().any(|target| {
+                        cell.minimum_image_distance(subtract(point.position, target.position))
+                            .unwrap()
+                            <= cutoff
+                    })
+                })
+                .map(|point| point.atom)
+                .collect();
+            for (expression, expected) in [
+                (format!("all within {cutoff} of name CA"), expected.clone()),
+                (
+                    format!("name CA around {cutoff}"),
+                    expected
+                        .into_iter()
+                        .filter(|atom| {
+                            !source_members
+                                .iter()
+                                .any(|reference| reference.atom() == *atom)
+                        })
+                        .collect(),
+                ),
+            ] {
+                let refs = document
+                    .evaluate(&parse_selection(&expression).unwrap(), mode)
+                    .unwrap()
+                    .atom_refs(&document)
+                    .unwrap();
+                assert!(
+                    refs.into_iter().map(SceneAtomRef::atom).eq(expected),
+                    "{expression}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn large_periodic_selections_keep_instance_and_cell_errors() {
+        let (mut document, object, _) = periodic_structure();
+        let mode = DistanceMode::MinimumImage;
+        let shifted = document
+            .add_instance(
+                object,
+                InstanceTransform::translation([1.0, 0.0, 0.0]).unwrap(),
+            )
+            .unwrap();
+        let shifted_query = parse_selection(&format!(
+            "instance {} within 1 of instance {}",
+            shifted.get(),
+            shifted.get()
+        ))
+        .unwrap();
+        assert!(
+            matches!(document.evaluate(&shifted_query, mode), Err(DocumentError::PbcTransformedInstance { instance }) if instance == shifted)
+        );
+        let crossed_query = parse_selection(&format!(
+            "instance {} within 1 of instance 1",
+            shifted.get()
+        ))
+        .unwrap();
+        assert!(
+            matches!(document.evaluate(&crossed_query, mode), Err(DocumentError::PbcDifferentInstances { first, second }) if first == shifted && second == InstanceKey(1))
+        );
+        let mixed_query = parse_selection("instance 1 within 0 of all").unwrap();
+        assert_eq!(document.evaluate(&mixed_query, mode).unwrap().len(), 63);
+
+        let topology = document.object(object).unwrap().shared_topology();
+        let frame = CoordinateFrame::from_optional_positions(
+            &topology,
+            vec![Some([0.0; 3]); topology.atom_count()],
+            FrameProperties::empty(),
+        )
+        .unwrap();
+        document.set_object_frame(object, Arc::new(frame)).unwrap();
+        let query = parse_selection("instance 1 within 1 of instance 1").unwrap();
+        assert!(
+            matches!(document.evaluate(&query, mode), Err(DocumentError::PbcMissingUnitCell { instance }) if instance == InstanceKey(1))
         );
     }
 
