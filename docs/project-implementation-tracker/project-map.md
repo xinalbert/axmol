@@ -71,8 +71,8 @@
 | `crates/axmol-io/src/dx.rs` | OpenDX 标量网格 | `DxGrid`、原点、轴间距、样本和源场名 | 规则体数据导入与预算 |
 | `crates/axmol-io/tests/fixtures/rcsb/` | 公开导入 fixture | 1CRN PDB/mmCIF snapshot 和来源说明 | 读取 adapter 兼容边界或更新导入回归时 |
 | `crates/axmol-select/src/lib.rs` | 静态选择 API | `AtomSet`、AST、parser、topology evaluator | author/label 编号、拓扑兼容性和整残基扩展 |
-| `crates/axmol-select/src/spatial.rs` | 单帧空间查询 | `NeighborSearch`、原子及残基接触 | 包含截止距离、跳过缺坐标、重叠选区去重 |
-| `crates/axmol-app/src/lib.rs`、`document.rs` | 应用领域库与 scene selection | `Document`、object/instance、named selection、PBC | scene revision 与空间求值边界 |
+| `crates/axmol-select/src/spatial.rs` | 笛卡尔空间索引 | `NeighborSearch`、原子及残基接触、场景坐标 k-d 树 | 包含截止距离、跳过缺坐标、重叠选区去重 |
+| `crates/axmol-app/src/lib.rs`、`document.rs` | 应用领域库与 scene selection | `Document`、object/instance、named selection、`within`、PBC | scene revision、场景坐标索引与空间求值边界 |
 | `crates/axmol-app/src/commands.rs`、`crates/axmol-app/src/commands/color.rs` | 无窗口会话与桌面共用的部分操作 | `Session`、`Command`、`Outcome`、`SelectionQuery`、`Color` | 共用导入、结构注册、选择解析与调色板。在 `tests/session_commands.rs` 验证命名选区身份和失败回滚 |
 | `crates/axmol-app/src/commands/edit.rs` | 桌面、脚本与 Python 的结构编辑 | `StructureEdit`、`prepare_edit` | 在指定对象上解析表达式和命名选区，检查目标数量 |
 | `crates/axmol-app/src/bin/axmol-desktop-app/interaction/atom_move.rs`、`bin/axmol-desktop-app/interaction/mouse_mode.rs` | 桌面鼠标模式和原子拖动 | `mouse viewing\|editing`、`MoveCommand`、`AtomDrag` | 视口手势、GPU 拾取、屏幕平面预览、当前帧提交、命令重放和撤销 |
@@ -155,13 +155,13 @@
 
 ## 忽略与未索引
 
-- scene selection 的空间索引、任意矩阵 transform 与 active-altloc 语义，以及桌面三平台验收和多对象拾取在后续计划中。
+- scene selection 的任意矩阵 transform 与 active-altloc 语义，以及桌面三平台验收和多对象拾取在后续计划中。
 
 ## 刷新规则
 
 - 刷新触发：源码入口、crate 路径、skill 路由或文档位置发生变化。
-- 最近依据：2026-12-11 独立笛卡尔测量和刚体叠合。 [当前进度](current.md)
+- 最近依据：2026-12-14 场景笛卡尔空间选择。 [当前进度](current.md)
 
 ## 最后更新时间
 
-- 2026-12-11
+- 2026-12-14

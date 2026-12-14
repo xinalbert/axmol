@@ -8,12 +8,17 @@
 
 ## 当前会话的实施范围
 
+- 目标 ID：20261214-scene-spatial-selection
+- 目标：提高大场景笛卡尔 `within` 和 `around` 查询速度。
+- 交付物：场景复用选择库的 k-d 树，沿用临界值和最小镜像语义，比较原子成员与查询耗时。
+- 本会话状态：实施和验证完成。
+
+## 上一会话的实施范围
+
 - 目标 ID：20261211-standalone-structural-analysis
 - 目标：从输入拓扑和坐标帧独立计算 DSSP 与逐原子、残基、链 SASA。
 - 交付物：分析 crate、桌面复用、沿用参考样本和外部 Rust 示例。
 - 本会话状态：实施和验证完成。
-
-## 上一会话的实施范围
 
 - 目标 ID：20261211-standalone-geometry
 - 目标：外部 Rust 程序可直接测量坐标、应用刚体变换并拟合已匹配的点对。
@@ -63,6 +68,7 @@
 
 | Step | Status | Deliverable | Verification | Notes |
 | --- | --- | --- | --- | --- |
+| SCENE-SPATIAL-SELECTION | completed | 场景 `within` 和 `around` 复用 k-d 树 | 464 项工作区、77 项无桌面测试通过，按原子和实例身份对照逐对结果 | 90,944 原子的 4 Å 查询在 Apple M4 Release 上由 328.65 ms 降至 10.24 ms。 [测量条件](changes/2026/12.md#2026-12-14-场景空间选择索引) |
 | STRUCTURAL-ANALYSIS | completed | 独立 DSSP 与 SASA，桌面共用计算 | 463 项工作区、76 项无桌面、9 项 Python 安装测试和仓库外 1CRN 示例通过 | 分析库仅依赖 core |
 | STANDALONE-GEOMETRY | completed | 公开测量、刚体变换和已匹配点对的叠合 | 459 项工作区、80 项无桌面和仓库外 1CRN 验证通过 | 桌面测量和 `align` 共用 core |
 | STRUCTURAL-QUERIES | completed | 层级与连接图、单帧邻域和接触、选区导出 | 456 项工作区、80 项无桌面和 2 项仓库外测试通过 | 单帧笛卡尔距离，保留拓扑键来源 |
@@ -446,4 +452,4 @@
 
 ## 最后更新时间
 
-- 2026-12-11 14:22 +0800
+- 2026-12-14 11:07 +0800

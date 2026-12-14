@@ -221,7 +221,7 @@ Maestro 解析器以完整 `f_m_ct` 为独立结构记录，将表行号作为�
 
 建议采用 `tokens -> AST -> query plan -> AtomSet`，先用递归下降或现成 parser 库处理明确的小语法。`AtomSet` 按对象存位图，附 topology revision，不能跨不同原子顺序直接做位运算。
 
-当前 `axmol-select` 提供拓扑绑定的 `AtomSet`、递归下降 parser 和静态求值，支持返回匹配残基键以及按 `byres` 扩展整残基。应用库的 `Document` 实现 object/instance scene、冻结或显式 live 的 named query、`within`/`around`/`byres` 与 PBC evaluator。已支持 `all`、`none`、`chain`、`resi`、`label_resi`、`name`、`element`、`object`、`instance`、bare named reference、括号和 `not/and/or`，优先级为 `not > and > or`。`chain` 与 `resi` 默认匹配 author 字段，`label_resi` 显式匹配 label 编号。空间计算使用 scene coordinate 和 angstrom。`around` 排除 source，`within` 包含临界值。显式 PBC 仅适用于同一未平移实例，且当前帧须带有晶胞。缺失坐标的原子跳过空间计算，仍可因拓扑属性匹配而计入选区。场景求值目前采用逐对距离计算，实例变换限于平移。
+当前 `axmol-select` 提供拓扑绑定的 `AtomSet`、递归下降 parser 和静态求值，支持返回匹配残基键以及按 `byres` 扩展整残基。应用库的 `Document` 实现 object/instance scene、冻结或显式 live 的 named query、`within`/`around`/`byres` 与 PBC evaluator。已支持 `all`、`none`、`chain`、`resi`、`label_resi`、`name`、`element`、`object`、`instance`、bare named reference、括号和 `not/and/or`，优先级为 `not > and > or`。`chain` 与 `resi` 默认匹配 author 字段，`label_resi` 显式匹配 label 编号。空间计算使用场景坐标，单位为 Å。`around` 排除源选区成员，`within` 包含临界值。显式 PBC 仅适用于同一未平移实例，且当前帧须带有晶胞。缺失坐标的原子跳过空间计算，仍可因拓扑属性匹配而计入选区。实例变换支持平移。
 
 `axmol-select::NeighborSearch` 可在应用场景之外复用同一坐标帧的 k-d 树。它支持点邻域、两个选区间的原子接触及残基最短接触距离。距离采用帧内笛卡尔坐标，单位为 Å，包含截止距离并跳过缺失坐标。`AtomSet::to_mask` 校验拓扑后可接入选区写出。
 
@@ -242,7 +242,7 @@ Maestro 解析器以完整 `f_m_ct` 为独立结构记录，将表行号作为�
 
 第一版先做原子级和残基级选择。assembly 暂只保留数据和实例接口；开放副本选择时扩展结果为 `(object, instance, atom)`，并明确命令是作用于单个实例还是共享结构。
 
-属性查询缓存只依赖拓扑和属性 revision；空间查询还依赖 frame、坐标、transform 和 PBC 配置。先用 CPU 网格或空间树优化半径查询，避免每次 `within` 都做全量两两距离；并行化是否有收益要测量。
+较大的笛卡尔 `within` 和 `around` 查询复用 `axmol-select` 的 k-d 树构建和遍历，用目标原子当前帧的场景坐标建树，按平方截止距离剪枝，每个候选原子找到首个邻居即停止。小选区和显式 PBC 使用逐对检查。索引仅在单次半径查询内复用，切帧或切换实例后重新取坐标。
 
 ## 9. Representation：独立配置、独立计算、组合显示
 
