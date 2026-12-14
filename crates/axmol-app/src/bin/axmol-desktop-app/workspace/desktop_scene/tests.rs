@@ -1267,6 +1267,53 @@ fn scene_visibility_offsets_match_rendered_primitives_and_pick_ids() {
 }
 
 #[test]
+fn named_selection_masks_follow_source_records_through_session_restore() {
+    let mut app = app();
+    let records = import_text(
+        ImportFormat::Xyz,
+        "2\nfirst\nC 0 0 0\nO 1 0 0\n2\nsecond\nO 0 0 0\nC 1 0 0\n",
+    )
+    .unwrap();
+    app.load_result(records, "records.xyz".into()).unwrap();
+    app.append_result(
+        import_text(ImportFormat::Pdb, RIGHT).unwrap(),
+        "right.pdb".into(),
+    )
+    .unwrap();
+    app.run_command("select oxygens, elem O");
+    app.run_command("show surface, oxygens");
+    app.run_command("scene focus 1");
+    app.activate_record(1, 0).unwrap();
+    assert_eq!(
+        app.named_selection_masks("oxygens").unwrap(),
+        [(2, vec![true])]
+    );
+    assert_eq!(app.visible_selection_surfaces().len(), 1);
+    assert!(app.recall_saved_selection("oxygens"));
+    assert_eq!(app.mol.as_ref().unwrap().selected, [false, false]);
+    assert_eq!(app.other_objects[0].molecule.selected, [true]);
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("named.axmol");
+    app.session_command(crate::session::SessionCommand::Save(&path))
+        .unwrap();
+    let restored = AxmolApp::prepare_session(&path, &crate::jobs::Cancellation::default()).unwrap();
+    app.commit_session(restored);
+    assert_eq!(
+        app.named_selection_masks("oxygens").unwrap(),
+        [(2, vec![true])]
+    );
+    app.activate_record(0, 0).unwrap();
+    let mut masks = app.named_selection_masks("oxygens").unwrap();
+    masks.sort_unstable_by_key(|(source, _)| *source);
+    assert_eq!(masks, [(1, vec![false, true]), (2, vec![true])]);
+    assert_eq!(app.visible_selection_surfaces().len(), 2);
+    app.run_command("select sele, oxygens and elem O");
+    assert_eq!(app.mol.as_ref().unwrap().selected, [false, true]);
+    assert_eq!(app.other_objects[0].molecule.selected, [true]);
+}
+
+#[test]
 fn scene_colors_are_undone_as_a_batch_and_survive_record_switching() {
     let mut app = app();
     let result = import_text(

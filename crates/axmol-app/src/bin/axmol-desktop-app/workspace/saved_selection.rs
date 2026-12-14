@@ -48,6 +48,7 @@ pub(crate) struct SelectionSurface {
 pub(crate) struct SelectionState {
     pub labels: BTreeMap<(NodeId, usize), BTreeMap<AtomKey, AtomLabel>>,
     pub label_offsets: BTreeMap<LabelTarget, [f32; 2]>,
+    // Members are grouped in ascending (source, record) order.
     pub saved: BTreeMap<String, Vec<SceneEndpoint>>,
     pub surfaces: BTreeMap<String, SelectionSurface>,
     next_surface_id: u32,
@@ -336,18 +337,14 @@ impl AxmolApp {
                             return None;
                         }
                         let atoms = self.saved_selection.saved.get(name)?;
-                        let target = (file.node, file.active?.0);
-                        let first =
-                            atoms.partition_point(|atom| (atom.source, atom.record) < target);
-                        let end =
-                            atoms.partition_point(|atom| (atom.source, atom.record) <= target);
-                        if first == end {
+                        let members = members_for_active_record(file, atoms);
+                        if members.is_empty() {
                             return None;
                         }
                         Some(crate::render_data::SurfaceLayer::new(
                             file.node,
                             surface.id,
-                            saved_mask(file, view.molecule.atoms.len(), &atoms[first..end]),
+                            member_mask(file, view.molecule.atoms.len(), members),
                         ))
                     })
             })
@@ -358,13 +355,14 @@ impl AxmolApp {
         if let Some(atoms) = self.saved_selection.saved.get(&name.to_ascii_lowercase()) {
             return Some(
                 self.displayed_objects()
-                    .map(|(file, view)| {
-                        (
-                            file.node,
-                            saved_mask(file, view.molecule.atoms.len(), atoms),
-                        )
+                    .filter_map(|(file, view)| {
+                        let members = members_for_active_record(file, atoms);
+                        if members.is_empty() {
+                            return None;
+                        }
+                        let mask = member_mask(file, view.molecule.atoms.len(), members);
+                        mask.contains(&true).then_some((file.node, mask))
                     })
-                    .filter(|(_, mask)| mask.contains(&true))
                     .collect(),
             );
         }
@@ -432,14 +430,27 @@ pub(crate) fn saved_mask(
     count: usize,
     atoms: &[SceneEndpoint],
 ) -> Vec<bool> {
+    member_mask(file, count, members_for_active_record(file, atoms))
+}
+
+fn members_for_active_record<'a>(
+    file: &crate::LoadedFile,
+    atoms: &'a [SceneEndpoint],
+) -> &'a [SceneEndpoint] {
+    let Some((record, _)) = file.active else {
+        return &[];
+    };
+    let target = (file.node, record);
+    let first = atoms.partition_point(|atom| (atom.source, atom.record) < target);
+    let end = first + atoms[first..].partition_point(|atom| (atom.source, atom.record) == target);
+    &atoms[first..end]
+}
+
+fn member_mask(file: &crate::LoadedFile, count: usize, members: &[SceneEndpoint]) -> Vec<bool> {
     let mut selected = vec![false; count];
-    if let Some((record, _)) = file.active {
-        for atom in atoms {
-            if (atom.source, atom.record) == (file.node, record)
-                && let Ok(slot) = atom.slot(file)
-            {
-                selected[slot] = true;
-            }
+    for atom in members {
+        if let Ok(slot) = atom.slot(file) {
+            selected[slot] = true;
         }
     }
     selected
