@@ -259,6 +259,7 @@ pub struct Document {
     next_object: u32,
     next_instance: u32,
     objects: Vec<MolecularObject>,
+    // Sorted by key for lookup and canonical scene selection order.
     instances: Vec<SceneInstance>,
     named: HashMap<String, NamedSelection>,
     case_insensitive_selection_names: bool,
@@ -974,27 +975,31 @@ impl Document {
         right: &SceneAtomSet,
         operation: SetOperation,
     ) -> Result<SceneAtomSet, DocumentError> {
+        fn by_instance(selection: &SceneAtomSet) -> HashMap<InstanceKey, &AtomSet> {
+            let mut indexed = HashMap::with_capacity(selection.entries.len());
+            for entry in &selection.entries {
+                indexed.entry(entry.instance).or_insert(&entry.atoms);
+            }
+            indexed
+        }
+
         self.ensure_selection_revision(left)?;
         self.ensure_selection_revision(right)?;
+        let left_by_instance = by_instance(left);
+        let right_by_instance = by_instance(right);
         let mut entries = Vec::new();
         for instance in &self.instances {
-            let left_atoms = left
-                .entries
-                .iter()
-                .find(|entry| entry.instance == instance.key)
-                .map(|entry| &entry.atoms);
-            let right_atoms = right
-                .entries
-                .iter()
-                .find(|entry| entry.instance == instance.key)
-                .map(|entry| &entry.atoms);
-            if left_atoms.is_none() && right_atoms.is_none() {
-                continue;
-            }
-            let object = self.object(instance.object)?;
-            let empty = AtomSet::empty(object.topology());
-            let left_atoms = left_atoms.unwrap_or(&empty);
-            let right_atoms = right_atoms.unwrap_or(&empty);
+            let left_atoms = left_by_instance.get(&instance.key).copied();
+            let right_atoms = right_by_instance.get(&instance.key).copied();
+            let empty;
+            let (left_atoms, right_atoms) = match (left_atoms, right_atoms) {
+                (Some(left), Some(right)) => (left, right),
+                (None, None) => continue,
+                (left, right) => {
+                    empty = AtomSet::empty(self.object(instance.object)?.topology());
+                    (left.unwrap_or(&empty), right.unwrap_or(&empty))
+                }
+            };
             let atoms = match operation {
                 SetOperation::Union => left_atoms.union(right_atoms),
                 SetOperation::Intersection => left_atoms.intersection(right_atoms),
@@ -1190,9 +1195,12 @@ impl Document {
             .ok_or(DocumentError::UnknownObject { object: key })
     }
     pub(crate) fn instance(&self, key: InstanceKey) -> Result<SceneInstance, DocumentError> {
+        let index = self
+            .instances
+            .partition_point(|instance| instance.key < key);
         self.instances
-            .iter()
-            .find(|instance| instance.key == key)
+            .get(index)
+            .filter(|instance| instance.key == key)
             .copied()
             .ok_or(DocumentError::UnknownInstance { instance: key })
     }
@@ -1609,6 +1617,54 @@ pub(crate) mod tests {
                 .map(SceneAtomRef::atom),
             Some(cb)
         );
+    }
+
+    #[test]
+    fn scoped_boolean_selection_keeps_scene_order_and_instance_membership() {
+        let (topology, frame) = structure(vec![Some([0.0; 3]); 3], false);
+        let [ca, cb, oxygen] = std::array::from_fn(|slot| topology.atoms()[slot].key());
+        let mut document = Document::new();
+        let object = document.add_object("molecule", topology, frame).unwrap();
+        let first = InstanceKey(1);
+        let second = document
+            .add_instance(object, InstanceTransform::identity())
+            .unwrap();
+        let third = document
+            .add_instance(object, InstanceTransform::identity())
+            .unwrap();
+        let scope = [third, first];
+        for (query, expected) in [
+            ("reference and not name O", vec![(first, ca), (third, cb)]),
+            (
+                "reference or name CB",
+                vec![(first, ca), (first, cb), (third, cb)],
+            ),
+            (
+                "not reference",
+                vec![(first, cb), (first, oxygen), (third, ca), (third, oxygen)],
+            ),
+        ] {
+            let selection = document
+                .evaluate_in_instances(
+                    &parse_selection(query).unwrap(),
+                    &scope,
+                    |instance, leaf| {
+                        matches!(leaf, SelectionExpr::Named(_))
+                            .then(|| vec![instance == first, instance == third, false])
+                    },
+                )
+                .unwrap();
+            let refs = selection.atom_refs(&document).unwrap();
+            assert!(
+                refs.iter()
+                    .all(|atom| atom.object() == object && atom.instance() != second)
+            );
+            assert!(
+                refs.into_iter()
+                    .map(|atom| (atom.instance(), atom.atom()))
+                    .eq(expected)
+            );
+        }
     }
 
     #[test]

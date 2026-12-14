@@ -154,7 +154,20 @@ impl AtomSet {
     }
 
     fn selected_slots(&self) -> impl Iterator<Item = usize> + '_ {
-        (0..self.topology.atom_count).filter(|&slot| self.contains_slot(slot))
+        self.words
+            .iter()
+            .copied()
+            .enumerate()
+            .flat_map(|(word_index, mut word)| {
+                std::iter::from_fn(move || {
+                    if word == 0 {
+                        return None;
+                    }
+                    let bit = word.trailing_zeros() as usize;
+                    word &= word - 1;
+                    Some(word_index * u64::BITS as usize + bit)
+                })
+            })
     }
 
     /// Returns the distinct residues containing the selected atoms.
@@ -1078,6 +1091,10 @@ mod tests {
     }
 
     fn topology() -> Topology {
+        topology_with_extra_atoms(0)
+    }
+
+    fn topology_with_extra_atoms(count: usize) -> Topology {
         let mut builder = TopologyBuilder::new();
         let chain_a = builder
             .add_chain(ChainSpec {
@@ -1130,7 +1147,32 @@ mod tests {
                 residue_b,
             ))
             .unwrap();
+        for _ in 0..count {
+            builder
+                .add_atom(AtomSpec::new(
+                    "C",
+                    Element::from_symbol("C").unwrap(),
+                    residue_b,
+                ))
+                .unwrap();
+        }
         builder.build().unwrap()
+    }
+
+    #[test]
+    fn atom_slots_skip_empty_words_and_preserve_topology_order() {
+        let topology = topology_with_extra_atoms(191);
+        let slots = [193, 64, 63, 0];
+        let set =
+            AtomSet::from_atom_keys(&topology, slots.map(|slot| topology.atoms()[slot].key()))
+                .unwrap();
+        assert!(set.atom_slots(&topology).unwrap().eq([0, 63, 64, 193]));
+        assert!(
+            set.complement()
+                .atom_slots(&topology)
+                .unwrap()
+                .eq((0..topology.atom_count()).filter(|slot| !slots.contains(slot)))
+        );
     }
 
     #[test]
