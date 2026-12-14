@@ -8,12 +8,17 @@
 
 ## 当前会话的实施范围
 
+- 目标 ID：20261214-scene-selection-scaling
+- 目标：降低多实例布尔选择、桌面命名选区和稀疏位图遍历的开销，验证正交晶胞的周期邻域索引。
+- 交付物：保持选区成员和显式最小镜像语义的实现、回归测试和性能对照。
+- 本会话状态：实施和验证完成。
+
+## 上一会话的实施范围
+
 - 目标 ID：20261214-scene-spatial-selection
 - 目标：提高大场景笛卡尔 `within` 和 `around` 查询速度。
 - 交付物：场景复用选择库的 k-d 树，沿用临界值和最小镜像语义，比较原子成员与查询耗时。
 - 本会话状态：实施和验证完成。
-
-## 上一会话的实施范围
 
 - 目标 ID：20261211-standalone-structural-analysis
 - 目标：从输入拓扑和坐标帧独立计算 DSSP 与逐原子、残基、链 SASA。
@@ -68,6 +73,7 @@
 
 | Step | Status | Deliverable | Verification | Notes |
 | --- | --- | --- | --- | --- |
+| SCENE-SELECTION-SCALING | completed | 多实例布尔选择、命名选区、稀疏位图和正交周期邻域 | 469 项工作区、80 项无桌面测试通过，覆盖实例顺序、命名选区恢复和周期截止值 | 8,192 个实例的布尔查询由 29.31 ms 降至 0.68 ms，8,192 原子的正交周期查询由 234.02 ms 降至 1.63 ms。 [测量条件](changes/2026/12.md#2026-12-14-多实例与周期选择扩展) |
 | SCENE-SPATIAL-SELECTION | completed | 场景 `within` 和 `around` 复用 k-d 树 | 464 项工作区、77 项无桌面测试通过，按原子和实例身份对照逐对结果 | 90,944 原子的 4 Å 查询在 Apple M4 Release 上由 328.65 ms 降至 10.24 ms。 [测量条件](changes/2026/12.md#2026-12-14-场景空间选择索引) |
 | STRUCTURAL-ANALYSIS | completed | 独立 DSSP 与 SASA，桌面共用计算 | 463 项工作区、76 项无桌面、9 项 Python 安装测试和仓库外 1CRN 示例通过 | 分析库仅依赖 core |
 | STANDALONE-GEOMETRY | completed | 公开测量、刚体变换和已匹配点对的叠合 | 459 项工作区、80 项无桌面和仓库外 1CRN 验证通过 | 桌面测量和 `align` 共用 core |
