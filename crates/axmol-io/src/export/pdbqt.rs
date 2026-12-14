@@ -9,7 +9,7 @@ use axmol_core::CoordinateFrame;
 use crate::{AtomAnnotation, ImportFormat, ImportedStructure, PdbqtBranch, PdbqtTorsionTree};
 
 use super::{
-    ExportAtom, Result, invalid,
+    ExportAtom, PdbqtExportMode, Result, invalid,
     pdb::{AtomLabel, fixed, optional_number, write_cell},
 };
 
@@ -18,6 +18,7 @@ pub(super) fn write(
     structure: &ImportedStructure,
     frames: Range<usize>,
     atoms: &[ExportAtom<'_>],
+    mode: PdbqtExportMode,
 ) -> Result<()> {
     if structure.provenance().format() != ImportFormat::Pdbqt
         || atoms.len() != structure.topology().atom_count()
@@ -25,6 +26,63 @@ pub(super) fn write(
     {
         return Err(invalid("PDBQT output requires one complete imported pose"));
     }
+    let trees = structure.pdbqt_torsion_trees();
+    match (mode, trees) {
+        (PdbqtExportMode::Standard, _) | (PdbqtExportMode::VinaRigidReceptor, []) => {}
+        (PdbqtExportMode::VinaLigand, [tree])
+            if tree.flexible_residue.is_none()
+                && !tree.root_atoms.is_empty()
+                && tree.torsional_degrees.is_some() => {}
+        (PdbqtExportMode::VinaLigand, _) => {
+            return Err(invalid(
+                "Vina ligand requires a single ROOT tree and TORSDOF",
+            ));
+        }
+        (PdbqtExportMode::VinaRigidReceptor, _) => {
+            return Err(invalid(
+                "Vina rigid receptor cannot contain torsion records",
+            ));
+        }
+    }
+    let frame = structure.load_frame(frames.start)?;
+    let standard = mode == PdbqtExportMode::Standard;
+    let model = if standard {
+        structure
+            .provenance()
+            .model_numbers()
+            .get(frames.start)
+            .copied()
+            .flatten()
+    } else {
+        None
+    };
+    if let Some(number) = model {
+        writeln!(writer, "MODEL     {number}")?;
+    }
+    if standard && let Some(cell) = frame.unit_cell() {
+        write_cell(writer, cell)?;
+    }
+    write_pose(writer, structure, &frame, frames.start, atoms, mode)?;
+    if standard {
+        write_connections(writer, structure, trees)?;
+    }
+    if model.is_some() {
+        writeln!(writer, "ENDMDL")?;
+    }
+    if mode != PdbqtExportMode::VinaLigand {
+        writeln!(writer, "END")?;
+    }
+    Ok(())
+}
+
+fn write_pose(
+    writer: &mut dyn Write,
+    structure: &ImportedStructure,
+    frame: &CoordinateFrame,
+    frame_index: usize,
+    atoms: &[ExportAtom<'_>],
+    mode: PdbqtExportMode,
+) -> Result<()> {
     let indices = atoms
         .iter()
         .enumerate()
@@ -41,22 +99,9 @@ pub(super) fn write(
     if indices.len() != atoms.len() {
         return Err(invalid("PDBQT atom serials must be unique"));
     }
-    let frame = structure.load_frame(frames.start)?;
     let record = structure
         .record()
         .ok_or_else(|| invalid("missing PDBQT annotations"))?;
-    let model = structure
-        .provenance()
-        .model_numbers()
-        .get(frames.start)
-        .copied()
-        .flatten();
-    if let Some(number) = model {
-        writeln!(writer, "MODEL     {number}")?;
-    }
-    if let Some(cell) = frame.unit_cell() {
-        write_cell(writer, cell)?;
-    }
     let mut written = HashSet::new();
     let mut next_atom = 0;
     let mut write_atom = |writer: &mut dyn Write, serial: i32| -> Result<()> {
@@ -80,8 +125,8 @@ pub(super) fn write(
         write_coordinate(
             writer,
             structure,
-            &frame,
-            frames.start,
+            frame,
+            frame_index,
             row,
             serial,
             annotation,
@@ -97,6 +142,11 @@ pub(super) fn write(
         })
         .copied()
         .collect();
+    if mode == PdbqtExportMode::VinaLigand && grouped.len() != atoms.len() {
+        return Err(invalid(
+            "Vina ligand atoms must all belong to its torsion tree",
+        ));
+    }
     for row in atoms {
         let serial = row.atom.source_ids().serial.unwrap_or_default();
         if !grouped.contains(&serial) {
@@ -106,11 +156,6 @@ pub(super) fn write(
     for tree in trees {
         write_tree(writer, tree, &mut write_atom)?;
     }
-    write_connections(writer, structure, trees)?;
-    if model.is_some() {
-        writeln!(writer, "ENDMDL")?;
-    }
-    writeln!(writer, "END")?;
     Ok(())
 }
 

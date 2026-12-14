@@ -40,6 +40,25 @@ pub enum ExportFrames {
     All,
 }
 
+/// Record layout for exporting an already prepared PDBQT structure.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PdbqtExportMode {
+    /// General PDBQT output, including available model, cell and bond records.
+    #[default]
+    Standard,
+    /// Uncompressed single-ligand input for `AutoDock` Vina 1.2.7.
+    VinaLigand,
+    /// Uncompressed rigid-receptor input for `AutoDock` Vina 1.2.7.
+    VinaRigidReceptor,
+}
+
+/// Options for writing a single structure frame.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct StructureExportOptions {
+    /// A Vina mode requires an uncompressed `.pdbqt` destination.
+    pub pdbqt_mode: PdbqtExportMode,
+}
+
 /// A structure export failed before replacing its destination.
 #[derive(Debug)]
 pub enum StructureExportError {
@@ -96,6 +115,33 @@ pub fn export_structure_file(
     path: impl AsRef<Path>,
 ) -> Result<usize> {
     export_structure_frames(structure, ExportFrames::One(frame_index), selection, path)
+}
+
+/// Writes one frame using the requested export options and returns its atom count.
+///
+/// Vina modes require all atoms of an imported PDBQT pose with Vina-supported
+/// source atom types. Both omit `MODEL`, `ENDMDL`, `CRYST1` and `CONECT`.
+/// A ligand must have a single complete torsion tree with `TORSDOF` and is
+/// written without `END`. A rigid receptor must have no torsion trees.
+///
+/// # Errors
+///
+/// Returns the same errors as [`export_structure_file`], and rejects a Vina mode
+/// with an incompatible destination or torsion layout. Failure preserves the destination.
+pub fn export_structure_file_with_options(
+    structure: &ImportedStructure,
+    frame_index: usize,
+    selection: Option<&[bool]>,
+    path: impl AsRef<Path>,
+    options: StructureExportOptions,
+) -> Result<usize> {
+    export_frames(
+        structure,
+        ExportFrames::One(frame_index),
+        selection,
+        path.as_ref(),
+        options.pdbqt_mode,
+    )
 }
 
 /// Writes caller-built topology and matching coordinate frames to PDB, mmCIF,
@@ -180,8 +226,28 @@ pub fn export_structure_frames(
     selection: Option<&[bool]>,
     path: impl AsRef<Path>,
 ) -> Result<usize> {
-    let path = path.as_ref();
+    export_frames(
+        structure,
+        frames,
+        selection,
+        path.as_ref(),
+        PdbqtExportMode::Standard,
+    )
+}
+
+fn export_frames(
+    structure: &ImportedStructure,
+    frames: ExportFrames,
+    selection: Option<&[bool]>,
+    path: &Path,
+    pdbqt_mode: PdbqtExportMode,
+) -> Result<usize> {
     let (format, gzip) = output_format(path)?;
+    if pdbqt_mode != PdbqtExportMode::Standard && (gzip || !matches!(format, Format::Pdbqt)) {
+        return Err(invalid(
+            "Vina export requires an uncompressed .pdbqt destination",
+        ));
+    }
     let available = structure.frame_count();
     let frame_indices = match frames {
         ExportFrames::One(index) if index < available => index..index + 1,
@@ -203,7 +269,7 @@ pub fn export_structure_frames(
         Format::Mmcif => mmcif::write(writer, structure, &frame_indices, &atoms, &serials),
         Format::Mol2 => mol2::write(writer, structure, &frame_indices, &atoms, &serials),
         Format::Xyz => xyz::write(writer, structure, frame_indices, &atoms),
-        Format::Pdbqt => pdbqt::write(writer, structure, frame_indices, &atoms),
+        Format::Pdbqt => pdbqt::write(writer, structure, frame_indices, &atoms, pdbqt_mode),
         Format::Pqr => pqr::write(writer, structure, frame_indices, &atoms),
         Format::Mol | Format::Sdf => mdl::write(
             writer,

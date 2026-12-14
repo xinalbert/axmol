@@ -188,6 +188,24 @@ fn prepare() -> Result<(), PreparationError> {
 
 单配体入口会拒绝含多条记录的 SDF 或 MOL2。遇到化合价错误，返回 RDKit 的原子索引和报错。可以按索引核对源结构的键级、形式电荷和显式氢。 [RDKit 化合价规则](https://www.rdkit.org/docs/RDKit_Book.html#valence-calculation-and-allowed-valences)
 
+### 将已有 PDBQT 导出给 AutoDock Vina
+
+通过 `import_file` 读入已准备好的 PDBQT，从 `structures()` 选择一个 pose，再传入零基帧号。刚性受体使用 `PdbqtExportMode::VinaRigidReceptor`。
+
+```rust
+use axmol_io::{PdbqtExportMode, StructureExportOptions, export_structure_file_with_options};
+
+let atoms = export_structure_file_with_options(
+    pose,
+    0,
+    None,
+    "ligand.pdbqt",
+    StructureExportOptions { pdbqt_mode: PdbqtExportMode::VinaLigand },
+)?;
+```
+
+两种模式都要求写出完整 pose 到未压缩的 `.pdbqt`。写出保留原子的源序号、顺序、坐标（Å）、部分电荷（e）和 AutoDock 类型，省略 `MODEL`、`ENDMDL`、`CRYST1` 和 `CONECT`。配体保留一棵完整扭转树及 `TORSDOF`，并省略末尾的 `END`；刚性受体保留 `END`。适用范围为已准备好的单配体和刚性受体。 [Vina 1.2.7 解析器](https://github.com/forlilab/AutoDock-Vina/blob/v1.2.7/src/lib/parse_pdbqt.cpp)
+
 ### 用 SMILES 模板修复配体
 
 `axmol_io::repair_ligand_sdf("bad.sdf", "CCO", "repaired.sdf")?` 通过 Chematic 校验乙醇模板，匹配重原子连接，并转移键级和形式电荷。SDF 和模板需描述同一个连通分子，逐原子显式氢数量和同位素应与模板一致。存在多个匹配时，各匹配必须给出相同的修改结果。 [修复接口](axmol-io/src/ligand/repair.rs) · [Chematic SMARTS](https://docs.rs/crate/chematic-smarts/1.2.13)

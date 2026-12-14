@@ -1,8 +1,9 @@
-use std::io::Write;
+use std::{fs, io::Write};
 
 use axmol_core::{BondOrder, BondSource};
 use axmol_io::{
-    FileImportError, ImportFormat, PartialChargeSource, detect_text_format, import_file,
+    FileImportError, ImportFormat, PartialChargeSource, PdbqtExportMode, StructureExportOptions,
+    detect_text_format, export_structure_file, export_structure_file_with_options, import_file,
     import_pdbqt_text, import_pqr_text,
 };
 
@@ -76,6 +77,99 @@ fn pdbqt_poses_keep_atom_types_charges_and_direct_branch_membership() {
         assert_eq!(serials, [axis[0].min(axis[1]), axis[0].max(axis[1])]);
     }
     assert!(!first.has_explicit_bond_table());
+}
+
+#[test]
+fn vina_export_writes_the_selected_pose_with_its_source_atom_fields() {
+    const CELL: &str = "CRYST1   20.000   21.000   22.000  90.00  90.00  90.00 P 1           1";
+    // The fixed columns Vina reads for serials, coordinates, charges and atom types.
+    fn atom_fields(text: &str) -> impl Iterator<Item = (&str, &str, &str)> {
+        text.lines()
+            .filter(|line| line.starts_with("HETATM"))
+            .map(|line| (&line[6..11], &line[30..54], &line[68..]))
+    }
+    let (ligand, second_pose) = PDBQT.split_once("ENDMDL\n").unwrap();
+    let receptor = second_pose
+        .lines()
+        .filter(|line| line.starts_with("HETATM"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let input = import_pdbqt_text(&format!(
+        "{CELL}\n{ligand}CONECT12345   11\nENDMDL\nMODEL        4\n{receptor}\nCONECT   44   31\nENDMDL\n"
+    ))
+    .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("pose.pdbqt");
+    for (pose_index, mode, source_rows) in [
+        (0, PdbqtExportMode::VinaLigand, ligand),
+        (1, PdbqtExportMode::VinaRigidReceptor, receptor.as_str()),
+    ] {
+        let source = &input.structures()[pose_index];
+        export_structure_file(source, 0, None, &path).unwrap();
+        let standard = fs::read_to_string(&path).unwrap();
+        for tag in ["MODEL", "CRYST1", "CONECT", "ENDMDL"] {
+            assert!(standard.lines().any(|line| line.starts_with(tag)), "{tag}");
+        }
+        assert!(standard.ends_with("ENDMDL\nEND\n"));
+
+        let options = StructureExportOptions { pdbqt_mode: mode };
+        assert_eq!(
+            export_structure_file_with_options(source, 0, None, &path, options).unwrap(),
+            4
+        );
+        let text = fs::read_to_string(&path).unwrap();
+        let allowed_lines = standard.lines().filter(|line| {
+            !["MODEL", "ENDMDL", "CRYST1", "CONECT"]
+                .iter()
+                .any(|&tag| line.starts_with(tag))
+                && (*line != "END" || mode == PdbqtExportMode::VinaRigidReceptor)
+        });
+        assert!(text.lines().eq(allowed_lines));
+        assert!(atom_fields(&text).eq(atom_fields(source_rows)));
+
+        let reread = import_file(&path).unwrap();
+        let [pose] = reread.structures() else {
+            panic!("expected one exported pose");
+        };
+        assert_eq!(pose.provenance().model_numbers(), [None]);
+        assert_eq!(pose.pdbqt_torsion_trees(), source.pdbqt_torsion_trees());
+    }
+}
+
+#[test]
+fn vina_export_rejects_incompatible_roles_and_paths_without_replacing_files() {
+    let input = import_pdbqt_text(PDBQT).unwrap();
+    let (ligand, _) = PDBQT.split_once("TORSDOF 2").unwrap();
+    let missing_torsdof = import_pdbqt_text(&format!("{ligand}ENDMDL\n")).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    for (source, mode, name, expected) in [
+        (
+            &input.structures()[0],
+            PdbqtExportMode::VinaRigidReceptor,
+            "rigid.pdbqt",
+            "cannot contain torsion records",
+        ),
+        (
+            &missing_torsdof.structures()[0],
+            PdbqtExportMode::VinaLigand,
+            "ligand.pdbqt",
+            "requires a single ROOT tree and TORSDOF",
+        ),
+        (
+            &input.structures()[0],
+            PdbqtExportMode::VinaLigand,
+            "ligand.pdbqt.gz",
+            "requires an uncompressed .pdbqt destination",
+        ),
+    ] {
+        let path = directory.path().join(name);
+        fs::write(&path, "previous output").unwrap();
+        let options = StructureExportOptions { pdbqt_mode: mode };
+        let error =
+            export_structure_file_with_options(source, 0, None, &path, options).unwrap_err();
+        assert!(error.to_string().contains(expected), "{error}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "previous output");
+    }
 }
 
 #[test]

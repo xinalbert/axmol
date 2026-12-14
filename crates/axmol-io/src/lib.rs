@@ -38,7 +38,8 @@ pub use diagnostic::{
 };
 pub use dx::{DX_POINT_LIMIT, DxGrid, import_dx_file, import_dx_text};
 pub use export::{
-    ExportFrames, StructureExportError, export_sdf_records, export_structure_file,
+    ExportFrames, PdbqtExportMode, StructureExportError, StructureExportOptions,
+    export_sdf_records, export_structure_file, export_structure_file_with_options,
     export_structure_frames, export_topology_frames,
 };
 pub use fasta::{
