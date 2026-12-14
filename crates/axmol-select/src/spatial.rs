@@ -1,6 +1,6 @@
 //! Cartesian neighbor and contact queries on an immutable coordinate frame.
 
-use std::{collections::BTreeMap, error::Error, fmt};
+use std::{collections::BTreeMap, error::Error, fmt, ops::ControlFlow};
 
 use axmol_core::{Atom, AtomKey, CoordinateFrame, PositionAngstrom, ResidueKey, Topology};
 
@@ -78,6 +78,42 @@ struct Point {
     position: PositionAngstrom,
 }
 
+/// A k-d tree for Cartesian scene positions expressed in Å.
+pub struct CartesianPositionIndex {
+    positions: Vec<PositionAngstrom>,
+}
+
+impl CartesianPositionIndex {
+    /// Builds an index of the finite positions.
+    pub fn new(mut positions: Vec<PositionAngstrom>) -> Self {
+        positions.retain(|position| position.iter().all(|value| value.is_finite()));
+        build_tree(&mut positions, 0, &|position| *position);
+        Self { positions }
+    }
+
+    /// Returns whether a finite position matches the inclusive squared cutoff in Å².
+    pub fn has_neighbor(&self, center: PositionAngstrom, cutoff_squared: f64) -> bool {
+        if !center.iter().all(|value| value.is_finite()) {
+            return false;
+        }
+        visit_tree(
+            &self.positions,
+            0,
+            center,
+            &|position| *position,
+            &|delta| delta * delta <= cutoff_squared,
+            &mut |_, [dx, dy, dz]| {
+                if dx * dx + dy * dy + dz * dz <= cutoff_squared {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
+                }
+            },
+        )
+        .is_break()
+    }
+}
+
 /// A reusable k-d tree for the present atoms of one topology and frame.
 ///
 /// Distances are Cartesian in Å. The index uses the supplied frame's coordinates
@@ -109,7 +145,7 @@ impl<'a> NeighborSearch<'a> {
                 position,
             })
             .collect();
-        build_tree(&mut points, 0);
+        build_tree(&mut points, 0, &|point| point.position);
         Ok(Self {
             topology,
             frame,
@@ -132,18 +168,12 @@ impl<'a> NeighborSearch<'a> {
             return Err(SpatialQueryError::InvalidCenter);
         }
         let mut neighbors = Vec::new();
-        query_tree(
-            &self.points,
-            0,
-            center,
-            radius_angstrom,
-            &mut |point, distance| {
-                neighbors.push(AtomNeighbor {
-                    atom: self.topology.atoms()[point.slot].key(),
-                    distance_angstrom: distance,
-                });
-            },
-        );
+        query_tree(&self.points, center, radius_angstrom, |point, distance| {
+            neighbors.push(AtomNeighbor {
+                atom: self.topology.atoms()[point.slot].key(),
+                distance_angstrom: distance,
+            });
+        });
         neighbors.sort_unstable_by_key(|hit| hit.atom);
         Ok(neighbors)
     }
@@ -229,7 +259,7 @@ impl<'a> NeighborSearch<'a> {
             let Some(center) = self.frame.position_by_key(self.topology, atom.key()) else {
                 continue;
             };
-            query_tree(&self.points, 0, center, radius, &mut |point, distance| {
+            query_tree(&self.points, center, radius, |point, distance| {
                 let candidate = point.slot;
                 if slot == candidate
                     || !second.contains_slot(candidate)
@@ -263,39 +293,64 @@ fn validate_radius(radius: f64) -> Result<(), SpatialQueryError> {
     }
 }
 
-fn build_tree(points: &mut [Point], axis: usize) {
+fn build_tree<T>(points: &mut [T], axis: usize, position: &impl Fn(&T) -> PositionAngstrom) {
     if points.len() > 1 {
         let (left, _, right) = points.select_nth_unstable_by(points.len() / 2, |a, b| {
-            a.position[axis].total_cmp(&b.position[axis])
+            position(a)[axis].total_cmp(&position(b)[axis])
         });
         let axis = (axis + 1) % 3;
-        build_tree(left, axis);
-        build_tree(right, axis);
+        build_tree(left, axis, position);
+        build_tree(right, axis, position);
     }
 }
 
 fn query_tree(
     points: &[Point],
-    axis: usize,
     center: PositionAngstrom,
     radius: f64,
-    visit: &mut impl FnMut(&Point, f64),
+    mut visit: impl FnMut(&Point, f64),
 ) {
+    let _ = visit_tree(
+        points,
+        0,
+        center,
+        &|point| point.position,
+        &|delta| delta.abs() <= radius,
+        &mut |point, [dx, dy, dz]| {
+            let distance = dx.hypot(dy).hypot(dz);
+            if distance <= radius {
+                visit(point, distance);
+            }
+            ControlFlow::Continue(())
+        },
+    );
+}
+
+fn visit_tree<T>(
+    points: &[T],
+    axis: usize,
+    center: PositionAngstrom,
+    position: &impl Fn(&T) -> PositionAngstrom,
+    crosses_split: &impl Fn(f64) -> bool,
+    visit: &mut impl FnMut(&T, PositionAngstrom) -> ControlFlow<()>,
+) -> ControlFlow<()> {
     let (left, middle) = points.split_at(points.len() / 2);
     let Some((point, right)) = middle.split_first() else {
-        return;
+        return ControlFlow::Continue(());
     };
-    let [dx, dy, dz] = std::array::from_fn(|i| center[i] - point.position[i]);
-    let distance = dx.hypot(dy).hypot(dz);
-    if distance <= radius {
-        visit(point, distance);
-    }
-    let delta = center[axis] - point.position[axis];
+    let position_at_split = position(point);
+    let delta = std::array::from_fn(|i| center[i] - position_at_split[i]);
+    visit(point, delta)?;
+    let (near, far) = if delta[axis] <= 0.0 {
+        (left, right)
+    } else {
+        (right, left)
+    };
+    let visit_far = crosses_split(delta[axis]);
     let axis = (axis + 1) % 3;
-    if delta <= radius {
-        query_tree(left, axis, center, radius, visit);
+    visit_tree(near, axis, center, position, crosses_split, visit)?;
+    if visit_far {
+        visit_tree(far, axis, center, position, crosses_split, visit)?;
     }
-    if delta >= -radius {
-        query_tree(right, axis, center, radius, visit);
-    }
+    ControlFlow::Continue(())
 }

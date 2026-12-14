@@ -10,7 +10,8 @@ use std::{
 use axmol_core::{AtomKey, CoordinateFrame, PositionAngstrom, Topology, UnitCell};
 
 use crate::select::{
-    self, AtomSet, AtomSetError, SelectionExpr, StaticSelectionError, evaluate_selection,
+    self, AtomSet, AtomSetError, CartesianPositionIndex, SelectionExpr, StaticSelectionError,
+    evaluate_selection,
 };
 
 /// Stable runtime identity for a document object.
@@ -1038,9 +1039,20 @@ impl Document {
         cutoff: f64,
         mode: DistanceMode,
     ) -> Result<SceneAtomSet, DocumentError> {
+        // Small selections cost less to scan than to build and traverse a tree.
+        const MIN_INDEXED_ATOMS: usize = 16;
+
         self.ensure_selection_revision(subject)?;
         self.ensure_selection_revision(target)?;
         let targets = self.positions(target)?;
+        let cutoff_squared = cutoff * cutoff;
+        let target_index = (mode == DistanceMode::Cartesian
+            && cutoff_squared.is_finite()
+            && targets.len() >= MIN_INDEXED_ATOMS
+            && subject.len() >= MIN_INDEXED_ATOMS)
+            .then(|| {
+                CartesianPositionIndex::new(targets.iter().map(|point| point.position).collect())
+            });
         let mut entries = Vec::new();
         for entry in &subject.entries {
             let instance = self.instance(entry.instance)?;
@@ -1048,6 +1060,12 @@ impl Document {
             let cell = object.frame().unit_cell();
             let mut keys = Vec::new();
             for point in self.positions_for_entry(entry)? {
+                if let Some(index) = &target_index {
+                    if index.has_neighbor(point.position, cutoff_squared) {
+                        keys.push(point.atom);
+                    }
+                    continue;
+                }
                 let mut nearby = false;
                 for target_point in &targets {
                     if Self::distance_at_most(
@@ -1457,6 +1475,98 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn indexed_spatial_selection_matches_pairwise_across_instances_and_frames() {
+        let (topology, frame) = structure(vec![Some([0.0; 3]), Some([3.0, 4.0, 0.0]), None], false);
+        let mode = DistanceMode::Cartesian;
+        let mut document = Document::new();
+        let molecule = document
+            .add_object("molecule", topology.clone(), frame)
+            .unwrap();
+        for copy in 1..18 {
+            document
+                .add_instance(
+                    molecule,
+                    InstanceTransform::translation([20.0 * f64::from(copy), 0.0, 0.0]).unwrap(),
+                )
+                .unwrap();
+        }
+        let probe_frame = |position| {
+            Arc::new(
+                CoordinateFrame::from_optional_positions(
+                    &topology,
+                    vec![None, Some(position), None],
+                    FrameProperties::empty(),
+                )
+                .unwrap(),
+            )
+        };
+        let probe = document
+            .add_object("probe", topology.clone(), probe_frame([20.0, 0.0, 0.0]))
+            .unwrap();
+
+        let check = |document: &Document| {
+            let all = document.all_atoms();
+            let source = document
+                .evaluate(&parse_selection("name CA").unwrap(), mode)
+                .unwrap();
+            let targets = document.positions(&source).unwrap();
+            assert_eq!(targets.len(), 18);
+            let candidates = document.positions(&all).unwrap();
+            let source_members = source.atom_refs(document).unwrap();
+            for cutoff in [0.0, 5.0_f64.next_down(), 5.0, 5.0_f64.next_up()] {
+                let expected: Vec<_> = candidates
+                    .iter()
+                    .filter(|point| {
+                        targets.iter().any(|target| {
+                            let delta = subtract(point.position, target.position);
+                            dot(delta, delta) <= cutoff * cutoff
+                        })
+                    })
+                    .map(|point| SceneAtomRef {
+                        object: document.instance(point.instance).unwrap().object,
+                        instance: point.instance,
+                        atom: point.atom,
+                    })
+                    .collect();
+                let query = parse_selection(&format!("all within {cutoff} of name CA")).unwrap();
+                let actual = document.evaluate(&query, mode).unwrap();
+                assert_eq!(actual.atom_refs(document).unwrap(), expected);
+
+                let query = parse_selection(&format!("name CA around {cutoff}")).unwrap();
+                let actual = document.evaluate(&query, mode).unwrap();
+                let expected: Vec<_> = expected
+                    .into_iter()
+                    .filter(|atom| !source_members.contains(atom))
+                    .collect();
+                assert_eq!(actual.atom_refs(document).unwrap(), expected);
+            }
+            document
+                .evaluate(&parse_selection("name CA around 0").unwrap(), mode)
+                .unwrap()
+                .atom_refs(document)
+                .unwrap()
+        };
+        let initial = check(&document);
+        assert_eq!(initial.len(), 1);
+        assert_eq!(initial[0].object(), probe);
+        document
+            .set_object_frame(probe, probe_frame([20.0, 0.0, 10.0]))
+            .unwrap();
+        assert_eq!(check(&document), []);
+
+        let moved_targets = CoordinateFrame::from_optional_positions(
+            &topology,
+            vec![Some([0.0, 0.0, 10.0]), Some([3.0, 4.0, 10.0]), None],
+            FrameProperties::empty(),
+        )
+        .unwrap();
+        document
+            .set_object_frame(molecule, Arc::new(moved_targets))
+            .unwrap();
+        assert_eq!(check(&document), initial);
+    }
+
+    #[test]
     fn bare_ca_falls_back_to_atom_name_and_yields_to_a_named_selection() {
         let (topology, frame) = structure(
             vec![
@@ -1637,5 +1747,69 @@ pub(crate) mod tests {
             document.evaluate(&parse_selection("a").unwrap(), DistanceMode::Cartesian),
             Err(DocumentError::NamedSelectionCycle { .. })
         ));
+    }
+
+    #[test]
+    #[ignore = "measures Cartesian scene selection in a release build"]
+    fn scene_spatial_selection_benchmark() {
+        use std::{hint::black_box, time::Instant};
+
+        let imported = axmol_io::import_text(
+            axmol_io::ImportFormat::Pdb,
+            include_str!("../assets/1tii.pdb"),
+        )
+        .unwrap();
+        let structure = &imported.structures()[0];
+        let mut document = Document::new();
+        let object = document
+            .add_object(
+                "1TII",
+                structure.shared_topology(),
+                Arc::new(structure.frames()[0].clone()),
+            )
+            .unwrap();
+        for instance in 1..16 {
+            document
+                .add_instance(
+                    object,
+                    InstanceTransform::translation([
+                        f64::from(instance % 4) * 200.0,
+                        f64::from(instance / 4) * 200.0,
+                        0.0,
+                    ])
+                    .unwrap(),
+                )
+                .unwrap();
+        }
+
+        for (label, query, expected) in [
+            ("many targets", "all within 4 of name CA", 82_144),
+            (
+                "one target",
+                "all within 4 of (instance 1 and chain A and resi 1 and name CA)",
+                10,
+            ),
+        ] {
+            let expression = parse_selection(query).unwrap();
+            let run = || {
+                document
+                    .evaluate(black_box(&expression), DistanceMode::Cartesian)
+                    .unwrap()
+            };
+            let selection = run();
+            assert_eq!(selection.len(), expected);
+            let mut samples = [0.0; 7];
+            for sample in &mut samples {
+                let start = Instant::now();
+                black_box(run());
+                *sample = start.elapsed().as_secs_f64() * 1000.0;
+            }
+            samples.sort_unstable_by(f64::total_cmp);
+            eprintln!(
+                "{label}: {} hits, median {:.3} ms",
+                selection.len(),
+                samples[3]
+            );
+        }
     }
 }

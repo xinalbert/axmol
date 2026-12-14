@@ -12,6 +12,8 @@ use axmol_core::{AtomKey, Element, ResidueKey, Topology, TopologyId, TopologyRev
 
 mod spatial;
 
+#[doc(hidden)]
+pub use spatial::CartesianPositionIndex;
 pub use spatial::{AtomContact, AtomNeighbor, NeighborSearch, ResidueContact, SpatialQueryError};
 
 /// A topology-bound collection of selected compact atom slots.
