@@ -1053,6 +1053,7 @@ fn cartoon_dashes_draw_and_pick_separately() {
         unreachable!()
     };
     let owners = [first.key(), second.key()];
+    backbone.cartoon_rings.clear();
     backbone.rings = (0..=8u16)
         .map(|step| Ring {
             center: [0.5 * f32::from(step) - 2.0, 0.0, 0.0],
