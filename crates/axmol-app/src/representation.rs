@@ -228,11 +228,12 @@ impl Backbone {
             ));
         }
         let first_span = self.spans.len();
+        let first_ring = self.rings.len();
         for i in 0..edges {
             for step in 0..samples {
                 let owner = run[i + usize::from(step >= samples / 2)];
                 self.spans.push(Span {
-                    first_ring: self.rings.len() + i * usize::from(samples) + usize::from(step),
+                    first_ring: first_ring + i * usize::from(samples) + usize::from(step),
                     owner: owner.0.key(),
                     trace_only: owner.1.n.is_none(),
                     nucleic: false,
@@ -241,12 +242,32 @@ impl Backbone {
             }
         }
         let baseline = CartoonStyle {
+            flat_sheets: false,
+            rectangular_sheets: false,
             sampling: style.sampling,
             ..CartoonStyle::default()
         };
         let spans = &mut self.spans[first_span..];
         sample_run(&mut self.rings, spans, run, mol, shapes, putty, baseline);
-        if style != baseline {
+        let mut cartoon = style;
+        if (cartoon.flat_sheets || cartoon.rectangular_sheets)
+            && !run.iter().any(|(residue, _)| {
+                shapes[index(residue.key())]
+                    .is_some_and(|annotation| annotation.kind == SecondaryStructureKind::Strand)
+            })
+        {
+            cartoon.flat_sheets = false;
+            cartoon.rectangular_sheets = false;
+        }
+        if cartoon == baseline {
+            if !self.cartoon_rings.is_empty() {
+                self.cartoon_rings
+                    .extend_from_slice(&self.rings[first_ring..]);
+            }
+        } else {
+            // Use the same ring offsets in both arrays, including earlier runs.
+            self.cartoon_rings
+                .extend_from_slice(&self.rings[self.cartoon_rings.len()..first_ring]);
             sample_run(
                 &mut self.cartoon_rings,
                 spans,
@@ -254,7 +275,7 @@ impl Backbone {
                 mol,
                 shapes,
                 putty,
-                style,
+                cartoon,
             );
         }
         Ok(())

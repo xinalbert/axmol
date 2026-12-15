@@ -493,18 +493,11 @@ fn cartoon_style_changes_protein_profiles_without_moving_ribbon_and_putty() {
     let style = CartoonStyle {
         oval_length: 1.2,
         oval_width: 0.4,
-        helix_profile: HelixProfile::Oval,
         rect_length: 1.0,
         rect_width: 0.2,
         loop_radius: 0.12,
-        round_helices: true,
-        flat_sheets: true,
-        rectangular_sheets: true,
         fancy_sheets: false,
-        arrowheads: crate::scene::CartoonArrows::default(),
-        putty: PuttyStyle::default(),
-        sampling: BackboneSampling::default(),
-        helix_cylinder: HelixCylinder::default(),
+        ..CartoonStyle::default()
     };
     let custom =
         Backbone::build_styled_frame(structure, 0, &structure.frames()[0], &molecule, None, style)

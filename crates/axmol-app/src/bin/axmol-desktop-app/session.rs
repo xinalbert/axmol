@@ -169,14 +169,14 @@ impl Version {
         let mut schema_minor = OBJECT_TREE_MINOR;
         let styled = sources
             .iter()
-            .any(|source| !source.state.view.style.representation_styles.is_default());
+            .any(|source| source.state.view.style.representation_styles.is_some());
         let has_bond_appearance = sources
             .iter()
-            .any(|source| !source.state.view.style.bond_appearance.is_default());
+            .any(|source| !source.state.view.style.base.bond_appearance.is_default());
         let has_cartoon = |enabled: fn(CartoonStyle) -> bool| {
             sources
                 .iter()
-                .any(|source| enabled(source.state.view.style.representation_styles.cartoon))
+                .any(|source| enabled(source.state.view.style.cartoon()))
         };
         for (enabled, feature, minor) in [
             (tree.has_label_content(), LABEL_CONTENT, LABEL_CONTENT_MINOR),
@@ -286,7 +286,7 @@ impl Version {
             (
                 sources
                     .iter()
-                    .any(|source| !source.state.view.style.water_dot_style.is_default()),
+                    .any(|source| !source.state.view.style.base.water_dot_style.is_default()),
                 WATER_DOT_STYLE,
                 WATER_DOT_STYLE_MINOR,
             ),
@@ -318,6 +318,7 @@ impl Version {
         reason = "the version and required feature table keeps the source format rules together"
     )]
     fn for_view(view: &View, structures: &[ImportedStructure], has_external: bool) -> Self {
+        let cartoon = view.style.cartoon();
         let has_coordinate_store = has_external
             && structures.iter().any(|structure| {
                 structure.coordinate_store().is_some()
@@ -327,7 +328,7 @@ impl Version {
             });
         let features = [
             (
-                !view.style.water_dot_style.is_default(),
+                !view.style.base.water_dot_style.is_default(),
                 WATER_DOT_STYLE_MINOR,
                 WATER_DOT_STYLE,
             ),
@@ -362,58 +363,38 @@ impl Version {
                 PROPERTY_COLORS,
             ),
             (
-                !view.style.representation_styles.is_default(),
+                view.style.representation_styles.is_some(),
                 REPRESENTATION_STYLES_MINOR,
                 REPRESENTATION_STYLES,
             ),
             (
-                !view.style.bond_appearance.is_default(),
+                !view.style.base.bond_appearance.is_default(),
                 BOND_APPEARANCE_MINOR,
                 BOND_APPEARANCE,
             ),
             (
-                !view
-                    .style
-                    .representation_styles
-                    .cartoon
-                    .helix_cylinder
-                    .is_default(),
+                !cartoon.helix_cylinder.is_default(),
                 HELIX_CYLINDER_MINOR,
                 HELIX_CYLINDER,
             ),
             (
-                !view
-                    .style
-                    .representation_styles
-                    .cartoon
-                    .helix_profile
-                    .is_default(),
+                !cartoon.helix_profile.is_default(),
                 HELIX_PROFILE_MINOR,
                 HELIX_PROFILE,
             ),
             (
-                !view
-                    .style
-                    .representation_styles
-                    .cartoon
-                    .arrowheads
-                    .is_default(),
+                !cartoon.arrowheads.is_default(),
                 CARTOON_ARROWS_MINOR,
                 CARTOON_ARROWS,
             ),
             (
-                !view.style.representation_styles.cartoon.putty.is_default(),
+                !cartoon.putty.is_default(),
                 PUTTY_MAPPING_MINOR,
                 PUTTY_MAPPING,
             ),
             (has_coordinate_store, 26, COORDINATE_STORE),
             (
-                !view
-                    .style
-                    .representation_styles
-                    .cartoon
-                    .sampling
-                    .is_default(),
+                !cartoon.sampling.is_default(),
                 BACKBONE_SAMPLING_MINOR,
                 BACKBONE_SAMPLING,
             ),
@@ -493,7 +474,7 @@ impl Version {
                 BOND_INFERENCE_EDITS,
             ),
             (
-                view.style.bond_display != BondDisplay::default(),
+                view.style.base.bond_display != BondDisplay::default(),
                 BOND_DISPLAY_MINOR,
                 BOND_DISPLAY,
             ),
@@ -572,24 +553,24 @@ impl Version {
     fn validate_style_features(
         &self,
         features: &HashSet<&str>,
-        style: &Style,
+        style: &SessionStyle,
     ) -> Result<(), String> {
-        let cartoon = style.representation_styles.cartoon;
+        let cartoon = style.cartoon();
         for (feature, minor, is_default) in [
             (
                 WATER_DOT_STYLE,
                 WATER_DOT_STYLE_MINOR,
-                style.water_dot_style.is_default(),
+                style.base.water_dot_style.is_default(),
             ),
             (
                 REPRESENTATION_STYLES,
                 REPRESENTATION_STYLES_MINOR,
-                style.representation_styles.is_default(),
+                style.representation_styles.is_none(),
             ),
             (
                 BOND_APPEARANCE,
                 BOND_APPEARANCE_MINOR,
-                style.bond_appearance.is_default(),
+                style.base.bond_appearance.is_default(),
             ),
             (
                 HELIX_CYLINDER,
@@ -906,8 +887,7 @@ struct SourceView<'a> {
 #[derive(Serialize, Deserialize)]
 struct View {
     camera: CameraRow,
-    #[serde(with = "StyleRow")]
-    style: Style,
+    style: SessionStyle,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     property_colors: BTreeMap<String, PropertyColorRow>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -1114,6 +1094,37 @@ struct AtomViewRow {
 }
 
 #[derive(Serialize, Deserialize)]
+struct SessionStyle {
+    #[serde(flatten, with = "StyleRow")]
+    base: Style,
+    // Older files can explicitly store values that match today's defaults.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    representation_styles: Option<RepresentationStyles>,
+}
+
+impl SessionStyle {
+    fn capture(style: &Style) -> Self {
+        let representation_styles = style.representation_styles;
+        Self {
+            base: style.clone(),
+            representation_styles: (!representation_styles.is_default())
+                .then_some(representation_styles),
+        }
+    }
+
+    fn cartoon(&self) -> CartoonStyle {
+        self.representation_styles.unwrap_or_default().cartoon
+    }
+
+    fn restore(self) -> Style {
+        Style {
+            representation_styles: self.representation_styles.unwrap_or_default(),
+            ..self.base
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
 #[serde(remote = "Style")]
 #[allow(
     clippy::struct_excessive_bools,
@@ -1146,7 +1157,7 @@ struct StyleRow {
     bond_display: BondDisplay,
     #[serde(default, skip_serializing_if = "BondAppearance::is_default")]
     bond_appearance: BondAppearance,
-    #[serde(default, skip_serializing_if = "RepresentationStyles::is_default")]
+    #[serde(skip)]
     representation_styles: RepresentationStyles,
     stick_radius: f32,
     sphere_scale: f32,
@@ -1459,7 +1470,7 @@ impl View {
     }
 
     fn has_water_dots(&self) -> bool {
-        self.style.water_dots || self.representations.contains_key(WATER_DOTS)
+        self.style.base.water_dots || self.representations.contains_key(WATER_DOTS)
     }
 
     fn has_surface_color_overrides(&self) -> bool {
@@ -1533,7 +1544,7 @@ impl View {
             .collect();
         Ok(Self {
             camera,
-            style: source.style.clone(),
+            style: SessionStyle::capture(source.style),
             atoms,
             representations,
             stick_colors: source
@@ -1651,7 +1662,8 @@ impl View {
         cancel: &Cancellation,
     ) -> Result<RestoredView, String> {
         self.camera.validate()?;
-        validate_style(&self.style)?;
+        let style = self.style.restore();
+        validate_style(&style)?;
         check_selection_budget(ids.len(), self.named_selections.len())?;
         let slots: HashMap<_, _> = ids
             .iter()
@@ -1749,7 +1761,7 @@ impl View {
         }
         Ok(RestoredView {
             camera: self.camera.restore(),
-            style: self.style,
+            style,
             selections,
             measure: Measure { a: a?, b: b? },
             named_measurements,
@@ -2120,8 +2132,8 @@ fn capture_source(
         external_xtc,
         active_record: ids[record].record().to_owned(),
         active_frame: ids[record].frame_id(frame).into_owned(),
-        bond_display: (view.style.bond_display != BondDisplay::default())
-            .then_some(view.style.bond_display),
+        bond_display: (view.style.base.bond_display != BondDisplay::default())
+            .then_some(view.style.base.bond_display),
         view,
     })
 }

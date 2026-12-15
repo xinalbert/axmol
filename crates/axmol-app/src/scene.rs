@@ -1124,7 +1124,9 @@ pub struct CartoonStyle {
     pub rect_width: f32,
     pub loop_radius: f32,
     pub round_helices: bool,
+    #[cfg_attr(feature = "desktop", serde(default))]
     pub flat_sheets: bool,
+    #[cfg_attr(feature = "desktop", serde(default))]
     pub rectangular_sheets: bool,
     pub fancy_sheets: bool,
     #[cfg_attr(
@@ -1155,8 +1157,8 @@ impl Default for CartoonStyle {
             rect_width: 0.15,
             loop_radius: 0.24,
             round_helices: false,
-            flat_sheets: false,
-            rectangular_sheets: false,
+            flat_sheets: true,
+            rectangular_sheets: true,
             fancy_sheets: true,
             arrowheads: CartoonArrows::default(),
             putty: PuttyStyle::default(),

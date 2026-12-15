@@ -2389,13 +2389,21 @@ fn representation_styles_round_trip_and_keep_legacy_defaults() {
     let scene = dir.path().join("scene.axmol");
     let mut viewer = app();
     viewer.load_text(MODELS, ImportFormat::Pdb, "models.pdb");
+    assert!(viewer.style.representation_styles.cartoon.flat_sheets);
+    assert!(
+        viewer
+            .style
+            .representation_styles
+            .cartoon
+            .rectangular_sheets
+    );
     viewer.save_session(&legacy, false).unwrap();
     assert!(payload(&legacy)["view"]["style"]["representation_styles"].is_null());
 
     for command in [
         "set cartoon_oval_length, 1.25",
-        "set cartoon_flat_sheets",
-        "set cartoon_rectangular_sheets, on",
+        "set cartoon_flat_sheets, off",
+        "set cartoon_rectangular_sheets, off",
         "set stick_ball, on",
         "set stick_ball_ratio, 2.5",
         "set stick_color, red",
@@ -2407,8 +2415,8 @@ fn representation_styles_round_trip_and_keep_legacy_defaults() {
     }
     let settings = viewer.style.representation_styles;
     assert_eq!(settings.cartoon.oval_length.to_bits(), 1.25_f32.to_bits());
-    assert!(settings.cartoon.flat_sheets);
-    assert!(settings.cartoon.rectangular_sheets);
+    assert!(!settings.cartoon.flat_sheets);
+    assert!(!settings.cartoon.rectangular_sheets);
     assert!(settings.stick_ball);
     assert_eq!(settings.stick_ball_ratio.to_bits(), 2.5_f32.to_bits());
     assert_eq!(
@@ -2466,6 +2474,46 @@ fn representation_styles_round_trip_and_keep_legacy_defaults() {
             .unwrap_err()
             .contains("invalid session representation styles")
     );
+}
+
+#[test]
+fn session_accepts_sheets_explicitly_enabled_with_an_older_default() {
+    let dir = tempfile::tempdir().unwrap();
+    for multiple in [false, true] {
+        let path = dir.path().join("sheets.axmol");
+        let mut viewer = app();
+        viewer.load_text(MODELS, ImportFormat::Pdb, "models.pdb");
+        if multiple {
+            let import = axmol_io::import_text(ImportFormat::Pdb, MODELS).unwrap();
+            viewer.append_result(import, "second.pdb".into()).unwrap();
+        }
+        viewer.run_command("set cartoon_flat_sheets, off");
+        viewer.save_session(&path, false).unwrap();
+        let mut saved = payload(&path);
+        let source = if multiple {
+            saved["sources"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|source| source["state"]["schema_minor"] == REPRESENTATION_STYLES_MINOR)
+                .unwrap()
+                .get_mut("state")
+                .unwrap()
+        } else {
+            &mut saved
+        };
+        source["view"]["style"]["representation_styles"]["cartoon"]["flat_sheets"] = json!(true);
+        container::write(&path, &saved).unwrap();
+        viewer.open_session(&path).unwrap();
+        assert!(viewer.style.representation_styles.cartoon.flat_sheets);
+        assert!(
+            viewer
+                .style
+                .representation_styles
+                .cartoon
+                .rectangular_sheets
+        );
+    }
 }
 
 #[test]
