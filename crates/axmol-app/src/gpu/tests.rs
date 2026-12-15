@@ -1191,7 +1191,7 @@ fn dumbbell_end_cap_keeps_the_waist_clear() {
     clippy::cast_sign_loss,
     reason = "projected test points are inside the target"
 )]
-fn hollow_helix_rim_and_inner_wall_are_pickable_through_an_open_end() {
+fn hollow_helix_end_caps_cover_both_ends_and_are_pickable() {
     use crate::{representation::Ring, scene::ProjectionMode};
 
     let (adapter, device, queue) = device();
@@ -1212,49 +1212,54 @@ fn hollow_helix_rim_and_inner_wall_are_pickable_through_an_open_end() {
         ..Ring::default()
     };
     for (fine_profile, opacity) in [(false, 1.0), (true, 1.0), (true, 0.5)] {
-        renderer
-            .upload_sweeps(
-                &device,
-                &queue,
-                &[Sweep {
-                    rings: [ring(-2.0), ring(2.0)],
-                    colors: [[0.8, 0.3, 0.2]; 2],
-                    opacity,
-                    id: 7,
-                    caps: 3,
-                    fine_profile,
-                    hollow: true,
-                }],
-            )
-            .unwrap();
-        for (angle, expected) in [(0.0, None), (0.45, Some(6))] {
+        let sweeps = [(-2.0, 0.0, 7, 1), (0.0, 2.0, 8, 2)].map(|(a, b, id, caps)| Sweep {
+            rings: [ring(a), ring(b)],
+            colors: [[0.8, 0.3, 0.2]; 2],
+            opacity,
+            id,
+            caps,
+            fine_profile,
+            hollow: true,
+        });
+        renderer.upload_sweeps(&device, &queue, &sweeps).unwrap();
+        for (angle, z, expected_slot) in [
+            (0.0, 2.0, 7),
+            (std::f32::consts::PI, -2.0, 6),
+            (0.45, 2.0, 7),
+        ] {
             camera.set_angles(angle, 0.0);
             renderer
                 .prepare_frame(&queue, &targets, &camera, [0.0; 3], &style, None)
                 .unwrap();
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-            renderer.encode(&device, &mut encoder, &mut targets, &style, None);
+            renderer.encode_transparent(&device, &mut encoder, &mut targets);
             queue.submit([encoder.finish()]);
-            let pick_at = |x, y, z| {
+            let image = pixels(&device, &queue, targets.color(), targets.size);
+            let sample_at = |x, y| {
                 let point = camera.project([x, y, z], [0.0; 3], 256.0, 256.0).unwrap();
                 assert!(
                     [point.x, point.y]
                         .into_iter()
                         .all(|n| (0.0..256.0).contains(&n))
                 );
-                let pick = targets.request_pick(&device, &queue, [point.x as u32, point.y as u32]);
+                let [px, py] = [point.x as u32, point.y as u32];
+                let alpha = image[(4 * (py * 256 + px) + 3) as usize];
+                let pick = targets.request_pick(&device, &queue, [px, py]);
                 wait(&device);
-                pick.try_get().unwrap().unwrap()
+                (alpha, pick.try_get().unwrap().unwrap())
             };
-            // Along the axis, the center is clear. At an angle the same ray hits the inner wall.
-            assert_eq!(pick_at(0.0, 0.0, 2.0), expected);
-            assert_eq!(
-                pick_at(0.0, 1.35, 2.0),
-                Some(6),
-                "radial detail {fine_profile}, opacity {opacity}, angle {angle}"
-            );
-            assert_eq!(pick_at(0.0, 1.7, 2.0), None);
+            for (x, y) in [(0.0, 0.0), (0.13, 0.2), (0.0, 1.35)] {
+                let (alpha, slot) = sample_at(x, y);
+                assert_eq!(
+                    slot,
+                    Some(expected_slot),
+                    "point ({x}, {y}), radial detail {fine_profile}, opacity {opacity}, angle {angle}"
+                );
+                assert!(alpha >= 126, "cap alpha {alpha}");
+                assert_eq!(alpha == 255, opacity >= 1.0, "cap alpha {alpha}");
+            }
+            assert_eq!(sample_at(0.0, 1.7), (0, None));
         }
     }
 }

@@ -369,17 +369,26 @@ fn sweep_cap_index(triangle_vertex: u32) -> u32 {
 }
 
 fn hollow_sweep(sweep: Sweep, vertex: u32) -> TriangleFragment {
-    let fine = vertex >= 480u;
+    let fine = vertex >= 432u;
     let sides = select(8u, 16u, fine);
-    let local = vertex - select(288u, 480u, fine);
-    let part = local / (6u * sides);
-    let side = (local / 6u) % sides;
-    let corner = local % 6u;
-    let across = corner == 1u || corner >= 4u;
-    let next = corner == 2u || corner == 3u || corner == 5u;
-    let rim = part >= 2u;
-    let end = select(across, part == 3u, rim);
-    let inner = select(part == 1u, across, rim);
+    let local = vertex - select(288u, 432u, fine);
+    let wall_size = sides * 6u;
+    let cap_size = sides * 3u;
+    let cap_start = 2u * wall_size;
+    let cap = local >= cap_start;
+    let inner_wall = local >= wall_size && !cap;
+    var side = (local / 6u) % sides;
+    var corner = local % 6u;
+    var end = corner == 1u || corner >= 4u;
+    var next = corner == 2u || corner == 3u || corner == 5u;
+    if cap {
+        let cap_vertex = (local - cap_start) % cap_size;
+        end = local >= cap_start + cap_size;
+        side = cap_vertex / 3u;
+        corner = cap_vertex % 3u;
+        // Each triangle starts at the center. Reverse the start cap's winding.
+        next = corner == select(1u, 2u, end);
+    }
     let c = select(sweep.center_a, sweep.center_b, end);
     let r = select(sweep.right_a, sweep.right_b, end).xyz;
     let u = select(sweep.up_a, sweep.up_b, end).xyz;
@@ -389,15 +398,16 @@ fn hollow_sweep(sweep: Sweep, vertex: u32) -> TriangleFragment {
         uv = detailed_profile(index, 0.0, 0.0, true);
     }
     let radial = r * uv.x + u * uv.y;
-    let radius = c.w * select(1.0, 0.80, inner);
+    let radius = c.w * select(1.0, 0.80, inner_wall);
+    let position = c.xyz + select(radial * radius, vec3f(0.0), cap && corner == 0u);
     let normal = select(
-        radial * select(1.0, -1.0, inner),
+        radial * select(1.0, -1.0, inner_wall),
         cross(r, u) * select(-1.0, 1.0, end),
-        rim,
+        cap,
     );
     let color = select(sweep.color_a, sweep.color_b, end);
-    var fragment = triangle_vertex(c.xyz + radial * radius, normal, color.rgb, sweep.ids.x);
-    if rim && (sweep.ids.y & select(1u, 2u, end)) == 0u {
+    var fragment = triangle_vertex(position, normal, color.rgb, sweep.ids.x);
+    if cap && (sweep.ids.y & select(1u, 2u, end)) == 0u {
         fragment.position = vec4f(2.0, 2.0, 0.0, 1.0);
     }
     fragment.opacity = color.a;

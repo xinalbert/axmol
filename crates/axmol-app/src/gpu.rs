@@ -2512,12 +2512,13 @@ impl SweepInstance {
     ];
 
     fn vertices(hollow: bool, detailed: bool) -> Range<u32> {
-        // Hollow sections have two side walls and up to two annular rims.
+        // Hollow sections have two side walls and two optional cap fans.
+        // Keep the starts in sync with vs_sweep and hollow_sweep in viewport.wgsl.
         match (hollow, detailed) {
             (false, false) => 0..96,
             (false, true) => 96..288,
-            (true, false) => 288..480,
-            (true, true) => 480..864,
+            (true, false) => 288..432,
+            (true, true) => 432..720,
         }
     }
 
