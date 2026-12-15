@@ -27,7 +27,7 @@ const FRACTIONAL: [&str; 3] = [
 const MAX_SITE_IMAGES: usize = 2_000_000;
 const MAX_BOND_IMAGE_CHECKS: usize = 20_000_000;
 
-pub(super) fn site_loop(document: &CifDocument) -> Option<&CifLoop> {
+pub(super) fn site_loop<'a, 'text>(document: &'a CifDocument<'text>) -> Option<&'a CifLoop<'text>> {
     document.loops.iter().find(|table| {
         FRACTIONAL.iter().any(|tag| has_column(table, tag))
             && (has_column(table, LABEL)
@@ -37,7 +37,7 @@ pub(super) fn site_loop(document: &CifDocument) -> Option<&CifLoop> {
 }
 
 struct Site<'a> {
-    token: &'a CifToken,
+    token: &'a CifToken<'a>,
     fractional: [f64; 3],
     element: Element,
     occupancy: Option<f32>,
@@ -50,18 +50,19 @@ struct Image {
 }
 
 pub(super) fn normalize(
-    document: &CifDocument,
-    table: &CifLoop,
+    document: &CifDocument<'_>,
+    table: &CifLoop<'_>,
     name: &str,
     line: usize,
     diagnostics: &mut Vec<ImportDiagnostic>,
 ) -> Result<ImportedStructure> {
     let cell = read_cell(document, line)?;
     let symmetry = Symmetry::read(document, line, diagnostics)?;
-    if table.rows.is_empty() {
+    let row_count = table.rows().len();
+    if row_count == 0 {
         return Err(invalid(line, "no fractional atom sites"));
     }
-    if table.rows.len().saturating_mul(symmetry.operations.len()) > MAX_SITE_IMAGES {
+    if row_count.saturating_mul(symmetry.operations.len()) > MAX_SITE_IMAGES {
         return Err(invalid(
             line,
             "too many candidate symmetry images in one crystal cell",
@@ -69,16 +70,16 @@ pub(super) fn normalize(
     }
     let mut crystal = Crystal::new(cell, line)?;
     let mut sites = HashMap::new();
-    for row in &table.rows {
+    for row in table.rows() {
         let site = parse_site(table, row, diagnostics)?;
-        if sites.contains_key(site.token.value.as_str()) {
+        if sites.contains_key(site.token.value.as_ref()) {
             return Err(invalid(
                 site.token.line,
                 format!("duplicate site label {:?}", site.token.value),
             ));
         }
         let images = crystal.add_images(&site, &symmetry)?;
-        sites.insert(site.token.value.as_str(), (site, images));
+        sites.insert(site.token.value.as_ref(), (site, images));
     }
     crystal.add_bonds(document, &sites, &symmetry, diagnostics)?;
     crystal.finish(name)
@@ -133,8 +134,8 @@ impl Crystal {
             {
                 continue;
             }
-            let mut spec = AtomSpec::new(site.token.value.clone(), site.element, self.residue);
-            spec.source_ids.file_atom_id = Some(site.token.value.clone());
+            let mut spec = AtomSpec::new(site.token.value.as_ref(), site.element, self.residue);
+            spec.source_ids.file_atom_id = Some(site.token.value.as_ref().to_owned());
             let key = self
                 .builder
                 .add_atom(spec)
@@ -185,7 +186,7 @@ impl Crystal {
 
     fn add_bonds(
         &mut self,
-        document: &CifDocument,
+        document: &CifDocument<'_>,
         sites: &HashMap<&str, (Site<'_>, Vec<Image>)>,
         symmetry: &Symmetry,
         diagnostics: &mut Vec<ImportDiagnostic>,
@@ -197,7 +198,7 @@ impl Crystal {
             .iter()
             .filter(|table| has_column(table, "_geom_bond_atom_site_label_1"))
         {
-            for row in &table.rows {
+            for row in table.rows() {
                 let line = row[0].line;
                 let endpoints = bond_endpoints(table, row, sites, symmetry);
                 let Some([(a, a_images), (b, b_images)]) = endpoints else {
@@ -260,8 +261,8 @@ impl Crystal {
 type BondEndpoint<'a> = ([f64; 3], &'a [Image]);
 
 fn bond_endpoints<'a>(
-    table: &CifLoop,
-    row: &[CifToken],
+    table: &CifLoop<'_>,
+    row: &[CifToken<'_>],
     sites: &'a HashMap<&str, (Site<'_>, Vec<Image>)>,
     symmetry: &Symmetry,
 ) -> Option<[BondEndpoint<'a>; 2]> {
@@ -307,8 +308,8 @@ fn bond_image_pair(
 }
 
 fn parse_site<'a>(
-    table: &CifLoop,
-    row: &'a [CifToken],
+    table: &CifLoop<'_>,
+    row: &'a [CifToken<'a>],
     diagnostics: &mut Vec<ImportDiagnostic>,
 ) -> Result<Site<'a>> {
     let token = column(table, row, LABEL)
@@ -365,9 +366,9 @@ fn parse_site<'a>(
 }
 
 fn element(
-    table: &CifLoop,
-    row: &[CifToken],
-    label: &CifToken,
+    table: &CifLoop<'_>,
+    row: &[CifToken<'_>],
+    label: &CifToken<'_>,
     diagnostics: &mut Vec<ImportDiagnostic>,
 ) -> Element {
     let source = value(column(table, row, "_atom_site_type_symbol"));
@@ -399,7 +400,7 @@ fn element(
     })
 }
 
-fn read_cell(document: &CifDocument, line: usize) -> Result<UnitCell> {
+fn read_cell(document: &CifDocument<'_>, line: usize) -> Result<UnitCell> {
     let read = |tag| {
         let token = item(document, tag);
         number(value(token)).ok_or_else(|| {
@@ -458,21 +459,25 @@ fn invalid(line: usize, message: impl std::fmt::Display) -> MmcifImportError {
     }
 }
 
-fn value(token: Option<&CifToken>) -> Option<&str> {
+fn value<'a>(token: Option<&'a CifToken<'_>>) -> Option<&'a str> {
     token
         .filter(|token| !token.is_missing())
-        .map(|token| token.value.as_str())
+        .map(|token| token.value.as_ref())
 }
 
-fn item<'a>(document: &'a CifDocument, tag: &str) -> Option<&'a CifToken> {
+fn item<'a, 'text>(document: &'a CifDocument<'text>, tag: &str) -> Option<&'a CifToken<'text>> {
     document.item(tag).or_else(|| document.item(&dotted(tag)))
 }
 
-fn has_column(table: &CifLoop, tag: &str) -> bool {
+fn has_column(table: &CifLoop<'_>, tag: &str) -> bool {
     table.has_column(tag) || table.has_column(&dotted(tag))
 }
 
-fn column<'a>(table: &CifLoop, row: &'a [CifToken], tag: &str) -> Option<&'a CifToken> {
+fn column<'a, 'text>(
+    table: &CifLoop<'_>,
+    row: &'a [CifToken<'text>],
+    tag: &str,
+) -> Option<&'a CifToken<'text>> {
     let index = table
         .columns
         .get(tag)

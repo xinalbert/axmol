@@ -19,7 +19,7 @@ pub(super) struct Symmetry {
 
 impl Symmetry {
     pub(super) fn read(
-        document: &CifDocument,
+        document: &CifDocument<'_>,
         line: usize,
         diagnostics: &mut Vec<ImportDiagnostic>,
     ) -> Result<Self> {
@@ -31,8 +31,7 @@ impl Symmetry {
             {
                 return Self::explicit(
                     table
-                        .rows
-                        .iter()
+                        .rows()
                         .map(|row| (column(table, row, op_tag), column(table, row, id_tag))),
                     line,
                 );
@@ -65,7 +64,7 @@ impl Symmetry {
     }
 
     fn explicit<'a>(
-        rows: impl Iterator<Item = (Option<&'a CifToken>, Option<&'a CifToken>)>,
+        rows: impl Iterator<Item = (Option<&'a CifToken<'a>>, Option<&'a CifToken<'a>>)>,
         line: usize,
     ) -> Result<Self> {
         let mut ids = HashSet::new();
@@ -108,14 +107,14 @@ impl Symmetry {
         })
     }
 
-    pub(super) fn resolve(&self, token: Option<&CifToken>) -> Option<Op> {
+    pub(super) fn resolve(&self, token: Option<&CifToken<'_>>) -> Option<Op> {
         let Some(token) = token else {
             return Some(Op::IDENTITY);
         };
         if !token.quoted && token.value == "." {
             return Some(Op::IDENTITY);
         }
-        let text = token.value.as_str();
+        let text = token.value.as_ref();
         let (id, shift) = text
             .split_once('_')
             .or_else(|| text.split_once(' '))

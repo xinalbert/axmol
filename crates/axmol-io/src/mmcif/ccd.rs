@@ -19,7 +19,7 @@ pub(super) struct LocalCcd<'a> {
 impl LocalCcd<'_> {
     pub(super) fn supplement(
         &self,
-        models: &[CifModel],
+        models: &[CifModel<'_>],
         bonds: &mut Vec<CifComponentBond>,
         diagnostics: &mut Vec<ImportDiagnostic>,
     ) {
@@ -36,7 +36,7 @@ impl LocalCcd<'_> {
         }
         let mut components = BTreeMap::new();
         for row in models.iter().flat_map(|model| &model.rows) {
-            let id = row.identity.residue.label_name.as_str();
+            let id = row.identity.residue.label_name;
             if !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
                 components.entry(id).or_insert(row.line);
             }
@@ -70,9 +70,10 @@ impl LocalCcd<'_> {
             Err(error) => return Err(error.to_string()),
         };
         let text = std::str::from_utf8(&bytes).map_err(|error| error.to_string())?;
-        let tokens =
-            tokenize(text.trim_start_matches('\u{feff}')).map_err(|error| error.to_string())?;
-        let document = CifDocument::parse(&tokens).map_err(|error| error.to_string())?;
+        let tokens = tokenize(text.trim_start_matches('\u{feff}'), self.cancelled)
+            .map_err(|error| error.to_string())?;
+        let document =
+            CifDocument::parse(&tokens, self.cancelled).map_err(|error| error.to_string())?;
         if document
             .item("_chem_comp.id")
             .is_none_or(|token| token.value != id)

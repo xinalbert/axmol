@@ -3,6 +3,7 @@
 mod encoding;
 
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     error::Error,
     fmt,
@@ -200,9 +201,10 @@ pub(crate) fn import_cancellable(
                 });
             }
             let data = decode_category(&name, category, first_row, &mut remaining, cancelled)?;
-            first_row += data.rows.len();
+            first_row += data.rows().len();
             if name == "_cell" {
-                if let Some(row) = data.rows.into_iter().next() {
+                let row = data.values.into_owned();
+                if !row.is_empty() {
                     let mut tags = vec![String::new(); row.len()];
                     for (tag, index) in data.columns {
                         tags[index] = tag;
@@ -213,12 +215,13 @@ pub(crate) fn import_cancellable(
                 document.loops.push(data);
             }
         }
-        check_cancelled(cancelled)?;
-        let imported =
-            normalize_cif(&document, &ccd).map_err(|source| BinaryCifImportError::Normalize {
+        let imported = normalize_cif(&document, &ccd).map_err(|source| match source {
+            MmcifImportError::Cancelled => BinaryCifImportError::Cancelled,
+            source => BinaryCifImportError::Normalize {
                 block: block.header.into(),
                 source,
-            })?;
+            },
+        })?;
         result.structures.extend(imported.structures);
         result.diagnostics.extend(imported.diagnostics);
     }
@@ -235,7 +238,7 @@ fn decode_category(
     first_row: usize,
     remaining: &mut usize,
     cancelled: &impl Fn() -> bool,
-) -> Result<CifLoop, BinaryCifImportError> {
+) -> Result<CifLoop<'static>, BinaryCifImportError> {
     let nrows = category.row_count;
     let ncolumns = category.columns.len();
     if ncolumns == 0 {
@@ -244,11 +247,12 @@ fn decode_category(
             reason: "expected at least one column".into(),
         });
     }
-    let row_size = ncolumns
-        .checked_mul(size_of::<CifToken>())
-        .and_then(|size| size.checked_add(size_of::<Vec<CifToken>>()));
-    reserve(remaining, row_size.and_then(|size| nrows.checked_mul(size)))?;
-    let mut rows = Vec::new();
+    let token_count = nrows.checked_mul(ncolumns);
+    reserve(
+        remaining,
+        token_count.and_then(|count| count.checked_mul(size_of::<CifToken<'_>>())),
+    )?;
+    let mut tokens = Vec::new();
     let mut columns = HashMap::new();
     for (index, column) in category.columns.into_iter().enumerate() {
         check_cancelled(cancelled)?;
@@ -262,7 +266,11 @@ fn decode_category(
             return Err(invalid("value count does not match category row count"));
         }
         if index == 0 {
-            rows = (0..nrows).map(|_| Vec::with_capacity(ncolumns)).collect();
+            tokens.resize_with(nrows * ncolumns, || CifToken {
+                value: Cow::Borrowed(""),
+                line: 0,
+                quoted: false,
+            });
         }
         let mask = column
             .mask
@@ -272,7 +280,7 @@ fn decode_category(
             })
             .transpose()
             .map_err(invalid)?;
-        for (line, row) in rows.iter_mut().enumerate() {
+        for (line, row) in tokens.chunks_exact_mut(ncolumns).enumerate() {
             if line % 4096 == 0 {
                 check_cancelled(cancelled)?;
             }
@@ -284,17 +292,20 @@ fn decode_category(
                 }
                 _ => return Err(invalid("mask values must be in 0..=2")),
             };
-            row.push(CifToken {
-                value,
+            row[index] = CifToken {
+                value: Cow::Owned(value),
                 line: line + first_row,
                 quoted,
-            });
+            };
         }
         if columns.insert(tag.clone(), index).is_some() {
             return Err(invalid("repeated column"));
         }
     }
-    Ok(CifLoop { columns, rows })
+    Ok(CifLoop {
+        columns,
+        values: Cow::Owned(tokens),
+    })
 }
 
 fn reserve(remaining: &mut usize, size: Option<usize>) -> Result<(), BinaryCifImportError> {
@@ -342,13 +353,14 @@ mod tests {
             &|| false,
         )
         .unwrap();
-        assert_eq!(table.rows[0][0].value, "0");
-        assert!(!table.rows[0][0].is_missing());
-        assert_eq!(table.rows[1][0].value, ".");
-        assert!(table.rows[1][0].is_missing());
-        assert_eq!(table.rows[2][0].value, "?");
-        assert!(table.rows[2][0].is_missing());
-        assert_eq!(table.rows[2][0].line, 12);
+        let rows: Vec<_> = table.rows().collect();
+        assert_eq!(rows[0][0].value, "0");
+        assert!(!rows[0][0].is_missing());
+        assert_eq!(rows[1][0].value, ".");
+        assert!(rows[1][0].is_missing());
+        assert_eq!(rows[2][0].value, "?");
+        assert!(rows[2][0].is_missing());
+        assert_eq!(rows[2][0].line, 12);
     }
 
     #[test]

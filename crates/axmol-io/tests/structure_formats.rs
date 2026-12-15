@@ -14,6 +14,32 @@ const SDF: &str = include_str!("fixtures/ligands/records.sdf");
 const MOL2: &str = include_str!("fixtures/ligands/basic.mol2");
 
 #[test]
+fn cancellable_text_import_stops_before_parsing_and_during_tokenization() {
+    use axmol_io::{ImportError, import_text_cancellable};
+    use std::cell::Cell;
+
+    for (format, input) in [(ImportFormat::Pdb, PDB), (ImportFormat::Mmcif, CIF)] {
+        assert!(matches!(
+            import_text_cancellable(format, input, &|| true),
+            Err(ImportError::Cancelled)
+        ));
+    }
+    // Cancellation takes precedence over a malformed field beyond the next
+    // checkpoint, demonstrating that the adapter stopped inside its parse.
+    let pdb = format!("{}ATOM  \n", "REMARK\n".repeat(8192));
+    let cif = format!("data_fixture\n{}'unterminated", "# comment\n".repeat(16384));
+    for (format, input) in [(ImportFormat::Pdb, pdb), (ImportFormat::Mmcif, cif)] {
+        let checks = Cell::new(0);
+        let result = import_text_cancellable(format, &input, &|| {
+            checks.set(checks.get() + 1);
+            checks.get() >= 3
+        });
+        assert!(matches!(result, Err(ImportError::Cancelled)));
+        assert_eq!(checks.get(), 4);
+    }
+}
+
+#[test]
 fn mol2_bond_edits_preserve_untouched_annotations_on_export() {
     let input = import_text(ImportFormat::Mol2, MOL2).unwrap();
     let structure = &input.structures()[0];

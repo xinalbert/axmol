@@ -24,15 +24,14 @@ use crate::{
 };
 
 /// Imports PDB text from a byte reader.
+/// At most [`crate::TEXT_BYTE_LIMIT`] bytes of text are accepted.
 ///
 /// # Errors
 ///
 /// Returns [`PdbImportError`] if input cannot be read, a required PDB field is
 /// invalid, or the normalized topology/frame cannot be constructed safely.
-pub fn import_pdb_reader(mut reader: impl Read) -> Result<ImportResult, PdbImportError> {
-    let mut text = String::new();
-    reader
-        .read_to_string(&mut text)
+pub fn import_pdb_reader(reader: impl Read) -> Result<ImportResult, PdbImportError> {
+    let text = crate::file::read_text(reader, crate::TEXT_BYTE_LIMIT)
         .map_err(|source| PdbImportError::Read { source })?;
     import_pdb_text(&text)
 }
@@ -49,11 +48,21 @@ pub fn import_pdb_reader(mut reader: impl Read) -> Result<ImportResult, PdbImpor
 /// coordinates, duplicate atom identities in one model, or a core invariant
 /// failure while normalizing the parsed source.
 pub fn import_pdb_text(text: &str) -> Result<ImportResult, PdbImportError> {
+    import_cancellable(text, &|| false)
+}
+
+pub(crate) fn import_cancellable(
+    text: &str,
+    cancelled: &impl Fn() -> bool,
+) -> Result<ImportResult, PdbImportError> {
     let mut diagnostics = Vec::new();
-    let parsed = parse_document(text, &mut diagnostics)?;
+    let parsed = parse_document(text, &mut diagnostics, cancelled)?;
     let mut groups: Vec<ModelGroup> = Vec::new();
 
     for model in parsed.models {
+        if cancelled() {
+            return Err(PdbImportError::Cancelled);
+        }
         if model.rows.is_empty() {
             diagnostics.push(ImportDiagnostic::warning(
                 ImportDiagnosticCode::EmptyModel,
@@ -81,6 +90,7 @@ pub fn import_pdb_text(text: &str) -> Result<ImportResult, PdbImportError> {
             &parsed.connections,
             parsed.unit_cell,
             &mut diagnostics,
+            cancelled,
         )?);
     }
 
@@ -106,6 +116,8 @@ pub fn import_pdb_text(text: &str) -> Result<ImportResult, PdbImportError> {
 /// Failure while reading or normalizing PDB source text.
 #[derive(Debug)]
 pub enum PdbImportError {
+    /// The caller cancelled the import.
+    Cancelled,
     /// The source reader did not provide all input text.
     Read {
         /// Underlying reader failure.
@@ -160,6 +172,7 @@ pub enum PdbImportError {
 impl fmt::Display for PdbImportError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Cancelled => formatter.write_str("PDB import cancelled"),
             Self::Read { source } => write!(formatter, "could not read PDB source: {source}"),
             Self::MissingRequiredField { line, field } => {
                 write!(formatter, "PDB line {line} is missing required {field}")
@@ -208,7 +221,8 @@ impl Error for PdbImportError {
             Self::Read { source } => Some(source),
             Self::Topology { source } => Some(source),
             Self::CoordinateFrame { source, .. } => Some(source),
-            Self::MissingRequiredField { .. }
+            Self::Cancelled
+            | Self::MissingRequiredField { .. }
             | Self::InvalidRequiredNumber { .. }
             | Self::DuplicateAtomIdentity { .. }
             | Self::ModelIdentityMismatch { .. }
@@ -306,8 +320,10 @@ impl ModelGroup {
         connections: &[PdbConnection],
         unit_cell: Option<UnitCell>,
         diagnostics: &mut Vec<ImportDiagnostic>,
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<Self, PdbImportError> {
-        let (topology, identity_slots) = build_topology(model, connections, diagnostics)?;
+        let (topology, identity_slots) =
+            build_topology(model, connections, diagnostics, cancelled)?;
         let frame = build_frame(&topology, &identity_slots, model, unit_cell)?;
         let terminations = chain_terminations(&topology, &identity_slots, model);
         Ok(Self {
@@ -384,6 +400,7 @@ fn chain_terminations(
 fn parse_document(
     text: &str,
     diagnostics: &mut Vec<ImportDiagnostic>,
+    cancelled: &impl Fn() -> bool,
 ) -> Result<ParsedDocument, PdbImportError> {
     let mut models = Vec::new();
     let mut current_model = PdbModel::implicit(1);
@@ -394,6 +411,9 @@ fn parse_document(
     let mut remarks = Vec::new();
 
     for (zero_based_line, line) in text.lines().enumerate() {
+        if zero_based_line % 4096 == 0 && cancelled() {
+            return Err(PdbImportError::Cancelled);
+        }
         let line_number = zero_based_line + 1;
         match fixed_field(line, 0, 6).trim() {
             "ATOM" | "HETATM" => {
@@ -734,6 +754,7 @@ fn build_topology(
     model: &PdbModel,
     connections: &[PdbConnection],
     diagnostics: &mut Vec<ImportDiagnostic>,
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<(Topology, HashMap<PdbAtomIdentity, usize>), PdbImportError> {
     let mut builder = TopologyBuilder::new();
     let mut chain_keys = HashMap::<String, ChainKey>::new();
@@ -742,7 +763,10 @@ fn build_topology(
     let mut serial_to_atom = HashMap::<i32, AtomKey>::new();
     let mut duplicate_serials = HashSet::new();
 
-    for row in &model.rows {
+    for (index, row) in model.rows.iter().enumerate() {
+        if index.is_multiple_of(4096) && cancelled() {
+            return Err(PdbImportError::Cancelled);
+        }
         let chain = if let Some(key) = chain_keys.get(&row.identity.residue.chain) {
             *key
         } else {

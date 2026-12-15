@@ -19,6 +19,19 @@ use crate::{
 /// Budget for a structure file after decompression, including `BinaryCIF`.
 pub const TEXT_BYTE_LIMIT: usize = 128 * 1024 * 1024;
 
+pub(crate) fn read_text(reader: impl Read, limit: usize) -> io::Result<String> {
+    let mut bytes = Vec::new();
+    let mut reader = reader.take(limit as u64 + 1);
+    reader.read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("structure input exceeds {limit} bytes"),
+        ));
+    }
+    String::from_utf8(bytes).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
 /// Failure in file dispatch, decompression, or parsing.
 #[derive(Debug)]
 pub enum FileImportError {
@@ -167,7 +180,10 @@ pub fn import_file_cancellable(
         import_text_cancellable(format, text, cancelled)
     };
     check_cancelled(cancelled)?;
-    result.map_err(FileImportError::Parse)
+    result.map_err(|error| match error {
+        ImportError::Cancelled => FileImportError::Cancelled,
+        error => FileImportError::Parse(error),
+    })
 }
 
 pub(crate) fn inner_extension(path: &Path) -> Option<&str> {
@@ -306,6 +322,18 @@ pub fn detect_text_format(text: &str) -> Option<ImportFormat> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounds_reader_text_before_utf8_decoding() {
+        assert_eq!(read_text("é".as_bytes(), 2).unwrap(), "é");
+        let error = read_text(&b"12\xc3\xa9"[..], 2).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(error.to_string(), "structure input exceeds 2 bytes");
+        assert_eq!(
+            read_text(&b"\xff"[..], 1).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+    }
 
     #[test]
     fn bounds_decoded_payload() {

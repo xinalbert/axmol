@@ -154,8 +154,14 @@ impl Record {
     ) -> Result<ImportedStructure, PdbVariantImportError> {
         self.connections.extend(self.torsions.connections);
         self.connections.extend_from_slice(global_connections);
-        let group = ModelGroup::new(&self.model, &self.connections, unit_cell, diagnostics)
-            .map_err(|error| PdbVariantImportError::new(format, self.model.first_line, error))?;
+        let group = ModelGroup::new(
+            &self.model,
+            &self.connections,
+            unit_cell,
+            diagnostics,
+            &|| false,
+        )
+        .map_err(|error| PdbVariantImportError::new(format, self.model.first_line, error))?;
         let mut structure = group.into_structure(format, annotations, diagnostics);
         structure.pdbqt_torsion_trees = self.torsions.trees;
         structure.record = Some(RecordMetadata {

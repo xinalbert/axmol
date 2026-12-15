@@ -511,6 +511,8 @@ impl ImportResult {
 /// Failure from the format-dispatch entry point.
 #[derive(Debug)]
 pub enum ImportError {
+    /// The caller cancelled the import.
+    Cancelled,
     /// The requested format has no adapter in this build.
     UnsupportedFormat(ImportFormat),
     /// mmCIF parsing or normalization failed.
@@ -532,6 +534,7 @@ pub enum ImportError {
 impl fmt::Display for ImportError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Cancelled => formatter.write_str("structure import cancelled"),
             Self::UnsupportedFormat(format) => {
                 write!(formatter, "{format} import is not implemented")
             }
@@ -555,20 +558,26 @@ impl Error for ImportError {
             Self::PdbVariant(error) => Some(error),
             Self::Ligand(error) => Some(error),
             Self::Gro(error) => Some(error),
-            Self::UnsupportedFormat(_) | Self::Tpr(_) => None,
+            Self::Cancelled | Self::UnsupportedFormat(_) | Self::Tpr(_) => None,
         }
     }
 }
 
 impl From<PdbImportError> for ImportError {
     fn from(error: PdbImportError) -> Self {
-        Self::Pdb(error)
+        match error {
+            PdbImportError::Cancelled => Self::Cancelled,
+            error => Self::Pdb(error),
+        }
     }
 }
 
 impl From<MmcifImportError> for ImportError {
     fn from(error: MmcifImportError) -> Self {
-        Self::Mmcif(error)
+        match error {
+            MmcifImportError::Cancelled => Self::Cancelled,
+            error => Self::Mmcif(error),
+        }
     }
 }
 
@@ -582,7 +591,8 @@ pub fn import_text(format: ImportFormat, text: &str) -> Result<ImportResult, Imp
     import_text_cancellable(format, text, &|| false)
 }
 
-/// Imports structure text and checks for cancellation during Maestro parsing.
+/// Imports structure text with cancellation checks around dispatch and during
+/// PDB, mmCIF and Maestro parsing.
 ///
 /// # Errors
 /// Returns a format error for damaged input or a cancellation diagnostic.
@@ -591,13 +601,16 @@ pub fn import_text_cancellable(
     text: &str,
     cancelled: &impl Fn() -> bool,
 ) -> Result<ImportResult, ImportError> {
+    if cancelled() {
+        return Err(ImportError::Cancelled);
+    }
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    match format {
-        ImportFormat::Pdb => import_pdb_text(text).map_err(Into::into),
+    let result = match format {
+        ImportFormat::Pdb => pdb::import_cancellable(text, cancelled).map_err(Into::into),
         ImportFormat::Pdbqt => import_pdbqt_text(text).map_err(ImportError::PdbVariant),
         ImportFormat::Pqr => import_pqr_text(text).map_err(ImportError::PdbVariant),
         ImportFormat::Mmcif | ImportFormat::CrystalCif => {
-            import_mmcif_text(text).map_err(Into::into)
+            mmcif::import_mmcif_text_with_ccd(text, None, cancelled).map_err(Into::into)
         }
         ImportFormat::Mol | ImportFormat::Sdf => {
             ligand::mdl::import(format, text).map_err(ImportError::Ligand)
@@ -613,5 +626,9 @@ pub fn import_text_cancellable(
         | ImportFormat::AmberTopology
         | ImportFormat::CharmmTopology => Err(ImportError::UnsupportedFormat(format)),
         ImportFormat::Xyz => import_xyz_text(text).map_err(ImportError::Ligand),
+    };
+    if cancelled() {
+        return Err(ImportError::Cancelled);
     }
+    result
 }

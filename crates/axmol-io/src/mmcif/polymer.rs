@@ -10,7 +10,7 @@ use super::{CifDocument, CifToken};
 type Positions = BTreeMap<usize, BTreeSet<String>>;
 
 pub(super) fn read(
-    document: &CifDocument,
+    document: &CifDocument<'_>,
     diagnostics: &mut Vec<ImportDiagnostic>,
 ) -> Arc<[ChainSequence]> {
     let mut entities = HashMap::<_, Positions>::new();
@@ -116,16 +116,15 @@ pub(super) fn read(
         .collect()
 }
 
-pub(super) fn value(token: Option<&CifToken>) -> Option<&str> {
+pub(super) fn value<'a>(token: Option<&'a CifToken<'_>>) -> Option<&'a str> {
     token.and_then(|token| {
-        (!token.value.is_empty() && (token.quoted || !matches!(token.value.as_str(), "." | "?")))
-            .then_some(token.value.as_str())
+        (!token.value.is_empty() && !token.is_missing()).then_some(token.value.as_ref())
     })
 }
 
 fn warn(
     diagnostics: &mut Vec<ImportDiagnostic>,
-    token: Option<&CifToken>,
+    token: Option<&CifToken<'_>>,
     message: impl Into<String>,
 ) {
     diagnostics.push(ImportDiagnostic::warning(

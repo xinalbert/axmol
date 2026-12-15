@@ -9,7 +9,7 @@ use crate::{ImportDiagnostic, ImportDiagnosticCode};
 use super::{CifDocument, polymer::value};
 
 pub(super) fn read(
-    document: &CifDocument,
+    document: &CifDocument<'_>,
     diagnostics: &mut Vec<ImportDiagnostic>,
 ) -> Arc<Assemblies> {
     let declarations = document.category_rows([
@@ -55,7 +55,7 @@ pub(super) fn read(
     Arc::new(assemblies)
 }
 
-fn read_operators(document: &CifDocument) -> HashMap<&str, Option<Transform>> {
+fn read_operators<'a>(document: &'a CifDocument<'_>) -> HashMap<&'a str, Option<Transform>> {
     let mut operators = HashMap::new();
     for [id, m11, m12, m13, v1, m21, m22, m23, v2, m31, m32, m33, v3] in document.category_rows([
         "_pdbx_struct_oper_list.id",

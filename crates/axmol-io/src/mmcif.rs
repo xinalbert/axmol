@@ -7,6 +7,7 @@ mod crystal;
 mod polymer;
 
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     error::Error,
     fmt,
@@ -28,16 +29,15 @@ use crate::{
 };
 
 /// Imports mmCIF text from a byte reader.
+/// At most [`crate::TEXT_BYTE_LIMIT`] bytes of text are accepted.
 ///
 /// # Errors
 ///
 /// Returns [`MmcifImportError`] when input cannot be read, CIF syntax is
 /// malformed, required `atom_site` values are absent, or normalization would
 /// violate an `axmol-core` invariant.
-pub fn import_mmcif_reader(mut reader: impl Read) -> Result<ImportResult, MmcifImportError> {
-    let mut text = String::new();
-    reader
-        .read_to_string(&mut text)
+pub fn import_mmcif_reader(reader: impl Read) -> Result<ImportResult, MmcifImportError> {
+    let text = crate::file::read_text(reader, crate::TEXT_BYTE_LIMIT)
         .map_err(|source| MmcifImportError::Read { source })?;
     import_mmcif_text(&text)
 }
@@ -68,7 +68,7 @@ pub(crate) fn import_mmcif_text_with_ccd(
         directory,
         cancelled,
     };
-    let tokens = tokenize(text.trim_start_matches('\u{feff}'))?;
+    let tokens = tokenize(text.trim_start_matches('\u{feff}'), cancelled)?;
     let mut diagnostics = Vec::new();
     let mut structures = Vec::new();
     let boundaries = tokens
@@ -107,14 +107,14 @@ pub(crate) fn import_mmcif_text_with_ccd(
 }
 
 fn import_text_block(
-    tokens: &[CifToken],
+    tokens: &[CifToken<'_>],
     name: &str,
     line: usize,
     ccd: &ccd::LocalCcd<'_>,
     structures: &mut Vec<ImportedStructure>,
     diagnostics: &mut Vec<ImportDiagnostic>,
 ) -> Result<(), MmcifImportError> {
-    let document = CifDocument::parse(tokens)?;
+    let document = CifDocument::parse(tokens, ccd.cancelled)?;
     if let Some(sites) = crystal::site_loop(&document) {
         structures.push(crystal::normalize(
             &document,
@@ -132,18 +132,20 @@ fn import_text_block(
 }
 
 fn normalize_cif(
-    document: &CifDocument,
+    document: &CifDocument<'_>,
     ccd: &ccd::LocalCcd<'_>,
 ) -> Result<ImportResult, MmcifImportError> {
+    check_cancelled(ccd.cancelled)?;
     let mut diagnostics = Vec::new();
     let unit_cell = parse_unit_cell(document, &mut diagnostics);
-    let models = parse_models(document, &mut diagnostics)?;
+    let models = parse_models(document, &mut diagnostics, ccd.cancelled)?;
     let connections = parse_connections(document, &mut diagnostics);
     let mut component_bonds = parse_component_bonds(document, &mut diagnostics);
     ccd.supplement(&models, &mut component_bonds, &mut diagnostics);
-    let mut groups: Vec<ModelGroup> = Vec::new();
+    let mut groups = Vec::<ModelGroup<'_>>::new();
 
     for model in models {
+        check_cancelled(ccd.cancelled)?;
         ensure_unique_atom_identities(&model)?;
         if let Some(group) = groups.iter_mut().find(|group| group.accepts(&model)) {
             group.push_frame(&model, unit_cell)?;
@@ -162,6 +164,7 @@ fn normalize_cif(
             &component_bonds,
             unit_cell,
             &mut diagnostics,
+            ccd.cancelled,
         )?);
     }
 
@@ -189,6 +192,13 @@ fn normalize_cif(
 /// Failure while reading or normalizing mmCIF text.
 #[derive(Debug)]
 pub enum MmcifImportError {
+    /// The caller cancelled the import.
+    Cancelled,
+    /// Unexpected whitespace outside a quoted or multiline field.
+    InvalidWhitespace {
+        /// One-based source line.
+        line: usize,
+    },
     /// A coreCIF field cannot define a supported crystal structure.
     Crystal {
         /// One-based source line.
@@ -293,6 +303,13 @@ pub enum MmcifImportError {
 impl fmt::Display for MmcifImportError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Cancelled => formatter.write_str("mmCIF import cancelled"),
+            Self::InvalidWhitespace { line } => {
+                write!(
+                    formatter,
+                    "mmCIF line {line} contains unsupported whitespace"
+                )
+            }
             Self::Read { source } => write!(formatter, "could not read mmCIF source: {source}"),
             Self::UnterminatedQuotedValue { line } => {
                 write!(
@@ -386,7 +403,9 @@ impl Error for MmcifImportError {
             Self::Read { source } => Some(source),
             Self::Topology { source } => Some(source),
             Self::CoordinateFrame { source, .. } => Some(source),
-            Self::UnterminatedQuotedValue { .. }
+            Self::Cancelled
+            | Self::InvalidWhitespace { .. }
+            | Self::UnterminatedQuotedValue { .. }
             | Self::UnterminatedTextField { .. }
             | Self::MissingItemValue { .. }
             | Self::EmptyLoop { .. }
@@ -405,13 +424,13 @@ impl Error for MmcifImportError {
 }
 
 #[derive(Debug, Clone)]
-struct CifToken {
-    value: String,
+struct CifToken<'text> {
+    value: Cow<'text, str>,
     line: usize,
     quoted: bool,
 }
 
-impl CifToken {
+impl CifToken<'_> {
     fn is_data(&self) -> bool {
         !self.quoted
             && self
@@ -421,7 +440,11 @@ impl CifToken {
     }
 
     fn is_missing(&self) -> bool {
-        !self.quoted && matches!(self.value.as_str(), "." | "?")
+        !self.quoted && matches!(self.value.as_ref(), "." | "?")
+    }
+
+    fn present_value(&self) -> Option<&str> {
+        (!self.is_missing()).then_some(self.value.as_ref())
     }
 
     fn is_control(&self) -> bool {
@@ -442,37 +465,39 @@ impl CifToken {
 }
 
 #[derive(Debug)]
-struct CifLoop {
+struct CifLoop<'text> {
     columns: HashMap<String, usize>,
-    rows: Vec<Vec<CifToken>>,
+    values: Cow<'text, [CifToken<'text>]>,
 }
 
-impl CifLoop {
-    fn has_column(&self, tag: &str) -> bool {
-        self.columns.contains_key(&tag.to_ascii_lowercase())
+impl<'text> CifLoop<'text> {
+    fn rows(&self) -> std::slice::ChunksExact<'_, CifToken<'text>> {
+        self.values.chunks_exact(self.columns.len())
     }
 
-    fn token<'a>(&'a self, row: &'a [CifToken], tag: &str) -> Option<&'a CifToken> {
-        self.columns
-            .get(&tag.to_ascii_lowercase())
-            .and_then(|index| row.get(*index))
+    fn has_column(&self, tag: &str) -> bool {
+        self.columns.contains_key(tag)
+    }
+
+    // Callers use lowercase keys, matching the tags normalized on input.
+    fn token<'a, 'row>(&self, row: &'a [CifToken<'row>], tag: &str) -> Option<&'a CifToken<'row>> {
+        self.columns.get(tag).and_then(|index| row.get(*index))
     }
 }
 
 #[derive(Debug)]
-struct CifDocument {
-    items: HashMap<String, CifToken>,
-    loops: Vec<CifLoop>,
+struct CifDocument<'text> {
+    items: HashMap<String, CifToken<'text>>,
+    loops: Vec<CifLoop<'text>>,
 }
 
-impl CifDocument {
-    fn category_rows<const N: usize>(&self, tags: [&str; N]) -> Vec<[Option<&CifToken>; N]> {
+impl<'text> CifDocument<'text> {
+    fn category_rows<const N: usize>(&self, tags: [&str; N]) -> Vec<[Option<&CifToken<'text>>; N]> {
         let mut rows = Vec::new();
         for data in self.loops.iter().filter(|data| data.has_column(tags[0])) {
             let indices = tags.map(|tag| data.columns.get(tag).copied());
             rows.extend(
-                data.rows
-                    .iter()
+                data.rows()
                     .map(|row| indices.map(|index| index.and_then(|i| row.get(i)))),
             );
         }
@@ -483,12 +508,19 @@ impl CifDocument {
         rows
     }
 
-    fn parse(tokens: &[CifToken]) -> Result<Self, MmcifImportError> {
+    fn parse(
+        tokens: &'text [CifToken<'text>],
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self, MmcifImportError> {
+        check_cancelled(cancelled)?;
         let mut items = HashMap::new();
         let mut loops = Vec::new();
         let mut index = 0;
 
         while index < tokens.len() {
+            if index.is_multiple_of(4096) {
+                check_cancelled(cancelled)?;
+            }
             let token = &tokens[index];
             if !token.quoted && token.value.eq_ignore_ascii_case("loop_") {
                 let loop_line = token.line;
@@ -503,11 +535,14 @@ impl CifDocument {
                 }
 
                 let first_value_line = tokens.get(index).map_or(loop_line, |value| value.line);
-                let mut values = Vec::new();
+                let start = index;
                 while index < tokens.len() && !tokens[index].is_control() {
-                    values.push(tokens[index].clone());
+                    if index.is_multiple_of(4096) {
+                        check_cancelled(cancelled)?;
+                    }
                     index += 1;
                 }
+                let values = &tokens[start..index];
                 let remainder = values.len() % tags.len();
                 if remainder != 0 {
                     return Err(MmcifImportError::IncompleteLoopRow {
@@ -517,19 +552,18 @@ impl CifDocument {
                     });
                 }
                 let column_count = tags.len();
-                let columns = tags
+                let columns: HashMap<_, _> = tags
                     .into_iter()
                     .enumerate()
                     .map(|(column, tag)| (tag, column))
                     .collect();
-                if column_count != columns_len(&columns) {
+                if column_count != columns.len() {
                     return Err(MmcifImportError::DuplicateLoopTag { line: loop_line });
                 }
-                let rows = values
-                    .chunks_exact(columns_len(&columns))
-                    .map(ToOwned::to_owned)
-                    .collect();
-                loops.push(CifLoop { columns, rows });
+                loops.push(CifLoop {
+                    columns,
+                    values: Cow::Borrowed(values),
+                });
                 continue;
             }
             if token.is_tag() {
@@ -552,24 +586,24 @@ impl CifDocument {
         Ok(Self { items, loops })
     }
 
-    fn item(&self, tag: &str) -> Option<&CifToken> {
+    fn item(&self, tag: &str) -> Option<&CifToken<'text>> {
         self.items.get(&tag.to_ascii_lowercase())
     }
 
-    fn atom_site_loop(&self) -> Option<&CifLoop> {
+    fn atom_site_loop(&self) -> Option<&CifLoop<'text>> {
         self.loops.iter().find(|loop_data| {
             loop_data.has_column("_atom_site.label_atom_id")
                 || loop_data.has_column("_atom_site.auth_atom_id")
         })
     }
 
-    fn struct_conn_loop(&self) -> Option<&CifLoop> {
+    fn struct_conn_loop(&self) -> Option<&CifLoop<'text>> {
         self.loops
             .iter()
             .find(|loop_data| loop_data.has_column("_struct_conn.conn_type_id"))
     }
 
-    fn chem_comp_bond_loops(&self) -> impl Iterator<Item = &CifLoop> {
+    fn chem_comp_bond_loops(&self) -> impl Iterator<Item = &CifLoop<'text>> {
         self.loops.iter().filter(|loop_data| {
             loop_data.has_column("_chem_comp_bond.comp_id")
                 || loop_data.has_column("_chem_comp_bond.atom_id_1")
@@ -577,22 +611,26 @@ impl CifDocument {
     }
 }
 
-fn columns_len(columns: &HashMap<String, usize>) -> usize {
-    columns.len()
+fn check_cancelled(cancelled: &dyn Fn() -> bool) -> Result<(), MmcifImportError> {
+    if cancelled() {
+        Err(MmcifImportError::Cancelled)
+    } else {
+        Ok(())
+    }
 }
 
-fn parse_secondary_structure<'doc>(document: &'doc CifDocument) -> Vec<Annotation> {
+fn parse_secondary_structure<'doc, 'text>(document: &'doc CifDocument<'text>) -> Vec<Annotation> {
     let mut annotations = Vec::new();
     for (category, discriminator) in [
         ("_struct_conf", "conf_type_id"),
         ("_struct_sheet_range", "id"),
     ] {
         let tag = format!("{category}.{discriminator}");
-        let mut add = |line, get: &dyn Fn(&str) -> Option<&'doc CifToken>| {
+        let mut add = |line, get: &dyn Fn(&str) -> Option<&'doc CifToken<'text>>| {
             let value = |field: &str| {
                 get(field)
                     .filter(|token| !token.is_missing())
-                    .map(|token| token.value.as_str())
+                    .map(|token| token.value.as_ref())
             };
             let kind = if category == "_struct_conf" {
                 let Some(kind) = value("conf_type_id") else {
@@ -623,7 +661,7 @@ fn parse_secondary_structure<'doc>(document: &'doc CifDocument) -> Vec<Annotatio
             });
         };
         for table in document.loops.iter().filter(|table| table.has_column(&tag)) {
-            for row in &table.rows {
+            for row in table.rows() {
                 add(row[0].line, &|field| {
                     table.token(row, &format!("{category}.{field}"))
                 });
@@ -639,14 +677,22 @@ fn parse_secondary_structure<'doc>(document: &'doc CifDocument) -> Vec<Annotatio
     annotations
 }
 
-fn tokenize(text: &str) -> Result<Vec<CifToken>, MmcifImportError> {
+fn tokenize<'text>(
+    text: &'text str,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<CifToken<'text>>, MmcifImportError> {
     let bytes = text.as_bytes();
     let mut index = 0;
     let mut line = 1;
     let mut at_line_start = true;
     let mut tokens = Vec::new();
+    let mut next_check = 0;
 
     while index < bytes.len() {
+        if index >= next_check {
+            check_cancelled(cancelled)?;
+            next_check = index.saturating_add(64 * 1024);
+        }
         match bytes[index] {
             b' ' | b'\t' | b'\r' => {
                 index += 1;
@@ -684,7 +730,7 @@ fn tokenize(text: &str) -> Result<Vec<CifToken>, MmcifImportError> {
                     return Err(MmcifImportError::UnterminatedTextField { line: token_line });
                 };
                 tokens.push(CifToken {
-                    value: String::from_utf8_lossy(&bytes[content_start..content_end]).into_owned(),
+                    value: Cow::Borrowed(&text[content_start..content_end]),
                     line: token_line,
                     quoted: true,
                 });
@@ -705,12 +751,15 @@ fn tokenize(text: &str) -> Result<Vec<CifToken>, MmcifImportError> {
                     return Err(MmcifImportError::UnterminatedQuotedValue { line: token_line });
                 }
                 tokens.push(CifToken {
-                    value: String::from_utf8_lossy(&bytes[content_start..index]).into_owned(),
+                    value: Cow::Borrowed(&text[content_start..index]),
                     line: token_line,
                     quoted: true,
                 });
                 index += 1;
                 at_line_start = false;
+            }
+            byte if byte.is_ascii_whitespace() => {
+                return Err(MmcifImportError::InvalidWhitespace { line });
             }
             _ => {
                 let token_line = line;
@@ -719,7 +768,7 @@ fn tokenize(text: &str) -> Result<Vec<CifToken>, MmcifImportError> {
                     index += 1;
                 }
                 tokens.push(CifToken {
-                    value: String::from_utf8_lossy(&bytes[content_start..index]).into_owned(),
+                    value: Cow::Borrowed(&text[content_start..index]),
                     line: token_line,
                     quoted: false,
                 });
@@ -730,47 +779,58 @@ fn tokenize(text: &str) -> Result<Vec<CifToken>, MmcifImportError> {
     Ok(tokens)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct CifChainIdentity {
-    auth_asym_id: Option<String>,
-    label_asym_id: String,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct CifChainIdentity<'a> {
+    auth_asym_id: Option<&'a str>,
+    label_asym_id: &'a str,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct CifResidueIdentity {
-    chain: CifChainIdentity,
-    auth_name: String,
-    label_name: String,
-    auth_sequence: Option<String>,
-    label_sequence: Option<String>,
-    insertion_code: Option<String>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct CifResidueIdentity<'a> {
+    chain: CifChainIdentity<'a>,
+    auth_name: &'a str,
+    label_name: &'a str,
+    auth_sequence: Option<&'a str>,
+    label_sequence: Option<&'a str>,
+    insertion_code: Option<&'a str>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct CifAtomIdentity {
-    group: String,
-    residue: CifResidueIdentity,
-    auth_name: String,
-    label_name: String,
-    alternate_location: Option<String>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct CifAtomIdentity<'a> {
+    group: &'a str,
+    residue: CifResidueIdentity<'a>,
+    auth_name: &'a str,
+    label_name: &'a str,
+    alternate_location: Option<&'a str>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct CifAtomLocator {
-    label_asym_id: String,
-    label_comp_id: String,
-    label_sequence: Option<String>,
-    label_atom_id: String,
-    alternate_location: Option<String>,
+impl<'a> CifAtomIdentity<'a> {
+    fn locator(&self) -> CifAtomLocator<'a> {
+        CifAtomLocator {
+            label_asym_id: self.residue.chain.label_asym_id,
+            label_comp_id: self.residue.label_name,
+            label_sequence: self.residue.label_sequence,
+            label_atom_id: self.label_name,
+            alternate_location: self.alternate_location,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct CifAtomLocator<'a> {
+    label_asym_id: &'a str,
+    label_comp_id: &'a str,
+    label_sequence: Option<&'a str>,
+    label_atom_id: &'a str,
+    alternate_location: Option<&'a str>,
 }
 
 #[derive(Debug)]
-struct CifAtom {
+struct CifAtom<'a> {
     line: usize,
     model_number: Option<i32>,
-    identity: CifAtomIdentity,
-    locator: CifAtomLocator,
-    source_id: Option<String>,
+    identity: CifAtomIdentity<'a>,
+    source_id: Option<&'a str>,
     serial: Option<i32>,
     element: Element,
     formal_charge: Option<i8>,
@@ -780,17 +840,17 @@ struct CifAtom {
 }
 
 #[derive(Debug)]
-struct CifModel {
+struct CifModel<'a> {
     number: Option<i32>,
     first_line: usize,
-    rows: Vec<CifAtom>,
+    rows: Vec<CifAtom<'a>>,
 }
 
 #[derive(Debug)]
-struct CifConnection {
+struct CifConnection<'a> {
     line: usize,
-    first: CifAtomLocator,
-    second: CifAtomLocator,
+    first: CifAtomLocator<'a>,
+    second: CifAtomLocator<'a>,
     kind: BondKind,
     order: BondOrder,
 }
@@ -804,23 +864,24 @@ struct CifComponentBond {
 }
 
 #[derive(Debug)]
-struct ModelGroup {
+struct ModelGroup<'a> {
     topology: Topology,
-    identity_slots: HashMap<CifAtomIdentity, usize>,
+    identity_slots: HashMap<CifAtomIdentity<'a>, usize>,
     frames: Vec<CoordinateFrame>,
     model_numbers: Vec<Option<i32>>,
 }
 
-impl ModelGroup {
+impl<'a> ModelGroup<'a> {
     fn new(
-        model: &CifModel,
-        connections: &[CifConnection],
+        model: &CifModel<'a>,
+        connections: &[CifConnection<'_>],
         component_bonds: &[CifComponentBond],
         unit_cell: Option<UnitCell>,
         diagnostics: &mut Vec<ImportDiagnostic>,
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<Self, MmcifImportError> {
         let (topology, identity_slots) =
-            build_topology(model, connections, component_bonds, diagnostics)?;
+            build_topology(model, connections, component_bonds, diagnostics, cancelled)?;
         let frame = build_frame(&topology, &identity_slots, model, unit_cell)?;
         Ok(Self {
             topology,
@@ -830,7 +891,7 @@ impl ModelGroup {
         })
     }
 
-    fn accepts(&self, model: &CifModel) -> bool {
+    fn accepts(&self, model: &CifModel<'_>) -> bool {
         crate::model_frame::matches_slots(
             &self.identity_slots,
             model.rows.iter().map(|row| &row.identity),
@@ -839,7 +900,7 @@ impl ModelGroup {
 
     fn push_frame(
         &mut self,
-        model: &CifModel,
+        model: &CifModel<'_>,
         unit_cell: Option<UnitCell>,
     ) -> Result<(), MmcifImportError> {
         let frame = build_frame(&self.topology, &self.identity_slots, model, unit_cell)?;
@@ -858,24 +919,25 @@ impl ModelGroup {
             vec![crate::CoordinateRecord::Other; self.identity_slots.len()];
         structure.cif_labels = vec![crate::CifLabels::default(); self.identity_slots.len()];
         for (identity, slot) in self.identity_slots {
-            structure.coordinate_records[slot] = match identity.group.as_str() {
+            structure.coordinate_records[slot] = match identity.group {
                 "ATOM" => crate::CoordinateRecord::Atom,
                 "HETATM" => crate::CoordinateRecord::Hetatm,
                 _ => crate::CoordinateRecord::Other,
             };
             structure.cif_labels[slot] = crate::CifLabels {
-                atom: identity.label_name,
-                residue: identity.residue.label_name,
+                atom: identity.label_name.to_owned(),
+                residue: identity.residue.label_name.to_owned(),
             };
         }
         structure
     }
 }
 
-fn parse_models(
-    document: &CifDocument,
+fn parse_models<'a>(
+    document: &'a CifDocument<'_>,
     diagnostics: &mut Vec<ImportDiagnostic>,
-) -> Result<Vec<CifModel>, MmcifImportError> {
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<CifModel<'a>>, MmcifImportError> {
     let atom_site = document
         .atom_site_loop()
         .ok_or(MmcifImportError::MissingAtomSite)?;
@@ -892,33 +954,30 @@ fn parse_models(
         ],
     )?;
 
-    let mut models = Vec::<CifModel>::new();
-    for row in &atom_site.rows {
-        let atom = parse_atom_site_row(atom_site, row, diagnostics)?;
-        if let Some(model) = models
-            .iter_mut()
-            .find(|model| model.number == atom.model_number())
-        {
-            model.rows.push(atom);
-        } else {
-            models.push(CifModel {
-                number: atom.model_number(),
-                first_line: atom.line,
-                rows: vec![atom],
-            });
+    let mut models = Vec::<CifModel<'_>>::new();
+    let mut model_indices = HashMap::new();
+    for (index, row) in atom_site.rows().enumerate() {
+        if index.is_multiple_of(4096) {
+            check_cancelled(cancelled)?;
         }
+        let atom = parse_atom_site_row(atom_site, row, diagnostics)?;
+        let number = atom.model_number;
+        let model_index = *model_indices.entry(number).or_insert_with(|| {
+            let index = models.len();
+            models.push(CifModel {
+                number,
+                first_line: atom.line,
+                rows: Vec::new(),
+            });
+            index
+        });
+        models[model_index].rows.push(atom);
     }
     Ok(models)
 }
 
-impl CifAtom {
-    fn model_number(&self) -> Option<i32> {
-        self.model_number
-    }
-}
-
 fn require_atom_site_columns(
-    atom_site: &CifLoop,
+    atom_site: &CifLoop<'_>,
     tags: impl IntoIterator<Item = &'static str>,
 ) -> Result<(), MmcifImportError> {
     for tag in tags {
@@ -929,11 +988,11 @@ fn require_atom_site_columns(
     Ok(())
 }
 
-fn parse_atom_site_row(
-    atom_site: &CifLoop,
-    row: &[CifToken],
+fn parse_atom_site_row<'a>(
+    atom_site: &CifLoop<'_>,
+    row: &'a [CifToken<'_>],
     diagnostics: &mut Vec<ImportDiagnostic>,
-) -> Result<CifAtom, MmcifImportError> {
+) -> Result<CifAtom<'a>, MmcifImportError> {
     let line = row.first().map_or(0, |token| token.line);
     let group = required_atom_text(atom_site, row, "_atom_site.group_pdb")?;
     let label_atom_id = required_atom_text(atom_site, row, "_atom_site.label_atom_id")?;
@@ -941,16 +1000,15 @@ fn parse_atom_site_row(
     let label_asym_id = required_atom_text(atom_site, row, "_atom_site.label_asym_id")?;
     let label_sequence = optional_atom_text(atom_site, row, "_atom_site.label_seq_id");
     let alternate_location = optional_atom_text(atom_site, row, "_atom_site.label_alt_id");
-    let auth_atom_id = optional_atom_text(atom_site, row, "_atom_site.auth_atom_id")
-        .unwrap_or_else(|| label_atom_id.clone());
-    let auth_comp_id = optional_atom_text(atom_site, row, "_atom_site.auth_comp_id")
-        .unwrap_or_else(|| label_comp_id.clone());
+    let auth_atom_id =
+        optional_atom_text(atom_site, row, "_atom_site.auth_atom_id").unwrap_or(label_atom_id);
+    let auth_comp_id =
+        optional_atom_text(atom_site, row, "_atom_site.auth_comp_id").unwrap_or(label_comp_id);
     let auth_asym_id = optional_atom_text(atom_site, row, "_atom_site.auth_asym_id");
     let auth_sequence = optional_atom_text(atom_site, row, "_atom_site.auth_seq_id");
     let insertion_code = optional_atom_text(atom_site, row, "_atom_site.pdbx_pdb_ins_code");
     let source_id = optional_atom_text(atom_site, row, "_atom_site.id");
     let serial = source_id
-        .as_deref()
         .and_then(|source_id| parse_optional_i32(source_id, line, "_atom_site.id", diagnostics));
     if source_id.is_none() {
         diagnostics.push(ImportDiagnostic::warning(
@@ -960,13 +1018,11 @@ fn parse_atom_site_row(
         ));
     }
     let model_number = optional_atom_text(atom_site, row, "_atom_site.pdbx_pdb_model_num")
-        .as_deref()
         .and_then(|value| {
             parse_optional_i32(value, line, "_atom_site.pdbx_PDB_model_num", diagnostics)
         });
     let element = parse_element(atom_site, row, line, diagnostics);
     let formal_charge = optional_atom_text(atom_site, row, "_atom_site.pdbx_formal_charge")
-        .as_deref()
         .and_then(|value| {
             parse_optional_i8(value, line, "_atom_site.pdbx_formal_charge", diagnostics)
         });
@@ -979,23 +1035,16 @@ fn parse_atom_site_row(
             residue: CifResidueIdentity {
                 chain: CifChainIdentity {
                     auth_asym_id,
-                    label_asym_id: label_asym_id.clone(),
+                    label_asym_id,
                 },
                 auth_name: auth_comp_id,
-                label_name: label_comp_id.clone(),
+                label_name: label_comp_id,
                 auth_sequence,
-                label_sequence: label_sequence.clone(),
+                label_sequence,
                 insertion_code,
             },
             auth_name: auth_atom_id,
-            label_name: label_atom_id.clone(),
-            alternate_location: alternate_location.clone(),
-        },
-        locator: CifAtomLocator {
-            label_asym_id,
-            label_comp_id,
-            label_sequence,
-            label_atom_id,
+            label_name: label_atom_id,
             alternate_location,
         },
         source_id,
@@ -1012,11 +1061,11 @@ fn parse_atom_site_row(
     })
 }
 
-fn required_atom_text(
-    atom_site: &CifLoop,
-    row: &[CifToken],
+fn required_atom_text<'a>(
+    atom_site: &CifLoop<'_>,
+    row: &'a [CifToken<'_>],
     tag: &'static str,
-) -> Result<String, MmcifImportError> {
+) -> Result<&'a str, MmcifImportError> {
     let token = atom_site
         .token(row, tag)
         .ok_or(MmcifImportError::MissingAtomSiteColumn { tag })?;
@@ -1026,19 +1075,20 @@ fn required_atom_text(
             tag,
         });
     }
-    Ok(token.value.clone())
+    Ok(token.value.as_ref())
 }
 
-fn optional_atom_text(atom_site: &CifLoop, row: &[CifToken], tag: &str) -> Option<String> {
-    atom_site
-        .token(row, tag)
-        .filter(|token| !token.is_missing())
-        .map(|token| token.value.clone())
+fn optional_atom_text<'a>(
+    table: &CifLoop<'_>,
+    row: &'a [CifToken<'_>],
+    tag: &str,
+) -> Option<&'a str> {
+    table.token(row, tag).and_then(CifToken::present_value)
 }
 
 fn required_atom_f64(
-    atom_site: &CifLoop,
-    row: &[CifToken],
+    atom_site: &CifLoop<'_>,
+    row: &[CifToken<'_>],
     tag: &'static str,
 ) -> Result<f64, MmcifImportError> {
     let token = atom_site
@@ -1053,14 +1103,14 @@ fn required_atom_f64(
         _ => Err(MmcifImportError::InvalidAtomSiteNumber {
             line: token.line,
             tag,
-            value: token.value.clone(),
+            value: token.value.as_ref().to_owned(),
         }),
     }
 }
 
 fn optional_atom_f32(
-    atom_site: &CifLoop,
-    row: &[CifToken],
+    atom_site: &CifLoop<'_>,
+    row: &[CifToken<'_>],
     tag: &'static str,
     diagnostics: &mut Vec<ImportDiagnostic>,
 ) -> Option<f32> {
@@ -1082,8 +1132,8 @@ fn optional_atom_f32(
 }
 
 fn parse_element(
-    atom_site: &CifLoop,
-    row: &[CifToken],
+    atom_site: &CifLoop<'_>,
+    row: &[CifToken<'_>],
     line: usize,
     diagnostics: &mut Vec<ImportDiagnostic>,
 ) -> Element {
@@ -1155,7 +1205,7 @@ fn parse_optional_i8(
 }
 
 fn parse_unit_cell(
-    document: &CifDocument,
+    document: &CifDocument<'_>,
     diagnostics: &mut Vec<ImportDiagnostic>,
 ) -> Option<UnitCell> {
     let tags = [
@@ -1220,10 +1270,10 @@ fn parse_unit_cell(
     }
 }
 
-fn parse_connections(
-    document: &CifDocument,
+fn parse_connections<'a>(
+    document: &'a CifDocument<'_>,
     diagnostics: &mut Vec<ImportDiagnostic>,
-) -> Vec<CifConnection> {
+) -> Vec<CifConnection<'a>> {
     let Some(struct_conn) = document.struct_conn_loop() else {
         return Vec::new();
     };
@@ -1245,7 +1295,7 @@ fn parse_connections(
     }
 
     let mut connections = Vec::new();
-    for row in &struct_conn.rows {
+    for row in struct_conn.rows() {
         let line = row.first().map_or(0, |token| token.line);
         let Some(first) = connection_locator(struct_conn, row, "ptnr1") else {
             diagnostics.push(ImportDiagnostic::warning(
@@ -1281,7 +1331,7 @@ fn parse_connections(
 }
 
 fn parse_component_bonds(
-    document: &CifDocument,
+    document: &CifDocument<'_>,
     diagnostics: &mut Vec<ImportDiagnostic>,
 ) -> Vec<CifComponentBond> {
     let mut bonds = Vec::new();
@@ -1300,13 +1350,13 @@ fn parse_component_bonds(
             continue;
         }
 
-        for row in &table.rows {
+        for row in table.rows() {
             let line = row.first().map_or(0, |token| token.line);
             let value = |tag: &str| {
                 table
                     .token(row, tag)
                     .filter(|token| !token.is_missing())
-                    .map(|token| token.value.clone())
+                    .map(|token| token.value.as_ref().to_owned())
             };
             let (Some(component_id), Some(first_atom), Some(second_atom)) = (
                 value("_chem_comp_bond.comp_id"),
@@ -1339,27 +1389,21 @@ fn parse_component_bonds(
     bonds
 }
 
-fn connection_locator(
-    struct_conn: &CifLoop,
-    row: &[CifToken],
+fn connection_locator<'a>(
+    struct_conn: &CifLoop<'_>,
+    row: &'a [CifToken<'_>],
     partner: &str,
-) -> Option<CifAtomLocator> {
+) -> Option<CifAtomLocator<'a>> {
     let field = |name: &str| struct_conn.token(row, &format!("_struct_conn.{name}"));
-    let value = |token: Option<&CifToken>| {
-        token
-            .filter(|token| !token.is_missing())
-            .map(|token| token.value.clone())
-    };
-    let text = |suffix: &str| value(field(&format!("{partner}_{suffix}")));
+    let text = |suffix: &str| field(&format!("{partner}_{suffix}"))?.present_value();
     Some(CifAtomLocator {
         label_asym_id: text("label_asym_id")?,
         label_comp_id: text("label_comp_id")?,
         label_sequence: text("label_seq_id"),
         label_atom_id: text("label_atom_id")?,
-        alternate_location: value(
-            field(&format!("pdbx_{partner}_label_alt_id"))
-                .or_else(|| field(&format!("{partner}_label_alt_id"))),
-        ),
+        alternate_location: field(&format!("pdbx_{partner}_label_alt_id"))
+            .or_else(|| field(&format!("{partner}_label_alt_id")))
+            .and_then(CifToken::present_value),
     })
 }
 
@@ -1381,42 +1425,46 @@ fn bond_order(value: &str) -> BondOrder {
     }
 }
 
-fn build_topology(
-    model: &CifModel,
-    connections: &[CifConnection],
+fn build_topology<'a>(
+    model: &CifModel<'a>,
+    connections: &[CifConnection<'_>],
     component_bonds: &[CifComponentBond],
     diagnostics: &mut Vec<ImportDiagnostic>,
-) -> Result<(Topology, HashMap<CifAtomIdentity, usize>), MmcifImportError> {
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(Topology, HashMap<CifAtomIdentity<'a>, usize>), MmcifImportError> {
     let mut builder = TopologyBuilder::new();
-    let mut chain_keys = HashMap::<CifChainIdentity, ChainKey>::new();
-    let mut residue_keys = HashMap::<CifResidueIdentity, ResidueKey>::new();
+    let mut chain_keys = HashMap::new();
+    let mut residue_keys = HashMap::new();
     let mut identity_slots = HashMap::new();
-    let mut locator_to_atom = HashMap::<CifAtomLocator, AtomKey>::new();
+    let mut locator_to_atom = HashMap::new();
     let mut duplicate_locators = HashSet::new();
     let mut model_atoms = Vec::with_capacity(model.rows.len());
 
-    for row in &model.rows {
+    for (index, row) in model.rows.iter().enumerate() {
+        if index.is_multiple_of(4096) {
+            check_cancelled(cancelled)?;
+        }
         let chain = add_chain(&mut builder, &mut chain_keys, row)?;
         let residue = add_residue(&mut builder, &mut residue_keys, row, chain)?;
         let atom = builder
             .add_atom(AtomSpec {
                 residue,
-                name: row.identity.auth_name.clone(),
+                name: row.identity.auth_name.to_owned(),
                 element: row.element,
-                alternate_location: row.identity.alternate_location.clone(),
+                alternate_location: row.identity.alternate_location.map(str::to_owned),
                 formal_charge: row.formal_charge,
                 source_ids: SourceAtomIdentifiers {
                     serial: row.serial,
-                    file_atom_id: row.source_id.clone(),
+                    file_atom_id: row.source_id.map(str::to_owned),
                 },
             })
             .map_err(|source| MmcifImportError::Topology { source })?;
-        identity_slots.insert(row.identity.clone(), identity_slots.len());
+        identity_slots.insert(row.identity, identity_slots.len());
         model_atoms.push((row, atom));
         register_locator(
             &mut locator_to_atom,
             &mut duplicate_locators,
-            &row.locator,
+            row.identity.locator(),
             atom,
             row.line,
             diagnostics,
@@ -1437,28 +1485,28 @@ fn build_topology(
     Ok((topology, identity_slots))
 }
 
-fn add_chain(
+fn add_chain<'a>(
     builder: &mut TopologyBuilder,
-    chain_keys: &mut HashMap<CifChainIdentity, ChainKey>,
-    row: &CifAtom,
+    chain_keys: &mut HashMap<CifChainIdentity<'a>, ChainKey>,
+    row: &CifAtom<'a>,
 ) -> Result<ChainKey, MmcifImportError> {
     if let Some(key) = chain_keys.get(&row.identity.residue.chain) {
         return Ok(*key);
     }
     let key = builder
         .add_chain(ChainSpec {
-            auth_asym_id: row.identity.residue.chain.auth_asym_id.clone(),
-            label_asym_id: Some(row.identity.residue.chain.label_asym_id.clone()),
+            auth_asym_id: row.identity.residue.chain.auth_asym_id.map(str::to_owned),
+            label_asym_id: Some(row.identity.residue.chain.label_asym_id.to_owned()),
         })
         .map_err(|source| MmcifImportError::Topology { source })?;
-    chain_keys.insert(row.identity.residue.chain.clone(), key);
+    chain_keys.insert(row.identity.residue.chain, key);
     Ok(key)
 }
 
-fn add_residue(
+fn add_residue<'a>(
     builder: &mut TopologyBuilder,
-    residue_keys: &mut HashMap<CifResidueIdentity, ResidueKey>,
-    row: &CifAtom,
+    residue_keys: &mut HashMap<CifResidueIdentity<'a>, ResidueKey>,
+    row: &CifAtom<'a>,
     chain: ChainKey,
 ) -> Result<ResidueKey, MmcifImportError> {
     if let Some(key) = residue_keys.get(&row.identity.residue) {
@@ -1467,40 +1515,30 @@ fn add_residue(
     let key = builder
         .add_residue(ResidueSpec {
             chain,
-            name: row.identity.residue.auth_name.clone(),
-            auth_sequence: row
-                .identity
-                .residue
-                .auth_sequence
-                .clone()
-                .map(ResidueNumber::new),
-            label_sequence: row
-                .identity
-                .residue
-                .label_sequence
-                .clone()
-                .map(ResidueNumber::new),
-            insertion_code: row.identity.residue.insertion_code.clone(),
+            name: row.identity.residue.auth_name.to_owned(),
+            auth_sequence: row.identity.residue.auth_sequence.map(ResidueNumber::new),
+            label_sequence: row.identity.residue.label_sequence.map(ResidueNumber::new),
+            insertion_code: row.identity.residue.insertion_code.map(str::to_owned),
         })
         .map_err(|source| MmcifImportError::Topology { source })?;
-    residue_keys.insert(row.identity.residue.clone(), key);
+    residue_keys.insert(row.identity.residue, key);
     Ok(key)
 }
 
-fn register_locator(
-    locator_to_atom: &mut HashMap<CifAtomLocator, AtomKey>,
-    duplicate_locators: &mut HashSet<CifAtomLocator>,
-    locator: &CifAtomLocator,
+fn register_locator<'a>(
+    locator_to_atom: &mut HashMap<CifAtomLocator<'a>, AtomKey>,
+    duplicate_locators: &mut HashSet<CifAtomLocator<'a>>,
+    locator: CifAtomLocator<'a>,
     atom: AtomKey,
     line: usize,
     diagnostics: &mut Vec<ImportDiagnostic>,
 ) {
-    if duplicate_locators.contains(locator) {
+    if duplicate_locators.contains(&locator) {
         return;
     }
-    if locator_to_atom.insert(locator.clone(), atom).is_some() {
-        locator_to_atom.remove(locator);
-        duplicate_locators.insert(locator.clone());
+    if locator_to_atom.insert(locator, atom).is_some() {
+        locator_to_atom.remove(&locator);
+        duplicate_locators.insert(locator);
         diagnostics.push(ImportDiagnostic::warning(
             ImportDiagnosticCode::UnresolvedConnection,
             line,
@@ -1511,8 +1549,8 @@ fn register_locator(
 
 fn add_explicit_connections(
     builder: &mut TopologyBuilder,
-    connections: &[CifConnection],
-    locator_to_atom: &HashMap<CifAtomLocator, AtomKey>,
+    connections: &[CifConnection<'_>],
+    locator_to_atom: &HashMap<CifAtomLocator<'_>, AtomKey>,
     diagnostics: &mut Vec<ImportDiagnostic>,
 ) -> Result<(), MmcifImportError> {
     for connection in connections {
@@ -1555,12 +1593,12 @@ fn add_explicit_connections(
 
 fn add_component_bonds(
     builder: &mut TopologyBuilder,
-    model_atoms: &[(&CifAtom, AtomKey)],
-    connections: &[CifConnection],
+    model_atoms: &[(&CifAtom<'_>, AtomKey)],
+    connections: &[CifConnection<'_>],
     component_bonds: &[CifComponentBond],
-    locator_to_atom: &HashMap<CifAtomLocator, AtomKey>,
+    locator_to_atom: &HashMap<CifAtomLocator<'_>, AtomKey>,
 ) -> Result<(), MmcifImportError> {
-    type AtomsByName<'a> = HashMap<&'a str, Vec<(&'a CifAtom, AtomKey)>>;
+    type AtomsByName<'a> = HashMap<&'a str, Vec<(&'a CifAtom<'a>, AtomKey)>>;
 
     if component_bonds.is_empty() {
         return Ok(());
@@ -1575,7 +1613,7 @@ fn add_component_bonds(
         }
     }
 
-    let mut atoms_by_residue = HashMap::<&CifResidueIdentity, AtomsByName<'_>>::new();
+    let mut atoms_by_residue = HashMap::<&CifResidueIdentity<'_>, AtomsByName<'_>>::new();
     let mut residue_order = Vec::new();
     let mut seen_residues = HashSet::new();
     for &(row, atom) in model_atoms {
@@ -1586,7 +1624,7 @@ fn add_component_bonds(
         atoms_by_residue
             .entry(residue)
             .or_default()
-            .entry(&row.locator.label_atom_id)
+            .entry(row.identity.label_name)
             .or_default()
             .push((row, atom));
     }
@@ -1600,7 +1638,7 @@ fn add_component_bonds(
 
     let mut added_pairs = HashSet::new();
     for residue in residue_order {
-        let Some(bonds) = bonds_by_component.get(residue.label_name.as_str()) else {
+        let Some(bonds) = bonds_by_component.get(residue.label_name) else {
             continue;
         };
         let atoms_by_name = &atoms_by_residue[residue];
@@ -1616,8 +1654,7 @@ fn add_component_bonds(
                     let compatible_altloc = first_row
                         .identity
                         .alternate_location
-                        .as_deref()
-                        .zip(second_row.identity.alternate_location.as_deref())
+                        .zip(second_row.identity.alternate_location)
                         .is_none_or(|(first, second)| first == second);
                     if !compatible_altloc {
                         continue;
@@ -1655,8 +1692,8 @@ fn normalized_atom_pair(first: AtomKey, second: AtomKey) -> (AtomKey, AtomKey) {
 
 fn build_frame(
     topology: &Topology,
-    identity_slots: &HashMap<CifAtomIdentity, usize>,
-    model: &CifModel,
+    identity_slots: &HashMap<CifAtomIdentity<'_>, usize>,
+    model: &CifModel<'_>,
     unit_cell: Option<UnitCell>,
 ) -> Result<CoordinateFrame, MmcifImportError> {
     use crate::model_frame::{AtomRow, FrameError, assemble};
@@ -1680,7 +1717,7 @@ fn build_frame(
     })
 }
 
-fn ensure_unique_atom_identities(model: &CifModel) -> Result<(), MmcifImportError> {
+fn ensure_unique_atom_identities(model: &CifModel<'_>) -> Result<(), MmcifImportError> {
     let rows = model.rows.iter().map(|row| (&row.identity, row.line));
     if let Some(line) = crate::model_frame::duplicate_line(rows) {
         return Err(MmcifImportError::DuplicateAtomIdentity {
@@ -2019,6 +2056,15 @@ covale sing AA GLY 42 N B AA GLY 42 CA .
         assert!(matches!(
             import_mmcif_text(input),
             Err(MmcifImportError::IncompleteLoopRow { .. })
+        ));
+    }
+
+    #[test]
+    fn rejects_unsupported_whitespace_at_the_source_line() {
+        let error = import_mmcif_text("data_fixture\n\x0c").unwrap_err();
+        assert!(matches!(
+            error,
+            MmcifImportError::InvalidWhitespace { line: 2 }
         ));
     }
 }
