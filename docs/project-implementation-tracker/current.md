@@ -8,6 +8,7 @@
 
 ## 当前会话的实施范围
 
+- GRO 和配套拓扑、SDF/MOL、OpenDX 在读取或解析循环中检查取消。SDF 每个输入最多 1 万条记录和 200 万原子。内嵌帧共享坐标和属性，会话重建前释放解压后的 JSON。 [验证与测量](changes/2026/12.md#2026-12-15-其他-io-路径修复)
 - I/O 审查跟进已修复文本 CIF 解析停滞和 PDB/mmCIF 取消。PDB/mmCIF reader 限制为 128 MiB。mmCIF 归一化借用原子身份字段，20 万原子单帧样本实测峰值 RSS 中位数约 530 MiB。 [测量和验证](changes/2026/12.md#2026-12-15-mmcif-归一化内存)
 - 目标 ID：20261214-surface-build-performance
 - 目标：缩短 Surface 首次建网的 CPU 准备和 GPU 提取耗时。

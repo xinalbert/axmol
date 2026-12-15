@@ -182,6 +182,8 @@ PDB/mmCIF 先做解析器评估。pdbtbx 可作为纯 Rust 候选，但其 READM
 
 PDB 和 mmCIF 的独立 `Read` 入口与结构文件入口采用相同的 128 MiB 文本上限。可取消入口在 PDB 和 mmCIF 的解析与原子拓扑构建过程中检查取消。文本 CIF 的 token 借用源文本，loop 借用连续 token 切片。BinaryCIF 解码后将 token 按行存入连续数组，由同一归一化接口读取。归一化时临时原子身份及显式连接端点引用 token，返回的结构持有自身的字符串。
 
+GRO 的解析和拓扑绑定、MDL 记录解析和归一化、OpenDX 的分块读取和标量解析会检查取消。SDF/MOL 的导入预算为 128 MiB 文本、1 万条记录和 200 万总原子。帧克隆共享坐标和属性，编辑位置时才复制坐标。会话容器在校验重复字段时读取版本，反序列化结束后释放解压缓冲，再重建场景。
+
 FASTA 读写复用有界文本和 gzip 文件入口，使用独立的 `FastaRecord` 序列列表。结构读取可保留 PDB SEQRES 与 mmCIF／BinaryCIF 的组分声明，调用方也可从拓扑提取观察序列。桌面在导入工作线程完成读取后，将记录交给序列栏，由 `sequence` 命令切换当前记录和视图。
 
 SMILES 和 InChI 导入共用 `axmol-io::MolecularGraphRecord`。SMILES 保留原子输入顺序，InChI 使用 IUPAC 参考库还原的原子顺序。记录保留来源标识和分子图字段，附带绘图用的位置。桌面导入线程负责解码、解析和生成二维布局，egui 合成显示并复用视口 PNG 导出。二维列表的生命周期为本次桌面运行，三维结构和会话使用有坐标的 `Document`。
