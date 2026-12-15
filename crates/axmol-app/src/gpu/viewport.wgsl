@@ -1,6 +1,7 @@
 // Camera and solid geometry use angstroms. Screen coordinates are physical pixels.
 struct View {
     eye: vec3f,
+    pixel_scale: f32,
     right: vec3f,
     up: vec3f,
     forward: vec3f,
@@ -89,11 +90,11 @@ fn vs_main(primitive: Primitive, @builtin(vertex_index) vertex: u32) -> Fragment
 
     if kind == LINE {
         if min(a.z, b.z) > NEAR {
-            radius = max(floor(radius * 0.5), 0.0) + 0.5;
+            radius = (max(floor(radius * 0.5), 0.0) + 0.5) * view.pixel_scale;
             let screen_a = screen(a);
             let screen_b = screen(b);
             let delta = screen_b - screen_a;
-            let offset = vec2f(-delta.y, delta.x) * primitive.end.w
+            let offset = vec2f(-delta.y, delta.x) * primitive.end.w * view.pixel_scale
                 / max(length(delta), 1e-3);
             a = vec3f(screen_a + offset, a.z);
             b = vec3f(screen_b + offset, b.z);
@@ -885,7 +886,7 @@ fn fs_surface(fragment: TriangleFragment) -> TriangleOutput {
 fn surface_edge(fragment: TriangleFragment) -> bool {
     let width = max(fwidth(fragment.barycentric), vec3f(1e-6));
     let edge_distance = fragment.barycentric / width;
-    return min(min(edge_distance.x, edge_distance.y), edge_distance.z) <= 1.25;
+    return min(min(edge_distance.x, edge_distance.y), edge_distance.z) <= 1.25 * view.pixel_scale;
 }
 
 @fragment
@@ -1003,7 +1004,7 @@ fn vs_surface_dot(input: SurfaceDotInput, @builtin(vertex_index) vertex: u32, @b
         corner.x * 1.75 * 2.0 * base.position.w / view.viewport.x,
         -corner.y * 1.75 * 2.0 * base.position.w / view.viewport.y,
     );
-    return SurfaceDotFragment(base.position + vec4f(offset, 0.0, 0.0), corner, color, surface_materials.pick_base + input.owner + 1u, instance + 1u, center.z);
+    return SurfaceDotFragment(base.position + vec4f(offset * view.pixel_scale, 0.0, 0.0), corner, color, surface_materials.pick_base + input.owner + 1u, instance + 1u, center.z);
 }
 
 fn dot_pick(fragment: SurfaceDotFragment) -> vec4u {

@@ -376,6 +376,11 @@ impl AxmolApp {
                     self.say("no data fields on the current record");
                 }
             }
+            "jpg" | "jpeg" | "tif" | "tiff" | "pdf" | "svg" | "export_image" => {
+                let arguments = line[cmd.len()..].trim();
+                if arguments.is_empty() && cmd.eq_ignore_ascii_case("export_image") { self.image_controls.open = true; }
+                else if let Err(error) = self.image_console(cmd,arguments) { self.say(error); }
+            }
             "save" | "png" => {
                 let arguments = line[cmd.len()..].trim();
                 let result = if cmd.eq_ignore_ascii_case("png") {
@@ -472,7 +477,7 @@ impl AxmolApp {
                     graph_view::SMILES_HELP,
                     graph_view::INCHI_HELP,
                     graph_view::HELP,
-                    "lighting [soft|classic|flat]  change viewport lighting",
+                    "lighting [soft|classic|flat|matte|gloss]  change viewport lighting",
                     "background [COLOR|#RRGGBB|R G B]  change viewport background",
                     "Tab in the command box completes common commands and arguments",
                     "set NAME [, VALUE [, TARGET]]   use help set NAME for scope and examples",
@@ -492,7 +497,9 @@ impl AxmolApp {
                     "save_session [--external-xtc] FILE.axmol / open_session FILE.axmol",
                     "record N        choose a molecular record; frame N chooses a model",
                     "properties      show SDF data fields; atoms lists source atom fields",
-                    "save [FILE]   write structure text, PNG or an AXMol session by extension (help save)",
+                    "save FILE   write structure text or an AXMol session (help save)",
+                    "png [FILE]   export a viewport or render a PNG (help png)",
+                    "export_image   open image export (png, jpg, tiff, svg, pdf)",
                     export_structure::EXPORT_STRUCTURE_USAGE,
                     export_structure::EXPORT_RECORDS_USAGE,
                     "view DIR|centre  front/rear/left/right/top/bottom; centre recentres",
@@ -556,7 +563,16 @@ impl AxmolApp {
     fn run_desktop_help(&mut self, name: &str) -> bool {
         let name = name.to_ascii_lowercase();
         match name.as_str() {
-            "save" | "png" => {
+            "export_image" | "jpg" | "jpeg" | "tif" | "tiff" | "pdf" | "svg" => {
+                self.say(format!("{name} PATH [--width N --height N | --width-mm W --height-mm H] [--dpi N] [--bg white|black|transparent|#RRGGBB] [--aa 1|4|16] [--ao on|off]"));
+                self.say("JPEG only: --quality 1..100. Example: tiff figure.tiff --width-mm 180 --height-mm 120 --dpi 600");
+                return true;
+            }
+            "png" => {
+                self.png_help();
+                return true;
+            }
+            "save" => {
                 self.save_help();
                 return true;
             }

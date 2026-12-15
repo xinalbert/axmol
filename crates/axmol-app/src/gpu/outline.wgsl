@@ -27,7 +27,7 @@ fn fs_outline(@builtin(position) position: vec4f) -> @location(0) vec4f {
         vec2i(-1, -1), vec2i(1, -1), vec2i(-1, 1), vec2i(1, 1),
     );
     for (var i = 0u; i < 8u; i += 1u) {
-        let neighbor_pixel = pixel + offsets[i];
+        let neighbor_pixel = pixel + offsets[i] * i32(outline_color.w);
         if any(neighbor_pixel < vec2i(0)) || any(neighbor_pixel >= bounds) {
             continue;
         }
@@ -37,7 +37,7 @@ fn fs_outline(@builtin(position) position: vec4f) -> @location(0) vec4f {
         }
         // Put the outline on the background or on the selected side of a shared edge.
         if select(is_selected(neighbor), neighbor != 0u && !is_selected(neighbor), center_selected) {
-            return outline_color;
+            return vec4f(outline_color.rgb, 1.0);
         }
     }
     discard;

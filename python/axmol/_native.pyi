@@ -107,7 +107,12 @@ class Commands:
     def fit(self, *, selection: str | None = None) -> int: ...
     def projection(self, mode: str) -> str: ...
     def png(
-        self, path: str | PathLike[str], *, width: int, height: int
+        self, path: str | PathLike[str], *, width: int, height: int, aa: int = 1, ao: bool = False
+    ) -> PngReport: ...
+    def image(
+        self, path: str | PathLike[str], *, width: int | None = None, height: int | None = None,
+        width_mm: float | None = None, height_mm: float | None = None, dpi: int = 300,
+        bg: str | None = None, quality: int | None = None, aa: int = 1, ao: bool = False, shadows: bool = False
     ) -> PngReport: ...
 
 @final

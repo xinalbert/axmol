@@ -349,7 +349,7 @@ mod tests {
         );
         assert_eq!(console.input, "show cartoon, chain 蛋白");
         assert!(Completion::at("open \"demo 蛋白", "open \"demo 蛋白".len(), &[]).is_none());
-        console.input = "appearance sh".into();
+        console.input = "appearance sho".into();
         console.complete(console.input.len(), &[]);
         assert_eq!(console.input, "appearance show ");
         console.input = "appearance window hi".into();
@@ -425,12 +425,15 @@ mod tests {
         assert_eq!(choices("label style font s"), ["sans"]);
         assert_eq!(choices("label style bac"), ["background"]);
         assert_eq!(choices("label style background non"), ["none"]);
-        assert_eq!(choices("save \"my figure.png\" --w"), ["--width"]);
         assert_eq!(
-            choices("save \"my figure.png\" --width 1200 "),
-            ["--height"]
+            choices("png \"my figure.png\" --w"),
+            ["--width", "--width-mm"]
         );
-        let input = "save view.png --width ";
+        assert_eq!(
+            choices("png \"my figure.png\" --width 1200 "),
+            ["--aa", "--ao", "--bg", "--dpi", "--height", "--shadows"]
+        );
+        let input = "png view.png --width ";
         assert!(Completion::at(input, input.len(), &[]).is_none());
         for input in ["save model.pdb ", "save model.cif.gz ", "save work.axmol "] {
             assert!(Completion::at(input, input.len(), &[]).is_none());

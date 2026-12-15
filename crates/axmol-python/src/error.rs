@@ -81,7 +81,9 @@ impl SessionError<'_> {
                     Command::Frame { .. } => FrameError::new_err(message),
                     Command::Distance { .. } => MeasurementError::new_err(message),
                     Command::Fit { .. } | Command::Projection { .. } => ViewError::new_err(message),
-                    Command::ExportPng { .. } => ExportError::new_err(message),
+                    Command::ExportPng { .. } | Command::ExportImage { .. } => {
+                        ExportError::new_err(message)
+                    }
                 }
             }
         }

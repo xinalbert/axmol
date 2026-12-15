@@ -191,7 +191,7 @@ impl View {
         let [w, h] = [w as f32, h as f32];
         let transform = camera.view_transform(center);
         Self {
-            eye: vec4(transform.eye, 0.0),
+            eye: vec4(transform.eye, 1.0),
             basis: transform.basis.map(|axis| vec4(axis, 0.0)),
             viewport: [
                 w,
@@ -232,6 +232,7 @@ pub struct Targets {
     id: wgpu::Texture,
     id_view: wgpu::TextureView,
     depth_view: wgpu::TextureView,
+    sample_depth: bool,
     transparency: Option<TransparencyTargets>,
 }
 
@@ -246,6 +247,14 @@ struct TransparencyTargets {
 
 impl Targets {
     pub fn new(device: &wgpu::Device, size: [u32; 2]) -> Result<Self, String> {
+        Self::with_depth(device, size, false)
+    }
+
+    pub fn with_depth(
+        device: &wgpu::Device,
+        size: [u32; 2],
+        sample_depth: bool,
+    ) -> Result<Self, String> {
         if size
             .into_iter()
             .any(|dim| dim == 0 || dim > device.limits().max_texture_dimension_2d)
@@ -274,8 +283,17 @@ impl Targets {
             wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
         );
         let id = texture("AXMol viewport IDs", ID, ID_USAGES);
-        let depth = texture("AXMol viewport depth", DEPTH, wgpu::TextureUsages::empty());
+        let depth = texture(
+            "AXMol viewport depth",
+            DEPTH,
+            if sample_depth {
+                wgpu::TextureUsages::TEXTURE_BINDING
+            } else {
+                wgpu::TextureUsages::empty()
+            },
+        );
         Ok(Self {
+            sample_depth,
             size,
             color_view: color.create_view(&wgpu::TextureViewDescriptor::default()),
             id_view: id.create_view(&wgpu::TextureViewDescriptor::default()),
@@ -1299,7 +1317,21 @@ impl Renderer {
         style: &Style,
         overlay: Option<Primitive>,
     ) -> Result<(), String> {
-        let mut view = View::new(camera, center, style, targets.size);
+        self.prepare_view(
+            queue,
+            View::new(camera, center, style, targets.size),
+            style,
+            overlay,
+        )
+    }
+
+    fn prepare_view(
+        &mut self,
+        queue: &wgpu::Queue,
+        mut view: View,
+        style: &Style,
+        overlay: Option<Primitive>,
+    ) -> Result<(), String> {
         view.last_lit_id = self.light_table[0];
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&view));
         if let Some(overlay) = overlay {
@@ -1309,7 +1341,8 @@ impl Renderer {
                 bytemuck::bytes_of(&Instance::new(overlay)?),
             );
         }
-        self.outline.prepare(queue, style.selection_color);
+        self.outline
+            .prepare(queue, style.selection_color, view.eye[3]);
         self.overlay_visible = overlay.is_some();
         Ok(())
     }
@@ -1432,7 +1465,7 @@ impl Renderer {
                 view: &targets.depth_view,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(0.0),
-                    store: if use_transparency {
+                    store: if use_transparency || targets.sample_depth {
                         wgpu::StoreOp::Store
                     } else {
                         wgpu::StoreOp::Discard

@@ -399,17 +399,47 @@ view projection orthographic
 Render the scene with wgpu to a PNG at the requested pixel size.
 
 ```text
-export png PATH --width N --height N
+export png PATH --width N --height N [--aa N] [--ao on|off]
 ```
 
-Python: `scene.cmd.png(path, *, width, height)`
+Python: `scene.cmd.png(path, *, width, height, aa=1, ao=False)`
 
 - `PATH` — PNG destination. In scripts, paths are relative to the script directory.
 - `--width` — Image width in pixels.
 - `--height` — Image height in pixels.
+- `--aa` — Samples per pixel: 1 (default), 4 or 16.
+- `--ao` — Screen-space ambient occlusion (default off).
 
 Path, dimensions and actual GPU backend.
 
 ```text
 export png crambin.png --width 641 --height 480
+```
+
+## export image
+
+Render a molecular image. The filename selects the format.
+
+```text
+export image PATH [--width N] [--height N] [--width-mm W] [--height-mm H] [--dpi N] [--bg COLOR] [--quality N] [--aa N] [--ao on|off] [--shadows on|off]
+```
+
+Python: `scene.cmd.image(path, *, width=None, height=None, width_mm=None, height_mm=None, dpi=300, bg=None, quality=None, aa=1, ao=False, shadows=False)`
+
+- `PATH` — Output filename ending in .png, .jpg, .jpeg, .tif, .tiff, .svg or .pdf.
+- `--width` — Pixel width, paired with --height. Default size 2400 by 1600.
+- `--height` — Pixel height.
+- `--width-mm` — Physical width, paired with --height-mm instead of pixel dimensions.
+- `--height-mm` — Physical height in millimetres.
+- `--dpi` — Pixels per inch (default 300).
+- `--bg` — white, black, #RRGGBB or transparent. JPEG defaults to white and requires opaque color.
+- `--quality` — JPEG only, 1 to 100 (default 95).
+- `--aa` — Samples per pixel: 1 (default), 4 or 16.
+- `--ao` — Screen-space ambient occlusion (default off).
+- `--shadows` — Screen-space contact shadows (default off).
+
+Path, dimensions and rendering backend.
+
+```text
+export image figure.tiff --width-mm 180 --height-mm 120 --dpi 600 --aa 4
 ```

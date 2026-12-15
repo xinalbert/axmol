@@ -2,6 +2,8 @@
 
 mod color;
 mod edit;
+mod figure;
+pub use figure::{Figure, Format};
 mod representation;
 mod script;
 mod view;
@@ -33,6 +35,36 @@ pub use script::{Invocation, ScriptError, help, parse_line, reference, run_cli, 
 pub use crate::scene::ProjectionMode;
 pub use view::{PngReport, selection_fit_points};
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PngQuality {
+    scale_log2: u32,
+    pub ao: bool,
+    pub shadows: bool,
+}
+
+impl PngQuality {
+    /// # Errors
+    /// Returns an error for sample counts other than 1, 4 or 16.
+    pub fn new(samples: u32, ao: bool) -> Result<Self, String> {
+        let scale_log2 = match samples {
+            1 => 0,
+            4 => 1,
+            16 => 2,
+            _ => return Err("--aa expects 1, 4 or 16 samples per pixel".into()),
+        };
+        Ok(Self {
+            scale_log2,
+            ao,
+            shadows: false,
+        })
+    }
+
+    #[must_use]
+    pub fn scale(self) -> u32 {
+        1 << self.scale_log2
+    }
+}
+
 /// Library command with borrowed parameters. Each command validates before updating the session.
 #[derive(Debug, Clone, Copy)]
 pub enum Command<'a> {
@@ -43,16 +75,23 @@ pub enum Command<'a> {
         replace: bool,
     },
     /// Deletes a named object from the session.
-    DeleteObject { object_name: &'a str },
+    DeleteObject {
+        object_name: &'a str,
+    },
     /// Edits a named object's structure using its active frame.
     Edit {
         object_name: &'a str,
         edit: StructureEdit<'a>,
     },
     /// Saves the current matching members under a name.
-    Select { name: &'a str, expression: &'a str },
+    Select {
+        name: &'a str,
+        expression: &'a str,
+    },
     /// Counts members, including those without coordinates. The default selection is `all`.
-    Count { selection: Option<&'a str> },
+    Count {
+        selection: Option<&'a str>,
+    },
     /// Colors matching atoms. The default selection is `all`.
     Color {
         color: Color,
@@ -65,19 +104,34 @@ pub enum Command<'a> {
         show: bool,
     },
     /// Sets the active frame of an object. Frame numbers start at one.
-    Frame { object_name: &'a str, number: usize },
+    Frame {
+        object_name: &'a str,
+        number: usize,
+    },
     /// Frames the active coordinates of a selection. The default selection is `all`.
-    Fit { selection: Option<&'a str> },
+    Fit {
+        selection: Option<&'a str>,
+    },
     /// Chooses perspective or orthographic projection.
-    Projection { mode: ProjectionMode },
+    Projection {
+        mode: ProjectionMode,
+    },
     /// Renders the scene to a PNG at the requested pixel size.
     ExportPng {
         path: &'a Path,
         width: u32,
         height: u32,
+        quality: PngQuality,
+    },
+    ExportImage {
+        path: &'a Path,
+        figure: Figure,
     },
     /// Measures the Cartesian distance between two uniquely selected atoms in Å.
-    Distance { start: &'a str, end: &'a str },
+    Distance {
+        start: &'a str,
+        end: &'a str,
+    },
 }
 
 /// Result of successfully executing a command.
@@ -228,7 +282,11 @@ impl Session {
                 path,
                 width,
                 height,
-            } => self.png(path, [width, height]).map(Outcome::Png),
+                quality,
+            } => self
+                .png(path, Figure::png([width, height], quality))
+                .map(Outcome::Png),
+            Command::ExportImage { path, figure } => self.png(path, figure).map(Outcome::Png),
             Command::Select { .. } | Command::Count { .. } | Command::Distance { .. } => {
                 unreachable!("handled by execute_document")
             }

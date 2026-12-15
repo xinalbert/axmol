@@ -130,7 +130,9 @@
 | `crates/axmol-app/src/bin/axmol-desktop-app/panels/object_panel/properties.rs`、`representation/property_color.rs` | Surface 和全部表示的分子属性着色 | `color_property`、三点色阶、SASA 与残基平均 | `representation/surface_fields.rs` 准备 MLP 原子系数与芳香环，GPU 在表面位置求值 |
 | `crates/axmol-app/src/bin/axmol-desktop-app/view/volume.rs` | 独立体数据状态 | `Volume`、地图范围、名称、单位、等值与面板输入回归 | OpenDX 地图及桌面交互 |
 | `crates/axmol-app/src/gpu.rs` | wgpu 分子渲染器 | 离屏附件、绘制、按对象提交表面、WBOIT、ID 读回 | 分子颜色、球棒、Cartoon 与表面遮挡、浮点混合和整数拾取 |
-| `crates/axmol-app/src/gpu/offscreen.rs` | 无窗口 wgpu 和 PNG | 设备初始化、像素读回、行对齐、临时文件替换 | 首次导出失败、尺寸上限及重复导出 |
+| `crates/axmol-app/src/gpu/offscreen.rs`、`gpu/offscreen/figure.rs` | 无窗口 wgpu 与多格式出图 | 分块、像素读回、矢量标注、编码和临时文件替换 | 尺寸上限、透明度、DPI 和重复导出 |
+| `crates/axmol-app/src/commands/figure.rs`、`bin/axmol-desktop-app/view/image_export.rs` | 出图参数和桌面面板 | 尺寸换算、格式校验、二维图和三维标注投影 | 扩展名、背景、文字位置 |
+| `crates/axmol-app/src/gpu/offscreen/resolve.rs`、`resolve.wgsl` | 视口和分块出图画质 | `Preview`、`Resolve`、`visibility` | 视口边缘平滑、SSAA 降采样、环境光遮蔽和接触阴影 |
 | `crates/axmol-app/src/gpu/outline.rs`、`outline.wgsl` | GPU 选区轮廓 | 读取可见 ID 并写入分子颜色附件 | 描边颜色、遮挡及 PNG |
 | `crates/axmol-app/src/gpu/surface.rs`、`surface_compute.wgsl` | GPU 表面场与三角网格 | 有限距离搜索、Gaussian 密度、SES 活动块、六四面体共享边、间接绘制、网格扩容 | GPU 表面场、容量、显示样式和拾取回归 |
 | `crates/axmol-app/src/gpu/surface_color.rs` | 有限范围表面属性空间索引 | `local_index` | 候选按来源顺序排列，保留实际距离截断，预算不足时直接采样 |

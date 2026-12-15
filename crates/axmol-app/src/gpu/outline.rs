@@ -106,9 +106,9 @@ impl Outline {
         self.slots = None;
     }
 
-    pub(super) fn prepare(&self, queue: &wgpu::Queue, color: [f32; 3]) {
+    pub(super) fn prepare(&self, queue: &wgpu::Queue, color: [f32; 3], scale: f32) {
         if self.slots.is_some() {
-            queue.write_buffer(&self.color, 0, bytemuck::bytes_of(&vec4(color, 1.0)));
+            queue.write_buffer(&self.color, 0, bytemuck::bytes_of(&vec4(color, scale)));
         }
     }
 

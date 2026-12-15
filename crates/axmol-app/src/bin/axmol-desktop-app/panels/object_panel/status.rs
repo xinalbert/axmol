@@ -92,10 +92,16 @@ impl AxmolApp {
             }
         });
         self.playback_controls(ui);
-        if ui.button("Export video…").clicked() {
-            self.run_command("export_video");
-            ui.ctx().request_repaint();
-        }
+        ui.horizontal(|ui| {
+            ui.label("Export");
+            if ui.button("Image…").clicked() {
+                self.run_command("export_image");
+            }
+            if ui.button("Video…").clicked() {
+                self.run_command("export_video");
+                ui.ctx().request_repaint();
+            }
+        });
     }
 
     fn pending_job_caption(&self) -> Option<&'static str> {

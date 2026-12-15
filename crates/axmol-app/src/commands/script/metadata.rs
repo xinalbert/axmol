@@ -17,6 +17,7 @@ pub(super) enum Kind {
     Fit,
     Projection,
     ExportPng,
+    ExportImage,
     DeleteObject,
     AddAtom,
     ChangeAtom,
@@ -402,11 +403,77 @@ pub(super) const COMMANDS: &[Spec] = &[
         options: &[
             option("--width", "N", "Image width in pixels.", true),
             option("--height", "N", "Image height in pixels.", true),
+            option(
+                "--aa",
+                "N",
+                "Samples per pixel: 1 (default), 4 or 16.",
+                false,
+            ),
+            option(
+                "--ao",
+                "on|off",
+                "Screen-space ambient occlusion (default off).",
+                false,
+            ),
         ],
         summary: "Render the scene with wgpu to a PNG at the requested pixel size.",
         result: "Path, dimensions and actual GPU backend.",
-        python: "png(path, *, width, height)",
+        python: "png(path, *, width, height, aa=1, ao=False)",
         example: "export png crambin.png --width 641 --height 480",
+    },
+    Spec {
+        kind: Kind::ExportImage,
+        name: "export image",
+        positional: Some((
+            "PATH",
+            "Output filename ending in .png, .jpg, .jpeg, .tif, .tiff, .svg or .pdf.",
+        )),
+        options: &[
+            option(
+                "--width",
+                "N",
+                "Pixel width, paired with --height. Default size 2400 by 1600.",
+                false,
+            ),
+            option("--height", "N", "Pixel height.", false),
+            option(
+                "--width-mm",
+                "W",
+                "Physical width, paired with --height-mm instead of pixel dimensions.",
+                false,
+            ),
+            option("--height-mm", "H", "Physical height in millimetres.", false),
+            option("--dpi", "N", "Pixels per inch (default 300).", false),
+            option(
+                "--bg",
+                "COLOR",
+                "white, black, #RRGGBB or transparent. JPEG defaults to white and requires opaque color.",
+                false,
+            ),
+            option("--quality", "N", "JPEG only, 1 to 100 (default 95).", false),
+            option(
+                "--aa",
+                "N",
+                "Samples per pixel: 1 (default), 4 or 16.",
+                false,
+            ),
+            option(
+                "--ao",
+                "on|off",
+                "Screen-space ambient occlusion (default off).",
+                false,
+            ),
+            option(
+                "--shadows",
+                "on|off",
+                "Screen-space contact shadows (default off).",
+                false,
+            ),
+        ],
+        summary: "Render a molecular image. The filename selects the format.",
+        result: "Path, dimensions and rendering backend.",
+        python: "image(path, *, width=None, height=None, width_mm=None, height_mm=None, dpi=300, bg=None, quality=None, aa=1, ao=False, shadows=False)",
+        example: "export image figure.tiff --width-mm 180 --height-mm 120 --dpi 600 --aa 4",
     },
 ];
 
@@ -437,13 +504,6 @@ impl Spec {
         let edit = |edit| Command::Edit {
             object_name: argument,
             edit,
-        };
-        let atom = |name, element, xyz| -> Result<AtomInput<'a>, String> {
-            Ok(AtomInput {
-                name,
-                element,
-                position: position(xyz)?,
-            })
         };
         Ok(match self.kind {
             Kind::DeleteObject => Command::DeleteObject {
@@ -521,10 +581,12 @@ impl Spec {
                     format!("unknown projection {argument:?}, expected perspective or orthographic")
                 })?,
             },
+            Kind::ExportImage => parse_image(Path::new(argument), &options)?,
             Kind::ExportPng => Command::ExportPng {
                 path: Path::new(argument),
                 width: pixels(required(0), "--width")?,
                 height: pixels(required(1), "--height")?,
+                quality: png_quality(value(2), value(3))?,
             },
             Kind::Distance => Command::Distance {
                 start: required(0),
@@ -574,6 +636,50 @@ impl Spec {
     }
 }
 
+fn parse_image<'a>(path: &'a Path, options: &[Option<&str>]) -> Result<Command<'a>, String> {
+    use crate::commands::Figure;
+    let dpi = options[4]
+        .unwrap_or("300")
+        .parse()
+        .map_err(|_| "invalid --dpi")?;
+    let mm = |s: &str| Figure::pixels(s.parse().map_err(|_| "invalid millimetres")?, dpi);
+    let size = match options[..4] {
+        [None, None, None, None] => [2400, 1600],
+        [Some(w), Some(h), None, None] => [pixels(w, "--width")?, pixels(h, "--height")?],
+        [None, None, Some(w), Some(h)] => [mm(w)?, mm(h)?],
+        [Some(_), None, None, None] => return Err("missing --height".into()),
+        [None, Some(_), None, None] => return Err("missing --width".into()),
+        _ => {
+            return Err("provide either --width and --height or --width-mm and --height-mm".into());
+        }
+    };
+    let quality = options[6]
+        .map(str::parse)
+        .transpose()
+        .map_err(|_| "invalid --quality")?;
+    let mut sampling = png_quality(options[7], options[8])?;
+    sampling.shadows = match options[9].unwrap_or("off") {
+        "on" => true,
+        "off" => false,
+        _ => return Err("--shadows expects on or off".into()),
+    };
+    let figure = Figure::new(path, size, sampling, dpi, options[5], quality)?;
+    Ok(Command::ExportImage { path, figure })
+}
+
+fn png_quality(aa: Option<&str>, ao: Option<&str>) -> Result<crate::commands::PngQuality, String> {
+    let samples = aa
+        .unwrap_or("1")
+        .parse()
+        .map_err(|_| "--aa expects 1, 4 or 16")?;
+    let occlusion = match ao.unwrap_or("off") {
+        "on" => true,
+        "off" => false,
+        _ => return Err("--ao expects on or off".into()),
+    };
+    crate::commands::PngQuality::new(samples, occlusion)
+}
+
 fn bond_edit(kind: Kind, input: &str) -> Result<BondEdit, String> {
     if matches!(kind, Kind::DeleteBond) {
         return Ok(BondEdit::Delete);
@@ -592,6 +698,14 @@ fn pixels(input: &str, flag: &str) -> Result<u32, String> {
         .ok()
         .filter(|&size| size > 0)
         .ok_or_else(|| format!("{flag} must be a positive pixel count"))
+}
+
+fn atom<'a>(name: &'a str, element: &'a str, xyz: &str) -> Result<AtomInput<'a>, String> {
+    Ok(AtomInput {
+        name,
+        element,
+        position: position(xyz)?,
+    })
 }
 
 fn position(input: &str) -> Result<[f64; 3], String> {

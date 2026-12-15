@@ -249,6 +249,10 @@ pub fn run_script(
         }
         let command = parse_command(&words).map_err(|message| error_at(message, true))?;
         let result = match command {
+            Command::ExportImage { path, figure } => execute(Command::ExportImage {
+                path: &parent.join(path),
+                figure,
+            }),
             Command::Load {
                 path,
                 name,
@@ -262,10 +266,12 @@ pub fn run_script(
                 path,
                 width,
                 height,
+                quality,
             } => execute(Command::ExportPng {
                 path: &parent.join(path),
                 width,
                 height,
+                quality,
             }),
             _ => execute(command),
         };

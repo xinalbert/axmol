@@ -105,7 +105,7 @@ M2 的 `SET1` 用同一设置表处理桌面 `set`、`get`、`unset`、帮助和
 
 视口上方的序列条按稳定残基身份选取活动记录中的链、残基和非水配体。单击、拖选和修饰键多选复用 `(sele)`，控制台与启动脚本使用同一套 `sequence` 命令。 [序列条用法](../../user-guide/desktop-commands.md#视口上方的序列条)
 
-第 7 项的桌面 cartoon 默认使用柔光，保留原有螺旋、β 链和 loop 几何。**View → Appearance** 打开独立浮窗，其实时光照与背景控件和控制台共用命令，沿用会话视图字段。浮窗显隐也可通过控制台和启动参数 `--run` 操作。第 9 项的控制台支持 `help COMMAND` 与 `COMMAND --help` 查询参数和示例，Tab 补全常用命令、选择语法与出图尺寸；命名选区和 `scene group` 支持命名及后续复用，`save` 可指定 PNG 像素尺寸。输入、命令回显和帮助示例使用语法着色。 [桌面命令帮助与选择](../../user-guide/desktop-commands.md#视口点选与-sele) · [视口、选区光照与背景](../../user-guide/desktop-commands.md#视口选区光照与背景)
+第 7 项的桌面 cartoon 默认使用柔光，保留原有螺旋、β 链和 loop 几何。**View → Appearance** 打开独立浮窗，其实时光照与背景控件和控制台共用命令，沿用会话视图字段。浮窗显隐也可通过控制台和启动参数 `--run` 操作。第 9 项的控制台支持 `help COMMAND` 与 `COMMAND --help` 查询参数和示例，Tab 补全常用命令、选择语法与出图尺寸；命名选区和 `scene group` 支持命名及后续复用，`png` 可指定 PNG 像素尺寸。输入、命令回显和帮助示例使用语法着色。 [桌面命令帮助与选择](../../user-guide/desktop-commands.md#视口点选与-sele) · [视口、选区光照与背景](../../user-guide/desktop-commands.md#视口选区光照与背景)
 
 #### 后续 GPU 表示
 
@@ -232,7 +232,7 @@ Python 或第三方工具可以用于生成固定回归样本和比较解析输�
 
 #### 第 9 项与 11i 项补充：结构写出与会话保存
 
-桌面能在已加载文件内切换 record 和 frame。`export_structure` 将当前记录、帧索引和可选原子掩码传给 `axmol-io`。`save` 与 `png` 导出 PNG。`save_session` 和 `open_session` 支持自包含的 `.axmol` 1.0 至 1.2 会话及链接 XTC 的 1.3 会话。 [结构命令](../../../crates/axmol-app/src/bin/axmol-desktop-app/tasks/export_structure.rs) · [会话规格](session-format.md)
+桌面能在已加载文件内切换 record 和 frame。`export_structure` 将当前记录、帧索引和可选原子掩码传给 `axmol-io`。`png` 导出 PNG。`save_session` 和 `open_session` 支持自包含的 `.axmol` 1.0 至 1.2 会话及链接 XTC 的 1.3 会话。 [结构命令](../../../crates/axmol-app/src/bin/axmol-desktop-app/tasks/export_structure.rs) · [会话规格](session-format.md)
 
 | 子项 | 保存范围 | 验收 |
 | --- | --- | --- |
@@ -248,7 +248,7 @@ Python 或第三方工具可以用于生成固定回归样本和比较解析输�
 
 [AXMol 会话文件 v1](session-format.md) 规定了文件头、数据版本、磁盘身份、迁移和发布前的跨版兼容验收。
 
-11i-1 至 11i-4 已交付。桌面 `save PATH` 按扩展名分派标准结构文本、PNG 与压缩 `.axmol` 会话；结构只有显式 `.gz` 才压缩。需要选区或指定帧时使用 `export_structure [--selected] [--frame N | --all-frames] <path>`，文件路径有空格时可用双引号包住。帧号从 1 开始，省略时取活动帧。后缀为 `.pdb`、`.ent`、`.cif`、`.mmcif`、`.mol2`、`.mol` 或 `.sdf`，均可再加 `.gz`。全部帧来自活动记录，使用同一原子顺序和选区。缺少选中原子的坐标或晶胞逐帧变化时返回错误。纯文本和 gzip 压缩前的内容共用 128 MiB 限制。
+11i-1 至 11i-4 已交付。桌面 `save PATH` 按扩展名分派标准结构文本与压缩 `.axmol` 会话；结构只有显式 `.gz` 才压缩。需要选区或指定帧时使用 `export_structure [--selected] [--frame N | --all-frames] <path>`，文件路径有空格时可用双引号包住。帧号从 1 开始，省略时取活动帧。后缀为 `.pdb`、`.ent`、`.cif`、`.mmcif`、`.mol2`、`.mol` 或 `.sdf`，均可再加 `.gz`。全部帧来自活动记录，使用同一原子顺序和选区。缺少选中原子的坐标或晶胞逐帧变化时返回错误。纯文本和 gzip 压缩前的内容共用 128 MiB 限制。
 
 - PDB 写出来源为 ATOM/HETATM 的原子。坐标保留 3 位小数，占有率和 B-factor 保留 2 位，晶胞长度保留 3 位、角度保留 2 位。保留可表达的 author 身份、altloc、插入码、形式电荷、PDB 来源的 TER 和无键级共价连接。多帧使用从 1 开始的 MODEL 序号，全文件连续分配 ATOM/HETATM/TER 的五列编号，CONECT 引用第一帧的编号。编号、坐标、链冲突或所选显式连接无法表达时返回错误。晶胞只写长度和角度，二级结构、对称性和其他存档注释不在首批字段中。
 - mmCIF 写出来源为 ATOM/HETATM 的原子，保留原始 mmCIF 的 author 与 label 原子和残基名称、链与编号，以及插入码、altloc、占有率、B-factor 和形式电荷。PDB 来源的 label 链和序号由拓扑键生成。重编 `_atom_site.id` 和从 1 开始的 `_atom_site.pdbx_PDB_model_num`。写出 `_cell` 的长度与角度及可按 label 身份解析的 `_struct_conn` 显式键。二级结构、原始连接分类细节、对称性和其他存档类别不在本版范围内。

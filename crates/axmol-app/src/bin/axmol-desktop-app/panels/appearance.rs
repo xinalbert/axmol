@@ -8,9 +8,11 @@ use crate::{
 const WINDOW_USAGE: &str = "appearance show|selection|hide";
 pub(crate) const WINDOW_HELP: &str =
     "appearance show|selection|hide  edit viewport or selection lighting";
-pub(crate) const HELP: [&str; 7] = [
+pub(crate) const HELP: [&str; 9] = [
     "set light_x|light_y VALUE (-2..2), set light_key|light_fill|light_rim VALUE (0..2)",
     WINDOW_HELP,
+    "appearance aa|ao|shadows on|off  GPU viewport effects",
+    "lighting matte|gloss  broad or tight highlights",
     "lighting soft     diffuse lighting with ambient fill and no specular highlight (default)",
     "lighting classic  original lighting with specular highlights",
     "lighting flat     even ambient lighting",
@@ -20,11 +22,25 @@ pub(crate) const HELP: [&str; 7] = [
 
 #[derive(Clone, Copy)]
 pub(crate) enum Appearance {
+    Effect(Effect, bool),
     Window(AppearanceWindow),
     Lighting(Lighting),
     Background([f32; 3]),
     ReportLighting,
     ReportBackground,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Effect {
+    Aa,
+    Ao,
+    Shadows,
+}
+impl Effect {
+    const ALL: [Self; 3] = [Self::Aa, Self::Ao, Self::Shadows];
+    fn name(self) -> &'static str {
+        ["aa", "ao", "shadows"][self as usize]
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -50,17 +66,27 @@ impl AppearanceWindow {
 
 #[derive(Clone, Copy)]
 pub(crate) enum Lighting {
+    Matte,
+    Gloss,
     Soft,
     Classic,
     Flat,
 }
 
 impl Lighting {
-    pub(crate) const ALL: [Self; 3] = [Self::Soft, Self::Classic, Self::Flat];
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Soft,
+        Self::Classic,
+        Self::Flat,
+        Self::Matte,
+        Self::Gloss,
+    ];
 
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Soft => "soft",
+            Self::Matte => "matte",
+            Self::Gloss => "gloss",
             Self::Classic => "classic",
             Self::Flat => "flat",
         }
@@ -69,6 +95,8 @@ impl Lighting {
     fn values(self) -> [f32; 5] {
         match self {
             Self::Soft => [0.34, 0.48, 0.45, 0.0, 32.0],
+            Self::Matte => [0.32, 0.59, 0.36, 0.22, 12.0],
+            Self::Gloss => [0.24, 0.60, 0.60, 0.85, 100.0],
             Self::Classic => [0.14, 0.45, 0.45, 1.0, 55.0],
             Self::Flat => [1.0, 0.0, 0.45, 0.0, 32.0],
         }
@@ -159,6 +187,11 @@ impl Appearance {
                 }
             ),
             Self::Lighting(preset) => format!("lighting {}", preset.name()),
+            Self::Effect(effect, on) => format!(
+                "appearance {} {}",
+                effect.name(),
+                if on { "on" } else { "off" }
+            ),
             Self::Background(rgb) => format!("background {}", crate::command::rgb_text(rgb)),
             Self::ReportLighting => "lighting".into(),
             Self::ReportBackground => "background".into(),
@@ -167,6 +200,16 @@ impl Appearance {
 
     pub(crate) fn window(argument: &str) -> Result<Self, String> {
         let mut words = argument.split_whitespace();
+        if let Some(effect) = Effect::ALL
+            .into_iter()
+            .find(|e| words.clone().next() == Some(e.name()))
+        {
+            return match (words.nth(1), words.next()) {
+                (Some("on"), None) => Ok(Self::Effect(effect, true)),
+                (Some("off"), None) => Ok(Self::Effect(effect, false)),
+                _ => Err(format!("usage: appearance {} on|off", effect.name())),
+            };
+        }
         let action = match words.next() {
             Some("window") => words.next(),
             action => action,
@@ -187,7 +230,7 @@ impl Appearance {
             .into_iter()
             .find(|preset| preset.name().eq_ignore_ascii_case(argument))
             .map(Self::Lighting)
-            .ok_or_else(|| "usage: lighting [soft|classic|flat]".into())
+            .ok_or_else(|| "usage: lighting [soft|classic|flat|matte|gloss]".into())
     }
 
     pub(crate) fn background(argument: &str) -> Result<Self, String> {
@@ -215,7 +258,7 @@ impl Appearance {
         match self {
             Self::Lighting(preset) => preset.apply(style),
             Self::Background(rgb) => style.background = rgb,
-            Self::Window(_) | Self::ReportLighting | Self::ReportBackground => {}
+            Self::Effect(..) | Self::Window(_) | Self::ReportLighting | Self::ReportBackground => {}
         }
     }
 }
@@ -269,6 +312,14 @@ impl AxmolApp {
     pub(crate) fn execute_appearance(&mut self, appearance: Appearance) {
         match appearance {
             Appearance::Window(window) => self.appearance_window = window,
+            Appearance::Effect(effect, on) => {
+                if on && !self.viewport.gpu_enabled() {
+                    self.say("Viewport effects require the GPU viewport");
+                    return;
+                }
+                self.viewport.effects[effect as usize] = on;
+                self.dirty = true;
+            }
             Appearance::ReportBackground => {
                 let [r, g, b] = crate::raster::to_u8(self.style.background);
                 self.say(format!("background #{r:02X}{g:02X}{b:02X}"));
@@ -329,13 +380,25 @@ impl AxmolApp {
             return;
         }
         ui.label("Lighting");
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             for preset in Lighting::ALL {
                 if ui
                     .selectable_label(preset.matches(&self.style), preset.name())
                     .clicked()
                 {
                     self.submit(Command::Appearance(Appearance::Lighting(preset)));
+                }
+            }
+        });
+        ui.add_enabled_ui(self.viewport.gpu_enabled(), |ui| {
+            for (effect, label) in Effect::ALL.into_iter().zip([
+                "Edge antialiasing",
+                "Ambient occlusion",
+                "Contact shadows",
+            ]) {
+                let mut enabled = self.viewport.effects[effect as usize];
+                if ui.checkbox(&mut enabled, label).changed() {
+                    self.submit(Command::Appearance(Appearance::Effect(effect, enabled)));
                 }
             }
         });

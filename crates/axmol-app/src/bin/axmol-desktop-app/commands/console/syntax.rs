@@ -169,9 +169,9 @@ mod tests {
                 Some("set the viewport"),
             ),
             (
-                "save --help",
-                "Example: save",
-                &["save", "\"publication figure.png\"", "--width", "2400"][..],
+                "png --help",
+                "Example: png",
+                &["png", "\"publication figure.png\"", "--width", "2400"][..],
                 Some("Example:"),
             ),
             (

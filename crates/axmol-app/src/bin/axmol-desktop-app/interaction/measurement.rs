@@ -467,6 +467,7 @@ impl AxmolApp {
 
     pub(crate) fn paint_named_measurements(
         &self,
+        camera: &crate::Camera,
         painter: &Painter,
         rect: Rect,
         size: [f32; 2],
@@ -476,7 +477,7 @@ impl AxmolApp {
         let Some(mol) = &self.mol else { return };
         let [w, h] = size;
         let project = |position| {
-            let pin = self.cam.project(position, mol.center, w, h)?;
+            let pin = camera.project(position, mol.center, w, h)?;
             Some(rect.min + vec2(pin.x / scale, pin.y / scale))
         };
         if active_visible {

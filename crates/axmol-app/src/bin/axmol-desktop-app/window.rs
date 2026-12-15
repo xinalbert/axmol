@@ -101,6 +101,7 @@ impl eframe::App for AxmolApp {
         self.draw_sidebar(ui);
         self.draw_viewport_side_panels(ui);
         self.draw_video_controls(ui.ctx());
+        self.draw_image_controls(ui.ctx());
 
         self.draw_appearance_window(ui.ctx());
         self.draw_sequence_panel(ui);

@@ -263,6 +263,7 @@ fn exports_fitted_cartoon_and_cyan_spheres_with_metal() {
     let mut session = Session::new();
     let failure = session
         .execute(Command::ExportPng {
+            quality: axmol_app::commands::PngQuality::default(),
             path: &spheres,
             width: 0,
             height: 30,
@@ -271,6 +272,7 @@ fn exports_fitted_cartoon_and_cyan_spheres_with_metal() {
     assert!(failure.to_string().contains("invalid PNG dimensions"));
     let failure = session
         .execute(Command::ExportPng {
+            quality: axmol_app::commands::PngQuality::default(),
             path: &spheres,
             width: 253,
             height: 419,

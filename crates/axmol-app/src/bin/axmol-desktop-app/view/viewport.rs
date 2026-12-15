@@ -75,6 +75,7 @@ impl Layout {
 
 #[derive(Default)]
 pub struct Viewport {
+    pub(crate) effects: [bool; 3],
     gpu: Option<GpuViewport>,
     cpu_texture: Option<TextureHandle>,
     cpu_picks: Vec<i64>,
@@ -83,6 +84,7 @@ pub struct Viewport {
 }
 
 struct GpuViewport {
+    preview: Option<gpu::offscreen::Preview>,
     state: RenderState,
     renderer: gpu::Renderer,
     targets: Option<gpu::Targets>,
@@ -140,6 +142,7 @@ impl GpuViewport {
             self.state.renderer.write().free_texture(&id);
         }
         self.targets = None;
+        self.preview = None;
         self.renderer.clear_scene();
         self.invalidate_surfaces();
         self.surface_issues.clear();
@@ -151,6 +154,7 @@ impl GpuViewport {
         frame: &Frame<'_>,
         geometry_changed: bool,
         selection_changed: bool,
+        effects: [bool; 3],
     ) -> Result<(), String> {
         let device = self.state.device.clone();
         let queue = self.state.queue.clone();
@@ -191,27 +195,25 @@ impl GpuViewport {
             self.lighting_dirty = false;
             self.viewport_light = viewport_light;
         }
-        if self
-            .targets
-            .as_ref()
-            .is_none_or(|targets| targets.size != frame.size)
+        let filtered = effects.contains(&true);
+        if filtered != self.preview.is_some()
+            || self
+                .targets
+                .as_ref()
+                .is_none_or(|targets| targets.size != frame.size)
         {
-            let targets = gpu::Targets::new(&device, frame.size)?;
+            let targets = gpu::Targets::with_depth(&device, frame.size, filtered)?;
+            self.preview = filtered.then(|| gpu::offscreen::Preview::new(&device, &targets));
+            let color = self
+                .preview
+                .as_ref()
+                .map_or(&targets.color_view, |p| &p.color);
             let mut egui_renderer = self.state.renderer.write();
             let filter = wgpu::FilterMode::Linear;
             if let Some(id) = self.texture {
-                egui_renderer.update_egui_texture_from_wgpu_texture(
-                    &device,
-                    &targets.color_view,
-                    filter,
-                    id,
-                );
+                egui_renderer.update_egui_texture_from_wgpu_texture(&device, color, filter, id);
             } else {
-                self.texture = Some(egui_renderer.register_native_texture(
-                    &device,
-                    &targets.color_view,
-                    filter,
-                ));
+                self.texture = Some(egui_renderer.register_native_texture(&device, color, filter));
             }
             self.targets = Some(targets);
         }
@@ -231,6 +233,15 @@ impl GpuViewport {
         }
         self.renderer
             .encode_transparent(&device, &mut encoder, targets);
+        if let Some(preview) = &self.preview {
+            preview.encode(
+                &queue,
+                &mut encoder,
+                frame.camera,
+                frame.style.lights,
+                effects,
+            );
+        }
         queue.submit([encoder.finish()]);
         Ok(())
     }
@@ -695,6 +706,7 @@ impl Viewport {
         let renderer = gpu::Renderer::new(&state.adapter, &state.device)?;
         Ok(Self {
             gpu: Some(GpuViewport {
+                preview: None,
                 state,
                 renderer,
                 targets: None,
@@ -765,7 +777,7 @@ impl Viewport {
             self.picks.invalidate();
         }
         let error = if let Some(gpu) = &mut self.gpu {
-            match gpu.render(frame, geometry_changed, selection_changed) {
+            match gpu.render(frame, geometry_changed, selection_changed, self.effects) {
                 Ok(()) => {
                     self.cpu_texture = None;
                     self.cpu_picks = Vec::new();

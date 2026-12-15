@@ -76,6 +76,7 @@ impl AxmolApp {
             offscreen: None,
             video_export: None,
             video_controls: movie::Controls::default(),
+            image_controls: crate::view::image_export::Controls::default(),
             log: vec!["AXMol ready — type a command, press Enter (help for the list)".to_string()],
             console: console::Console::default(),
             input_path: String::new(),

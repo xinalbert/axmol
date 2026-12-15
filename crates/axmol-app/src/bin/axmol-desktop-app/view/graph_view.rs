@@ -54,6 +54,11 @@ pub(crate) struct GraphView {
 }
 
 impl AxmolApp {
+    pub(crate) fn paint_export_graph(&self, painter: &egui::Painter, rect: Rect) {
+        if let Some(record) = self.graph_view.records.get(self.graph_view.index) {
+            paint_graph(painter, rect, record);
+        }
+    }
     pub(crate) fn load_graphs(
         &mut self,
         mut records: Vec<MolecularGraphRecord>,

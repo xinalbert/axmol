@@ -67,10 +67,10 @@ set surface_opacity 0.5
 
 用 `open map.dx` 加载规则 OpenDX 标量网格，在 **Volume** 面板或用 `volume level 1.5` 调整等值。对于已知为 APBS 电势的地图，可用 `volume unit kBT/e` 标注单位。地图与分子共享空间坐标，点击等值面可查看场名和等值。 [OpenDX 支持范围](docs/benchmark-grounded-method-research/rust-molecular-viewer/gpu-representation-plan.md#10d-opendx-体数据)
 
-桌面控制台的 `save view.png`、`png view.png` 和 **Save PNG** 按钮按实际显示尺寸导出分子视口，包括选择高亮和测量文字。`--screenshot` 保存含侧栏的完整窗口，默认保留当前应用的焦点。加上 `--capture-foreground` 可激活 AXMol 窗口，避免被遮挡。以下命令从同一帧保存两张图。
+使用 **File → Export Image** 或 `export_image` [导出图片](docs/user-guide/desktop-commands.md)，支持 PNG、JPEG、TIFF、SVG 和 PDF。`png view.png` 按实际显示尺寸导出分子视口，包括选择高亮和测量文字。`--screenshot` 保存含侧栏的完整窗口，默认保留当前应用的焦点。加上 `--capture-foreground` 可激活 AXMol 窗口，避免被遮挡。以下命令从同一帧保存两张图。
 
 ```sh
-cargo run --locked -p axmol-app -- --capture-foreground --run "dist 0 1" --run "save view.png" --screenshot window.png
+cargo run --locked -p axmol-app -- --capture-foreground --run "dist 0 1" --run "png view.png" --screenshot window.png
 ```
 
 其他 Rust 项目可直接使用 `axmol-select` 筛选原子与残基，使用 `axmol-core` 查询规范化键。 [独立调用示例](crates/README.md#在其他-rust-项目中选择编辑和查键)

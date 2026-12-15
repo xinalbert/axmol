@@ -77,6 +77,13 @@ pub(super) const COMMANDS: &[&str] = &[
     "pause",
     "play",
     "png",
+    "jpg",
+    "jpeg",
+    "tif",
+    "tiff",
+    "svg",
+    "pdf",
+    "export_image",
     "projection",
     "properties",
     "record",
@@ -146,7 +153,9 @@ fn candidates(before: &str) -> Vec<&'static str> {
     let colors = || elements::NAMED_COLORS.iter().map(|&(name, _)| name);
     let representations = || Representation::ALL.into_iter().map(Representation::name);
     match (command.to_ascii_lowercase().as_str(), args) {
-        ("appearance", [] | ["window"]) => vec!["hide", "selection", "show"],
+        ("appearance", []) => vec!["aa", "ao", "hide", "selection", "shadows", "show"],
+        ("appearance", ["aa" | "ao" | "shadows"]) => vec!["on", "off"],
+        ("appearance", ["window"]) => vec!["hide", "selection", "show"],
         ("sele", _) => current_selection_candidates(args),
         ("label", []) => LabelContent::OPTIONS
             .into_iter()
@@ -229,7 +238,7 @@ fn candidates(before: &str) -> Vec<&'static str> {
         ("panel", []) => vec!["hide", "load", "measurements", "representation", "scene"],
         ("measure", ["pick", _] | [_]) => vec!["angle", "dihedral", "distance"],
         ("volume", []) => vec!["close", "fit", "level", "name", "unit"],
-        ("save" | "png", _) => image_options(before),
+        ("png" | "jpg" | "jpeg" | "tif" | "tiff" | "pdf" | "svg", _) => image_options(before),
         ("save_session", []) => vec!["--external-xtc"],
         ("export_structure", _) => vec!["--all-frames", "--all-records", "--frame", "--selected"],
         ("attach_mdcrd", []) => vec!["--box"],
@@ -259,19 +268,41 @@ fn current_selection_candidates(args: &[&str]) -> Vec<&'static str> {
 }
 
 fn image_options(before: &str) -> Vec<&'static str> {
-    let options = ["--width", "--height"];
+    use axmol_app::commands::Format;
+    let mut options = vec!["--aa", "--ao", "--dpi", "--bg", "--shadows"];
     let words = axmol_app::commands::parse_line(before).unwrap_or_default();
-    if words.get(1).is_some_and(|path| {
-        !std::path::Path::new(path)
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
-    }) {
+    let format = words.first().and_then(|s| Format::parse(s));
+    if words
+        .get(1)
+        .is_some_and(|path| Format::from_path(std::path::Path::new(path)) != format)
+    {
         return Vec::new();
+    }
+    if format == Some(Format::Jpeg) {
+        options.push("--quality");
+    }
+    if !words
+        .iter()
+        .any(|s| matches!(s.as_str(), "--width-mm" | "--height-mm"))
+    {
+        options.extend(["--width", "--height"]);
+    }
+    if !words
+        .iter()
+        .any(|s| matches!(s.as_str(), "--width" | "--height"))
+    {
+        options.extend(["--width-mm", "--height-mm"]);
     }
     let mut args = words.iter().skip(1);
     while let Some(arg) = args.next() {
         if options.contains(&arg.as_str()) && args.next().is_none() {
-            return Vec::new();
+            return match arg.as_str() {
+                "--aa" => vec!["1", "4", "16"],
+                "--ao" | "--shadows" => vec!["on", "off"],
+                "--bg" if format == Some(Format::Jpeg) => vec!["white", "black"],
+                "--bg" => vec!["white", "black", "transparent"],
+                _ => Vec::new(),
+            };
         }
     }
     options

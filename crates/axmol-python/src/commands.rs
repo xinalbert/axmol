@@ -491,8 +491,16 @@ impl Commands {
     ///     scene.cmd.png("crambin.png", width=641, height=480)
     // PyO3 extracts an owned path from str or os.PathLike.
     #[allow(clippy::needless_pass_by_value)]
-    #[pyo3(signature = (path, *, width, height))]
-    fn png(&self, py: Python<'_>, path: PathBuf, width: i64, height: i64) -> PyResult<PngReport> {
+    #[pyo3(signature = (path, *, width, height, aa=1, ao=false))]
+    fn png(
+        &self,
+        py: Python<'_>,
+        path: PathBuf,
+        width: i64,
+        height: i64,
+        aa: u32,
+        ao: bool,
+    ) -> PyResult<PngReport> {
         let dimension = |name, pixels| {
             u32::try_from(pixels)
                 .ok()
@@ -506,9 +514,59 @@ impl Commands {
         match self.execute(
             py,
             Command::ExportPng {
+                quality: axmol_app::commands::PngQuality::new(aa, ao)
+                    .map_err(ExportError::new_err)?,
                 path: &path,
                 width,
                 height,
+            },
+        )? {
+            Outcome::Png(report) => Ok(report.into()),
+            _ => Err(unexpected_outcome()),
+        }
+    }
+
+    /// Export PNG, JPEG, TIFF, SVG or PDF according to the path extension.
+    #[allow(clippy::too_many_arguments, clippy::needless_pass_by_value)]
+    #[pyo3(signature=(path, *, width=None, height=None, width_mm=None, height_mm=None, dpi=300, bg=None, quality=None, aa=1, ao=false, shadows=false))]
+    fn image(
+        &self,
+        py: Python<'_>,
+        path: PathBuf,
+        width: Option<u32>,
+        height: Option<u32>,
+        width_mm: Option<f64>,
+        height_mm: Option<f64>,
+        dpi: u16,
+        bg: Option<&str>,
+        quality: Option<u8>,
+        aa: u32,
+        ao: bool,
+        shadows: bool,
+    ) -> PyResult<PngReport> {
+        use axmol_app::commands::{Figure, PngQuality};
+        let size = match (width, height, width_mm, height_mm) {
+            (None, None, None, None) => [2400, 1600],
+            (Some(w), Some(h), None, None) => [w, h],
+            (None, None, Some(w), Some(h)) => [
+                Figure::pixels(w, dpi).map_err(ExportError::new_err)?,
+                Figure::pixels(h, dpi).map_err(ExportError::new_err)?,
+            ],
+            _ => {
+                return Err(ExportError::new_err(
+                    "provide either width and height or width_mm and height_mm",
+                ));
+            }
+        };
+        let mut sampling = PngQuality::new(aa, ao).map_err(ExportError::new_err)?;
+        sampling.shadows = shadows;
+        let figure =
+            Figure::new(&path, size, sampling, dpi, bg, quality).map_err(ExportError::new_err)?;
+        match self.execute(
+            py,
+            Command::ExportImage {
+                path: &path,
+                figure,
             },
         )? {
             Outcome::Png(report) => Ok(report.into()),

@@ -152,6 +152,7 @@ impl AxmolApp {
             scale,
         );
         self.paint_named_measurements(
+            &self.cam,
             &ui.painter().with_clip_rect(visible_rect),
             rect,
             [w, h],

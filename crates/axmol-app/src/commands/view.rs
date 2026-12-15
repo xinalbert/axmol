@@ -52,8 +52,13 @@ pub fn selection_fit_points(
 }
 
 impl Session {
-    pub(super) fn png(&mut self, path: &Path, size: [u32; 2]) -> Result<PngReport, CommandError> {
-        self.render_png(path, size)
+    pub(super) fn png(
+        &mut self,
+        path: &Path,
+        figure: super::Figure,
+    ) -> Result<PngReport, CommandError> {
+        let size = figure.size;
+        self.render_png(path, figure)
             .map(|backend| PngReport {
                 path: path.to_owned(),
                 width: size[0],
@@ -68,7 +73,7 @@ impl Session {
 
     #[cfg(not(feature = "offscreen"))]
     #[expect(clippy::unused_self, reason = "matches the GPU-enabled implementation")]
-    fn render_png(&mut self, _: &Path, _: [u32; 2]) -> Result<&'static str, String> {
+    fn render_png(&mut self, _: &Path, _: super::Figure) -> Result<&'static str, String> {
         Err("this AXMol build requires the offscreen feature for PNG export".into())
     }
 
@@ -77,7 +82,7 @@ impl Session {
         clippy::cast_precision_loss,
         reason = "size is validated before camera projection"
     )]
-    fn render_png(&mut self, path: &Path, size: [u32; 2]) -> Result<&'static str, String> {
+    fn render_png(&mut self, path: &Path, figure: super::Figure) -> Result<&'static str, String> {
         use crate::{
             gpu::offscreen::{self, Image, Offscreen},
             render_data::{Geometry, RenderObject},
@@ -85,6 +90,7 @@ impl Session {
             scene::{Molecule, Representation, Style, fit_points},
         };
 
+        let size = figure.size;
         offscreen::validate_size(size)?;
         let default_points;
         let points = if let Some(points) = &self.fit {
@@ -164,8 +170,10 @@ impl Session {
         self.offscreen
             .as_mut()
             .ok_or("offscreen device is unavailable")?
-            .write_png(
+            .write_figure(
                 path,
+                figure,
+                &[],
                 Image {
                     geometry,
                     surface_layers: &[],

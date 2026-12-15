@@ -14,7 +14,7 @@ required-features = ["desktop"]
 
 [features]
 default = ["desktop"]
-offscreen = ["dep:bytemuck", "dep:png", "dep:pollster", "dep:tempfile", "dep:wgpu"]
+offscreen = ["dep:bytemuck", "dep:png", "dep:pollster", "dep:tempfile", "dep:wgpu", "dep:base64", "dep:image", "dep:tiff", "dep:svg2pdf", "dep:resvg"]
 desktop = [
     "offscreen", "axmol-io/session", "dep:eframe", "dep:egui",
     "dep:winit", "dep:flate2", "dep:serde", "dep:serde_json",
@@ -22,6 +22,11 @@ desktop = [
 ]
 
 [dependencies]
+base64 = { version = "0.22", optional = true }
+image = { version = "0.25.10", default-features = false, features = ["jpeg"], optional = true }
+tiff = { version = "0.11.3", default-features = false, features = ["deflate"], optional = true }
+svg2pdf = { version = "0.13", default-features = false, features = ["image", "text"], optional = true }
+resvg = { version = "0.45", default-features = false, features = ["text", "system-fonts"], optional = true }
 axmol-analysis = { path = "../axmol-analysis" }
 axmol-core = { path = "../axmol-core" }
 axmol-io = { path = "../axmol-io" }

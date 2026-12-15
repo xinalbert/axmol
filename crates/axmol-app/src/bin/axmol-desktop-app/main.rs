@@ -163,6 +163,7 @@ struct AxmolApp {
     offscreen: Option<gpu::offscreen::Offscreen>,
     video_export: Option<movie::Export>,
     video_controls: movie::Controls,
+    image_controls: view::image_export::Controls,
     log: Vec<String>,
     console: console::Console,
     input_path: String,

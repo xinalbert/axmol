@@ -11,20 +11,31 @@ use crate::{
     AxmolApp, LoadedFile, Molecule, Style, measurement::SceneEndpoint, view_edit::History,
 };
 
-const SAVE_USAGE: &str = "save [PATH] | save PATH.png --width N --height N";
+const SAVE_USAGE: &str = "save PATH";
+const PNG_USAGE: &str =
+    "png [PATH.png] | png PATH.png --width N --height N [--aa 1|4|16] [--ao on|off]";
 
 impl AxmolApp {
     pub(crate) fn save_help(&mut self) {
         for line in [
             SAVE_USAGE,
-            "The extension selects PDB/ENT, CIF/mmCIF, MOL2, MOL, SDF, PNG or an AXMol session (.axmol).",
+            "The extension selects a structure file or an AXMol session (.axmol). For images use help png.",
             "Structure files are standard text; only an explicit .gz suffix compresses them.",
             "AXMol sessions use the compressed session container. Use export_structure for selection or frame options.",
+        ] {
+            self.say(line);
+        }
+    }
+
+    pub(crate) fn png_help(&mut self) {
+        for line in [
+            PNG_USAGE,
             "PATH defaults to axmol_view.png. Quote a path containing spaces when using options.",
-            "PNG without dimensions exports the scene at the viewport's displayed pixel size.",
-            "PNG only: supply both --width and --height in pixels to render the 3D scene with wgpu.",
-            "PNG exports have a transparent background.",
-            "Example: save \"publication figure.png\" --width 2400 --height 1600",
+            "PNG without options exports the viewport at its displayed pixel size.",
+            "Pair --width and --height or use --width-mm and --height-mm with --dpi (default 300).",
+            "Use --bg transparent (default), white, black or #RRGGBB. See help export_image for other formats.",
+            "--aa sets samples per pixel (default 1). --ao enables screen-space ambient occlusion (default off).",
+            "Example: png \"publication figure.png\" --width 2400 --height 1600 --aa 4 --ao on",
         ] {
             self.say(line);
         }
@@ -39,16 +50,13 @@ impl AxmolApp {
             .split_whitespace()
             .any(|word| word.starts_with("--"))
             && !matches!(commands::parse_line(arguments)?.as_slice(), [_] if arguments.starts_with('"'));
-        if arguments.is_empty()
-            || Path::new(path)
-                .extension()
-                .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
-            || has_options
-        {
-            return self.png_console(arguments);
+        if commands::Format::from_path(Path::new(path)).is_some() || has_options {
+            return Err(
+                "For images use png, jpg, tiff, svg or pdf PATH (help export_image)".into(),
+            );
         }
         if path.is_empty() {
-            return Err(format!("usage: {SAVE_USAGE}"));
+            return Err(format!("usage: {SAVE_USAGE}. For images use png"));
         }
         if crate::session::is_session_path(Path::new(path)) {
             return self.session_command(crate::session::SessionCommand::Save(Path::new(path)));
@@ -68,19 +76,7 @@ impl AxmolApp {
             if !matches!(args, [_] if arguments.starts_with('"'))
                 && args.iter().any(|word| word.starts_with("--"))
             {
-                let invocation = Invocation::parse(&words, "")
-                    .map_err(|error| error.replace("usage: export png", "usage: save"))?;
-                if self.graph_view.visible {
-                    return Err("PNG size options require the 3D viewport; use graph hide or save PATH to capture the 2D graph".into());
-                }
-                let Invocation::Command(command) = invocation else {
-                    return Err(format!("usage: {SAVE_USAGE}"));
-                };
-                let Command::ExportPng { path, .. } = command else {
-                    return Err(format!("usage: {SAVE_USAGE}"));
-                };
-                validate_png_path(path)?;
-                return self.run_ax_command(command);
+                return self.image_console("png", arguments);
             }
         }
         let path = arguments
@@ -90,12 +86,26 @@ impl AxmolApp {
         if arguments.is_empty() {
             self.save_viewport_png("axmol_view.png");
         } else if path.is_empty() {
-            return Err(format!("usage: {SAVE_USAGE}"));
+            return Err(format!("usage: {PNG_USAGE}"));
         } else {
             validate_png_path(Path::new(path))?;
             self.save_viewport_png(path);
         }
         Ok(())
+    }
+
+    pub(crate) fn image_console(&mut self, name: &str, arguments: &str) -> Result<(), String> {
+        let words = commands::parse_line(&format!("export image {arguments}"))?;
+        let Invocation::Command(command @ Command::ExportImage { figure, .. }) =
+            Invocation::parse(&words, "")
+                .map_err(|e| e.replace("usage: export image", &format!("usage: {name}")))?
+        else {
+            return Err("expected image options".into());
+        };
+        if commands::Format::parse(name).is_some_and(|expected| expected != figure.format) {
+            return Err(format!("{name} requires a matching filename extension"));
+        }
+        self.run_ax_command(command)
     }
 
     pub(crate) fn ax_command(&mut self, line: &str) -> Result<(), String> {
@@ -193,12 +203,17 @@ impl AxmolApp {
                 self.dirty = true;
                 Ok(Outcome::Projection(mode))
             }
+            Command::ExportImage { path, figure } => self
+                .ax_image(path, figure, true)
+                .map(Outcome::Png)
+                .map_err(|e| format!("{}: {e}", path.display())),
             Command::ExportPng {
                 path,
                 width,
                 height,
+                quality,
             } => self
-                .ax_png(path, [width, height])
+                .ax_image(path, commands::Figure::png([width, height], quality), false)
                 .map(Outcome::Png)
                 .map_err(|message| {
                     CommandError::Png {
@@ -267,20 +282,45 @@ impl AxmolApp {
         })
     }
 
-    fn ax_png(&mut self, path: &Path, size: [u32; 2]) -> Result<commands::PngReport, String> {
+    fn ax_image(
+        &mut self,
+        path: &Path,
+        figure: commands::Figure,
+        annotations: bool,
+    ) -> Result<commands::PngReport, String> {
         use crate::{
             gpu::offscreen::{Image, Offscreen, validate_size},
             render_data::Geometry,
         };
 
+        let size = figure.size;
         validate_size(size)?;
+        let camera = self.export_camera(size);
+        let marks = if annotations {
+            self.export_marks(size, &camera)?
+        } else {
+            Vec::new()
+        };
+        if annotations && self.graph_view.visible {
+            if figure.sampling != commands::PngQuality::default() {
+                return Err(
+                    "SSAA, ambient occlusion and contact shadows apply only to 3D scenes".into(),
+                );
+            }
+            crate::gpu::offscreen::figure::write(path, figure, None, &marks)?;
+            return Ok(commands::PngReport {
+                path: path.to_owned(),
+                width: size[0],
+                height: size[1],
+                backend: "2D",
+            });
+        }
         self.prepare_gpu_backbones();
         for object in &mut self.other_objects {
             if self.object_tree.visible(object.file.node) {
                 object.prepare_backbone(&self.document);
             }
         }
-        let camera = self.export_camera(size);
         let mut renderer = match self.offscreen.take() {
             Some(renderer) => renderer,
             None => Offscreen::new()?,
@@ -298,8 +338,10 @@ impl AxmolApp {
             .as_ref()
             .map(|volume| (&*volume.grid, volume.level));
         let surface_layers = self.visible_selection_surfaces();
-        let result = renderer.write_png(
+        let result = renderer.write_figure(
             path,
+            figure,
+            &marks,
             Image {
                 geometry: Geometry(visible.into_iter()),
                 surface_layers: &surface_layers,
@@ -882,31 +924,48 @@ mod tests {
     }
 
     #[test]
-    fn viewport_save_preserves_paths_and_validates_size_options() {
+    fn viewport_png_preserves_paths_and_validates_size_options() {
         let mut app = AxmolApp::new(None, Vec::new(), None, Arc::default());
-        app.run_command("save");
-        app.run_command("save view with spaces.png");
+        for old in [
+            "save",
+            "save old.png",
+            "save old.png --width 10 --height 10",
+        ] {
+            app.run_command(old);
+            assert!(app.log.last().unwrap().contains("png"));
+            assert_eq!(app.viewport_exports.len(), 0);
+        }
+        app.run_command("png");
+        app.run_command("png view with spaces.png");
         app.run_command("png \"view --notes.png\"");
         assert_eq!(
             app.viewport_exports,
             ["axmol_view.png", "view with spaces.png", "view --notes.png"].map(PathBuf::from)
         );
         for (command, message) in [
-            ("save invalid.png --width 100", "missing --height"),
-            ("save invalid.png --height 100", "missing --width"),
+            ("png invalid.png --width 100", "missing --height"),
+            ("png invalid.png --height 100", "missing --width"),
             (
-                "save invalid.png --width 100 --width 200 --height 100",
+                "png invalid.png --width 100 --width 200 --height 100",
                 "duplicate option --width",
             ),
-            ("save invalid.png --width 0 --height 100", "positive"),
-            ("save invalid.png --units inches", "unknown option --units"),
+            ("png invalid.png --width 0 --height 100", "positive"),
+            ("png invalid.png --units inches", "unknown option --units"),
+            (
+                "png invalid.png --width 10 --height 10 --aa 8",
+                "--aa expects",
+            ),
+            (
+                "png invalid.png --width 10 --height 10 --ao bad",
+                "--ao expects",
+            ),
         ] {
             app.run_command(command);
             let last = app.log.last().unwrap();
             assert!(last.contains(message), "{last}");
             assert_eq!(app.viewport_exports.len(), 3);
         }
-        app.run_command("save --help");
+        app.run_command("png --help");
         assert!(
             app.log
                 .last()
@@ -942,7 +1001,8 @@ mod tests {
             ("help", "See help mouse for 3D dragging."),
             ("help mouse", "In Editing, hold Ctrl"),
             ("help surface_mode", "surface_mode vdw|sas|ses|gaussian"),
-            ("help save", "--width 2400 --height 1600"),
+            ("help save", "save PATH"),
+            ("help png", "--width 2400 --height 1600"),
             ("scene group --help", "create a named group"),
             ("dist --help", "measure NAME distance|angle|dihedral"),
             ("appearance --help", "background [COLOR|#RGB|#RRGGBB"),

@@ -18,7 +18,7 @@ use tempfile::TempPath;
 
 use crate::{
     AxmolApp, Camera, Molecule, Representation, Style,
-    gpu::offscreen::{Image, Offscreen, validate_size},
+    gpu::offscreen::{Image, MAX_EDGE, Offscreen, validate_size},
     jobs::{Cancellation, Job},
     render_data::{Geometry, RenderObject, SurfaceLayer},
     representation::{Backbone, dssp::Assignment},
@@ -602,13 +602,13 @@ impl Controls {
             ui.label("Width");
             ui.add(
                 egui::DragValue::new(&mut self.width)
-                    .range(2..=4096)
+                    .range(2..=MAX_EDGE)
                     .speed(2),
             );
             ui.label("Height");
             ui.add(
                 egui::DragValue::new(&mut self.height)
-                    .range(2..=4096)
+                    .range(2..=MAX_EDGE)
                     .speed(2),
             );
             ui.label("FPS");

@@ -8,7 +8,15 @@
 
 ## 当前会话的实施范围
 
-- M5 多光源已支持全局主光方向和强度、补光与轮廓光强度。非默认三灯设置使用 1.44 会话，支持撤销、重做和追加对象继承。
+- M5 多光源已支持全局主光方向和强度、补光与轮廓光强度。接触阴影跟随主光方向。非默认三灯设置使用 1.44 会话，支持撤销、重做和追加对象继承。
+
+- M5 高级渲染首批已接入 GPU 视口边缘抗锯齿、环境光遮蔽和接触阴影。五种三维图片格式支持独立设置接触阴影。`lighting matte` 和 `lighting gloss` 复用现有光照参数。三个视口效果只在当前运行期间生效。
+
+- M5 已支持 PNG、JPEG、TIFF、SVG、PDF。桌面 `export_image`、脚本 `export image` 和 Python `cmd.image` 共用尺寸、DPI、背景和画质参数。桌面 SVG/PDF 保留二维矢量图和矢量标注，三维分子作为位图嵌入。
+
+- M5 桌面 `png` 独立于 `save`，指定尺寸导出支持分块 SSAA、GPU 线性降采样和可选屏幕空间环境光遮蔽。[验证范围](changes/2026/12.md#2026-12-15-png-画质)
+
+- M5 指定尺寸 PNG 和视频帧共享离屏分块渲染。Metal 已验证 8K PNG 和双投影像素对照。[验证范围](changes/2026/12.md#2026-12-15-离屏分块渲染)
 
 - GRO 和配套拓扑、SDF/MOL、OpenDX 在读取或解析循环中检查取消。SDF 每个输入最多 1 万条记录和 200 万原子。内嵌帧共享坐标和属性，会话重建前释放解压后的 JSON。 [验证与测量](changes/2026/12.md#2026-12-15-其他-io-路径修复)
 - I/O 审查跟进已修复文本 CIF 解析停滞和 PDB/mmCIF 取消。PDB/mmCIF reader 限制为 128 MiB。mmCIF 归一化借用原子身份字段，20 万原子单帧样本实测峰值 RSS 中位数约 530 MiB。 [测量和验证](changes/2026/12.md#2026-12-15-mmcif-归一化内存)
@@ -142,7 +150,7 @@
 | ACTION-DELETE | completed | A 菜单、删除命令、全帧原子映射与关联 XTC 会话 1.25 | 355 项工作区、74 项无窗口测试、egui 点击和 Metal 播放／PNG 回归通过；实际单／多来源 Schema 校验通过 | 区分选区定义与原子删除；源轨迹不写回；撤销受既有 32 MiB 预算约束 |
 | DSSP-AUTO | completed | 所有可见蛋白自动赋值，切焦点不丢结果，单个后台任务和按源缓存 | 225 项应用测试、两项 Metal 原生窗口回归、546 残基科学对照和 Release 耗时实测通过 | 文件注释优先；1TII 的 712 个残基计算中位耗时 1.981 ms，非完整加载时间 |
 | TRAJ-SMOOTH | completed | PyMOL 参数的坐标窗口平均命令、撤销和处理后播放 | 67 组 PyMOL 实测对照、340 项工作区测试、74 项无默认 feature 测试及 Metal 窗口通过 | 原始源文件保留；大索引轨迹的预算与存储改进见 LARGE-SMOOTH |
-| SAVE-FORMAT1 | completed | `save` 按扩展名写出结构、PNG 或会话 | 209 项应用测试、macOS Metal 实际写出及 PNG 尺寸验证通过 | 沿用结构导出器与会话容器，不改格式算法 |
+| SAVE-FORMAT1 | completed | `save` 写出结构或会话，`png` 导出图像 | 209 项应用测试、macOS Metal 实际写出及 PNG 尺寸验证通过 | 沿用结构导出器与会话容器，不改格式算法 |
 | SEL-ROW1 | completed | 命名选区行的完整 A/S/H/L/C 菜单 | egui 最小栏宽点击、跨对象成员隔离、撤销及会话恢复通过，macOS Metal 原生窗口已核对 | 取景和预设标签命令支持保存成员，保留当前点选 |
 | TRAJ-DROP | completed | 异步原生文件对话框及轨迹拖放绑定 | macOS 对话框跨多次 eframe 回调，注入同批和连续拖放；实测 326,525 原子绑定 1001 帧 | 匹配活动结构的原子数和文件原子顺序 |
 | TRAJ-PLAY | completed | 大轨迹逐帧复用显示键及 GRO 小分子元素回退 | 实际 XTC 原生 Release Metal 约 27–30 FPS；8,090 个溶质元素和 8,455 对键端点逐项匹配参考 PDB | GRO 距离补键取首帧，按单键绘制 |
@@ -176,7 +184,7 @@
 | UI-SEL1 | completed | 将原生菜单与 egui 回退入口改为 View → Selection | 检查 macOS/Windows 菜单构造和 egui 控件结构；macOS 与 Windows 目标桌面 Clippy 通过 | 不改变 Select All、Clear、Invert 的命令；Windows 菜单未实机交互验收 |
 | DOC-SEL1 | completed | 同步 workspace、项目规则、架构、Python 计划、源码地图及环境记录 | tracker 文档校验、JSON 校验、diff whitespace 检查通过；活动文档无旧 crate 路径 | 月度记录已写入本轮交付 |
 | CMD1 | completed | Open、Select、Color 的桌面类型化执行入口 | GUI、控制台与启动载入共用执行，载入和选择错误保留当前状态 | 库层共享执行见 API1-CMD |
-| CMD4 | completed | 完善桌面命令参数发现与 PyMOL 风格命名选区；让 `save` 支持显式 PNG 像素尺寸 | 桌面命令帮助、具体命令 `help`、`--help`、Tab 补全、命名选区、组命令和尺寸校验测试；应用测试及严格 Clippy 通过 | `help COMMAND` 在通用命令解析前分发；`save FILE.png` 保留当前视口截图行为，指定 `--width` 和 `--height` 时走 GPU 离屏渲染；macOS Metal 尺寸导出回归此前已通过 |
+| CMD4 | completed | 完善桌面命令参数发现与 PyMOL 风格命名选区；让 `png` 支持显式 PNG 像素尺寸 | 桌面命令帮助、具体命令 `help`、`--help`、Tab 补全、命名选区、组命令和尺寸校验测试；应用测试及严格 Clippy 通过 | `help COMMAND` 在通用命令解析前分发；`png FILE.png` 保留当前视口截图行为，指定 `--width` 和 `--height` 时走 GPU 离屏渲染；macOS Metal 尺寸导出回归此前已通过 |
 | CMD3 | completed | 鼠标操作回显可重放的命令 | 验证旋转、缩放、跨对象点选、序列拖选及面板高度重放。通过 macOS Metal 和原生窗口回归、Windows x64 MSVC 交叉 Clippy | [鼠标操作与命令速查](../user-guide/desktop-commands.md#鼠标操作与命令回显) |
 | DROP1 | completed | 拖入结构以独立对象追加到当前场景，回显 `append` | egui 连续及批量拖放、失败文件和原生多对象同屏通过 | 会话文件恢复其保存的场景，配对轨迹绑定新追加的结构 |
 | CAM1 | completed | 透视与正交投影 | CPU、Metal、拾取、原生 PNG 和旧会话兼容通过 | 默认透视，正交状态存入 1.4 |

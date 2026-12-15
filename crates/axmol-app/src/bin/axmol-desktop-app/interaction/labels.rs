@@ -330,7 +330,18 @@ impl AxmolApp {
         pixel_size: [f32; 2],
         scale: f32,
     ) {
-        self.visit_scene_labels(painter, rect, pixel_size, scale, |_, label| {
+        self.paint_export_labels(painter, rect, pixel_size, scale, &self.cam);
+    }
+
+    pub(crate) fn paint_export_labels(
+        &self,
+        painter: &egui::Painter,
+        rect: egui::Rect,
+        pixel_size: [f32; 2],
+        scale: f32,
+        camera: &crate::Camera,
+    ) {
+        self.visit_scene_labels(painter, rect, pixel_size, scale, camera, |_, label| {
             label.paint(painter);
         });
     }
@@ -341,6 +352,7 @@ impl AxmolApp {
         rect: egui::Rect,
         pixel_size: [f32; 2],
         scale: f32,
+        camera: &crate::Camera,
         mut visit: impl FnMut(LabelTarget, LabelLayout),
     ) {
         let Some(active) = self.mol.as_ref() else {
@@ -351,7 +363,7 @@ impl AxmolApp {
             rect,
             pixel_size,
             scale,
-            camera: &self.cam,
+            camera,
             center: active.center,
             app: self,
             visit: &mut visit,
@@ -461,6 +473,7 @@ impl AxmolApp {
             rect,
             size,
             ui.pixels_per_point(),
+            &self.cam,
             |target, label| {
                 if label.bounds.contains(origin) {
                     hit = Some(target);

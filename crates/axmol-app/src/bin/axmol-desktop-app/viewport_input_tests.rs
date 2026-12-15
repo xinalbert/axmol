@@ -3,6 +3,38 @@ use axmol_io::ImportFormat;
 use egui::Key::{ArrowDown, ArrowUp, Enter};
 
 #[test]
+fn export_vector_graph_and_reject_invalid_formats() {
+    let mut app = AxmolApp::new_empty(None, Vec::new(), None, std::sync::Arc::default());
+    app.run_command("open_smiles CCO ethanol");
+    app.wait_for_imports();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("graph.svg");
+    app.run_command(&format!(
+        "svg {path:?} --width-mm 25.4 --height-mm 12.7 --dpi 300"
+    ));
+    let svg =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}: {:?}", app.log.last()));
+    assert!(
+        svg.contains("viewBox=\"0 0 300 150\"")
+            && svg.contains("<line ")
+            && svg.contains("<text ")
+            && !svg.contains("<image"),
+        "{svg}"
+    );
+    for command in [
+        format!("jpg {path:?}"),
+        format!("svg {path:?} --quality 80"),
+        format!("svg {path:?} --aa 4"),
+    ] {
+        app.run_command(&command);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), svg);
+    }
+    let pdf = dir.path().join("graph.pdf");
+    app.run_command(&format!("pdf {pdf:?}"));
+    assert!(std::fs::read(pdf).unwrap().starts_with(b"%PDF-"));
+}
+
+#[test]
 fn water_show_as_replaces_representations_while_show_remains_additive() {
     use crate::render_data::{Primitive, primitives};
 

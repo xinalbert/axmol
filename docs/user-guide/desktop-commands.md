@@ -66,7 +66,7 @@ macOS 在屏幕顶部显示 AXMol 菜单，Windows 在 AXMol 窗口顶部显示�
 | 选择测量类型、开始测量、拾取测量点 | `measure kind distance`、`measure pick gap distance`、`measure point #2:15` |
 | 调整面板 | `panel representation`、`console width 320`、`scene panel width 280`、`sequence height 100`。尺寸单位为逻辑点。 |
 | 切换记录和轨迹帧、播放或暂停 | `record 2`、`frame 10`、`play 24`、`pause 10`。鼠标暂停时记录当时显示的帧。 |
-| 打开、追加或保存 | `open "structure.pdb"`、`append "ligand.sdf"`、`save "view.png"` |
+| 打开、追加或保存 | `open "structure.pdb"`、`append "ligand.sdf"`、`png "view.png"` |
 
 重放选区和测量时沿用相同的结构、记录、帧及操作前的选区或测量状态。`sele toggle` 的第一个参数是 `scene list` 中的节点 ID，第二个参数是该记录中从 0 开始的原子索引。`measure point #2:15` 引用对象节点 2 当前记录中的原子索引 15。`sequence` 使用从 1 开始的序列位置。
 
@@ -219,7 +219,7 @@ set bg_rgb, rgb(32,48,64)
 
 标签底色默认透明。需要底色时，在对象行的 **L → Label style…** 勾选 **Label background** 并选择颜色。显式设置的底色随标签进入视口 PNG。选区标签绑定到添加时选中的原子，取消选择后仍显示，并使用所属对象的样式。重新选中这些原子后可用 `label clear, sele` 清除标签，或用对象行的 **L → Clear labels** 清除该对象上的所有标签。对象和选区标签均可随会话保存。组样式应用到当前所有后代对象。偏移以视口逻辑点计，正值向右、向下。
 
-切到 **Editing** 后，按住 **Ctrl**（macOS 也可用 **⌘**），用左键从文字框内拖动单个标签。重叠时移动最上层标签。勾选 **Connector line** 后，引线随锚点和文字框移动，自动连接最近的边或角。锚点进入文字框时收起引线。松手提交一次，**Esc** 或切回 **Viewing** 可取消，`undo` 可撤销已提交的移动。偏移随 `.axmol` 会话保存，也会反映在普通 `save PATH` 的视口 PNG 中。
+切到 **Editing** 后，按住 **Ctrl**（macOS 也可用 **⌘**），用左键从文字框内拖动单个标签。重叠时移动最上层标签。勾选 **Connector line** 后，引线随锚点和文字框移动，自动连接最近的边或角。锚点进入文字框时收起引线。松手提交一次，**Esc** 或切回 **Viewing** 可取消，`undo` 可撤销已提交的移动。偏移随 `.axmol` 会话保存，也会反映在普通 `png PATH` 的视口 PNG 中。
 
 `label move #1 name 48 -24` 定位对象名称标签。`label move #1:1:0 residue 48 -24` 定位对象 1 的记录 1 中第一个残基。记录从 1 开始，原子、残基和链索引从 0 开始。类型使用 `atom`、`residue`、`chain` 或带 `selection-` 前缀的对应类型。单标签偏移叠加在对象样式的偏移上，设为 `0 0` 可恢复到对象样式位置。
 
@@ -404,7 +404,7 @@ label pocket, "%s-%s" % (resn,resi)
 | 输入一条 SMILES | `open_smiles CCO Ethanol` |
 | 切换到第 2 条记录 | `graph record 2` |
 | 在二维分子图和三维结构之间切换 | `graph show`、`graph hide` |
-| 导出当前二维图或清空列表 | `save graph.png`、`graph clear` |
+| 导出当前二维图或清空列表 | `png graph.png`、`graph clear` |
 
 中央视口使用 **2D Graph** 和 **3D Structure** 切换。二维图按键级画线，显示同位素、形式电荷和手性标记。在乙烯类双键中，布局可表示 SMILES 指定的顺反关系。分子图列表随 AXMol 本次运行保留，二维坐标仅供绘图使用。
 
@@ -419,7 +419,7 @@ label pocket, "%s-%s" % (resn,resi)
 | 输入一条 InChI | `open_inchi InChI=1S/C2H6O/c1-2-3/h3H,2H2,1H3 Ethanol` |
 | 在现有 SMILES 或 InChI 记录后追加 | `append more.inchi.gz` |
 | 切换记录或回到三维视口 | `graph record 2`、`graph hide` |
-| 保存当前二维图 | `save graph.png` |
+| 保存当前二维图 | `png graph.png` |
 
 AXMol 使用内置 IUPAC InChI 1.07.5 还原键级、电荷、同位素、普通四面体和双键立体标记。还原结构以标识中的规范化结构为准，可能采用另一种互变异构或共振形式。二维位置仅用于绘图。单个 InChI 最多 4,096 字节，其余记录、文件及列表上限与 SMILES 相同。
 
@@ -432,7 +432,7 @@ AXMol 使用内置 IUPAC InChI 1.07.5 还原键级、电荷、同位素、普通
 | 追加为一个场景对象 | `append more.cml.gz` |
 | 切换到当前文件的第 2 条记录 | `record 2` |
 | 粘贴一段 CML | `import_text cml ["neon.cml","<molecule><atomArray><atom id='a1' elementType='Ne' x3='0' y3='0' z3='0'/></atomArray></molecule>"]` |
-| 保存视口或可离线重开的会话 | `save molecule.png`、`save_session molecule.axmol` |
+| 保存视口或可离线重开的会话 | `png molecule.png`、`save_session molecule.axmol` |
 
 首版覆盖带笛卡尔坐标的分子元素和紧凑属性数组。CML1 `builtin` 数组、晶体和嵌套结构会返回诊断。遇到 `atomParity` 或 `bondStereo` 会提示立体标记暂无法解释。导入使用显式原子列表，包括文件实际列出的氢。坐标缺失、引用不存在或 ID 重复时会报告行号。
 
@@ -557,6 +557,8 @@ Cartoon 的尺寸与样式参数作用于蛋白，颜色与透明度同时适用
 | --- | --- |
 | 打开或关闭调节窗口 | `appearance show`、`appearance selection`、`appearance hide` |
 | 切换光照 | `lighting soft` 使用柔光，`lighting classic` 恢复原有高光，`lighting flat` 使用均匀的环境光。 |
+| 材质预设 | `lighting matte` 使用宽而弱的高光，`lighting gloss` 使用窄而亮的高光。可继续调节现有五项光照参数。 |
+| GPU 视口效果 | `appearance aa on` 平滑锯齿边角，`appearance ao on` 加深凹陷，`appearance shadows on` 开启接触阴影。分别用 `off` 关闭。 |
 | 查询当前光照 | `lighting` |
 | 主光方向 | 在 **Studio lights** 中调节 Key X 和 Key Y。`set light_x, -0.8` 将主光移向左侧，`set light_y, 0.6` 将主光移向上方。范围均为 −2 到 2，默认方向为 (0.4, 0.6, 0.7)，第三个分量固定朝向观察者。 |
 | 三灯强度 | `set light_key, 1` 调节主光，`set light_fill, 0.35` 增加左下方补光，`set light_rim, 0.7` 增加左上方背光。范围为 0 到 2，默认分别为 1、0、0。 |
@@ -564,7 +566,9 @@ Cartoon 的尺寸与样式参数作用于蛋白，颜色与透明度同时适用
 | 设置背景 | `background white`、`background #203040`、`background rgb(32,48,64)`、`background 0.12 0.18 0.24`。显式 `rgb(...)` 为 0–255，旧数值写法为 0–1。 |
 | 查询当前背景 | `background` |
 
-光照影响预览和分子 PNG。背景色用于 AXMol 窗口预览，两项设置随 `.axmol` 会话保存。输入 `help appearance` 可查看速查，按 Tab 可补全窗口开关及光照和背景参数。
+三灯设置作用于整个视口和三维出图，方向相对屏幕固定。补光和背光只增加漫反射，受 `direct` 控制。`lighting flat` 会关闭漫反射。主光强度为 0 或主光正对镜头时，接触阴影关闭。`unset light_rim` 单独恢复轮廓光默认值。使用非默认三灯设置时会话采用 1.44 格式。
+
+背景色用于 AXMol 窗口预览，光照和背景随 `.axmol` 会话保存。三个 GPU 视口效果默认关闭，仅在当前运行期间有效。普通 `png PATH` 包含视口效果。指定尺寸的图片在 Export Image 中独立设置。输入 `help appearance` 可查看速查，按 Tab 可补全窗口开关及光照和背景参数。
 
 在视口选中配体后，打开 **(sele) → A → Lighting…**，也可在 **Appearance → Selection** 调节。每个参数可通过 **Inherit** 恢复为当前视口值。下面的命令把有机小分子保存为命名选区，并单独增加其高光。
 
@@ -618,7 +622,7 @@ undo
 
 ## 保存结构、会话与压缩
 
-`save PATH` 根据扩展名选择格式。`.pdb` / `.ent`、`.cif` / `.mmcif`、`.mol2`、`.mol`、`.sdf`、`.xyz`、`.pqr` 和 `.pdbqt` 写出活动结构当前帧的标准文本，只有显式使用 `.gz`（如 `model.pdb.gz`）才 gzip 压缩。`.axmol` 使用 AXMol 压缩会话容器，保留场景与视图状态。`.png` 保存分子图像，省略路径时默认 `axmol_view.png`。
+`save PATH` 根据扩展名选择格式。`.pdb` / `.ent`、`.cif` / `.mmcif`、`.mol2`、`.mol`、`.sdf`、`.xyz`、`.pqr` 和 `.pdbqt` 写出活动结构当前帧的标准文本，只有显式使用 `.gz`（如 `model.pdb.gz`）才 gzip 压缩。`.axmol` 使用 AXMol 压缩会话容器，保留场景与视图状态。`png PATH.png` 保存分子图像，省略路径时默认 `axmol_view.png`。
 
 ```text
 save model.pdb
@@ -627,10 +631,10 @@ save ligand.mol
 save model.xyz.gz
 save model.pdb.gz
 save work.axmol
-save figure.png
+png figure.png
 ```
 
-XYZ 写出元素和坐标。PQR 需要部分电荷和原子半径，PDBQT 需要完整导入的 pose。遇到不支持的格式或字段，命令报告错误并保留原文件。需要选择或指定帧时使用 `export_structure --selected --frame 2 model.pdb`，需要链接外部 XTC 时用 `save_session --external-xtc work.axmol`。`png PATH.png` 和 **Save Viewport PNG** 只接受 `.png`，尺寸选项也只适用于 PNG。
+XYZ 写出元素和坐标。PQR 需要部分电荷和原子半径，PDBQT 需要完整导入的 pose。遇到不支持的格式或字段，命令报告错误并保留原文件。需要选择或指定帧时使用 `export_structure --selected --frame 2 model.pdb`，需要链接外部 XTC 时用 `save_session --external-xtc work.axmol`。图片使用独立的导出命令。
 
 ## 从结构到 PNG
 
@@ -649,27 +653,43 @@ GPU 视口打开新结构时，有可绘制主链的蛋白和核酸默认显示�
 ```text
 hide everything
 show cartoon, chain A
-save crambin.png
+png crambin.png
 ```
 
-也可以给启动命令传多个 `--run`，每次传一条完整的控制台命令。`save crambin.png` 和 **File → Save Viewport PNG** 按当前视口像素尺寸导出透明 PNG，保留场景中的分子及已显示的标签和测量。应用浮窗和侧栏属于窗口界面。`--screenshot` 按窗口实际尺寸保存包括背景色和侧栏在内的界面，并在截图完成后退出。
+也可以给启动命令传多个 `--run`，每次传一条完整的控制台命令。`png crambin.png` 和 **File → Save Viewport PNG** 按当前视口像素尺寸导出透明 PNG，保留场景中的分子及已显示的标签和测量。应用浮窗和侧栏属于窗口界面。`--screenshot` 按窗口实际尺寸保存包括背景色和侧栏在内的界面，并在截图完成后退出。
 
 ```sh
 cargo run --locked -p axmol-app -- \
   --open crates/axmol-io/tests/fixtures/rcsb/1crn.pdb \
   --run 'hide everything' \
   --run 'show cartoon, chain A' \
-  --run 'save crambin.png' \
+  --run 'png crambin.png' \
   --screenshot axmol-window.png
 ```
 
-在三维视口使用 `save PATH --width N --height N` 可指定输出尺寸。两个参数均以像素为单位且须一起提供。输入文件名后按 Tab 可补全参数。wgpu 按指定宽高比重新渲染分子图形，空白区域透明。需要视口里的测量文字或二维分子图时，直接用 `save PATH`。脚本中的对应命令为 `ax export png PATH --width N --height N`。
+通过 **File → Export Image** 或 `export_image` 打开面板。可选 85 × 60 mm 和 180 × 120 mm 预设，或手动指定像素。控制台用 `--width` 和 `--height` 指定像素，或用 `--width-mm` 和 `--height-mm` 指定毫米，按 DPI 换算到最近的整像素。输入文件名后按 Tab 可补全参数。默认 2400 × 1600 像素、300 DPI，裸 `png PATH` 仍使用视口尺寸。
+
+PNG 和 TIFF 支持无损透明输出。JPEG 默认白底，`--quality` 可选 1 到 100，默认 95。`--bg` 支持 white、black 和带引号的 `"#RRGGBB"`，除 JPEG 外还支持默认的 transparent。桌面导出的 SVG 和 PDF 保留矢量文字和测量线，三维分子由 wgpu 渲染为嵌入位图。二维分子图直接输出矢量图形，SSAA 和 AO 仅用于三维。
+
+脚本用 `ax export image PATH` 按后缀选择格式。Python 用 `scene.cmd.image("figure.tiff", width_mm=180, height_mm=120, dpi=600, aa=4)`。无窗口会话只渲染三维分子，不含桌面标注。
 
 ```text
 ax view projection orthographic
 ax view fit --selection "chain A"
-save "crambin 1200.png" --width 1200 --height 900
+png "crambin 1200.png" --width 1200 --height 900 --aa 4
+png "crambin 8k.png" --width 7680 --height 4320 --aa 16 --ao on
+png contacts.png --width 2400 --height 1600 --aa 4 --ao on --shadows on
+jpg preview.jpg --quality 92 --bg white
+tiff print.tif --width-mm 180 --height-mm 120 --dpi 600 --aa 4
+svg figure.svg --width 2400 --height 1600
+pdf figure.pdf --width-mm 85 --height-mm 60 --dpi 600
 ```
+
+指定尺寸时，`--aa 1` 为默认单采样，`--aa 4` 和 `--aa 16` 每像素分别取 2×2 和 4×4 个样本。GPU 在线性颜色空间按透明度加权降采样。`--ao on` 根据周围 8 像素内的深度差加深凹陷和接触处，默认关闭。此效果随视角、分辨率变化，仅用于视觉展示。Python 示例为 `scene.cmd.png("figure.png", width=2400, height=1600, aa=4, ao=True)`。
+
+`--shadows on` 沿主光方向检查最远 16 个输出像素内的可见深度，默认关闭。屏幕外或被遮挡的几何无法投影，效果随视角改变。仅用于视觉展示。脚本使用 `export image`，Python 使用 `scene.cmd.image("contacts.png", aa=4, ao=True, shadows=True)`。
+
+三维离屏出图和视频帧自动分块渲染。每边最多 65,536 像素（JPEG 为 65,535），总像素最多 268,435,456。CPU 仍需保存整帧 RGBA，8K UHD 约占 127 MiB，编码和嵌入位图还需额外内存。视频尺寸还受编码器限制。
 
 取景控制相机位置。通过 `ax show` 和 `ax hide` 可以进一步调整图中显示的表示。 [命令参考](commands.md#export-png) · [无窗口出图](python-quickstart.md)
 
@@ -703,7 +723,7 @@ save "crambin 1200.png" --width 1200 --height 900
 | 轨迹 | `attach_xtc "trajectory.xtc"`、`play 12`、`pause` | 先加载与轨迹原子顺序一致的 GRO、PDB 或配套拓扑。 [其他轨迹与支持范围](../benchmark-grounded-method-research/rust-molecular-viewer/implementation-plan.md#file-format-expansion) |
 | 轨迹视频 | `export_video trajectory.mp4 --first 379 --last 438 --fps 30` | 按当前 3D 场景导出 H.264 MP4。 |
 | 结构与会话 | `save model.pdb`、`save "work.axmol"`、`open_session "work.axmol"` | `save` 按后缀写出结构或保存会话，`export_structure` 与 `save_session` 保留原有用途。 [保存格式与压缩](#保存结构会话与压缩) |
-| 投影、视角与 PNG | `projection orthographic`、`projection perspective`、`view top`、`save molecule.png` | 切换投影或视角，并保存当前分子视口。 |
+| 投影、视角与 PNG | `projection orthographic`、`projection perspective`、`view top`、`png molecule.png` | 切换投影或视角，并保存当前分子视口。 |
 
 先把源结构拖入 AXMol，再拖入轨迹，轨迹会绑定到活动对象。把一个结构和对应轨迹一起拖入时，AXMol 先加载结构。同一场景有多个对象时，先在对象树点选目标。也可以用 **File → Open…** 加载结构，再用 **File → Attach Trajectory…** 选择轨迹。
 
@@ -920,7 +940,7 @@ CHARMM PSF 可配 `.pdb`、`.ent` 或未压缩的 `.dcd`。PDB 同时核对原�
 
 内置计算无需安装 `mkdssp` 或设置 `AXMOL_MKDSSP`。计算失败时，日志显示诊断，cartoon 使用可用的文件注释或主链轨迹。
 
-脚本和 PNG 导出会等活动对象及其他可见对象的计算完成。用 `--run 'dssp list'` 查看活动对象的赋值，或 `--run 'save molecule.png'` 导出当前场景的 cartoon。手动选择的模式随当前载入源生效，打开结构或会话时采用自动模式。
+脚本和 PNG 导出会等活动对象及其他可见对象的计算完成。用 `--run 'dssp list'` 查看活动对象的赋值，或 `--run 'png molecule.png'` 导出当前场景的 cartoon。手动选择的模式随当前载入源生效，打开结构或会话时采用自动模式。
 
 识别依据是主链氢键和几何关系，无需序列预测或网络查询。只有 Cα 的轨迹不能提供完整的 DSSP 输入；缺主链原子会显示为 `missing backbone`。AXMol 使用 DSSP 4.6.1 的规则，PyMOL `dss` 另有偏向 cartoon 外观的几何判据，因此两者在螺旋或折叠边缘的赋值可能不同。 [方法及实测范围](../benchmark-grounded-method-research/rust-molecular-viewer/source-tracking.md#auto-secondary-structure)
 

@@ -31,6 +31,7 @@ use crate::{
 
 #[derive(Clone, Copy)]
 enum Action {
+    ExportImage,
     Command(Command<'static>),
     Representation(Representation),
     File(FileAction),
@@ -233,7 +234,10 @@ impl NativeMenu {
         );
         self.add_items(
             file,
-            &[("Save Viewport PNG…", Action::File(FileAction::SavePng))],
+            &[
+                ("Save Viewport PNG…", Action::File(FileAction::SavePng)),
+                ("Export Image…", Action::ExportImage),
+            ],
         )?;
         file.append(&PredefinedMenuItem::separator())?;
         self.add_items(
@@ -397,6 +401,7 @@ impl AxmolApp {
                     self.set_representation(kind, !self.representation_visible(kind));
                 }
                 Action::File(action) => self.menu_file(action, frame),
+                Action::ExportImage => self.run_command("export_image"),
                 Action::Panel(panel) => self.submit(Command::Panel(Some(panel))),
                 Action::Edit(action) => self.pending_edit_actions.push(action.into()),
                 Action::ToggleObjects => self.submit(Command::Scene(
