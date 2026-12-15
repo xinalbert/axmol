@@ -37,6 +37,46 @@ fn object_key(session: &Session) -> ObjectKey {
 }
 
 #[test]
+fn reinitialize_keeps_unselected_atoms_and_rejects_destructive_targets() {
+    use axmol_app::commands::ResetScope;
+    let mut session = Session::new();
+    session
+        .execute(load(Path::new(CRAMBIN), "protein", false))
+        .unwrap();
+    session.execute(select("trace", "name CA")).unwrap();
+    let ca = members(&session, "trace")[0];
+    let other = members(&session, "name N")[0];
+    let initial = session.atom_color(ca).unwrap().map(f32::to_bits);
+    session
+        .execute(Command::Color {
+            color: Color::parse("cyan").unwrap(),
+            selection: None,
+        })
+        .unwrap();
+    let painted = session.atom_color(other).unwrap().map(f32::to_bits);
+    assert_ne!(initial, painted);
+    let reset = |scope, target| Command::Reinitialize { scope, target };
+    session
+        .execute(reset(ResetScope::Style, Some("trace")))
+        .unwrap();
+    assert_eq!(session.atom_color(ca).unwrap().map(f32::to_bits), initial);
+    assert_eq!(
+        session.atom_color(other).unwrap().map(f32::to_bits),
+        painted
+    );
+    assert!(
+        session
+            .execute(reset(ResetScope::Everything, Some("trace")))
+            .is_err()
+    );
+    assert_eq!(members(&session, "trace")[0], ca);
+    session
+        .execute(reset(ResetScope::Everything, None))
+        .unwrap();
+    assert!(session.document().objects().is_empty());
+}
+
+#[test]
 fn edits_inline_frames_without_losing_retained_selection_members() {
     let path = Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),

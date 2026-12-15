@@ -55,6 +55,7 @@ pub(crate) enum Command<'a> {
     Projection(ProjectionMode),
     Mouse(Option<MouseMode>),
     Appearance(Appearance),
+    Reinitialize(axmol_app::commands::ResetScope, Option<&'a str>),
     Setting(SettingCommand<'a>),
     CartoonMode {
         dashed: bool,
@@ -295,6 +296,20 @@ impl<'a> Command<'a> {
             }
             "set" | "get" | "unset" => SettingCommand::parse(name, arguments).map(Self::Setting),
             "appearance" => Appearance::window(arguments).map(Self::Appearance),
+            "reinitialize" => {
+                let (scope, target) = arguments
+                    .split_once(',')
+                    .map_or((arguments, None), |(name, target)| {
+                        (name, Some(target.trim()))
+                    });
+                let name = if arguments.trim().is_empty() {
+                    "everything"
+                } else {
+                    scope
+                };
+                axmol_app::commands::ResetScope::parse(name, target)
+                    .map(|scope| Self::Reinitialize(scope, target))
+            }
             "lighting" => Appearance::lighting(arguments).map(Self::Appearance),
             "background" | "bg_color" => Appearance::background(arguments).map(Self::Appearance),
             "dssp" => dssp_job::Action::parse(arguments).map(Self::Dssp),
@@ -645,6 +660,11 @@ impl Command<'_> {
                 mode.map_or_else(|| "mouse".into(), |mode| format!("mouse {}", mode.name()))
             }
             Self::Appearance(appearance) => appearance.console_text(),
+            Self::Reinitialize(scope, target) => format!(
+                "reinitialize {}{}",
+                scope.name(),
+                target.map_or_else(String::new, |name| format!(", {name}"))
+            ),
             Self::Setting(setting) => setting.console_text(),
             Self::CartoonMode { dashed, selection } => {
                 let mode = if dashed { "dash" } else { "automatic" };
@@ -858,6 +878,7 @@ impl AxmolApp {
                 Ok(())
             }
             Command::Color(color) => self.apply_color(color),
+            Command::Reinitialize(scope, target) => self.reinitialize(scope, target),
             Command::Appearance(appearance) => {
                 self.execute_appearance(appearance);
                 Ok(())

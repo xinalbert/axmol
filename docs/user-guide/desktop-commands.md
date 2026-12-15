@@ -8,6 +8,30 @@
 
 在命令框输入 `sho` 后按 Tab，可补全为 `show`。接着输入 `car` 再按 Tab，可补全为 `show cartoon`。有多个匹配时，命令框上方显示候选，继续按 Tab 可逐个切换，按 Enter 执行。输入框、命令回显和帮助中的用法与示例共用配色，分别标出命令与选择词、数字与 `#ID`、选项与带引号的参数。常见警告和错误使用对应的日志颜色。右键点示例可用 **Copy Line** 复制原文。
 
+## 初始化
+
+只想恢复分子外观时，输入 `reinitialize style`。它保留结构、坐标、相机和全局灯光。分项重置支持 `undo` 和 `redo`，受场景撤销内存预算限制。
+
+| 桌面命令 | 范围 |
+| --- | --- |
+| `reinitialize style, #2` | 恢复对象 2 的表示、配色、材质、透明度和局部光照 |
+| `reinitialize colors, sele` | 仅恢复当前选区的元素配色，移除命中原子的属性着色 |
+| `reinitialize representations, protein` | 恢复指定对象或命名选区的默认表示和原子可见性 |
+| `reinitialize settings` | 保留结构和选区，恢复显示、光照、相机、标签样式、播放、导出和面板设置 |
+| `reinitialize lighting` | 恢复灯光、局部光照和视口抗锯齿、环境光遮蔽及接触阴影 |
+| `reinitialize camera` | 恢复默认相机和投影，重新取景。也可用 `reset` |
+| `reinitialize selections` | 清除当前选区、命名选区及选区表面 |
+| `reinitialize measurements` | 清除对象和跨对象测量 |
+| `reinitialize labels` | 清除标签，恢复标签样式和偏移 |
+| `reinitialize animation` | 暂停播放，恢复速率和视频设置，清除相机关键帧 |
+| `reinitialize ui` | 恢复面板和鼠标模式 |
+
+`style`、`colors` 和 `representations` 省略目标时作用于全部对象。目标可用 `active`、`#ID`、对象名、组名、`sele` 或命名选区。选区保留对象级材质和透明度，主链表示按残基恢复。
+
+**`reinitialize` 和 `reinitialize everything` 会立即清空会话和撤销历史，无法撤销。** macOS 和 Windows 的 **File → Reinitialize → Everything** 会先要求确认。命令和脚本直接执行，保留日志和后续批处理命令。
+
+无窗口脚本使用 `reinitialize --scope style --target trace`，Python 使用 `scene.cmd.reinitialize("style", "trace")`。无窗口支持 `everything`、`settings`、`style`、`colors`、`representations`、`camera` 和 `selections`。
+
 ## 执行 AXMol 脚本
 
 在桌面命令框执行 `ax run "path/to/crambin.axm"`，脚本操作当前视口里的对象。若启动时打开了演示结构，可先用 `remove` 清除该对象。脚本中的相对路径从脚本所在目录解析。

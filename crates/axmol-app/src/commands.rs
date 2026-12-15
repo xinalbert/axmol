@@ -68,6 +68,10 @@ impl PngQuality {
 /// Library command with borrowed parameters. Each command validates before updating the session.
 #[derive(Debug, Clone, Copy)]
 pub enum Command<'a> {
+    Reinitialize {
+        scope: ResetScope,
+        target: Option<&'a str>,
+    },
     /// Loads the first coordinate-bearing structure in a local file.
     Load {
         path: &'a Path,
@@ -137,6 +141,7 @@ pub enum Command<'a> {
 /// Result of successfully executing a command.
 #[derive(Debug)]
 pub enum Outcome {
+    Reinitialized(ResetScope),
     Loaded(LoadReport),
     DeletedObject(String),
     Edited {
@@ -170,6 +175,61 @@ pub struct LoadReport {
     pub record: usize,
     pub record_count: usize,
     pub diagnostics: Vec<ImportDiagnostic>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ResetScope {
+    Everything,
+    Settings,
+    Style,
+    Lighting,
+    Camera,
+    Colors,
+    Representations,
+    Selections,
+    Measurements,
+    Labels,
+    Animation,
+    Ui,
+}
+
+impl ResetScope {
+    pub const ALL: [(Self, &'static str); 12] = [
+        (Self::Everything, "everything"),
+        (Self::Settings, "settings"),
+        (Self::Style, "style"),
+        (Self::Lighting, "lighting"),
+        (Self::Camera, "camera"),
+        (Self::Colors, "colors"),
+        (Self::Representations, "representations"),
+        (Self::Selections, "selections"),
+        (Self::Measurements, "measurements"),
+        (Self::Labels, "labels"),
+        (Self::Animation, "animation"),
+        (Self::Ui, "ui"),
+    ];
+
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        Self::ALL[self as usize].1
+    }
+
+    /// # Errors
+    /// Reject unknown scopes and targets that would otherwise be silently ignored.
+    pub fn parse(name: &str, target: Option<&str>) -> Result<Self, String> {
+        let scope = Self::ALL
+            .into_iter()
+            .find(|(_, key)| key.eq_ignore_ascii_case(name.trim()))
+            .ok_or_else(|| format!("unknown reinitialize scope '{name}'"))?
+            .0;
+        if let Some(target) = target
+            && (target.trim().is_empty()
+                || !matches!(scope, Self::Style | Self::Colors | Self::Representations))
+        {
+            return Err("only style, colors and representations accept a nonempty target".into());
+        }
+        Ok(scope)
+    }
 }
 
 /// An independent application session with a lazy windowless renderer.
@@ -268,6 +328,7 @@ impl Session {
                 object_name,
                 number,
             } => self.frame(object_name, number).map(Outcome::Frame),
+            Command::Reinitialize { scope, target } => self.reinitialize(scope, target),
             Command::Fit { selection } => {
                 let points = selection_fit_points(&self.document, selection)?;
                 let count = points.len();
@@ -402,6 +463,68 @@ impl Session {
         source.representations = representations;
         self.fit = None;
         Ok(outcome)
+    }
+
+    fn reinitialize(
+        &mut self,
+        scope: ResetScope,
+        target: Option<&str>,
+    ) -> Result<Outcome, CommandError> {
+        use ResetScope as R;
+        R::parse(scope.name(), target).map_err(CommandError::Edit)?;
+        match scope {
+            R::Everything => *self = Self::new(),
+            R::Selections => self.document.delete_named_selections(None),
+            R::Settings | R::Camera | R::Colors | R::Representations | R::Style => {
+                if matches!(scope, R::Settings | R::Camera) {
+                    self.camera = Camera::default();
+                    self.fit = None;
+                }
+                if scope != R::Camera {
+                    let object = target.and_then(|name| object_key(&self.document, name));
+                    let scopes = if let Some(key) = object {
+                        std::collections::BTreeMap::from([(
+                            key,
+                            (0..self.sources[&key].colors.len()).collect(),
+                        )])
+                    } else {
+                        selection_slots(&self.document, target)?
+                    };
+                    for (key, slots) in scopes {
+                        let source = self
+                            .sources
+                            .get_mut(&key)
+                            .ok_or(DocumentError::UnknownObject { object: key })?;
+                        let topology = source.structure.topology();
+                        if scope != R::Representations {
+                            let colors = Color::Element.for_topology(topology);
+                            for &slot in &slots {
+                                source.colors[slot] = colors[slot];
+                                source.explicit_colors[slot] = false;
+                            }
+                        }
+                        if scope != R::Colors {
+                            for (mask, defaults) in source
+                                .representations
+                                .iter_mut()
+                                .zip(default_representation_masks(topology))
+                            {
+                                for &slot in &slots {
+                                    mask[slot] = defaults[slot];
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {
+                return Err(CommandError::Edit(format!(
+                    "reinitialize {} requires the desktop",
+                    scope.name()
+                )));
+            }
+        }
+        Ok(Outcome::Reinitialized(scope))
     }
 
     fn color(&mut self, color: Color, expression: &str) -> Result<usize, CommandError> {

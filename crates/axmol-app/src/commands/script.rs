@@ -382,6 +382,7 @@ impl fmt::Display for Outcome {
             }
             Self::Frame(number) => write!(formatter, "frame {number}"),
             Self::Distance(distance) => write!(formatter, "{distance:.6} Å"),
+            Self::Reinitialized(scope) => write!(formatter, "reinitialized {}", scope.name()),
             Self::Fitted(count) => write!(formatter, "fitted {count} atoms"),
             Self::Projection(mode) => write!(formatter, "projection {}", mode.name()),
             Self::Png(report) => write!(

@@ -66,8 +66,13 @@ fn desktop_srgb_colors_match_hex_rgb_undo_and_session_restore() {
         "hide sticks",
         "show spheres",
         "zoom all",
+        "png default.png",
         "color #3399CC, all",
         "png hex.png",
+        "reinitialize colors",
+        "png reinitialized.png",
+        "undo",
+        "png before-reset.png",
         "color rgb(51,153,204), all",
         "png rgb.png",
         "select pocket, resi 1",
@@ -96,7 +101,11 @@ fn desktop_srgb_colors_match_hex_rgb_undo_and_session_restore() {
     let partial = Image::read(&dir.path().join("partial.png"));
     assert!(!original.rgba.iter().eq(&partial.rgba));
     assert!(original.rgba.chunks_exact(4).any(|pixel| pixel[3] > 0));
-    for name in ["rgb.png", "undo.png"] {
+    assert!(
+        Image::read(&dir.path().join("default.png")).rgba
+            == Image::read(&dir.path().join("reinitialized.png")).rgba
+    );
+    for name in ["rgb.png", "undo.png", "before-reset.png"] {
         let image = Image::read(&dir.path().join(name));
         assert!(
             image.rgba.iter().eq(&original.rgba),

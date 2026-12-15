@@ -75,6 +75,7 @@ impl SessionError<'_> {
                         SelectionError::new_err(message)
                     }
                     Command::Display { .. }
+                    | Command::Reinitialize { .. }
                     | Command::Edit { .. }
                     | Command::DeleteObject { .. } => AXMolError::new_err(message),
                     Command::Color { .. } => ColorError::new_err(message),

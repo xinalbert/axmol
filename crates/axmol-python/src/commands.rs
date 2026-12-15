@@ -447,6 +447,15 @@ impl Commands {
         }
     }
 
+    /// Reset defaults. Without arguments this clears the entire session.
+    #[pyo3(signature = (scope="everything", target=None))]
+    fn reinitialize(&self, py: Python<'_>, scope: &str, target: Option<&str>) -> PyResult<()> {
+        let scope = axmol_app::commands::ResetScope::parse(scope, target)
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        self.execute(py, Command::Reinitialize { scope, target })?;
+        Ok(())
+    }
+
     /// Frame the active coordinates of a selection and return their atom count.
     ///
     /// Defaults to all objects. The fitted coordinates are captured when this

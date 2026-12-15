@@ -185,6 +185,10 @@ impl AxmolApp {
                 })?;
                 Ok(Outcome::Colored(atoms))
             }
+            Command::Reinitialize { scope, target } => {
+                self.reinitialize(scope, target)?;
+                Ok(Outcome::Reinitialized(scope))
+            }
             Command::Fit { selection } => {
                 let points =
                     commands::selection_fit_points(&self.script_selection_document()?, selection)

@@ -358,6 +358,25 @@ Distance in ångströms (Å).
 measure distance --from "resi 1 and name CA" --to "resi 2 and name CA"
 ```
 
+## reinitialize
+
+Reset the session or restore selected defaults.
+
+```text
+reinitialize [--scope NAME] [--target EXPR]
+```
+
+Python: `scene.cmd.reinitialize(scope='everything', target=None)`
+
+- `--scope` — everything (default, clears session), settings, style, camera, colors, representations or selections.
+- `--target` — Object or selection for style, colors or representations.
+
+Reset scope.
+
+```text
+reinitialize --scope colors --target trace
+```
+
 ## view fit
 
 Frame the selected coordinates in the active frames.

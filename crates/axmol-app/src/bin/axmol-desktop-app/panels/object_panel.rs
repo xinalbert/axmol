@@ -3,6 +3,7 @@
 mod colors;
 mod display;
 pub(crate) mod properties;
+mod reinitialize;
 mod status;
 
 pub(crate) use display::DisplayCommand;
@@ -463,6 +464,7 @@ pub(crate) struct ScenePatch {
     setting: Option<crate::settings::SettingPatch>,
     smoothing: Vec<crate::trajectory_smooth::SmoothPatch>,
     deletion: Option<Box<crate::deletion::DeletePatch>>,
+    reset: Option<Box<reinitialize::ResetPatch>>,
 }
 
 impl ScenePatch {
@@ -937,6 +939,7 @@ impl PatchSize for ScenePatch {
         tree + measurement
             + self.label_offset.as_ref().map_or(0, mem::size_of_val)
             + self.deletion.as_ref().map_or(0, |patch| patch.bytes())
+            + self.reset.as_ref().map_or(0, |patch| patch.bytes())
             + self
                 .smoothing
                 .iter()
@@ -1918,6 +1921,7 @@ impl AxmolApp {
             || !entry.patch.objects.is_empty()
             || entry.patch.setting.is_some()
             || entry.patch.deletion.is_some()
+            || entry.patch.reset.is_some()
             || !entry.patch.smoothing.is_empty()
         {
             entry.order = self.next_edit_order();
@@ -1932,6 +1936,9 @@ impl AxmolApp {
     }
 
     fn exchange_scene_patch(&mut self, patch: &mut ScenePatch) -> Result<(), String> {
+        if let Some(reset) = &mut patch.reset {
+            reset.exchange(self);
+        }
         if let Some(deletion) = &mut patch.deletion {
             return self.exchange_deletion(deletion);
         }
@@ -1945,7 +1952,10 @@ impl AxmolApp {
             }
         }
         if !patch.label_styles.is_empty() {
-            return self.exchange_label_styles(&mut patch.label_styles);
+            self.exchange_label_styles(&mut patch.label_styles)?;
+            if patch.reset.is_none() {
+                return Ok(());
+            }
         }
         for (atom, previous) in &mut patch.selection_labels {
             *previous = self.saved_selection.exchange_label(*atom, previous.take());

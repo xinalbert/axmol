@@ -1,5 +1,7 @@
 # 项目地图
 
+初始化入口见 `crates/axmol-app/src/commands.rs` 的 `ResetScope` 和桌面 `crates/axmol-app/src/bin/axmol-desktop-app/panels/object_panel/reinitialize.rs`。
+
 ## 项目概览
 
 - 用途：Rust 分子三维可视化软件 AXMol。支持 PDB、基础 mmCIF 和常用配体格式导入，提供文档场景选择、wgpu 球棒、蛋白与标准核酸 cartoon、ribbon、Putty、VdW/SAS/SES/Gaussian 表面、原子标量着色、异步拾取及 PNG 导出。

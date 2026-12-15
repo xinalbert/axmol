@@ -89,6 +89,7 @@ pub(super) const COMMANDS: &[&str] = &[
     "record",
     "redo",
     "remove",
+    "reinitialize",
     "reset",
     "save",
     "save_session",
@@ -165,6 +166,9 @@ fn candidates(before: &str) -> Vec<&'static str> {
         ("label", ["name"]) => vec!["off", "on"],
         ("label", ["style", rest @ ..]) => label_style_candidates(rest),
         ("lighting", []) => Lighting::ALL.map(Lighting::name).to_vec(),
+        ("reinitialize", []) => axmol_app::commands::ResetScope::ALL
+            .map(|(_, name)| name)
+            .to_vec(),
         ("background" | "bg_color", []) | ("color_sticks", ["by", "element"]) => colors().collect(),
         ("set" | "get" | "unset", []) | ("help", ["set" | "get" | "unset"]) => {
             SETTINGS.iter().map(|setting| setting.name).collect()

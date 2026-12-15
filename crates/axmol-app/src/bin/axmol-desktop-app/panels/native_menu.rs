@@ -247,6 +247,19 @@ impl NativeMenu {
                 ("Show Import Panel", Action::Panel(SidebarPanel::Load)),
             ],
         )?;
+        let reset = Submenu::new("Reinitialize", true);
+        for (scope, name) in axmol_app::commands::ResetScope::ALL {
+            let mut label = name.to_owned();
+            label[..1].make_ascii_uppercase();
+            if scope == axmol_app::commands::ResetScope::Everything {
+                label.push('…');
+            }
+            self.add_items(
+                &reset,
+                &[(&label, Action::Command(Command::Reinitialize(scope, None)))],
+            )?;
+        }
+        file.append(&reset)?;
         #[cfg(target_os = "windows")]
         {
             file.append(&PredefinedMenuItem::separator())?;
@@ -396,6 +409,17 @@ impl AxmolApp {
                 .find_map(|event| menu.actions.get(event.id()).copied())
         }) {
             match action {
+                Action::Command(Command::Reinitialize(
+                    axmol_app::commands::ResetScope::Everything,
+                    _,
+                )) if rfd::MessageDialog::new()
+                    .set_title("Reinitialize everything?")
+                    .set_description(
+                        "Clear all objects, settings and undo history? This cannot be undone.",
+                    )
+                    .set_buttons(rfd::MessageButtons::OkCancel)
+                    .show()
+                    != rfd::MessageDialogResult::Ok => {}
                 Action::Command(command) => self.submit(command),
                 Action::Representation(kind) => {
                     self.set_representation(kind, !self.representation_visible(kind));

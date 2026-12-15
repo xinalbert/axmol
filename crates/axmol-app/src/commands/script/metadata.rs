@@ -6,6 +6,7 @@ use std::path::Path;
 
 #[derive(Clone, Copy)]
 pub(super) enum Kind {
+    Reinitialize,
     Load,
     Select,
     Count,
@@ -374,6 +375,29 @@ pub(super) const COMMANDS: &[Spec] = &[
         example: "measure distance --from \"resi 1 and name CA\" --to \"resi 2 and name CA\"",
     },
     Spec {
+        kind: Kind::Reinitialize,
+        name: "reinitialize",
+        positional: None,
+        options: &[
+            option(
+                "--scope",
+                "NAME",
+                "everything (default, clears session), settings, style, camera, colors, representations or selections.",
+                false,
+            ),
+            option(
+                "--target",
+                "EXPR",
+                "Object or selection for style, colors or representations.",
+                false,
+            ),
+        ],
+        summary: "Reset the session or restore selected defaults.",
+        result: "Reset scope.",
+        python: "reinitialize(scope='everything', target=None)",
+        example: "reinitialize --scope colors --target trace",
+    },
+    Spec {
         kind: Kind::Fit,
         name: "view fit",
         positional: None,
@@ -506,6 +530,7 @@ impl Spec {
             edit,
         };
         Ok(match self.kind {
+            Kind::Reinitialize => parse_reset(value(0), value(1))?,
             Kind::DeleteObject => Command::DeleteObject {
                 object_name: argument,
             },
@@ -634,6 +659,13 @@ impl Spec {
         }
         Ok((positional.unwrap_or_default(), options))
     }
+}
+
+fn parse_reset<'a>(scope: Option<&str>, target: Option<&'a str>) -> Result<Command<'a>, String> {
+    Ok(Command::Reinitialize {
+        scope: super::super::ResetScope::parse(scope.unwrap_or("everything"), target)?,
+        target,
+    })
 }
 
 fn parse_image<'a>(path: &'a Path, options: &[Option<&str>]) -> Result<Command<'a>, String> {
