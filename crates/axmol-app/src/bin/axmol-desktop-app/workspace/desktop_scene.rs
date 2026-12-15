@@ -171,7 +171,7 @@ impl AxmolApp {
         if let Some(molecule) = &self.mol {
             camera.target.get_or_insert(molecule.center);
         }
-        self.append_result(result, name.to_owned())?;
+        self.append_structure(result, name.to_owned(), false)?;
         self.cam = camera;
         self.sequence_panel.show_structure();
         self.record_object_creation(before);
@@ -186,6 +186,15 @@ impl AxmolApp {
         &mut self,
         result: ImportResult,
         name: String,
+    ) -> Result<(), String> {
+        self.append_structure(result, name, true)
+    }
+
+    fn append_structure(
+        &mut self,
+        result: ImportResult,
+        name: String,
+        inherit_style: bool,
     ) -> Result<(), String> {
         let structure = result
             .structures()
@@ -213,7 +222,7 @@ impl AxmolApp {
             object.get(),
             instance.get()
         );
-        self.install_appended(document, file, molecule);
+        self.install_appended(document, file, molecule, inherit_style)?;
         self.say(message);
         Ok(())
     }
@@ -222,12 +231,29 @@ impl AxmolApp {
         &mut self,
         document: Document,
         mut file: LoadedFile,
-        molecule: Molecule,
-    ) {
+        mut molecule: Molecule,
+        inherit_style: bool,
+    ) -> Result<(), String> {
         self.flush_control_command();
         file.active = Some((0, 0));
         let mut style = Style::default();
-        crate::appearance::copy_appearance(&self.style, &mut style);
+        let mut representations = BTreeMap::new();
+        if inherit_style && let Some(active) = &self.loaded {
+            let source = self.object_tree.node(active.node)?;
+            let palette = source.palette;
+            let label_style = source.label_style;
+            representations = source.representations.clone();
+            let target = self.object_tree.node_mut(file.node)?;
+            target.palette = palette;
+            target.label_style = label_style;
+            target.representations.clone_from(&representations);
+            if let Some(palette) = palette {
+                palette.apply(&mut molecule);
+            }
+            style = self.style.clone();
+        } else {
+            crate::appearance::copy_appearance(&self.style, &mut style);
+        }
         self.prepare_backbone();
         if let Some(previous) = self.take_object() {
             self.other_objects.push(previous);
@@ -238,8 +264,10 @@ impl AxmolApp {
         self.mol = Some(molecule);
         self.style = style;
         self.set_initial_representation();
+        self.apply_representation_overrides(representations);
         self.fit_scene();
         self.invalidate_geometry();
+        Ok(())
     }
 
     pub(crate) fn take_object(&mut self) -> Option<ObjectWorkspace> {

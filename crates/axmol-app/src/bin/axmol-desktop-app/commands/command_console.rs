@@ -409,7 +409,7 @@ impl AxmolApp {
             self.saved_selection.forget_source(node);
             self.scene_history = crate::object_panel::SceneHistory::default();
         }
-        self.install_appended(document, file, molecule);
+        self.install_appended(document, file, molecule, false)?;
         self.sequence_panel.show_structure();
         Ok(report)
     }

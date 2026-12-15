@@ -30,6 +30,7 @@ pub(crate) struct RepresentationPatch {
     kind: Representation,
     show: bool,
     mask: Option<Vec<bool>>,
+    object_override: Option<(crate::object_tree::NodeId, Option<bool>)>,
 }
 
 pub(crate) enum Patch {
@@ -115,6 +116,7 @@ impl History {
                 kind,
                 show: enabled,
                 mask,
+                object_override: None,
             }]),
         );
         true
@@ -212,7 +214,16 @@ impl AxmolApp {
             });
             let new_show = if scope.is_some() { old_show } else { show };
             let mask_changed = old_mask.as_ref().is_some_and(|mask| **mask != next);
-            if old_show == new_show && !mask_changed {
+            let object_override = if scope.is_none()
+                && let Some(file) = &self.loaded
+            {
+                let node = self.object_tree.node_mut(file.node)?;
+                let previous = node.representations.insert(kind, show);
+                (previous != Some(show)).then_some((file.node, previous))
+            } else {
+                None
+            };
+            if old_show == new_show && !mask_changed && object_override.is_none() {
                 continue;
             }
             if let Some(old_mask) = old_mask {
@@ -222,6 +233,7 @@ impl AxmolApp {
                 kind,
                 show: old_show,
                 mask: next,
+                object_override,
             });
             self.style.set_representation(kind, new_show);
             if kind == Representation::Surface
@@ -252,6 +264,14 @@ impl AxmolApp {
         let description = match &mut entry.patch {
             Patch::Representations(parts) => {
                 for part in parts {
+                    if let Some((id, previous)) = &mut part.object_override {
+                        let representations = &mut self.object_tree.node_mut(*id)?.representations;
+                        *previous = if let Some(show) = *previous {
+                            representations.insert(part.kind, show)
+                        } else {
+                            representations.remove(&part.kind)
+                        };
+                    }
                     let enabled = self.style.representation(part.kind);
                     self.style.set_representation(part.kind, part.show);
                     part.show = enabled;

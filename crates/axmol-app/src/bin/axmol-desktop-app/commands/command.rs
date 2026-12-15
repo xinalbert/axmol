@@ -1007,12 +1007,12 @@ impl AxmolApp {
         let id = self.loaded.as_ref().ok_or("load a molecule first")?.node;
         let count = mol.selected.iter().filter(|&&selected| selected).count();
         let selected = count != 0 && matches!(color, Color::Solid { .. });
-        let scope = if selected {
-            mol.selected.clone()
+        if selected {
+            let scope = mol.selected.clone();
+            self.style_selection(SelectionStyle::Color(palette), &[(id, scope)])?;
         } else {
-            vec![true; mol.atoms.len()]
-        };
-        self.style_selection(SelectionStyle::Color(palette), &[(id, scope)])?;
+            self.color_target(SceneTarget::Node(id), palette)?;
+        }
         match color {
             Color::Grey => self.say("coloured all atoms grey"),
             Color::Solid { rgb, label } if selected => self.say(format!(

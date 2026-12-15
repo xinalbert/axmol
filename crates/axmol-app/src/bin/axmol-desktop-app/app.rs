@@ -342,18 +342,7 @@ impl AxmolApp {
                 palette.apply(molecule);
             }
             self.set_initial_representation();
-            for (kind, show) in representations {
-                self.style.set_representation(kind, show);
-                if let Some(molecule) = &mut self.mol {
-                    molecule.representation_masks[kind as usize] =
-                        if kind == Representation::Surface && show {
-                            view_edit::default_surface_mask(molecule)
-                        } else {
-                            None
-                        };
-                }
-            }
-            self.prepare_backbone();
+            self.apply_representation_overrides(representations);
         }
         self.invalidate_geometry();
         if let Some(message) = message {
@@ -624,6 +613,25 @@ impl AxmolApp {
                 !backbone.bases.is_empty() || backbone.spans.iter().any(|span| !span.trace_only)
             })
         })
+    }
+
+    pub(crate) fn apply_representation_overrides(
+        &mut self,
+        representations: BTreeMap<Representation, bool>,
+    ) {
+        let Some(molecule) = &mut self.mol else {
+            return;
+        };
+        for (kind, show) in representations {
+            self.style.set_representation(kind, show);
+            molecule.representation_masks[kind as usize] =
+                if kind == Representation::Surface && show {
+                    view_edit::default_surface_mask(molecule)
+                } else {
+                    None
+                };
+        }
+        self.prepare_backbone();
     }
 
     pub(crate) fn prepare_backbone(&mut self) {

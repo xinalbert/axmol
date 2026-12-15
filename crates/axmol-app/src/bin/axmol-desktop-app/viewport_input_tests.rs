@@ -375,7 +375,17 @@ fn dropped_structures_append_across_batches_and_keep_the_scene() {
     std::fs::write(&second, pdb).unwrap();
     std::fs::write(&third, pdb).unwrap();
     let original = app.loaded.as_ref().unwrap().node;
-    app.run_command("show spheres");
+    for command in [
+        "show spheres",
+        "set stick_radius, 0.45",
+        "set cartoon_flat_sheets, off",
+        "set stick_color, cyan",
+        "color red",
+        "select name CA",
+        "color blue",
+    ] {
+        app.run_command(command);
+    }
 
     drop_files_on_viewport(&mut app, vec![missing.clone()]);
     app.wait_for_imports();
@@ -393,6 +403,20 @@ fn dropped_structures_append_across_batches_and_keep_the_scene() {
         .find(|(file, _)| file.node == original)
         .unwrap();
     assert!(original_view.style.spheres);
+    let red = crate::named_color("red").unwrap();
+    let blue = crate::named_color("blue").unwrap();
+    assert!(original_view.molecule.color.contains(&blue));
+    for (file, view) in displayed.iter().filter(|(file, _)| file.node != original) {
+        assert!(view.style.spheres, "{}", file.name);
+        assert_eq!(view.style.stick_radius.to_bits(), 0.45_f32.to_bits());
+        assert!(!view.style.representation_styles.cartoon.flat_sheets);
+        assert_eq!(
+            view.style.representation_styles.stick_material.color,
+            crate::named_color("cyan"),
+        );
+        assert!(view.molecule.color.iter().all(|color| *color == red));
+        assert!(view.molecule.selected.iter().all(|selected| !selected));
+    }
     for path in [first, second, third] {
         assert!(
             app.log

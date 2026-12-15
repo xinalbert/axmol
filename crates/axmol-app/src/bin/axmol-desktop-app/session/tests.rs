@@ -471,7 +471,8 @@ fn surface_color_overrides_survive_session_restore_and_frame_changes() {
     viewer.open_session(&path).unwrap();
     assert_eq!(materials(&viewer), [[1.0, 0.0, 0.0, 1.0], defaults[1]]);
 
-    viewer.run_command("color by element");
+    viewer.run_command("select all");
+    viewer.run_command("color element, sele");
     let elemental = materials(&viewer);
     assert_ne!(elemental, defaults);
     viewer.save_session(&path, false).unwrap();
@@ -526,6 +527,10 @@ fn bond_display_round_trips_per_object_and_legacy_sessions_use_defaults() {
     viewer.open_session(&path).unwrap();
     assert_eq!(viewer.style.bond_display, settings);
     viewer.append_path(&input).unwrap();
+    assert_eq!(viewer.style.bond_display, settings);
+    viewer.run_command("unset bond_valence");
+    viewer.run_command("unset aromatic_style");
+    viewer.run_command("unset bond_spacing");
     assert_eq!(viewer.style.bond_display, BondDisplay::default());
     viewer.save_session(&path, false).unwrap();
     let data = payload(&path);
@@ -1162,6 +1167,14 @@ fn water_dot_style_round_trips_per_object_and_can_be_reset() {
             "other.gro".into(),
         )
         .unwrap();
+    assert_eq!(viewer.style.water_dot_style, dots);
+    for name in [
+        "water_dot_radius",
+        "water_dot_color",
+        "water_dot_transparency",
+    ] {
+        viewer.run_command(&format!("unset {name}"));
+    }
     viewer.save_session(&path, false).unwrap();
     let scene = payload(&path);
     assert_eq!(scene["schema_minor"], 41);
@@ -1215,7 +1228,8 @@ fn gro_session_uses_schema_1_2_and_restores_the_snapshot() {
     reopened.open_session(&path).unwrap();
     assert!(reopened.style.water_dots);
 
-    viewer.run_command("hide water_dots");
+    // Write the legacy snapshot with only the per-view visibility flag.
+    viewer.style.water_dots = false;
     viewer.save_session(&path, false).unwrap();
     assert_eq!(payload(&path)["schema_minor"], 2);
     assert_eq!(payload(&path)["required_features"], json!(["gro_records"]));
@@ -1488,7 +1502,7 @@ fn explicit_empty_gromacs_bonds_stay_empty_after_reopening() {
     let mut viewer = app();
     viewer.load_gromacs(&topology, &coordinates).unwrap();
     assert!(viewer.mol.as_ref().unwrap().bonds.is_empty());
-    viewer.run_command("hide water_dots");
+    viewer.style.water_dots = false;
     viewer.save_session(&session, false).unwrap();
     assert_eq!(
         payload(&session)["required_features"],
@@ -2450,7 +2464,8 @@ fn representation_styles_round_trip_and_keep_legacy_defaults() {
 
     let imported = axmol_io::import_text(ImportFormat::Xyz, "1\nprobe\nC 0 0 0\n").unwrap();
     viewer.append_result(imported, "probe".into()).unwrap();
-    assert!(viewer.style.representation_styles.is_default());
+    assert_eq!(viewer.style.representation_styles, settings);
+    viewer.style.representation_styles = Default::default();
     viewer.save_session(&scene, false).unwrap();
     let mut saved = payload(&scene);
     assert_eq!(saved["schema_minor"], REPRESENTATION_STYLES_MINOR);
@@ -2547,6 +2562,9 @@ fn helix_cylinder_commands_round_trip_per_object() {
 
     let imported = axmol_io::import_text(ImportFormat::Xyz, "1\nprobe\nC 0 0 0\n").unwrap();
     viewer.append_result(imported, "probe".into()).unwrap();
+    assert_eq!(cylinder(&viewer.style), expected);
+    viewer.run_command("unset cartoon_cylindrical_helices");
+    viewer.run_command("unset cartoon_helix_radius");
     assert_eq!(cylinder(&viewer.style), HelixCylinder::default());
     viewer.save_session(&scene, false).unwrap();
     assert_eq!(payload(&scene)["schema_minor"], HELIX_CYLINDER_MINOR);
@@ -2590,6 +2608,9 @@ fn helix_profiles_round_trip_with_legacy_and_cylindrical_objects() {
 
     let imported = axmol_io::import_text(ImportFormat::Xyz, "1\nprobe\nC 0 0 0\n").unwrap();
     viewer.append_result(imported, "probe".into()).unwrap();
+    assert_eq!(profile(&viewer.style), HelixProfile::Dumbbell);
+    viewer.run_command("unset cartoon_helix_profile");
+    viewer.run_command("unset cartoon_cylindrical_helices");
     viewer.save_session(&path, false).unwrap();
     assert_eq!(payload(&path)["schema_minor"], HELIX_PROFILE_MINOR);
     viewer.open_session(&path).unwrap();
@@ -2633,6 +2654,10 @@ fn cartoon_arrow_settings_round_trip_without_changing_legacy_objects() {
 
     let imported = axmol_io::import_text(ImportFormat::Xyz, "1\nprobe\nC 0 0 0\n").unwrap();
     viewer.append_result(imported, "probe".into()).unwrap();
+    assert_eq!(arrows(&viewer.style), expected);
+    viewer.run_command("unset cartoon_helix_arrows");
+    viewer.run_command("unset cartoon_arrow_width");
+    viewer.run_command("unset cartoon_arrow_length");
     viewer.run_command("set cartoon_helix_profile, rectangle");
     viewer.save_session(&path, false).unwrap();
     assert_eq!(payload(&path)["schema_minor"], CARTOON_ARROWS_MINOR);
@@ -2728,6 +2753,10 @@ fn putty_mapping_settings_restore_atomically_without_changing_other_objects() {
     assert_eq!(putty(&viewer.style), expected);
     let probe = axmol_io::import_text(ImportFormat::Xyz, "1\nprobe\nC 0 0 0\n").unwrap();
     viewer.append_result(probe, "probe.xyz".into()).unwrap();
+    assert_eq!(putty(&viewer.style), expected);
+    viewer.run_command("unset cartoon_putty_attribute");
+    viewer.run_command("unset cartoon_putty_radius_range");
+    viewer.run_command("unset cartoon_putty_power");
     viewer.save_session(&path, false).unwrap();
     viewer.open_session(&path).unwrap();
     assert_eq!(putty(&viewer.style), PuttyStyle::default());
