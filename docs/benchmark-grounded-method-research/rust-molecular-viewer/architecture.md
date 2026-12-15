@@ -180,6 +180,8 @@ PDB/mmCIF 先做解析器评估。pdbtbx 可作为纯 Rust 候选，但其 READM
 
 路径入口通过 flate2 的 `zlib-rs` 后端解压 gzip，按内层格式交给对应的 reader。SDF/MOL 和 MOL2 复用现有拓扑和坐标帧，数据项、部分电荷、源原子/键类型及源立体标记随结构记录返回。桌面尊重配体文件的显式键表，并通过同一入口切换记录和帧。后续结构、轨迹、序列和写出任务见[实施计划第 11 项](implementation-plan.md#file-format-expansion)。
 
+PDB 和 mmCIF 的独立 `Read` 入口与结构文件入口采用相同的 128 MiB 文本上限。可取消入口在 PDB 和 mmCIF 的解析与原子拓扑构建过程中检查取消。文本 CIF 的 token 借用源文本，loop 借用连续 token 切片。BinaryCIF 解码后将 token 按行存入连续数组，由同一归一化接口读取。归一化时临时原子身份及显式连接端点引用 token，返回的结构持有自身的字符串。
+
 FASTA 读写复用有界文本和 gzip 文件入口，使用独立的 `FastaRecord` 序列列表。结构读取可保留 PDB SEQRES 与 mmCIF／BinaryCIF 的组分声明，调用方也可从拓扑提取观察序列。桌面在导入工作线程完成读取后，将记录交给序列栏，由 `sequence` 命令切换当前记录和视图。
 
 SMILES 和 InChI 导入共用 `axmol-io::MolecularGraphRecord`。SMILES 保留原子输入顺序，InChI 使用 IUPAC 参考库还原的原子顺序。记录保留来源标识和分子图字段，附带绘图用的位置。桌面导入线程负责解码、解析和生成二维布局，egui 合成显示并复用视口 PNG 导出。二维列表的生命周期为本次桌面运行，三维结构和会话使用有坐标的 `Document`。

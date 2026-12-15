@@ -8,6 +8,7 @@
 
 ## 当前会话的实施范围
 
+- I/O 审查跟进已修复文本 CIF 解析停滞和 PDB/mmCIF 取消。PDB/mmCIF reader 限制为 128 MiB。mmCIF 归一化借用原子身份字段，20 万原子单帧样本实测峰值 RSS 中位数约 530 MiB。 [测量和验证](changes/2026/12.md#2026-12-15-mmcif-归一化内存)
 - 目标 ID：20261214-surface-build-performance
 - 目标：缩短 Surface 首次建网的 CPU 准备和 GPU 提取耗时。
 - 交付物：SES 膨胀原子场并行采样、GPU 同号单元跳过、CPU 逐位对照及 Metal 离屏验证。
