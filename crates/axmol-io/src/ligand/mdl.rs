@@ -3,8 +3,8 @@ use std::{collections::HashSet, iter::Peekable};
 use axmol_core::BondOrder;
 
 use super::{
-    Atom, AtomAnnotation, Bond, BondAnnotation, CoordinateDimension, Line, Record, Result, element,
-    fail, parse, position, unsupported,
+    Atom, AtomAnnotation, Bond, BondAnnotation, CoordinateDimension, Line, Record, Result,
+    check_cancelled, element, fail, parse, position, unsupported,
 };
 use crate::{ImportDiagnostic, ImportDiagnosticCode, ImportFormat, ImportResult};
 
@@ -21,20 +21,51 @@ pub(crate) struct MdlMetadata {
     pub first_unsupported_line: Option<usize>,
 }
 
-pub(crate) fn import(format: ImportFormat, text: &str) -> Result<ImportResult> {
+const RECORD_LIMIT: usize = 10_000;
+const ATOM_LIMIT: usize = 2_000_000;
+
+pub(crate) fn import(
+    format: ImportFormat,
+    text: &str,
+    cancelled: &impl Fn() -> bool,
+) -> Result<ImportResult> {
+    if text.len() > crate::TEXT_BYTE_LIMIT {
+        return Err(fail(
+            format,
+            1,
+            format!("input exceeds {} decoded bytes", crate::TEXT_BYTE_LIMIT),
+        ));
+    }
     let mut structures = Vec::new();
     let mut diagnostics = Vec::new();
     let mut record = Vec::new();
+    let mut remaining_atoms = ATOM_LIMIT;
+    let mut append = |lines: &[Line<'_>]| {
+        let line = lines.first().map_or(1, |row| row.0);
+        check_cancelled(cancelled, 0, format, line)?;
+        if structures.len() == RECORD_LIMIT {
+            return Err(fail(
+                format,
+                line,
+                format!("input exceeds {RECORD_LIMIT} records"),
+            ));
+        }
+        let parsed = parse_record(format, lines, &mut diagnostics, remaining_atoms, cancelled)?;
+        remaining_atoms -= parsed.atoms.len();
+        structures.push(parsed.normalize_cancellable(cancelled)?);
+        Ok(())
+    };
     for (index, line) in text.lines().enumerate() {
+        check_cancelled(cancelled, index, format, index + 1)?;
         if format == ImportFormat::Sdf && line.trim() == "$$$$" {
-            structures.push(parse_record(format, &record, &mut diagnostics)?.normalize()?);
+            append(&record)?;
             record.clear();
         } else {
             record.push((index + 1, line));
         }
     }
     if record.iter().any(|(_, line)| !line.trim().is_empty()) {
-        structures.push(parse_record(format, &record, &mut diagnostics)?.normalize()?);
+        append(&record)?;
     }
     if structures.is_empty() {
         return Err(fail(format, 1, "no molecular records"));
@@ -46,6 +77,8 @@ pub(super) fn parse_record(
     format: ImportFormat,
     lines: &[Line<'_>],
     diagnostics: &mut Vec<ImportDiagnostic>,
+    remaining_atoms: usize,
+    cancelled: &impl Fn() -> bool,
 ) -> Result<Record> {
     let [
         (line, name),
@@ -67,18 +100,34 @@ pub(super) fn parse_record(
         Some("3D") => Some(CoordinateDimension::Three),
         _ => None,
     };
-    let Some(end) = body
-        .iter()
-        .position(|(_, text)| text.trim_end() == "M  END")
-    else {
-        return Err(fail(format, *count_line, "missing M  END"));
-    };
+    let mut end = None;
+    for (index, &(line, text)) in body.iter().enumerate() {
+        check_cancelled(cancelled, index, format, line)?;
+        if text.trim_end() == "M  END" {
+            end = Some(index);
+            break;
+        }
+    }
+    let end = end.ok_or_else(|| fail(format, *count_line, "missing M  END"))?;
     let (ctab, ending) = body.split_at(end);
     let first_diagnostic = diagnostics.len();
     if counts.trim_end().ends_with("V3000") {
-        parse_v3000(&mut record, ctab, *count_line, diagnostics)?;
+        parse_v3000(
+            &mut record,
+            ctab,
+            *count_line,
+            diagnostics,
+            remaining_atoms,
+            cancelled,
+        )?;
     } else if counts.trim_end().ends_with("V2000") {
-        parse_v2000(&mut record, ctab, (*count_line, counts), diagnostics)?;
+        parse_v2000(
+            &mut record,
+            ctab,
+            (*count_line, counts),
+            diagnostics,
+            remaining_atoms,
+        )?;
     } else {
         return Err(fail(format, *count_line, "expected V2000 or V3000"));
     }
@@ -90,7 +139,7 @@ pub(super) fn parse_record(
     }
     let properties = &ending[1..];
     if format == ImportFormat::Sdf {
-        read_properties(&mut record, properties)?;
+        read_properties(&mut record, properties, cancelled)?;
     } else if let Some((line, _)) = properties.iter().find(|(_, text)| !text.trim().is_empty()) {
         return Err(fail(
             format,
@@ -101,9 +150,14 @@ pub(super) fn parse_record(
     Ok(record)
 }
 
-fn read_properties(record: &mut Record, lines: &[Line<'_>]) -> Result<()> {
+fn read_properties(
+    record: &mut Record,
+    lines: &[Line<'_>],
+    cancelled: &impl Fn() -> bool,
+) -> Result<()> {
     let mut rows = lines.iter();
     while let Some(&(line, header)) = rows.next() {
+        check_cancelled(cancelled, line, record.format, line)?;
         if header.trim().is_empty() {
             continue;
         }
@@ -128,11 +182,11 @@ fn read_properties(record: &mut Record, lines: &[Line<'_>]) -> Result<()> {
                     "expected SDF data field header (> <name>)",
                 )
             })?;
-        let values: Vec<_> = rows
-            .by_ref()
-            .take_while(|(_, text)| !text.is_empty())
-            .map(|(_, text)| *text)
-            .collect();
+        let mut values = Vec::new();
+        for &(line, text) in rows.by_ref().take_while(|(_, text)| !text.is_empty()) {
+            check_cancelled(cancelled, line, record.format, line)?;
+            values.push(text);
+        }
         record.properties.push((name.to_owned(), values.join("\n")));
     }
     Ok(())
@@ -143,6 +197,7 @@ fn parse_v2000(
     body: &[Line<'_>],
     (line, counts): Line<'_>,
     diagnostics: &mut Vec<ImportDiagnostic>,
+    remaining_atoms: usize,
 ) -> Result<()> {
     let format = record.format;
     record.mdl = Some(MdlMetadata {
@@ -151,6 +206,7 @@ fn parse_v2000(
         first_unsupported_line: None,
     });
     let atom_count: usize = parse(format, line, field(counts, 0, 3), "atom count")?;
+    enforce_atom_budget(format, line, atom_count, remaining_atoms)?;
     let bond_count: usize = parse(format, line, field(counts, 3, 6), "bond count")?;
     let (atoms, remaining) = body
         .split_at_checked(atom_count)
@@ -330,6 +386,8 @@ fn parse_v3000(
     body: &[Line<'_>],
     header: usize,
     diagnostics: &mut Vec<ImportDiagnostic>,
+    remaining_atoms: usize,
+    cancelled: &impl Fn() -> bool,
 ) -> Result<()> {
     let format = record.format;
     let mut input = body.iter().copied().peekable();
@@ -349,6 +407,7 @@ fn parse_v3000(
         first_unsupported_line: None,
     });
     let atom_count: usize = parse(format, count_line, atoms, "atom count")?;
+    enforce_atom_budget(format, count_line, atom_count, remaining_atoms)?;
     let bond_count: usize = parse(format, count_line, bonds, "bond count")?;
     if atom_count > body.len() || bond_count > body.len() {
         return Err(fail(
@@ -358,8 +417,9 @@ fn parse_v3000(
         ));
     }
     expect_v30(format, &mut input, header, "BEGIN ATOM")?;
-    for _ in 0..atom_count {
+    for index in 0..atom_count {
         let (line, text) = v30_line(format, &mut input, header)?;
+        check_cancelled(cancelled, index, format, line)?;
         record
             .atoms
             .push(v30_atom(format, line, &text, diagnostics)?);
@@ -368,8 +428,9 @@ fn parse_v3000(
     let (mut line, mut text) = v30_line(format, &mut input, header)?;
     if text == "BEGIN BOND" {
         let mut ids = HashSet::new();
-        for _ in 0..bond_count {
+        for index in 0..bond_count {
             let (line, text) = v30_line(format, &mut input, header)?;
+            check_cancelled(cancelled, index, format, line)?;
             record
                 .bonds
                 .push(v30_bond(format, line, &text, &mut ids, diagnostics)?);
@@ -398,6 +459,7 @@ fn parse_v3000(
         let end = format!("END {block}");
         loop {
             let (number, row) = v30_line(format, &mut input, header)?;
+            check_cancelled(cancelled, number, format, number)?;
             if row == end {
                 break;
             }
@@ -409,6 +471,22 @@ fn parse_v3000(
     }
     if let Some((line, _)) = input.next() {
         return Err(fail(format, line, "unexpected input after END CTAB"));
+    }
+    Ok(())
+}
+
+fn enforce_atom_budget(
+    format: ImportFormat,
+    line: usize,
+    count: usize,
+    remaining: usize,
+) -> Result<()> {
+    if count > remaining {
+        return Err(fail(
+            format,
+            line,
+            format!("input exceeds {ATOM_LIMIT} total atoms"),
+        ));
     }
     Ok(())
 }

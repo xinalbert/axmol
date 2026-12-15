@@ -234,7 +234,7 @@ pub(crate) fn read_structure_bytes_bounded(
     }
 }
 
-fn read_bounded(
+pub(crate) fn read_bounded(
     reader: impl Read,
     limit: usize,
     cancelled: &impl Fn() -> bool,

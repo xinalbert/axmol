@@ -20,6 +20,7 @@ const ID_COLUMNS: usize = 20;
 pub struct GroImportError {
     line: usize,
     message: String,
+    pub(crate) cancelled: bool,
 }
 
 impl fmt::Display for GroImportError {
@@ -34,6 +35,7 @@ fn fail(line: usize, message: impl fmt::Display) -> GroImportError {
     GroImportError {
         line,
         message: message.to_string(),
+        cancelled: false,
     }
 }
 
@@ -63,10 +65,20 @@ pub(super) struct Snapshot<'a> {
 /// Returns a line-specific error for invalid/truncated snapshots, unsupported
 /// boxes, and additional frames.
 pub fn import_gro_text(text: &str) -> Result<ImportResult, GroImportError> {
-    normalize(&parse_snapshot(text)?)
+    import_cancellable(text, &|| false)
 }
 
-pub(super) fn parse_snapshot(text: &str) -> Result<Snapshot<'_>, GroImportError> {
+pub(crate) fn import_cancellable(
+    text: &str,
+    cancelled: &impl Fn() -> bool,
+) -> Result<ImportResult, GroImportError> {
+    normalize(&parse_snapshot(text, cancelled)?, cancelled)
+}
+
+pub(super) fn parse_snapshot<'a>(
+    text: &'a str,
+    cancelled: &impl Fn() -> bool,
+) -> Result<Snapshot<'a>, GroImportError> {
     let mut lines = text.strip_prefix('\u{feff}').unwrap_or(text).lines();
     let title = lines.next().ok_or_else(|| fail(1, "missing title line"))?;
     let count = atom_count(lines.next().unwrap_or_default())
@@ -74,6 +86,12 @@ pub(super) fn parse_snapshot(text: &str) -> Result<Snapshot<'_>, GroImportError>
     let mut rows = Vec::new();
     for index in 0..count {
         let line = index + 3;
+        if index % 1024 == 0 && cancelled() {
+            return Err(GroImportError {
+                cancelled: true,
+                ..fail(line, "import cancelled")
+            });
+        }
         let source = lines.next().ok_or_else(|| fail(line, "missing atom row"))?;
         let row = parse_atom(source).map_err(|message| fail(line, message))?;
         if rows
@@ -201,7 +219,10 @@ fn parse_box(line: &str) -> Result<Option<UnitCell>, String> {
     unit_cell_nm([[ax, ay, az], [bx, by, bz], [cx, cy, cz]])
 }
 
-fn normalize(snapshot: &Snapshot<'_>) -> Result<ImportResult, GroImportError> {
+fn normalize(
+    snapshot: &Snapshot<'_>,
+    cancelled: &impl Fn() -> bool,
+) -> Result<ImportResult, GroImportError> {
     let mut builder = TopologyBuilder::new();
     let chain = builder
         .add_chain(ChainSpec {
@@ -214,6 +235,12 @@ fn normalize(snapshot: &Snapshot<'_>) -> Result<ImportResult, GroImportError> {
     let mut unknown_count = 0;
     for (index, row) in snapshot.rows.iter().enumerate() {
         let line = index + 3;
+        if index % 1024 == 0 && cancelled() {
+            return Err(GroImportError {
+                cancelled: true,
+                ..fail(line, "import cancelled")
+            });
+        }
         let identity = (row.residue_number, row.residue_name);
         let residue = if let Some((prior_identity, key)) = previous
             && identity == prior_identity

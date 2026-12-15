@@ -14,14 +14,40 @@ use serde::{
 
 use crate::jobs::Cancellation;
 
+use super::Version;
+
 const PREFIX: &[u8; 12] = b"AXMOL\0\r\n\x01\0\x01\0";
 pub(super) const LIMIT: u64 = 128 * 1024 * 1024;
 const LINKED_LIMIT: u64 = 512 * 1024 * 1024;
 
+#[cfg(test)]
 pub(super) fn read(path: &Path, cancel: &Cancellation) -> Result<Vec<u8>, String> {
+    read_validated(path, cancel, None)
+}
+
+pub(super) fn read_versioned(
+    path: &Path,
+    cancel: &Cancellation,
+) -> Result<(Vec<u8>, Version), String> {
+    let mut fields = VersionFields::default();
+    let bytes = read_validated(path, cancel, Some(&mut fields))?;
+    let version = Version {
+        schema_major: fields.major.ok_or("missing field `schema_major`")?,
+        schema_minor: fields.minor.ok_or("missing field `schema_minor`")?,
+        required_features: fields.features.ok_or("missing field `required_features`")?,
+    };
+    Ok((bytes, version))
+}
+
+fn read_validated(
+    path: &Path,
+    cancel: &Cancellation,
+    version: Option<&mut VersionFields>,
+) -> Result<Vec<u8>, String> {
     let bytes = read_payload(path, cancel)?;
     let mut json = serde_json::Deserializer::from_slice(&bytes);
-    json.deserialize_any(UniqueFields).map_err(message)?;
+    json.deserialize_any(UniqueFields { cancel, version })
+        .map_err(message)?;
     json.end().map_err(message)?;
     Ok(bytes)
 }
@@ -158,9 +184,19 @@ impl<W: Write> Write for Bounded<W> {
     }
 }
 
-struct UniqueFields;
+#[derive(Default)]
+struct VersionFields {
+    major: Option<u16>,
+    minor: Option<u16>,
+    features: Option<Vec<String>>,
+}
 
-impl<'de> serde::de::DeserializeSeed<'de> for UniqueFields {
+struct UniqueFields<'a> {
+    cancel: &'a Cancellation,
+    version: Option<&'a mut VersionFields>,
+}
+
+impl<'de> serde::de::DeserializeSeed<'de> for UniqueFields<'_> {
     type Value = ();
 
     fn deserialize<D: serde::Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
@@ -168,28 +204,57 @@ impl<'de> serde::de::DeserializeSeed<'de> for UniqueFields {
     }
 }
 
-impl<'de> Visitor<'de> for UniqueFields {
+impl<'de> Visitor<'de> for UniqueFields<'_> {
     type Value = ();
 
     fn expecting(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt.write_str("JSON without duplicate object fields")
     }
 
-    fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<(), M::Error> {
+    fn visit_map<M: MapAccess<'de>>(mut self, mut map: M) -> Result<(), M::Error> {
         let mut keys = HashSet::new();
         while let Some(key) = map.next_key::<String>()? {
+            self.cancel.check().map_err(serde::de::Error::custom)?;
             if !keys.insert(key.clone()) {
                 return Err(serde::de::Error::custom(format!(
                     "duplicate JSON field {key:?}"
                 )));
             }
-            map.next_value_seed(Self)?;
+            if let Some(version) = self.version.as_deref_mut() {
+                match key.as_str() {
+                    "schema_major" => {
+                        version.major = Some(map.next_value()?);
+                        continue;
+                    }
+                    "schema_minor" => {
+                        version.minor = Some(map.next_value()?);
+                        continue;
+                    }
+                    "required_features" => {
+                        version.features = Some(map.next_value()?);
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+            map.next_value_seed(Self {
+                cancel: self.cancel,
+                version: None,
+            })?;
         }
         Ok(())
     }
 
     fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<(), S::Error> {
-        while seq.next_element_seed(Self)?.is_some() {}
+        while seq
+            .next_element_seed(Self {
+                cancel: self.cancel,
+                version: None,
+            })?
+            .is_some()
+        {
+            self.cancel.check().map_err(serde::de::Error::custom)?;
+        }
         Ok(())
     }
 
@@ -220,6 +285,26 @@ mod tests {
     use serde::{Serializer, ser::SerializeSeq};
 
     use super::*;
+
+    #[test]
+    fn version_is_read_from_root_fields_in_any_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("version.axmol");
+        write(
+            &path,
+            &serde_json::json!({
+                "records": [{"schema_major": 9}],
+                "required_features": ["object_tree"],
+                "schema_minor": 4,
+                "schema_major": 1
+            }),
+        )
+        .unwrap();
+        let (_, version) = read_versioned(&path, &Cancellation::default()).unwrap();
+        assert_eq!(version.schema_major, 1);
+        assert_eq!(version.schema_minor, 4);
+        assert_eq!(version.required_features, ["object_tree"]);
+    }
 
     #[test]
     fn malformed_containers_and_duplicate_fields_are_rejected() {

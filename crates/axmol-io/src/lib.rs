@@ -36,7 +36,7 @@ use axmol_core::{CoordinateFrame, ResidueKey, Topology};
 pub use diagnostic::{
     ImportDiagnostic, ImportDiagnosticCode, ImportDiagnosticSeverity, ImportLocation,
 };
-pub use dx::{DX_POINT_LIMIT, DxGrid, import_dx_file, import_dx_text};
+pub use dx::{DX_POINT_LIMIT, DxGrid, import_dx_file, import_dx_file_cancellable, import_dx_text};
 pub use export::{
     ExportFrames, PdbqtExportMode, StructureExportError, StructureExportOptions,
     export_sdf_records, export_structure_file, export_structure_file_with_options,
@@ -592,7 +592,7 @@ pub fn import_text(format: ImportFormat, text: &str) -> Result<ImportResult, Imp
 }
 
 /// Imports structure text with cancellation checks around dispatch and during
-/// PDB, mmCIF and Maestro parsing.
+/// supported long-running parser loops.
 ///
 /// # Errors
 /// Returns a format error for damaged input or a cancellation diagnostic.
@@ -612,15 +612,26 @@ pub fn import_text_cancellable(
         ImportFormat::Mmcif | ImportFormat::CrystalCif => {
             mmcif::import_mmcif_text_with_ccd(text, None, cancelled).map_err(Into::into)
         }
-        ImportFormat::Mol | ImportFormat::Sdf => {
-            ligand::mdl::import(format, text).map_err(ImportError::Ligand)
-        }
+        ImportFormat::Mol | ImportFormat::Sdf => ligand::mdl::import(format, text, cancelled)
+            .map_err(|error| {
+                if error.cancelled {
+                    ImportError::Cancelled
+                } else {
+                    ImportError::Ligand(error)
+                }
+            }),
         ImportFormat::Mol2 => ligand::mol2::import(text).map_err(ImportError::Ligand),
         ImportFormat::Cml => import_cml_text(text).map_err(ImportError::Ligand),
         ImportFormat::Maestro => {
             ligand::maestro::import_cancellable(text, cancelled).map_err(ImportError::Ligand)
         }
-        ImportFormat::Gro => import_gro_text(text).map_err(ImportError::Gro),
+        ImportFormat::Gro => gromacs::gro::import_cancellable(text, cancelled).map_err(|error| {
+            if error.cancelled {
+                ImportError::Cancelled
+            } else {
+                ImportError::Gro(error)
+            }
+        }),
         ImportFormat::Tpr
         | ImportFormat::GroTopology
         | ImportFormat::AmberTopology

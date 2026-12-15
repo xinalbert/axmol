@@ -14,6 +14,42 @@ const SDF: &str = include_str!("fixtures/ligands/records.sdf");
 const MOL2: &str = include_str!("fixtures/ligands/basic.mol2");
 
 #[test]
+fn sdf_rejects_batches_larger_than_the_record_budget() {
+    let (first, _) = SDF.split_once("$$$$").unwrap();
+    let record = format!("{first}$$$$\n");
+    let at_limit = record.repeat(10_000);
+    assert_eq!(
+        import_text(ImportFormat::Sdf, &at_limit)
+            .unwrap()
+            .structures()
+            .len(),
+        10_000
+    );
+    let error = import_text(ImportFormat::Sdf, &(at_limit + &record)).unwrap_err();
+    assert!(
+        error.to_string().contains("exceeds 10000 records"),
+        "{error}"
+    );
+}
+
+#[test]
+fn gro_and_sdf_observe_cancellation_inside_the_adapter() {
+    use axmol_io::{ImportError, import_text_cancellable};
+    use std::cell::Cell;
+
+    let gro = include_str!("fixtures/snapshot.gro");
+    for (format, input) in [(ImportFormat::Gro, gro), (ImportFormat::Sdf, SDF)] {
+        let checks = Cell::new(0);
+        let result = import_text_cancellable(format, input, &|| {
+            checks.set(checks.get() + 1);
+            checks.get() == 2
+        });
+        assert!(matches!(result, Err(ImportError::Cancelled)));
+        assert_eq!(checks.get(), 3);
+    }
+}
+
+#[test]
 fn cancellable_text_import_stops_before_parsing_and_during_tokenization() {
     use axmol_io::{ImportError, import_text_cancellable};
     use std::cell::Cell;

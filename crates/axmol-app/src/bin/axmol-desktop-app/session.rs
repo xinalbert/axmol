@@ -1887,9 +1887,8 @@ impl AxmolApp {
         cancel: &Cancellation,
     ) -> Result<RestoredSession, String> {
         cancel.check()?;
-        let bytes = container::read(path, cancel)?;
+        let (bytes, version) = container::read_versioned(path, cancel)?;
         cancel.check()?;
-        let version: Version = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
         version.validate_major()?;
         let mut document = axmol_app::Document::default();
         let (tree, active, others, measurements, selection_state) = if version
@@ -1899,6 +1898,8 @@ impl AxmolApp {
         {
             let scene: SceneSession =
                 serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+            drop(bytes);
+            cancel.check()?;
             version.validate_scene(&scene)?;
             if scene.scene_measurements.len() > MEASUREMENT_LIMIT {
                 return Err("too many scene measurements".into());
@@ -1964,6 +1965,7 @@ impl AxmolApp {
             }
             let state: Session =
                 serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+            drop(bytes);
             cancel.check()?;
             let mut tree = ObjectTree::default();
             let id = tree.add_source(&state.source_name)?;

@@ -2,7 +2,9 @@
 
 use std::{path::Path, sync::Arc};
 
-use axmol_io::{DxGrid, import_dx_file};
+use axmol_io::{DxGrid, import_dx_file_cancellable};
+
+use crate::jobs::Cancellation;
 
 #[derive(Clone)]
 pub struct Volume {
@@ -27,8 +29,8 @@ impl Volume {
         description
     }
 
-    pub fn load(path: &Path) -> Result<Self, String> {
-        let grid = import_dx_file(path)?;
+    pub fn load(path: &Path, cancel: &Cancellation) -> Result<Self, String> {
+        let grid = import_dx_file_cancellable(path, &|| cancel.is_cancelled())?;
         let [min, max] = grid.range();
         Ok(Self {
             grid: Arc::new(grid),

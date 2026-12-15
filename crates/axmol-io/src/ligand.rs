@@ -84,6 +84,7 @@ pub struct LigandImportError {
     format: ImportFormat,
     line: usize,
     message: String,
+    pub(crate) cancelled: bool,
 }
 
 impl fmt::Display for LigandImportError {
@@ -145,6 +146,10 @@ impl Record {
     }
 
     fn normalize(self) -> Result<ImportedStructure> {
+        self.normalize_cancellable(&|| false)
+    }
+
+    fn normalize_cancellable(self, cancelled: &impl Fn() -> bool) -> Result<ImportedStructure> {
         let Self {
             format,
             line,
@@ -167,7 +172,8 @@ impl Record {
         let mut keys = HashMap::new();
         let mut positions = Vec::with_capacity(atoms.len());
         let mut atom_annotations = Vec::with_capacity(atoms.len());
-        for mut atom in atoms {
+        for (index, mut atom) in atoms.into_iter().enumerate() {
+            check_cancelled(cancelled, index, format, atom.line)?;
             if keys.contains_key(&atom.id) {
                 return Err(fail(
                     format,
@@ -213,7 +219,7 @@ impl Record {
             positions.push(atom.position);
             atom_annotations.push(atom.annotation);
         }
-        let bond_annotations = normalize_bonds(format, &mut builder, &keys, bonds)?;
+        let bond_annotations = normalize_bonds(format, &mut builder, &keys, bonds, cancelled)?;
         let topology = builder.build().map_err(|error| fail(format, line, error))?;
         let present = AtomMask::all(positions.len());
         let frame = CoordinateFrame::new(&topology, positions, present, FrameProperties::default())
@@ -241,9 +247,11 @@ fn normalize_bonds(
     builder: &mut TopologyBuilder,
     keys: &HashMap<u32, AtomKey>,
     bonds: Vec<Bond>,
+    cancelled: &impl Fn() -> bool,
 ) -> Result<Vec<BondAnnotation>> {
     let mut annotations = Vec::with_capacity(bonds.len());
-    for bond in bonds {
+    for (index, bond) in bonds.into_iter().enumerate() {
+        check_cancelled(cancelled, index, format, bond.line)?;
         let endpoint = |id| {
             keys.get(&id).copied().ok_or_else(|| {
                 fail(
@@ -272,6 +280,23 @@ fn fail(format: ImportFormat, line: usize, message: impl fmt::Display) -> Ligand
         format,
         line,
         message: message.to_string(),
+        cancelled: false,
+    }
+}
+
+fn check_cancelled(
+    cancelled: &impl Fn() -> bool,
+    index: usize,
+    format: ImportFormat,
+    line: usize,
+) -> Result<()> {
+    if index % 1024 == 0 && cancelled() {
+        Err(LigandImportError {
+            cancelled: true,
+            ..fail(format, line, "import cancelled")
+        })
+    } else {
+        Ok(())
     }
 }
 

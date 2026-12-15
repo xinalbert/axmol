@@ -1,4 +1,4 @@
-use std::{error::Error, fmt};
+use std::{error::Error, fmt, sync::Arc};
 
 use crate::{AtomIndex, Topology, TopologyId, TopologyRevision, UnitCell};
 
@@ -305,9 +305,9 @@ impl BoundsAngstrom {
 pub struct CoordinateFrame {
     topology_id: TopologyId,
     topology_revision: TopologyRevision,
-    positions_angstrom: Vec<PositionAngstrom>,
+    positions_angstrom: Arc<Vec<PositionAngstrom>>,
     present: AtomMask,
-    properties: FrameProperties,
+    properties: Arc<FrameProperties>,
     cell: Option<UnitCell>,
     time_ps: Option<f64>,
 }
@@ -349,9 +349,9 @@ impl CoordinateFrame {
         Ok(Self {
             topology_id: topology.identity(),
             topology_revision: topology.revision(),
-            positions_angstrom,
+            positions_angstrom: Arc::new(positions_angstrom),
             present,
-            properties,
+            properties: Arc::new(properties),
             cell: None,
             time_ps: None,
         })
@@ -478,7 +478,7 @@ impl CoordinateFrame {
                 return Err(CoordinateFrameError::MissingPosition { index });
             }
             validate_position(index.get(), &position)?;
-            frame.positions_angstrom[index.get()] = position;
+            Arc::make_mut(&mut frame.positions_angstrom)[index.get()] = position;
         }
         Ok(frame)
     }
@@ -665,6 +665,29 @@ mod tests {
             .add_atom(AtomSpec::new("CA", Element::UNKNOWN, residue))
             .expect("second atom should be created");
         builder.build().expect("topology should be built")
+    }
+
+    #[test]
+    fn frame_clones_share_storage_until_positions_are_edited() {
+        let topology = topology_with_two_atoms();
+        let frame = CoordinateFrame::new(
+            &topology,
+            vec![[0.0; 3], [1.0; 3]],
+            AtomMask::all(2),
+            FrameProperties::empty().with_occupancy(vec![Some(1.0), None]),
+        )
+        .unwrap();
+        let cloned = frame.clone();
+        assert!(Arc::ptr_eq(
+            &frame.positions_angstrom,
+            &cloned.positions_angstrom
+        ));
+        assert!(Arc::ptr_eq(&frame.properties, &cloned.properties));
+        let index = AtomIndex::from_usize(0);
+        let edited = cloned.with_updated_positions(&[(index, [2.0; 3])]).unwrap();
+        assert_eq!(frame.position(index), Some([0.0; 3]));
+        assert_eq!(edited.position(index), Some([2.0; 3]));
+        assert!(Arc::ptr_eq(&frame.properties, &edited.properties));
     }
 
     #[test]

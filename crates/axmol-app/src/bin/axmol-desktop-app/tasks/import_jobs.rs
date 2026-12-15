@@ -177,7 +177,7 @@ impl Request {
                 return Err("open the matching structure, then use Attach trajectory".into());
             }
             if is_volume_path(path) {
-                return Volume::load(path)
+                return Volume::load(path, cancel)
                     .map(Prepared::Volume)
                     .map_err(|error| format!("{}: {error}", path.display()));
             }

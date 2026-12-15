@@ -83,8 +83,14 @@ fn read_record(path: &Path) -> Result<Record, StructureExportError> {
     if lines.any(|(_, line)| !line.trim().is_empty()) {
         return Err(invalid("ligand repair requires one SDF record"));
     }
-    let record = mdl::parse_record(ImportFormat::Sdf, &record, &mut Vec::new())
-        .map_err(|e| invalid(e.to_string()))?;
+    let record = mdl::parse_record(
+        ImportFormat::Sdf,
+        &record,
+        &mut Vec::new(),
+        usize::MAX,
+        &|| false,
+    )
+    .map_err(|e| invalid(e.to_string()))?;
     if record.dimension == Some(CoordinateDimension::Two)
         || record.mdl.is_some_and(|meta| meta.chiral != 0)
         || record

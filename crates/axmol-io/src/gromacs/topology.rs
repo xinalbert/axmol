@@ -78,14 +78,15 @@ pub fn import_gromacs_topology_cancellable(
     let top = std::str::from_utf8(&top)
         .map_err(|error| at(topology.display(), error))?
         .trim_start_matches('\u{feff}');
-    let topology =
-        parse_topology(top, single_template).map_err(|error| at(topology.display(), error))?;
+    let topology = parse_topology(top, single_template, cancelled)
+        .map_err(|error| at(topology.display(), error))?;
     let gro = read_structure_bytes(coordinates, cancelled)
         .map_err(|error| at(coordinates.display(), error))?;
     let gro = std::str::from_utf8(&gro).map_err(|error| at(coordinates.display(), error))?;
-    let snapshot = gro::parse_snapshot(gro).map_err(|error| at(coordinates.display(), error))?;
+    let snapshot =
+        gro::parse_snapshot(gro, cancelled).map_err(|error| at(coordinates.display(), error))?;
     check_cancelled(cancelled).map_err(|error| at(coordinates.display(), error))?;
-    let result = bind(topology, &snapshot);
+    let result = bind(topology, &snapshot, cancelled);
     check_cancelled(cancelled).map_err(|error| at(coordinates.display(), error))?;
     result.map_err(|error| at(coordinates.display(), error))
 }
@@ -182,12 +183,19 @@ struct TopologySource<'a> {
     types: HashMap<&'a str, AtomType>,
 }
 
-fn parse_topology(text: &str, itp: bool) -> Result<TopologySource<'_>, String> {
+fn parse_topology<'a>(
+    text: &'a str,
+    itp: bool,
+    cancelled: &impl Fn() -> bool,
+) -> Result<TopologySource<'a>, String> {
     let mut source = TopologySource::default();
     let mut template = None;
     let mut section = Section::Start;
     let mut has_composition = false;
     for (index, line) in text.lines().enumerate() {
+        if index % 1024 == 0 {
+            check_cancelled(cancelled).map_err(|error| error.to_string())?;
+        }
         let number = index + 1;
         let content = line.split(';').next().unwrap_or_default().trim();
         if content.is_empty() {
@@ -226,7 +234,10 @@ fn parse_topology(text: &str, itp: bool) -> Result<TopologySource<'_>, String> {
         if template.atoms.is_empty() {
             return Err(format!("molecule type {name} has no [ atoms ] rows"));
         }
-        for &([a, b], line, _) in &template.links {
+        for (index, &([a, b], line, _)) in template.links.iter().enumerate() {
+            if index % 1024 == 0 {
+                check_cancelled(cancelled).map_err(|error| error.to_string())?;
+            }
             if a == b || a >= template.atoms.len() || b >= template.atoms.len() {
                 return Err(format!(
                     "line {line}: invalid atom endpoints in molecule type {name}"
@@ -419,10 +430,14 @@ fn atom_index(field: Option<&str>) -> Result<usize, String> {
 fn bind(
     topology: TopologySource<'_>,
     snapshot: &gro::Snapshot<'_>,
+    cancelled: &impl Fn() -> bool,
 ) -> Result<ImportResult, String> {
     let mut composition = Vec::new();
     let mut count = 0usize;
-    for (name, copies, line) in topology.composition {
+    for (index, (name, copies, line)) in topology.composition.into_iter().enumerate() {
+        if index % 1024 == 0 {
+            check_cancelled(cancelled).map_err(|error| error.to_string())?;
+        }
         let template = topology
             .templates
             .get(name)
@@ -446,13 +461,15 @@ fn bind(
     let mut first_unknown = None;
     for (template, copies) in composition {
         let mut seen = HashSet::new();
-        let bonds: Vec<_> = template
-            .links
-            .iter()
-            .filter_map(|&([a, b], _, chemical)| {
-                (chemical && seen.insert((a.min(b), a.max(b)))).then_some([a, b])
-            })
-            .collect();
+        let mut bonds = Vec::new();
+        for (index, &([a, b], _, chemical)) in template.links.iter().enumerate() {
+            if index % 1024 == 0 {
+                check_cancelled(cancelled).map_err(|error| error.to_string())?;
+            }
+            if chemical && seen.insert((a.min(b), a.max(b))) {
+                bonds.push([a, b]);
+            }
+        }
         let mut keys = Vec::with_capacity(template.atoms.len());
         for _ in 0..copies {
             let start = annotations.len();
@@ -466,8 +483,12 @@ fn bind(
                 &template.atoms,
                 &topology.types,
                 &mut first_unknown,
+                cancelled,
             )?;
-            for &[a, b] in &bonds {
+            for (index, &[a, b]) in bonds.iter().enumerate() {
+                if index % 1024 == 0 {
+                    check_cancelled(cancelled).map_err(|error| error.to_string())?;
+                }
                 add_bond(&mut builder, keys[a], keys[b])?;
             }
         }
@@ -495,6 +516,10 @@ fn bind(
     Ok(ImportResult::new(vec![structure], diagnostics))
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "append one molecule to the shared topology"
+)]
 fn add_molecule(
     builder: &mut TopologyBuilder,
     keys: &mut Vec<AtomKey>,
@@ -503,6 +528,7 @@ fn add_molecule(
     atoms: &[Atom<'_>],
     types: &HashMap<&str, AtomType>,
     first_unknown: &mut Option<usize>,
+    cancelled: &impl Fn() -> bool,
 ) -> Result<(), String> {
     let chain = builder
         .add_chain(ChainSpec {
@@ -511,7 +537,10 @@ fn add_molecule(
         })
         .map_err(|err| err.to_string())?;
     let mut previous = None;
-    for (row, atom) in rows.iter().zip(atoms) {
+    for (index, (row, atom)) in rows.iter().zip(atoms).enumerate() {
+        if index % 1024 == 0 {
+            check_cancelled(cancelled).map_err(|error| error.to_string())?;
+        }
         let line = annotations.len() + 3;
         if !same_gro_name(atom.name, row.atom_name)
             || !same_gro_name(atom.residue, row.residue_name)

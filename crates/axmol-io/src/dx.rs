@@ -1,6 +1,6 @@
 //! Regular, axis-aligned ASCII `OpenDX` scalar grids as written by APBS.
 
-use std::{fs::File, io::Read as _, path::Path};
+use std::{fs::File, path::Path};
 
 /// Maximum number of scalar grid points accepted by the adapter.
 pub const DX_POINT_LIMIT: usize = 4_000_000;
@@ -60,14 +60,23 @@ impl DxGrid {
 /// Returns an error for I/O failures, invalid headers or samples, and grids
 /// outside the supported regular single-field subset.
 pub fn import_dx_file(path: impl AsRef<Path>) -> Result<DxGrid, String> {
-    let mut text = String::new();
-    File::open(path)
-        .and_then(|file| {
-            file.take(crate::TEXT_BYTE_LIMIT as u64 + 1)
-                .read_to_string(&mut text)
-        })
+    import_dx_file_cancellable(path, &|| false)
+}
+
+/// Reads an ASCII `OpenDX` field with cancellation during reading and parsing.
+///
+/// # Errors
+/// Returns an error for cancellation or any failure of [`import_dx_file`].
+pub fn import_dx_file_cancellable(
+    path: impl AsRef<Path>,
+    cancelled: &impl Fn() -> bool,
+) -> Result<DxGrid, String> {
+    let file = File::open(path).map_err(|error| format!("failed to read OpenDX text: {error}"))?;
+    let bytes = crate::file::read_bounded(file, crate::TEXT_BYTE_LIMIT, cancelled)
         .map_err(|error| format!("failed to read OpenDX text: {error}"))?;
-    import_dx_text(&text)
+    let text =
+        std::str::from_utf8(&bytes).map_err(|error| format!("invalid OpenDX text: {error}"))?;
+    import_text_cancellable(text, cancelled)
 }
 
 /// Parses an APBS-style scalar grid with inline float or double samples.
@@ -75,11 +84,28 @@ pub fn import_dx_file(path: impl AsRef<Path>) -> Result<DxGrid, String> {
 /// # Errors
 /// Returns an error when the input is not a supported regular single-field
 /// grid, or when a coordinate or sample cannot be represented as finite f32.
+pub fn import_dx_text(text: &str) -> Result<DxGrid, String> {
+    import_text_cancellable(text, &|| false)
+}
+
+fn import_text_cancellable(text: &str, cancelled: &impl Fn() -> bool) -> Result<DxGrid, String> {
+    let stopped = std::cell::Cell::new(false);
+    let result = parse_text(text, &|| {
+        let stop = stopped.get() || cancelled();
+        stopped.set(stop);
+        stop
+    });
+    if stopped.get() || cancelled() {
+        return Err("OpenDX import cancelled".into());
+    }
+    result
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "the sequential records make up a single grid contract"
 )]
-pub fn import_dx_text(text: &str) -> Result<DxGrid, String> {
+fn parse_text(text: &str, cancelled: &impl Fn() -> bool) -> Result<DxGrid, String> {
     if text.len() > crate::TEXT_BYTE_LIMIT {
         return Err("OpenDX exceeds the text size limit".into());
     }
@@ -87,6 +113,7 @@ pub fn import_dx_text(text: &str) -> Result<DxGrid, String> {
         .trim_start_matches('\u{feff}')
         .lines()
         .enumerate()
+        .take_while(|(index, _)| index % 1024 != 0 || !cancelled())
         .filter_map(|(index, line)| {
             let body = line.split_once('#').map_or(line, |(body, _)| body).trim();
             (!body.is_empty()).then_some((index + 1, body))
@@ -167,7 +194,7 @@ pub fn import_dx_text(text: &str) -> Result<DxGrid, String> {
         ));
     }
 
-    let mut values = Vec::with_capacity(point_count);
+    let mut values = Vec::new();
     let mut range = [f32::INFINITY, f32::NEG_INFINITY];
     let mut tail = lines.peekable();
     for (line, tokens) in std::iter::once((line, header)).chain(std::iter::from_fn(|| {
@@ -179,6 +206,9 @@ pub fn import_dx_text(text: &str) -> Result<DxGrid, String> {
         Some((line, body.split_whitespace()))
     })) {
         for token in tokens {
+            if values.len() % 1024 == 0 && cancelled() {
+                return Err("OpenDX import cancelled".into());
+            }
             if values.len() == point_count {
                 return Err(format!(
                     "OpenDX line {line}: expected a footer after {point_count} samples"
@@ -334,6 +364,18 @@ fn validate_extent(counts: [u32; 3], origin: [f32; 3], spacing: [f32; 3]) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parsing_observes_cancellation_while_reading_samples() {
+        let checks = std::cell::Cell::new(0);
+        let error = import_text_cancellable(GRID, &|| {
+            checks.set(checks.get() + 1);
+            checks.get() == 2
+        })
+        .unwrap_err();
+        assert_eq!(error, "OpenDX import cancelled");
+        assert_eq!(checks.get(), 2);
+    }
 
     const GRID: &str = "\
 # asymmetric to expose swapped dimensions
