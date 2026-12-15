@@ -62,7 +62,9 @@ const LAYERED_COLORS_MINOR: u16 = 40;
 const WATER_DOT_STYLE_MINOR: u16 = 41;
 const SELECTION_SURFACES_MINOR: u16 = 42;
 const LABEL_OFFSETS_MINOR: u16 = 43;
-const SOURCE_SCHEMA_MINOR: u16 = WATER_DOT_STYLE_MINOR;
+const LIGHT_RIG_MINOR: u16 = 44;
+const LIGHT_RIG: &str = "light_rig";
+const SOURCE_SCHEMA_MINOR: u16 = LIGHT_RIG_MINOR;
 const PROPERTY_COLORS: &str = "property_colors";
 const SURFACE_FIELDS: &str = "surface_fields";
 const SELECTION_LIGHTING: &str = "selection_lighting";
@@ -300,6 +302,13 @@ impl Version {
                 LABEL_OFFSETS,
                 LABEL_OFFSETS_MINOR,
             ),
+            (
+                sources
+                    .iter()
+                    .any(|s| !s.state.view.style.base.lights.is_default()),
+                LIGHT_RIG,
+                LIGHT_RIG_MINOR,
+            ),
         ] {
             if enabled {
                 required_features.push(feature.into());
@@ -327,6 +336,11 @@ impl Version {
                         .is_some_and(axmol_io::XtcSource::is_indexed)
             });
         let features = [
+            (
+                !view.style.base.lights.is_default(),
+                LIGHT_RIG_MINOR,
+                LIGHT_RIG,
+            ),
             (
                 !view.style.base.water_dot_style.is_default(),
                 WATER_DOT_STYLE_MINOR,
@@ -557,6 +571,7 @@ impl Version {
     ) -> Result<(), String> {
         let cartoon = style.cartoon();
         for (feature, minor, is_default) in [
+            (LIGHT_RIG, LIGHT_RIG_MINOR, style.base.lights.is_default()),
             (
                 WATER_DOT_STYLE,
                 WATER_DOT_STYLE_MINOR,
@@ -637,6 +652,7 @@ impl Version {
                 LARGE_SURFACE_FIELDS => LARGE_SURFACE_FIELDS_MINOR,
                 LAYERED_COLORS => LAYERED_COLORS_MINOR,
                 WATER_DOT_STYLE => WATER_DOT_STYLE_MINOR,
+                LIGHT_RIG => LIGHT_RIG_MINOR,
                 ORTHOGRAPHIC_CAMERA | XYZ_RECORDS => 4,
                 SURFACE_COLOR_OVERRIDES => 5,
                 WATER_DOTS => 7,
@@ -1142,6 +1158,8 @@ struct StyleRow {
     water_dots: bool,
     #[serde(default, skip_serializing_if = "WaterDotStyle::is_default")]
     water_dot_style: WaterDotStyle,
+    #[serde(default, skip_serializing_if = "crate::scene::LightRig::is_default")]
+    lights: crate::scene::LightRig,
     #[serde(with = "SurfaceKindRow")]
     surface_kind: SurfaceKind,
     #[serde(with = "SurfaceDrawModeRow")]
@@ -1268,6 +1286,9 @@ fn valid_color(color: [f32; 3]) -> bool {
 }
 
 fn validate_style(style: &Style) -> Result<(), String> {
+    if !style.lights.valid() {
+        return Err("invalid light rig".into());
+    }
     let positive = [
         style.surface_spacing,
         style.surface_dot_spacing,
@@ -1936,6 +1957,10 @@ impl AxmolApp {
             for source in scene.sources {
                 cancel.check()?;
                 if source.state.version.schema_minor == OBJECT_TREE_MINOR
+                    || matches!(
+                        source.state.version.schema_minor,
+                        SELECTION_SURFACES_MINOR | LABEL_OFFSETS_MINOR
+                    )
                     || source.state.version.schema_minor == SCENE_MEASUREMENTS_MINOR
                     || source.state.version.schema_minor > SOURCE_SCHEMA_MINOR
                 {
@@ -2209,7 +2234,11 @@ fn restore_source(
     let version = data.version;
     version.validate_major()?;
     let features = version.validate(&data.view, data.bond_display)?;
-    let read_only = version.schema_minor > SOURCE_SCHEMA_MINOR;
+    let read_only = version.schema_minor > SOURCE_SCHEMA_MINOR
+        || matches!(
+            version.schema_minor,
+            SELECTION_SURFACES_MINOR | LABEL_OFFSETS_MINOR
+        );
     let (mut result, ids) = restore_records(data.records)?;
     validate_record_features(result.structures(), version.schema_minor, &features)?;
     let has_external_rows = !data.external_xtc.is_empty();

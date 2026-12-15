@@ -159,6 +159,7 @@ pub fn render_primitives_with_clear(
         center,
         cam,
         &DrawLighting {
+            lights: style.lights,
             viewport: style.lighting(),
             ..Default::default()
         },
@@ -179,7 +180,13 @@ pub fn render_lit_primitives(
     let mut fr = Frame::cleared(size, clear);
     let [w, h] = projection_size(size);
     let line_size = projection_size(size.map(|edge| edge.max(1)));
-    let light = normalize([0.4, 0.6, 0.7]);
+    let rig = lighting.lights;
+    let light = [
+        normalize([rig.x, rig.y, 0.7]),
+        normalize([-0.45, -0.35, 0.82]),
+        normalize([-0.65, 0.6, -0.48]),
+        [rig.key, rig.fill, rig.rim],
+    ];
 
     let projection = Projection::new(cam, w, h);
     let view = cam.view_transform(center);
@@ -256,16 +263,18 @@ fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 fn shade(
     base: [f32; 3],
     n: [f32; 3],
-    light: &[f32; 3],
+    &[light, fill, rim, [key_gain, fill_gain, rim_gain]]: &[[f32; 3]; 4],
     [ambient, direct, reflect, specular, shininess]: [f32; 5],
 ) -> [u8; 3] {
-    let lambert = dot(n, *light).max(0.0);
+    let lambert = dot(n, light).max(0.0) * key_gain
+        + dot(n, fill).max(0.0) * fill_gain
+        + dot(n, rim).max(0.0) * rim_gain;
     let halfway = normalize([light[0], light[1], light[2] + 1.0]);
     // `shininess` is the specular exponent of the target's movable lights
     // (CSettingInfo row 86, default 55.0, evidence
     // ev_979b4b54d7faf5244ec8f8fc2507e10994fdabc78b94510746cf5109fee308a0,
     // label: observed).  An earlier build hardcoded 48.0, which was estimated.
-    let spec = dot(n, halfway).max(0.0).powf(shininess) * specular;
+    let spec = dot(n, halfway).max(0.0).powf(shininess) * specular * key_gain;
     let v = ambient + direct * lambert;
     base.map(|channel| channel_byte(channel * v * 255.0 + spec * reflect * 255.0))
 }

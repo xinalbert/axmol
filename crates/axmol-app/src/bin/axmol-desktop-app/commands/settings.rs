@@ -151,6 +151,41 @@ pub(crate) static SETTINGS: &[Setting] = &[
         description: "Preview background. Accepts a named color, HEX, rgb(R,G,B) in 0..255, or legacy RGB in 0..=1. Molecular PNGs keep a transparent background.",
         example: "set bg_rgb, slate",
     },
+    number!(
+        "light_x",
+        lights.x,
+        -2.0..=2.0,
+        "Key direction, positive towards screen right.",
+        "set light_x, -0.7"
+    ),
+    number!(
+        "light_y",
+        lights.y,
+        -2.0..=2.0,
+        "Key direction, positive towards screen top.",
+        "set light_y, 0.8"
+    ),
+    number!(
+        "light_key",
+        lights.key,
+        0.0..=2.0,
+        "Main light multiplier.",
+        "set light_key, 1"
+    ),
+    number!(
+        "light_fill",
+        lights.fill,
+        0.0..=2.0,
+        "Additional diffuse fill from lower left.",
+        "set light_fill, 0.35"
+    ),
+    number!(
+        "light_rim",
+        lights.rim,
+        0.0..=2.0,
+        "Backlight from upper left.",
+        "set light_rim, 0.7"
+    ),
     light!(Ambient, "Ambient light intensity.", "set ambient, 0.65"),
     light!(Direct, "Direct light intensity.", "set direct, 0.35"),
     light!(Reflect, "Fill light intensity.", "set reflect, 0.45"),
@@ -646,14 +681,15 @@ impl Setting {
     }
 
     pub(crate) fn is_viewport(&self) -> bool {
-        matches!(
-            self.property,
-            Property::Fov
-                | Property::Orthoscopic
-                | Property::Light(_)
-                | Property::Background
-                | Property::Playback(_)
-        )
+        self.name.starts_with("light_")
+            || matches!(
+                self.property,
+                Property::Fov
+                    | Property::Orthoscopic
+                    | Property::Light(_)
+                    | Property::Background
+                    | Property::Playback(_)
+            )
     }
 
     pub(crate) fn takes_target(&self) -> bool {
@@ -1393,7 +1429,9 @@ impl AxmolApp {
             setting.write(value, &mut self.cam, style, labels);
         } else {
             setting.write(value, &mut self.cam, &mut self.style, &mut unused_labels);
-            if matches!(setting.property, Property::Light(_) | Property::Background) {
+            if setting.name.starts_with("light_")
+                || matches!(setting.property, Property::Light(_) | Property::Background)
+            {
                 for object in &mut self.other_objects {
                     setting.write(value, &mut self.cam, &mut object.style, &mut unused_labels);
                 }

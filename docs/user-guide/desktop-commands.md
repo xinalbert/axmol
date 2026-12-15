@@ -558,6 +558,8 @@ Cartoon 的尺寸与样式参数作用于蛋白，颜色与透明度同时适用
 | 打开或关闭调节窗口 | `appearance show`、`appearance selection`、`appearance hide` |
 | 切换光照 | `lighting soft` 使用柔光，`lighting classic` 恢复原有高光，`lighting flat` 使用均匀的环境光。 |
 | 查询当前光照 | `lighting` |
+| 主光方向 | 在 **Studio lights** 中调节 Key X 和 Key Y。`set light_x, -0.8` 将主光移向左侧，`set light_y, 0.6` 将主光移向上方。范围均为 −2 到 2，默认方向为 (0.4, 0.6, 0.7)，第三个分量固定朝向观察者。 |
+| 三灯强度 | `set light_key, 1` 调节主光，`set light_fill, 0.35` 增加左下方补光，`set light_rim, 0.7` 增加左上方背光。范围为 0 到 2，默认分别为 1、0、0。 |
 | 微调光照 | `set ambient 0.65`、`set direct 0.35`、`set reflect 0.45`、`set specular 0.15`、`set shininess 32`。镜面强度由 `specular` 调整，光斑集中程度由 `shininess` 调整。 |
 | 设置背景 | `background white`、`background #203040`、`background rgb(32,48,64)`、`background 0.12 0.18 0.24`。显式 `rgb(...)` 为 0–255，旧数值写法为 0–1。 |
 | 查询当前背景 | `background` |

@@ -1129,6 +1129,55 @@ fn invalid_named_measurements_leave_the_active_session_intact() {
 }
 
 #[test]
+fn studio_lights_round_trip_and_reset() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("lights.axmol");
+    let mut viewer = app();
+    let xyz = "1\nprobe\nC 1 2 3\n";
+    viewer.load_text(xyz, ImportFormat::Xyz, "probe.xyz");
+    viewer.save_session(&path, false).unwrap();
+    let original = payload(&path);
+    viewer.run_command("set light_x, -0.8");
+    assert_eq!(viewer.style.lights.x, -0.8);
+    viewer.run_command("undo");
+    assert!(viewer.style.lights.is_default());
+    viewer.run_command("redo");
+    assert_eq!(viewer.style.lights.x, -0.8);
+    viewer.run_command("set light_fill, 0.35");
+    viewer.run_command("set light_fill, -1");
+    assert_eq!(viewer.style.lights.fill, 0.35);
+    viewer.save_session(&path, false).unwrap();
+    let mut saved = payload(&path);
+    assert_eq!(saved["schema_minor"], 44);
+    let mut reopened = app();
+    reopened.open_session(&path).unwrap();
+    assert_eq!(viewer.style.lights, reopened.style.lights);
+    saved["view"]["style"]["lights"]["rim"] = json!(3);
+    container::write(&path, &saved).unwrap();
+    assert!(reopened.open_session(&path).is_err());
+    viewer.run_command("unset light_fill");
+    viewer.run_command("unset light_x");
+    viewer.save_session(&path, false).unwrap();
+    assert_eq!(payload(&path), original);
+    viewer.run_command("set light_rim, 0.7");
+    viewer
+        .append_result(
+            axmol_io::import_text(ImportFormat::Xyz, xyz).unwrap(),
+            "other.xyz".into(),
+        )
+        .unwrap();
+    viewer.save_session(&path, false).unwrap();
+    reopened.open_session(&path).unwrap();
+    assert_eq!(
+        reopened
+            .displayed_objects()
+            .filter(|(_, v)| v.style.lights.rim == 0.7)
+            .count(),
+        2
+    );
+}
+
+#[test]
 fn water_dot_style_round_trips_per_object_and_can_be_reset() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("water.axmol");

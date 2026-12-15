@@ -109,7 +109,7 @@
 | `crates/axmol-app/src/bin/axmol-desktop-app/tasks/export_structure.rs` | 桌面结构导出命令 | `export_structure`、`--selected`、`--frame`、`--all-frames` | 活动记录、原子选择和用户帧号 |
 | `crates/axmol-app/src/bin/axmol-desktop-app/interaction/measurement.rs`、`bin/axmol-desktop-app/interaction/measurement/scene.rs` | 距离、夹角和二面角 | 各对象活动帧的双精度坐标、顺序拾取、视口标注 | 原子槽位及跨对象端点的来源、记录与原子身份 |
 | `crates/axmol-app/src/bin/axmol-desktop-app/workspace/view_edit.rs` | 桌面视图编辑与撤销 | 全局表示、局部掩码、命名测量 | GUI 与控制台共用有界历史 |
-| `crates/axmol-app/src/bin/axmol-desktop-app/session.rs` | 桌面会话与文件读写 | `save_session`、`open_session`、多来源对象树、表示、选区与场景测量 | 读取已定义的 1.0–1.43 格式，全量校验后切换工作现场 |
+| `crates/axmol-app/src/bin/axmol-desktop-app/session.rs` | 桌面会话与文件读写 | `save_session`、`open_session`、多来源对象树、表示、选区与场景测量 | 读取已定义的 1.0–1.44 格式，1.44 增加三灯设置，全量校验后切换工作现场 |
 | `crates/axmol-app/src/bin/axmol-desktop-app/session/trajectory.rs` | 会话外部 XTC 引用 | 相对路径、帧数和 SHA-256 验证 | 复用已索引文件和源原子顺序 |
 | `crates/axmol-io/src/session.rs` | 会话结构快照 | 持久 ID、拓扑、帧与导入注释 | `session` feature，归一化结构重建 |
 | `crates/axmol-app/src/representation.rs` | 主链表示数据 | `Backbone`、分段、纵向采样、Cartoon 截面、末端箭头、螺旋轴线及标量半径 | 蛋白 Cartoon、Ribbon 和 Putty |

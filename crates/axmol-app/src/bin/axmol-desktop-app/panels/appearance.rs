@@ -8,7 +8,8 @@ use crate::{
 const WINDOW_USAGE: &str = "appearance show|selection|hide";
 pub(crate) const WINDOW_HELP: &str =
     "appearance show|selection|hide  edit viewport or selection lighting";
-pub(crate) const HELP: [&str; 6] = [
+pub(crate) const HELP: [&str; 7] = [
+    "set light_x|light_y VALUE (-2..2), set light_key|light_fill|light_rim VALUE (0..2)",
     WINDOW_HELP,
     "lighting soft     diffuse lighting with ambient fill and no specular highlight (default)",
     "lighting classic  original lighting with specular highlights",
@@ -276,6 +277,11 @@ impl AxmolApp {
                 let values = Light::ALL
                     .map(|field| format!("{}={:.2}", field.name(), field.value(&self.style)));
                 self.say(format!("lighting {}", values.join("  ")));
+                let l = self.style.lights;
+                self.say(format!(
+                    "light_x={} light_y={} light_key={} light_fill={} light_rim={}",
+                    l.x, l.y, l.key, l.fill, l.rim
+                ));
             }
             Appearance::Lighting(_) | Appearance::Background(_) => {
                 appearance.apply(&mut self.style);
@@ -333,6 +339,7 @@ impl AxmolApp {
                 }
             }
         });
+        ui.collapsing("Studio lights", |ui| self.studio_controls(ui));
         for field in Light::ALL {
             let mut value = field.value(&self.style);
             let response = ui.add(
@@ -374,6 +381,30 @@ impl AxmolApp {
                 }
             }
         });
+    }
+
+    fn studio_controls(&mut self, ui: &mut egui::Ui) {
+        let lights = self.style.lights;
+        for (name, label, mut value, min) in [
+            ("light_x", "Key X", lights.x, -2.0),
+            ("light_y", "Key Y", lights.y, -2.0),
+            ("light_key", "Key", lights.key, 0.0),
+            ("light_fill", "Fill", lights.fill, 0.0),
+            ("light_rim", "Rim", lights.rim, 0.0),
+        ] {
+            let response = ui.add(
+                egui::Slider::new(&mut value, min..=2.0)
+                    .text(label)
+                    .update_while_editing(false),
+            );
+            if response.changed() {
+                self.preview_setting(
+                    &response,
+                    crate::settings::Setting::find(name).expect("studio light setting"),
+                    crate::settings::Value::Number(value),
+                );
+            }
+        }
     }
 
     fn selection_lighting_controls(&mut self, ui: &mut egui::Ui) {
@@ -423,6 +454,7 @@ impl AxmolApp {
 }
 
 pub(crate) fn copy_appearance(from: &Style, to: &mut Style) {
+    to.lights = from.lights;
     for field in Light::ALL {
         field.apply(to, field.value(from));
     }

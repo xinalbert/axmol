@@ -116,6 +116,8 @@ struct View {
     projection: [f32; 4],
     lighting: [f32; 3],
     last_lit_id: u32,
+    key: [f32; 4],
+    auxiliary: [f32; 4],
 }
 
 #[repr(C)]
@@ -209,6 +211,8 @@ impl View {
             ],
             lighting: [style.specular, style.reflect, style.shininess],
             last_lit_id: 0,
+            key: [style.lights.x, style.lights.y, 0.7, style.lights.key],
+            auxiliary: [style.lights.fill, style.lights.rim, 0.0, 0.0],
         }
     }
 }

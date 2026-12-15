@@ -916,6 +916,41 @@ impl RepresentationMaterial {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "desktop", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "desktop", serde(deny_unknown_fields))]
+pub struct LightRig {
+    pub x: f32,
+    pub y: f32,
+    pub key: f32,
+    pub fill: f32,
+    pub rim: f32,
+}
+
+impl Default for LightRig {
+    fn default() -> Self {
+        Self {
+            x: 0.4,
+            y: 0.6,
+            key: 1.0,
+            fill: 0.0,
+            rim: 0.0,
+        }
+    }
+}
+
+impl LightRig {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+    pub fn valid(self) -> bool {
+        [self.x, self.y].iter().all(|v| (-2.0..=2.0).contains(v))
+            && [self.key, self.fill, self.rim]
+                .iter()
+                .all(|v| (0.0..=2.0).contains(v))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "desktop", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "desktop", serde(deny_unknown_fields))]
 pub struct WaterDotStyle {
     pub radius: f32,
     pub material: RepresentationMaterial,
@@ -1237,6 +1272,7 @@ pub struct Style {
     pub sphere_scale: f32,
     pub line_width: f32,
     pub ambient: f32,
+    pub lights: LightRig,
     pub direct: f32,
     pub reflect: f32,
     /// Specular power for the fixed lights (`power`, table row 12, default 1.0;
@@ -1337,6 +1373,7 @@ impl Default for Style {
             sphere_scale: 1.0,
             line_width: 1.49,
             ambient: 0.14,
+            lights: LightRig::default(),
             direct: 0.45,
             reflect: 0.45,
             power: 1.0,

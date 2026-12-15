@@ -74,7 +74,7 @@ impl Projection {
         &self,
         frame: &mut Frame,
         pixel_bounds: [f32; 4],
-        light_direction: &Vec3,
+        light_direction: &[Vec3; 4],
         intersect: impl Fn(Vec3, Vec3) -> Option<(f32, Vec3, Material, [f32; 5])>,
     ) {
         let [left, top, right, bottom] = pixel_bounds;
@@ -111,7 +111,7 @@ impl Projection {
         center: Vec3,
         radius: f32,
         material: Material,
-        light_direction: &Vec3,
+        light_direction: &[Vec3; 4],
         lighting: [f32; 5],
     ) {
         if center[2] + radius <= NEAR {
@@ -142,7 +142,7 @@ impl Projection {
         [start, end]: [Vec3; 2],
         radius: f32,
         end_materials: [Material; 2],
-        light_direction: &Vec3,
+        light_direction: &[Vec3; 4],
         lighting: [[f32; 5]; 2],
     ) {
         let axis = sub(end, start);

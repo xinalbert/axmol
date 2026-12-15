@@ -11,6 +11,8 @@ struct View {
     // Specular, reflect, shininess.
     lighting: vec3f,
     last_lit_id: u32,
+    key: vec4f,
+    auxiliary: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -149,18 +151,21 @@ fn shade_lit(color: vec3f, normal: vec3f, surface: bool, id: u32) -> vec3f {
         }
     }
     let n = normal * vec3f(1.0, 1.0, -1.0);
-    let light = normalize(vec3f(0.4, 0.6, 0.7));
+    let light = normalize(view.key.xyz);
     let halfway = normalize(light + vec3f(0.0, 0.0, 1.0));
     let lambert = max(dot(n, light), 0.0);
     if shininess > 0.0 {
         spec *= pow(max(dot(n, halfway), 0.0), shininess);
     }
-    var diffuse = lambert;
+    var diffuse = lambert * view.key.w;
+    spec *= view.key.w;
+    let fill = normalize(vec3f(-0.45, -0.35, 0.82));
     if surface {
-        let fill = normalize(vec3f(-0.45, -0.35, 0.82));
-        diffuse = 0.25 + 0.60 * lambert + 0.35 * max(dot(n, fill), 0.0);
+        diffuse = (0.25 + 0.60 * lambert + 0.35 * max(dot(n, fill), 0.0)) * view.key.w;
         spec *= 0.20;
     }
+    let rim = normalize(vec3f(-0.65, 0.6, -0.48));
+    diffuse += view.auxiliary.x * max(dot(n,fill),0.0) + view.auxiliary.y * max(dot(n,rim),0.0);
     return color * (ambient + direct * diffuse) + spec * reflect;
 }
 

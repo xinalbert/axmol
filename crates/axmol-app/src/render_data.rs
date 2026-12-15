@@ -1159,6 +1159,7 @@ pub struct SurfaceView<'a> {
 
 #[derive(Default)]
 pub struct DrawLighting {
+    pub lights: crate::scene::LightRig,
     pub overrides: BTreeMap<usize, [f32; 5]>,
     pub viewport: [f32; 5],
 }
@@ -1248,6 +1249,7 @@ where
             offset += view.pick_slots();
         }
         DrawLighting {
+            lights: style.lights,
             overrides,
             viewport,
         }
