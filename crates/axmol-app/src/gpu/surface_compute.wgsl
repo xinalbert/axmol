@@ -58,10 +58,7 @@ const CUBE_CORNERS: array<vec3u, 8> = array<vec3u, 8>(
 );
 
 // A fixed Freudenthal split uses the same diagonals on each shared cube face.
-const CUBE_TETRAHEDRA: array<vec4u, 6> = array<vec4u, 6>(
-    vec4u(0u, 5u, 1u, 6u), vec4u(0u, 1u, 2u, 6u), vec4u(0u, 2u, 3u, 6u),
-    vec4u(0u, 3u, 7u, 6u), vec4u(0u, 7u, 4u, 6u), vec4u(0u, 4u, 5u, 6u)
-);
+const TETRAHEDRA_RING: array<u32, 7> = array<u32, 7>(5u, 1u, 2u, 3u, 7u, 4u, 5u);
 
 fn flatten_point(point: vec3u, point_dims: vec3u) -> u32 {
     return (point.z * point_dims.y + point.y) * point_dims.x + point.x;
@@ -423,6 +420,24 @@ fn main_reuse(@builtin(global_invocation_id) invocation: vec3u) {
     }
 }
 
+struct RingEdges {
+    first: EdgeVertex,
+    last: EdgeVertex,
+}
+
+fn ring_edges(corner: u32, cell: vec3u, dims: vec3u, mask: u32) -> RingEdges {
+    var edges: RingEdges;
+    let inside = (mask >> corner) & 1u;
+    let point = cell + CUBE_CORNERS[corner];
+    if inside != (mask & 1u) {
+        edges.first = interpolate_edge(cell + CUBE_CORNERS[0], point, dims);
+    }
+    if inside != ((mask >> 6u) & 1u) {
+        edges.last = interpolate_edge(point, cell + CUBE_CORNERS[6], dims);
+    }
+    return edges;
+}
+
 @compute @workgroup_size(64)
 fn main_surface(@builtin(global_invocation_id) global_id: vec3u) {
     let dimensions = params.cells.xyz;
@@ -432,6 +447,10 @@ fn main_surface(@builtin(global_invocation_id) global_id: vec3u) {
     } else {
         cell = point_coordinate(global_id.x, dimensions);
     }
+    extract_cell(cell, dimensions);
+}
+
+fn extract_cell(cell: vec3u, dimensions: vec3u) {
     if any(cell >= dimensions) {
         return;
     }
@@ -446,63 +465,84 @@ fn main_surface(@builtin(global_invocation_id) global_id: vec3u) {
         return;
     }
     let index = flatten_point(cell, dimensions);
+    let start_inside = inside_mask & 1u;
+    let end_inside = inside_mask >> 6u & 1u;
+    var diagonal: EdgeVertex;
+    if start_inside != end_inside {
+        diagonal = interpolate_edge(cell + CUBE_CORNERS[0], cell + CUBE_CORNERS[6], point_dims);
+    }
+    // Every tetrahedron shares the 0–6 diagonal. Carry the other two
+    // shared intersections to the next tetrahedron and retain the first pair
+    // to close the ring.
+    let first = ring_edges(TETRAHEDRA_RING[0], cell, point_dims, inside_mask);
+    var current = first;
     for (var tetra_index = 0u; tetra_index < 6u; tetra_index += 1u) {
-        let tetrahedron = CUBE_TETRAHEDRA[tetra_index];
-        var inside = array<u32, 4>(0u, 0u, 0u, 0u);
-        var outside = array<u32, 4>(0u, 0u, 0u, 0u);
-        var inside_count = 0u;
-        var outside_count = 0u;
-        for (var vertex = 0u; vertex < 4u; vertex += 1u) {
-            let corner = tetrahedron[vertex];
-            if (inside_mask & (1u << corner)) != 0u {
-                inside[inside_count] = corner;
-                inside_count += 1u;
-            } else {
-                outside[outside_count] = corner;
-                outside_count += 1u;
+        let b = TETRAHEDRA_RING[tetra_index];
+        let c = TETRAHEDRA_RING[tetra_index + 1u];
+        var next = first;
+        if tetra_index != 5u {
+            next = ring_edges(c, cell, point_dims, inside_mask);
+        }
+        let inside_b = (inside_mask >> b) & 1u;
+        let inside_c = (inside_mask >> c) & 1u;
+        var outer: EdgeVertex;
+        if inside_b != inside_c {
+            outer = interpolate_edge(cell + CUBE_CORNERS[b], cell + CUBE_CORNERS[c], point_dims);
+        }
+        // The case order preserves winding input and the first edge's pick
+        // owner from the original tetrahedron vertex order (0, b, c, 6).
+        switch start_inside | (inside_b << 1u) | (inside_c << 2u) | (end_inside << 3u) {
+            case 1u: {
+                emit_triangle(current.first, next.first, diagonal, index);
             }
+            case 2u: {
+                emit_triangle(current.first, outer, current.last, index);
+            }
+            case 3u: {
+                emit_triangle(next.first, diagonal, current.last, index);
+                emit_triangle(next.first, current.last, outer, index);
+            }
+            case 4u: {
+                emit_triangle(next.first, outer, next.last, index);
+            }
+            case 5u: {
+                emit_triangle(current.first, diagonal, next.last, index);
+                emit_triangle(current.first, next.last, outer, index);
+            }
+            case 6u: {
+                emit_triangle(current.first, current.last, next.last, index);
+                emit_triangle(current.first, next.last, next.first, index);
+            }
+            case 7u: {
+                emit_triangle(diagonal, next.last, current.last, index);
+            }
+            case 8u: {
+                emit_triangle(diagonal, current.last, next.last, index);
+            }
+            case 9u: {
+                emit_triangle(current.first, next.first, next.last, index);
+                emit_triangle(current.first, next.last, current.last, index);
+            }
+            case 10u: {
+                emit_triangle(current.first, outer, next.last, index);
+                emit_triangle(current.first, next.last, diagonal, index);
+            }
+            case 11u: {
+                emit_triangle(next.first, next.last, outer, index);
+            }
+            case 12u: {
+                emit_triangle(next.first, outer, current.last, index);
+                emit_triangle(next.first, current.last, diagonal, index);
+            }
+            case 13u: {
+                emit_triangle(current.first, current.last, outer, index);
+            }
+            case 14u: {
+                emit_triangle(current.first, diagonal, next.first, index);
+            }
+            default: {}
         }
-        if inside_count == 0u || inside_count == 4u {
-            continue;
-        }
-        if inside_count == 1u {
-            let a = interpolate_edge(
-                cell + CUBE_CORNERS[inside[0]], cell + CUBE_CORNERS[outside[0]], point_dims
-            );
-            let b = interpolate_edge(
-                cell + CUBE_CORNERS[inside[0]], cell + CUBE_CORNERS[outside[1]], point_dims
-            );
-            let c = interpolate_edge(
-                cell + CUBE_CORNERS[inside[0]], cell + CUBE_CORNERS[outside[2]], point_dims
-            );
-            emit_triangle(a, b, c, index);
-        } else if inside_count == 3u {
-            let a = interpolate_edge(
-                cell + CUBE_CORNERS[outside[0]], cell + CUBE_CORNERS[inside[0]], point_dims
-            );
-            let b = interpolate_edge(
-                cell + CUBE_CORNERS[outside[0]], cell + CUBE_CORNERS[inside[1]], point_dims
-            );
-            let c = interpolate_edge(
-                cell + CUBE_CORNERS[outside[0]], cell + CUBE_CORNERS[inside[2]], point_dims
-            );
-            emit_triangle(a, c, b, index);
-        } else {
-            let a = interpolate_edge(
-                cell + CUBE_CORNERS[inside[0]], cell + CUBE_CORNERS[outside[0]], point_dims
-            );
-            let b = interpolate_edge(
-                cell + CUBE_CORNERS[inside[0]], cell + CUBE_CORNERS[outside[1]], point_dims
-            );
-            let c = interpolate_edge(
-                cell + CUBE_CORNERS[inside[1]], cell + CUBE_CORNERS[outside[0]], point_dims
-            );
-            let d = interpolate_edge(
-                cell + CUBE_CORNERS[inside[1]], cell + CUBE_CORNERS[outside[1]], point_dims
-            );
-            emit_triangle(a, b, d, index);
-            emit_triangle(a, d, c, index);
-        }
+        current = next;
     }
 }
 
@@ -511,4 +551,62 @@ fn main_finalize() {
     let count = atomicLoad(&mesh.raw_vertex_count);
     let overflow = atomicLoad(&mesh.overflow);
     atomicStore(&mesh.draw_vertex_count, select(0u, count, overflow == 0u));
+}
+
+// Matches MESH_BRICK_CELLS and the indirect dispatch initialization in surface.rs.
+const BRICK_CELLS: u32 = 8u;
+const BRICK_POINTS: u32 = BRICK_CELLS + 1u;
+
+struct BrickDispatch {
+    count: atomic<u32>,
+    slabs: u32,
+    depth: u32,
+}
+
+@group(1) @binding(0) var<storage, read_write> active_bricks: array<u32>;
+@group(1) @binding(1) var<storage, read_write> brick_dispatch: BrickDispatch;
+var<workgroup> lane_coverage: array<u32, 64>;
+
+fn brick_dims() -> vec3u {
+    return (params.cells.xyz + vec3u(BRICK_CELLS - 1u)) / BRICK_CELLS;
+}
+
+@compute @workgroup_size(64)
+fn classify_bricks(
+    @builtin(workgroup_id) group: vec3u,
+    @builtin(local_invocation_index) lane: u32,
+) {
+    let origin = point_coordinate(group.x, brick_dims()) * BRICK_CELLS;
+    let point_dims = params.cells.xyz + vec3u(1u);
+    var coverage = 0u;
+    // A block of eight cells needs all nine boundary samples on each axis.
+    for (var index = lane; index < BRICK_POINTS * BRICK_POINTS * BRICK_POINTS && coverage != 3u; index += 64u) {
+        let point = origin + point_coordinate(index, vec3u(BRICK_POINTS));
+        if all(point < point_dims) {
+            let negative = field[field_index(point, point_dims)].distance < 0.0;
+            coverage |= select(1u, 2u, negative);
+        }
+    }
+    lane_coverage[lane] = coverage;
+    workgroupBarrier();
+    if lane == 0u {
+        var block_coverage = 0u;
+        for (var i = 0u; i < 64u && block_coverage != 3u; i += 1u) {
+            block_coverage |= lane_coverage[i];
+        }
+        if block_coverage == 3u {
+            let slot = atomicAdd(&brick_dispatch.count, 1u);
+            active_bricks[slot] = group.x;
+        }
+    }
+}
+
+@compute @workgroup_size(64)
+fn surface_bricks(
+    @builtin(workgroup_id) group: vec3u,
+    @builtin(local_invocation_index) lane: u32,
+) {
+    let origin = point_coordinate(active_bricks[group.x], brick_dims()) * BRICK_CELLS;
+    let cell = origin + vec3u(lane % BRICK_CELLS, lane / BRICK_CELLS, group.y);
+    extract_cell(cell, params.cells.xyz);
 }

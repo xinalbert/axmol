@@ -132,7 +132,7 @@
 | `crates/axmol-app/src/gpu.rs` | wgpu 分子渲染器 | 离屏附件、绘制、按对象提交表面、WBOIT、ID 读回 | 分子颜色、球棒、Cartoon 与表面遮挡、浮点混合和整数拾取 |
 | `crates/axmol-app/src/gpu/offscreen.rs` | 无窗口 wgpu 和 PNG | 设备初始化、像素读回、行对齐、临时文件替换 | 首次导出失败、尺寸上限及重复导出 |
 | `crates/axmol-app/src/gpu/outline.rs`、`outline.wgsl` | GPU 选区轮廓 | 读取可见 ID 并写入分子颜色附件 | 描边颜色、遮挡及 PNG |
-| `crates/axmol-app/src/gpu/surface.rs`、`surface_compute.wgsl` | GPU 表面场与三角网格 | 有限距离搜索、Gaussian 密度、六四面体提取、间接绘制、网格扩容 | GPU 表面场、容量、显示样式和拾取回归 |
+| `crates/axmol-app/src/gpu/surface.rs`、`surface_compute.wgsl` | GPU 表面场与三角网格 | 有限距离搜索、Gaussian 密度、SES 活动块、六四面体共享边、间接绘制、网格扩容 | GPU 表面场、容量、显示样式和拾取回归 |
 | `crates/axmol-app/src/gpu/surface_color.rs` | 有限范围表面属性空间索引 | `local_index` | 候选按来源顺序排列，保留实际距离截断，预算不足时直接采样 |
 | `crates/axmol-app/tests/viewport_export.rs` | 桌面窗口和 PNG 回归 | GPU/CPU 视口、表面输出、整窗裁剪 | 原生窗口截图失败或超时 |
 | `crates/axmol-app/src/bin/axmol-desktop-app/view/viewport.rs` | 桌面渲染适配 | 原生纹理、后台表面准备、逐对象表面缓存、CPU 回退与拾取队列 | 表面归属与缓存失效、resize、DPI 和拾取失效 |

@@ -70,6 +70,22 @@ Apple M4、macOS 15.7.7、Rust 1.99.0、Release 默认 feature。用 1TII 的 5,
 
 复跑命令为 `cargo test --locked --release -p axmol-app --lib gpu::tests::surface_build_benchmark -- --ignored --nocapture --test-threads=1`。CPU 回归逐位比较串行、并行和复用分桶的场采样。Metal 离屏回归覆盖单球及相交球的面积、体积与闭合性，SES 再入深度与空腔打开，四种分子网格的局部更新与完整重算、透明拾取和 OpenDX 等值面。 [基准入口](../../../crates/axmol-app/src/gpu/tests.rs)
 
+#### SES 活动块与共享边
+
+SES 完整重建在 GPU 上扫描每个 8³ 单元块的角点。块同时含负值和非负值时加入间接派发列表。分类涵盖块上边界的格点，以及网格末尾裁切的块。顶点缓冲扩容时复用距离场和列表。预算紧张时采用密集提取，局部更新继续使用其已有的脏块列表。
+
+共用提取核沿同一个立方体的六个四面体依次传递相交边结果。体对角线在立方体内只插值一次。三角面沿用原先的 Freudenthal 划分、法线插值及拾取归属。距离场继续按元素半径和 1.4 Å 探针计算，外部连通性仍按格点面相邻判定。网格分辨率继续约束可表现的窄通道，导出的顶点沿用场梯度法线。 [Mol* 稀疏网格实现](https://github.com/molstar/molstar/pull/2092) · [VTK Flying Edges 边复用](https://vtk.org/doc/nightly/html/classvtkFlyingEdges3D.html)
+
+Apple M4、macOS 15.7.7、Rust 1.99.0、wgpu 30.0.1、Release Metal，启用 `offscreen` feature。对比 `ab44b3d` 和活动块及共享边合用的实现，两者使用相同的探针搜索与初始顶点预算。交替运行三轮，每轮预热三次并测量十二次，表中为三轮 p50 的中位数。计时涵盖命令编码、GPU 场和网格构建、必要的扩容重试和状态读取。CPU 准备与输入上传另在计时前完成。
+
+| SES 输入 | 原子数 | 格点数 | GPU 建网前后 |
+| --- | ---: | ---: | ---: |
+| 1TII · 0.50 Å | 5,684 | 3,991,104 | 85.85 → 57.89 ms |
+| 1TII · 0.75 Å | 5,684 | 1,240,092 | 34.26 → 22.58 ms |
+| 1CRN · 0.25 Å | 327 | 2,244,294 | 43.38 → 37.52 ms |
+
+三组分别比对完整距离场与排序后三角网格的哈希。31 项 Metal 离屏检查通过，新增 1TII 扩容回归逐三角形对照密集提取，覆盖裁切块及扩容后复用列表。相关回归还覆盖 SES 空腔打开、局部更新、法线、透明和拾取。 [现有构建基准入口](../../../crates/axmol-app/src/gpu/tests.rs) · [GPU 回归](../../../crates/axmol-app/src/gpu/surface.rs)
+
 ## ChimeraX 源码参考
 
 ChimeraX 的 ribbon 实现确认了三个可独立调整的部分：每个残基的显示掩码、由主链与二级结构决定的截面，以及三角面到残基的拾取映射。它对 strand 末端的截面缩窄做局部处理，以减少扭曲。AXMol 用残基归属控制已采样曲线的可见性，后续用短 strand 和发夹的侧视图核对变宽、收尖和连续性。

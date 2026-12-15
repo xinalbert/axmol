@@ -12,6 +12,8 @@ use crate::surface::{
 
 const WORKGROUP_SIZE: u32 = 64;
 const GROUPS_PER_BIN: u32 = BIN_CELLS.pow(3) / WORKGROUP_SIZE;
+const MESH_BRICK_CELLS: u32 = 8;
+const BRICK_DISPATCH_ARGS: [u32; 3] = [0, MESH_BRICK_CELLS, 1];
 const MAX_GPU_BYTES: u64 = 128 * 1024 * 1024;
 const INITIAL_OUTPUT_VERTICES: u64 = 1_000_000;
 const STATUS_BYTES: u64 = 8;
@@ -104,6 +106,56 @@ struct GpuSurface {
     field_workgroups: u32,
     vertex_count: u32,
     previous_mesh: Option<PreviousMesh>,
+    mesh_bricks: Option<MeshBricks>,
+}
+
+#[derive(Clone)]
+struct MeshBrickPipelines {
+    classify: wgpu::ComputePipeline,
+    extract: wgpu::ComputePipeline,
+}
+
+struct MeshBricks {
+    dispatch: wgpu::Buffer,
+    classify: wgpu::BindGroup,
+    extract: wgpu::BindGroup,
+    count: u32,
+}
+
+impl MeshBricks {
+    fn bytes(count: u32) -> u64 {
+        u64::from(count) * size_of::<u32>() as u64 + size_of_val(&BRICK_DISPATCH_ARGS) as u64
+    }
+
+    fn new(device: &wgpu::Device, pipelines: &MeshBrickPipelines, count: u32) -> Self {
+        let active = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("AXMol active SES mesh bricks"),
+            size: u64::from(count) * size_of::<u32>() as u64,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let dispatch = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("AXMol SES mesh dispatch arguments"),
+            contents: bytemuck::bytes_of(&BRICK_DISPATCH_ARGS),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT,
+        });
+        let classify = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("AXMol SES mesh brick classification"),
+            layout: &pipelines.classify.get_bind_group_layout(1),
+            entries: &[buffer_entry(0, &active), buffer_entry(1, &dispatch)],
+        });
+        let extract = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("AXMol SES mesh brick extraction"),
+            layout: &pipelines.extract.get_bind_group_layout(1),
+            entries: &[buffer_entry(0, &active)],
+        });
+        Self {
+            dispatch,
+            classify,
+            extract,
+            count,
+        }
+    }
 }
 
 struct PreviousMesh {
@@ -125,6 +177,7 @@ pub struct SurfaceRenderer {
     finalize_pipeline: wgpu::ComputePipeline,
     bind_group_layout: wgpu::BindGroupLayout,
     ses_pipeline: wgpu::ComputePipeline,
+    mesh_brick_pipelines: Option<MeshBrickPipelines>,
     surface: Option<GpuSurface>,
     dots: Option<wgpu::Buffer>,
     dot_count: u32,
@@ -180,6 +233,37 @@ impl SurfaceRenderer {
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             cache: None,
         });
+        // The common layout has six storage bindings. Classification adds two.
+        let mesh_brick_pipelines = (device.limits().max_storage_buffers_per_shader_stage >= 8)
+            .then(|| {
+                let create = |entry_point, entries: &[wgpu::BindGroupLayoutEntry]| {
+                    let bricks =
+                        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                            label: Some(entry_point),
+                            entries,
+                        });
+                    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                        label: Some(entry_point),
+                        bind_group_layouts: &[Some(&bind_group_layout), Some(&bricks)],
+                        immediate_size: 0,
+                    });
+                    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                        label: Some(entry_point),
+                        layout: Some(&layout),
+                        module: &shader,
+                        entry_point: Some(entry_point),
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                        cache: None,
+                    })
+                };
+                MeshBrickPipelines {
+                    classify: create(
+                        "classify_bricks",
+                        &[storage_entry(0, false), storage_entry(1, false)],
+                    ),
+                    extract: create("surface_bricks", &[storage_entry(0, false)]),
+                }
+            });
         Self {
             field_pipeline,
             surface_pipeline,
@@ -187,6 +271,7 @@ impl SurfaceRenderer {
             finalize_pipeline,
             bind_group_layout,
             ses_pipeline,
+            mesh_brick_pipelines,
             surface: None,
             dots: None,
             dot_count: 0,
@@ -203,6 +288,7 @@ impl SurfaceRenderer {
             finalize_pipeline: self.finalize_pipeline.clone(),
             bind_group_layout: self.bind_group_layout.clone(),
             ses_pipeline: self.ses_pipeline.clone(),
+            mesh_brick_pipelines: self.mesh_brick_pipelines.clone(),
             surface: None,
             dots: None,
             dot_count: 0,
@@ -467,6 +553,29 @@ impl SurfaceRenderer {
         }
         let capacity_vertices =
             u32::try_from(initial_vertices / 3 * 3).map_err(|error| error.to_string())?;
+        // Incremental builds already have their own mesh work list. Leave
+        // enough room for the same initial vertex capacity as a dense build.
+        let mesh_bricks = if ses.is_some() && reuse.is_none() {
+            let count = grid
+                .cells
+                .map(|cells| cells.div_ceil(MESH_BRICK_CELLS))
+                .into_iter()
+                .product::<u32>();
+            self.mesh_brick_pipelines
+                .as_ref()
+                .filter(|_| {
+                    let brick_bytes = MeshBricks::bytes(count);
+                    (1..=dispatch_limit).contains(&u64::from(count))
+                        && brick_bytes <= storage_limit
+                        && input_bytes
+                            + u64::from(capacity_vertices) * size_of::<SurfaceVertex>() as u64
+                            + brick_bytes
+                            <= MAX_GPU_BYTES
+                })
+                .map(|pipelines| MeshBricks::new(device, pipelines, count))
+        } else {
+            None
+        };
         let max_vertices = if prepared.is_some() {
             max_vertices
         } else {
@@ -617,7 +726,11 @@ impl SurfaceRenderer {
                     ),
                 }
             });
-        let allocation_bytes = input_bytes + vertices.size();
+        let allocation_bytes = input_bytes
+            + vertices.size()
+            + mesh_bricks
+                .as_ref()
+                .map_or(0, |bricks| MeshBricks::bytes(bricks.count));
         self.surface = Some(GpuSurface {
             inputs,
             field,
@@ -637,6 +750,7 @@ impl SurfaceRenderer {
             field_workgroups: u32::try_from(field_workgroups).map_err(|error| error.to_string())?,
             vertex_count: 0,
             previous_mesh,
+            mesh_bricks,
         });
         self.pending_status = None;
         Ok(())
@@ -693,7 +807,31 @@ impl SurfaceRenderer {
             pass.set_bind_group(0, &previous.bindings, &[]);
             pass.dispatch_workgroups(previous.copies, 1, 1);
         }
-        if surface.mesh_workgroups > 0 {
+        if let Some((bricks, pipelines)) = surface
+            .mesh_bricks
+            .as_ref()
+            .zip(self.mesh_brick_pipelines.as_ref())
+        {
+            // A vertex buffer retry reuses both the field and its classified bricks.
+            if !surface.field_prepared {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("AXMol SES mesh brick classification"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&pipelines.classify);
+                pass.set_bind_group(0, &surface.bind_group, &[]);
+                pass.set_bind_group(1, &bricks.classify, &[]);
+                pass.dispatch_workgroups(bricks.count, 1, 1);
+            }
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("AXMol SES mesh brick extraction"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&pipelines.extract);
+            pass.set_bind_group(0, &surface.bind_group, &[]);
+            pass.set_bind_group(1, &bricks.extract, &[]);
+            pass.dispatch_workgroups_indirect(&bricks.dispatch, 0);
+        } else if surface.mesh_workgroups > 0 {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("AXMol tetrahedral isosurface extraction"),
                 timestamp_writes: None,
@@ -786,11 +924,20 @@ impl SurfaceRenderer {
         if overflow == 0 && vertex_bytes <= surface.vertices.size() {
             surface.vertex_count = vertex_count;
             surface.previous_mesh = None;
+            surface.release_mesh_bricks();
             return Some(Ok(SurfaceProgress::Ready(surface.spacing)));
         }
 
         let max_vertices = surface.max_vertices;
-        let grown_bytes = surface.allocation_bytes - surface.vertices.size() + vertex_bytes;
+        let mut grown_bytes = surface.allocation_bytes - surface.vertices.size() + vertex_bytes;
+        if grown_bytes > MAX_GPU_BYTES
+            && vertex_count <= max_vertices
+            && surface.mesh_bricks.is_some()
+        {
+            // The mesh fits the original budget once the temporary list is released.
+            surface.release_mesh_bricks();
+            grown_bytes = surface.allocation_bytes - surface.vertices.size() + vertex_bytes;
+        }
         if vertex_bytes > surface.vertices.size()
             && vertex_count <= max_vertices
             && grown_bytes <= MAX_GPU_BYTES
@@ -831,6 +978,14 @@ impl SurfaceRenderer {
             )
         };
         Some(Err(SurfaceError::Budget(message)))
+    }
+}
+
+impl GpuSurface {
+    fn release_mesh_bricks(&mut self) {
+        if let Some(bricks) = self.mesh_bricks.take() {
+            self.allocation_bytes -= MeshBricks::bytes(bricks.count);
+        }
     }
 }
 
@@ -1427,6 +1582,89 @@ mod tests {
         assert_eq!(vertices.size(), required_bytes);
         let draw_count = read_buffer(&device, &queue, control, 4);
         assert_eq!(u32::from_le_bytes(draw_count.try_into().unwrap()), required);
+    }
+
+    #[test]
+    #[ignore = "requires a native wgpu adapter"]
+    fn ses_mesh_bricks_survive_resize_and_match_dense_extraction() {
+        let (_, device, queue) = crate::gpu::tests::device();
+        let imported =
+            import_text(ImportFormat::Pdb, include_str!("../../assets/1tii.pdb")).unwrap();
+        let molecule = Molecule::from_structure(&imported.structures()[0], 0, "1tii.pdb");
+        let style = Style {
+            surface: true,
+            surface_kind: SurfaceKind::Ses,
+            surface_spacing: 0.75,
+            ..Style::default()
+        };
+        let prepared = PreparedSurface::build(&molecule, &style).unwrap().unwrap();
+        assert!(
+            prepared
+                .grid
+                .cells
+                .iter()
+                .any(|axis| axis % super::MESH_BRICK_CELLS != 0),
+            "fixture should exercise a partial brick"
+        );
+        let mut sparse = SurfaceRenderer::new(&device);
+        sparse.prepare(&device, &prepared).unwrap();
+        let dispatch = sparse
+            .surface
+            .as_ref()
+            .unwrap()
+            .mesh_bricks
+            .as_ref()
+            .unwrap()
+            .dispatch
+            .clone();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        sparse.encode_compute(&mut encoder);
+        queue.submit([encoder.finish()]);
+        wait(&device);
+        assert!(matches!(
+            sparse.poll_status(&device, &queue),
+            Some(Ok(super::SurfaceProgress::Resized))
+        ));
+        assert_eq!(
+            sparse
+                .surface
+                .as_ref()
+                .unwrap()
+                .mesh_bricks
+                .as_ref()
+                .unwrap()
+                .dispatch,
+            dispatch
+        );
+        let sparse_mesh = read_extracted_vertices(&mut sparse, &device, &queue);
+        assert!(sparse.surface.as_ref().unwrap().mesh_bricks.is_none());
+
+        let mut dense = sparse.fresh();
+        dense.mesh_brick_pipelines = None;
+        dense.prepare(&device, &prepared).unwrap();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        dense.encode_compute(&mut encoder);
+        queue.submit([encoder.finish()]);
+        wait(&device);
+        assert!(matches!(
+            dense.poll_status(&device, &queue),
+            Some(Ok(super::SurfaceProgress::Resized))
+        ));
+        let dense_mesh = read_extracted_vertices(&mut dense, &device, &queue);
+
+        let triangles = |bytes: Vec<u8>| {
+            let mut triangles = bytes.as_chunks::<{ VERTEX_STRIDE * 3 }>().0.to_vec();
+            triangles.sort_unstable();
+            triangles
+        };
+        let sparse_triangles = triangles(sparse_mesh);
+        let dense_triangles = triangles(dense_mesh);
+        assert_eq!(sparse_triangles.len(), dense_triangles.len());
+        let mismatch = sparse_triangles
+            .iter()
+            .zip(&dense_triangles)
+            .position(|(sparse, dense)| sparse != dense);
+        assert_eq!(mismatch, None, "first differing sorted triangle");
     }
 
     #[test]

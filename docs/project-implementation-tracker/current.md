@@ -10,12 +10,16 @@
 
 - GRO 和配套拓扑、SDF/MOL、OpenDX 在读取或解析循环中检查取消。SDF 每个输入最多 1 万条记录和 200 万原子。内嵌帧共享坐标和属性，会话重建前释放解压后的 JSON。 [验证与测量](changes/2026/12.md#2026-12-15-其他-io-路径修复)
 - I/O 审查跟进已修复文本 CIF 解析停滞和 PDB/mmCIF 取消。PDB/mmCIF reader 限制为 128 MiB。mmCIF 归一化借用原子身份字段，20 万原子单帧样本实测峰值 RSS 中位数约 530 MiB。 [测量和验证](changes/2026/12.md#2026-12-15-mmcif-归一化内存)
+- 目标 ID 为 20261214-ses-gpu-mesh。
+- SES 完整建网使用 8³ 活动块，四面体提取复用同一立方体内的共享边。
+- 已通过 31 项 Metal 离屏检查。1TII 0.50 Å 的 GPU 建网中位数从 85.85 ms 降到 57.89 ms。 [测量条件及其他输入](../benchmark-grounded-method-research/rust-molecular-viewer/gpu-representation-plan.md#ses-活动块与共享边)
+
+## 上一会话的实施范围
+
 - 目标 ID：20261214-surface-build-performance
 - 目标：缩短 Surface 首次建网的 CPU 准备和 GPU 提取耗时。
 - 交付物：SES 膨胀原子场并行采样、GPU 同号单元跳过、CPU 逐位对照及 Metal 离屏验证。
 - 本会话状态：实施和验证完成。
-
-## 上一会话的实施范围
 
 - 目标 ID：20261214-scene-selection-scaling
 - 目标：降低多实例布尔选择、桌面命名选区和稀疏位图遍历的开销，验证正交晶胞的周期邻域索引。
