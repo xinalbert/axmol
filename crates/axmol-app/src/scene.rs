@@ -1149,14 +1149,14 @@ pub struct CartoonStyle {
 impl Default for CartoonStyle {
     fn default() -> Self {
         Self {
-            oval_length: 0.83,
+            oval_length: 1.10,
             oval_width: 0.24,
             helix_profile: HelixProfile::Oval,
             helix_cylinder: HelixCylinder::default(),
             rect_length: 0.79,
             rect_width: 0.15,
             loop_radius: 0.24,
-            round_helices: false,
+            round_helices: true,
             flat_sheets: true,
             rectangular_sheets: true,
             fancy_sheets: true,

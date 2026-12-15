@@ -481,8 +481,8 @@ help set surface_color
 
 | 表示 | 参数 |
 | --- | --- |
-| Cartoon · α 螺旋截面 | **Ribbon cross-section** 对应 `cartoon_helix_profile`，可选 `oval`（默认）、`rectangle`、`rounded` 或 `dumbbell`。哑铃截面两侧加厚，中央厚度为两侧最大厚度的 35%。四种带状截面共用 `cartoon_oval_length` 和 `cartoon_oval_width` 作为半宽和最大半厚度，单位为 Å。`cartoon_round_helices` 让带状截面绕局部螺旋轴转动。切到圆柱时保留带状截面设置，切回 **Ribbon** 后恢复使用。 |
 | Cartoon · α 螺旋路径 | **Helix style** 可选 **Ribbon**、**Curved cylinder** 或 **Straight cylinder**，分别对应 `cartoon_cylindrical_helices` 的 `0`、`1`、`2`。两种圆柱的两端都有平面端盖，内部为空心，与相邻 loop 分别绘制。**Cylinder radius (Å)** 即 `cartoon_helix_radius`，控制外半径，默认 2.25 Å，范围 0.01–5 Å。 |
+| Cartoon · α 螺旋截面 | **Ribbon cross-section** 对应 `cartoon_helix_profile`，可选 `oval`（默认）、`rectangle`、`rounded` 或 `dumbbell`。哑铃截面两侧加厚，中央厚度为两侧最大厚度的 35%。四种带状截面共用 `cartoon_oval_length` 和 `cartoon_oval_width` 作为半宽和最大半厚度，默认为 1.10 Å 和 0.24 Å。`cartoon_round_helices` 默认开启，使带宽方向沿局部螺旋轴投影，并让相邻 Cα 之间的螺旋弧更饱满。圆柱模式使用独立的轴线和半径。 |
 | Cartoon · β 链与 loop | `cartoon_rect_length` 和 `cartoon_rect_width` 分别控制 β 链截面的半宽和半厚度。默认开启 `cartoon_flat_sheets` 平滑 β 链中心线，并开启 `cartoon_rectangular_sheets` 使用矩形截面。`cartoon_fancy_sheets` 切换末端箭头，`cartoon_loop_radius` 控制蛋白 loop 的半径。尺寸范围为 0.01–5 Å。 |
 | Cartoon · 末端箭头 | **Strand arrowheads** 默认开启，**Helix arrowheads** 默认关闭。用 `set cartoon_helix_arrows, on` 为带状 α 螺旋标出 C 端方向。`cartoon_arrow_width`（0.75–2.5）独立缩放箭头最宽处，`cartoon_arrow_length`（0.5–1.5）沿主链移动箭肩以改变渐缩长度。两项默认均为 1，为无量纲倍数，并同时应用于已开启的 β 链和带状 α 螺旋箭头。 |
 | Cartoon · 分段主链 | **Trace style** 可对活动对象当前记录或当前点选应用 **Dashed** 或 **Automatic**。`cartoon dash, SELECTION` 将命中的蛋白残基显示为沿 Cα 路径分隔的短管，`cartoon automatic, SELECTION` 恢复这些残基按二级结构决定的样式。半径沿用 `cartoon_loop_radius`。显示仍由 `show cartoon` 和 `hide cartoon` 控制。 |

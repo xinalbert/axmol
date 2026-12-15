@@ -130,6 +130,7 @@
 | CARTOON-DASH | completed | 残基级分段 Cartoon 与恢复自动样式 | 383 项工作区、82 项无桌面、23 项 Metal 测试通过。覆盖间隙、选区、撤销及原生会话 PNG 往返 | 分段沿蛋白主链，继承 Cartoon 的显隐、颜色及透明度 |
 | CARTOON-ARROWS | completed | 螺旋箭头和独立宽长控制 | 382 项工作区、82 项无桌面、22 项 Metal 测试通过，覆盖面板回显、尺寸、GPU 拾取和会话 PNG 往返 | 默认只画 β 箭头，1CRN 原生默认 PNG 与升级前逐像素一致 |
 | HELIX-PROFILES | completed | α 螺旋的矩形、圆角、哑铃截面及对象设置 | 380 项工作区、81 项无桌面及 22 项 Metal 测试通过，覆盖面板点击、凹腰端面、拾取及原生会话 PNG 往返 | 椭圆仍为默认。圆柱模式独立，哑铃腰部采用固定比例 |
+| HELIX-RIBBON-SHAPE | completed | 带宽沿螺旋轴投影，段内样条保留转弯弧度，默认半宽 1.10 Å | 306 项应用默认及 31 项 Metal 测试通过。1CRN A7–19 和 1TII H57–74 对照 PyMOL 3.1.0 | [参考算法](../benchmark-grounded-method-research/rust-molecular-viewer/source-tracking.md#α-螺旋的带宽方向与曲线) |
 | HELIX-CYLINDER | completed | Cartoon 弯曲、直圆柱、半径设置与会话 1.29 | 379 项工作区、81 项无桌面、9 项 Metal 测试通过，覆盖面板点击、轴线、半径与拾取。原生 PNG 会话往返逐像素一致 | 默认椭圆螺旋带，圆柱默认半径 2.25 Å |
 | BOND-APPEARANCE | completed | Sticks 多重键比例、Lines 的分子空间偏移与颜色，提供命令、面板和会话 1.28 | 376 项工作区、80 项无桌面、9 项 Metal 测试通过；原生 PNG 重开逐像素一致 | AXMol 默认采用屏幕间距，模式 0／1 使用分子空间几何 |
 | REP-SETTINGS | completed | Cartoon、Sticks 与 Spheres 的对象级参数、面板及会话 1.27 | 375 项工作区测试、80 项无桌面应用测试、10 项 Metal 绘制与拾取回归通过；原生 PNG 重开逐像素相同 | 核对 PyMOL 的截面、方向与箭头行为，沿用 AXMol 默认外观 |

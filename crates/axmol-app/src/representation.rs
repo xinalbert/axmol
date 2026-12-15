@@ -21,6 +21,7 @@ use crate::{
 
 const SAMPLES: u16 = BackboneSampling::DEFAULT_LONGITUDINAL;
 const MAX_SPANS: usize = 250_000;
+const ROUND_HELIX_TANGENT_SCALE: f32 = 1.8;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Ring {
@@ -242,6 +243,7 @@ impl Backbone {
             }
         }
         let baseline = CartoonStyle {
+            round_helices: false,
             flat_sheets: false,
             rectangular_sheets: false,
             sampling: style.sampling,
@@ -249,7 +251,13 @@ impl Backbone {
         };
         let spans = &mut self.spans[first_span..];
         sample_run(&mut self.rings, spans, run, mol, shapes, putty, baseline);
+        // Only a ribbon helix can use the round-helix orientation and curve.
         let mut cartoon = style;
+        cartoon.round_helices &= cartoon.helix_cylinder.mode == HelixMode::Ribbon
+            && run.iter().any(|(residue, _)| {
+                shapes[index(residue.key())]
+                    .is_some_and(|annotation| annotation.kind == SecondaryStructureKind::Helix)
+            });
         if (cartoon.flat_sheets || cartoon.rectangular_sheets)
             && !run.iter().any(|(residue, _)| {
                 shapes[index(residue.key())]
@@ -351,8 +359,13 @@ fn sample_run(
         let putty_end = putty[index(run[i + 1].0.key())];
         let previous = (i > 0).then(|| position(i - 1));
         let next = (i + 2 < run.len()).then(|| position(i + 2));
-        let tangents = segment_tangents([start, end], [previous, next], [axis(i), axis(i + 1)]);
         let helix_directions = [helix_axis(i), helix_axis(i + 1)];
+        let mut tangents = segment_tangents([start, end], [previous, next], [axis(i), axis(i + 1)]);
+        if same_segment(i, i + 1) && helix_directions.iter().all(Option::is_some) {
+            // A stronger tangent on a helical turn keeps the spline from
+            // cutting too far inside the arc between successive Cα anchors.
+            tangents = tangents.map(|tangent| scale(tangent, ROUND_HELIX_TANGENT_SCALE));
+        }
         let [rect_start, profile_start] = section(i);
         let [rect_end, profile_end] = section(i + 1);
         let arrows = [arrow_at(i), arrow_at(i + 1)];
@@ -559,13 +572,14 @@ fn round_helix_right(
         [None, Some(b)] => (b, t),
         [None, None] => return transported,
     };
-    let Some(across) = unit(cross(axis, tangent)) else {
+    // The wide axis follows the projected helix axis. The short axis is radial.
+    let Some(wide) = unit(sub(axis, scale(tangent, dot(axis, tangent)))) else {
         return transported;
     };
-    let aligned = if dot(across, transported) < 0.0 {
-        scale(across, -1.0)
+    let aligned = if dot(wide, transported) < 0.0 {
+        scale(wide, -1.0)
     } else {
-        across
+        wide
     };
     unit(add(
         scale(transported, 1.0 - weight),

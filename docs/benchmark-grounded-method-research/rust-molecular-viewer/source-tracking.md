@@ -167,6 +167,12 @@
 
 PyMOL 的直圆柱用螺旋两端的加权 Cα 中心和投影拟合轴线，2–4 个残基使用首尾 Cα。弯曲圆柱沿各采样点的法向向量将路径移向轴心，再平滑轴线。AXMol 用四残基滑动加权中心和已有样条生成弯曲轴线，将圆截面接入现有放样、loop 过渡和残基拾取。 [直圆柱](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer2/RepCartoon.cpp#L1841) · [弯曲圆柱](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer2/RepCartoon.cpp#L2348) · [轴线平滑](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer1/Extrude.cpp#L548)
 
+### α 螺旋的带宽方向与曲线
+
+- PyMOL 3.2.0a 的固定源码把局部轴线与主链切线的叉积作为截面定向输入，椭圆的长轴在构造标架时取另一方向。PyMOL 3.1.0 实测默认开启 `cartoon_round_helices`，椭圆半宽 1.35 Å、半厚 0.25 Å。 [截面定向](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer2/RepCartoon.cpp#L3649) · [椭圆截面](https://github.com/schrodinger/pymol-open-source/blob/580fce6523f51860661a26d502c1883d53c20535/layer1/Extrude.cpp#L145)
+- ChimeraX 的 Ribbon 使用自然三次样条，默认圆润的螺旋截面使用 12 边。Tube 模式独立拟合直圆柱或圆环面的一段，少于 13 个残基使用直圆柱。核查范围为截面参数、Ribbon 构造及 Tube 拟合。 [Ribbon 源码](https://github.com/RBVI/ChimeraX/blob/1d862c609de6a7de8779e75046783bd896e034f6/src/bundles/atomic/src/ribbon.py#L1760) · [Tube 拟合](https://github.com/RBVI/ChimeraX/blob/1d862c609de6a7de8779e75046783bd896e034f6/src/bundles/atomic/src/sse.py#L142)
+- Mol* 6.0 开发版的蛋白质带状螺旋使用独立的样条切线系数，参数表中的截面默认值为 16 边，实际质量由渲染预设调节。Tube 模式使用计算出的螺旋中心。核查范围为 Polymer Trace 参数、曲线插值和螺旋中心计算。 [放样参数](https://github.com/molstar/molstar/blob/5ecef87055d2248b52ec850dfed248d492afef44/packages/graphics/src/repr/structure/visual/polymer-trace-mesh.ts#L41) · [样条系数](https://github.com/molstar/molstar/blob/5ecef87055d2248b52ec850dfed248d492afef44/packages/graphics/src/repr/structure/visual/util/polymer.ts#L39) · [螺旋中心](https://github.com/molstar/molstar/blob/5ecef87055d2248b52ec850dfed248d492afef44/packages/model/src/props/computed/helix-orientation/helix-orientation.ts)
+
 ### Sticks 与 Lines 键级参数核对
 
 2026-12-07 只读核查同一提交的 `SettingInfo.h`、`RepCylBond.cpp` 和 `RepWireBond.cpp`。PyMOL 3.2.0a 的 `valence` 默认 1。Lines 用 `valence_size` 控制分子空间偏移，默认 0.06 Å。`valence_mode=0` 对称排布多重键。默认模式 1 对非末端普通多重键采用偏移线型，芳香键独立按相邻键定向，为附加线生成分段。

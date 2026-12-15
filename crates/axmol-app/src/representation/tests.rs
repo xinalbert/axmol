@@ -551,6 +551,41 @@ fn cartoon_style_changes_protein_profiles_without_moving_ribbon_and_putty() {
 }
 
 #[test]
+fn round_helix_ribbon_tracks_the_axis_without_replacing_shared_backbone_rings() {
+    let import = import_text(ImportFormat::Pdb, CRAMBIN_PDB).unwrap();
+    let structure = &import.structures()[0];
+    let mol = Molecule::from_structure(structure, 0, "1CRN");
+    let backbone = Backbone::build(structure, 0, &mol).unwrap();
+    let anchor = |i: usize| mol.atoms[backbone.anchors[i].unwrap()].pos;
+    // Compare the middle of the first annotated helix, residues 7–19.
+    let samples = usize::from(SAMPLES);
+    let helix = 6..=18;
+    let ring = 12 * samples + samples / 2;
+    let round = backbone.cartoon_rings[ring];
+    let shared = backbone.rings[ring];
+    let same_helix = |i, j| helix.contains(&i) && helix.contains(&j);
+    let edges = backbone.anchors.len() - 1;
+    let a = round_helix_axis(12, edges, anchor, same_helix).unwrap();
+    let b = round_helix_axis(13, edges, anchor, same_helix).unwrap();
+    let axis = unit(add(a, b)).unwrap();
+    assert!(dot(axis, round.up).abs() < 1e-5);
+    assert!(dot(axis, round.right).abs() > 0.1);
+    let offset = sub(round.center, shared.center);
+    assert!(dot(offset, offset) > 0.01);
+    assert!(
+        backbone.cartoon_rings[6 * samples..18 * samples]
+            .windows(2)
+            .all(|pair| dot(pair[0].right, pair[1].right) > 0.0)
+    );
+    for i in helix {
+        assert_eq!(
+            backbone.cartoon_rings[i * samples].center.map(f32::to_bits),
+            anchor(i).map(f32::to_bits)
+        );
+    }
+}
+
+#[test]
 fn helix_cylinders_use_the_helix_axis_and_keep_residue_spans() {
     let import = import_text(ImportFormat::Pdb, CRAMBIN_PDB).unwrap();
     let structure = &import.structures()[0];
