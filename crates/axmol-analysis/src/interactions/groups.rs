@@ -150,6 +150,7 @@ fn evaluate(s: &[Site<'_>], rings: &[Ring], a: &Group, b: &Group, d: f64) -> Opt
         return None;
     }
     let metal = a.ids.iter().chain(&b.ids).any(|&i| s[i].metal());
+    let mut off_axis = false;
     let (kind, known, angle) = match (a.role, b.role) {
         (Charge(x, k), Charge(y, l)) if d <= 5.5 && !metal => (
             if x == y {
@@ -162,12 +163,13 @@ fn evaluate(s: &[Site<'_>], rings: &[Ring], a: &Group, b: &Group, d: f64) -> Opt
         ),
         (Charge(x, k), Ring(r)) if d >= 2. => {
             let angle = rings[r].axis(a.center, d);
-            if angle > 30. {
+            off_axis = d > 6. || angle > 30.;
+            if off_axis && (x < 0 || metal || angle > 45.) {
                 return None;
             }
             (
                 if x > 0 { Kind::CationPi } else { Kind::AnionPi },
-                x > 0 && k && !metal,
+                x > 0 && k && !metal && !off_axis,
                 Some(angle),
             )
         }
@@ -184,7 +186,7 @@ fn evaluate(s: &[Site<'_>], rings: &[Ring], a: &Group, b: &Group, d: f64) -> Opt
             nearest = nearest.min(distance(s[i].p, s[j].p));
         }
     }
-    if matches!(a.role, Alkyl) && nearest > 4.5 {
+    if (matches!(a.role, Alkyl) && nearest > 4.5) || (off_axis && nearest > 5.5) {
         return None;
     }
     let mut participants = [a, b].map(|g| g.ids.iter().map(|&i| s[i].key).collect());
@@ -246,7 +248,7 @@ pub(super) fn detect(
         center: r.center,
         role: Role::Ring(i),
     }));
-    pairs(groups.iter().map(|g| g.center), 6., flag, |i, j, d| {
+    pairs(groups.iter().map(|g| g.center), 7., flag, |i, j, d| {
         if let Some(event) = evaluate(s, rings, &groups[i], &groups[j], d) {
             out.push(event);
         }

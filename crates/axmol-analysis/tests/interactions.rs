@@ -276,6 +276,174 @@ fn ions_halogen_and_metal() {
 }
 
 #[test]
+fn halogen_candidates_require_short_directional_contacts() {
+    for (angle, distance, covalent, expected) in [
+        (151.0_f64, 3.6, true, Some(Status::Accepted)),
+        (149.45, 3.125, true, Some(Status::Uncertain)),
+        (144.08, 3.238, true, Some(Status::Uncertain)),
+        (139.9, 3.1, true, None),
+        (145.0, 3.6, true, None),
+        (145.0, 3.1, false, None),
+        (145.0, 2.4, true, None),
+    ] {
+        let mut m = Model::default();
+        let ligand = m.residue("LIG");
+        let carbon = m.atom(ligand, "C1", "C", [-1.9, 0., 0.]);
+        let bromine = m.atom(ligand, "BR1", "Br", [0.; 3]);
+        if covalent {
+            m.bond(carbon, bromine, BondOrder::Single);
+        }
+        let t = (180. - angle).to_radians();
+        let partner = m.residue("ALA");
+        let oxygen = m.atom(
+            partner,
+            "O",
+            "O",
+            [distance * t.cos(), distance * t.sin(), 0.],
+        );
+        let report = m.report();
+        let mut contacts = report
+            .interactions
+            .iter()
+            .filter(|e| e.kind == Kind::HalogenBond);
+        let event = contacts.next();
+        assert_eq!(
+            event.map(|e| e.status),
+            expected,
+            "{angle} deg, {distance} A"
+        );
+        assert!(contacts.next().is_none());
+        if let Some(event) = event {
+            assert_eq!(event.participants, [vec![bromine], vec![oxygen]]);
+            assert_eq!(event.via, Some(carbon));
+            assert!((event.angle_degrees.unwrap() - angle).abs() < 1e-10);
+        }
+    }
+}
+
+#[test]
+fn quaternary_ammonium_keeps_inferred_charge_distinct_from_explicit_charge() {
+    use axmol_analysis::features::{GroupKind, perceive};
+
+    for (formal, order, source, carbon_count, extra, expected) in [
+        (
+            None,
+            BondOrder::Single,
+            BondSource::ComponentDictionary,
+            4,
+            None,
+            Some(Status::Uncertain),
+        ),
+        (
+            Some(1),
+            BondOrder::Single,
+            BondSource::ExplicitFile,
+            4,
+            None,
+            Some(Status::Accepted),
+        ),
+        (
+            Some(0),
+            BondOrder::Single,
+            BondSource::ExplicitFile,
+            4,
+            None,
+            None,
+        ),
+        (
+            None,
+            BondOrder::Single,
+            BondSource::GeometryInferred,
+            4,
+            None,
+            None,
+        ),
+        (
+            None,
+            BondOrder::Unknown,
+            BondSource::ExplicitFile,
+            4,
+            None,
+            None,
+        ),
+        (
+            None,
+            BondOrder::Single,
+            BondSource::ExplicitFile,
+            3,
+            Some("H"),
+            None,
+        ),
+        (
+            None,
+            BondOrder::Single,
+            BondSource::ExplicitFile,
+            4,
+            Some("H"),
+            None,
+        ),
+    ] {
+        let mut m = Model::default();
+        let aromatic = m.residue("LIG");
+        let ring = m.ring(aromatic, [0.; 3]);
+        let ligand = m.residue("AMM");
+        let mut spec = AtomSpec::new("N1", Element::from_symbol("N").unwrap(), ligand);
+        spec.formal_charge = formal;
+        let nitrogen = m.atom_spec(spec, Some([0., 0., 4.]));
+        for (i, position) in [
+            [0., 0., 5.4],
+            [1.3, 0., 3.5],
+            [-0.7, 1.1, 3.5],
+            [-0.7, -1.1, 3.5],
+        ]
+        .into_iter()
+        .take(carbon_count)
+        .enumerate()
+        {
+            let spec = AtomSpec::new(format!("C{i}"), Element::from_symbol("C").unwrap(), ligand);
+            let carbon = m.atom_spec(spec, (i != 3).then_some(position));
+            m.builder
+                .add_bond(BondSpec {
+                    atom_a: nitrogen,
+                    atom_b: carbon,
+                    kind: BondKind::Covalent,
+                    order,
+                    source,
+                })
+                .unwrap();
+        }
+        if let Some(element) = extra {
+            let h = m.atom_spec(
+                AtomSpec::new("H", Element::from_symbol(element).unwrap(), ligand),
+                None,
+            );
+            m.bond(nitrogen, h, BondOrder::Single);
+        }
+        let (top, frame) = m.build();
+        let labels = perceive(&top, &frame, None, &RUN).unwrap();
+        let feature = labels.atoms.iter().find(|a| a.atom == nitrogen).unwrap();
+        assert_eq!(feature.charge_sign, i8::from(expected.is_some()));
+        let group = labels.groups.iter().find(|g| g.atoms == [nitrogen]);
+        assert_eq!(
+            group.map(|g| g.kind.clone()),
+            expected.map(|status| GroupKind::Charge {
+                sign: 1,
+                explicit: status == Status::Accepted,
+            })
+        );
+        let report = calculate(&top, &frame, None, &RUN).unwrap();
+        let event = report
+            .interactions
+            .iter()
+            .find(|e| e.kind == Kind::CationPi);
+        assert_eq!(event.map(|e| e.status), expected);
+        if let Some(event) = event {
+            assert_eq!(event.participants, [vec![nitrogen], ring]);
+        }
+    }
+}
+
+#[test]
 fn charged_groups_use_centers_and_distinguish_repulsion() {
     let mut m = Model::default();
     let acid = m.residue("ASP");
@@ -494,6 +662,73 @@ fn stacked_bases_have_a_distinct_label() {
             .iter()
             .any(|e| matches!(e.kind, Kind::PiStacking | Kind::Hydrophobic))
     );
+}
+
+#[test]
+fn weak_stacking_preserves_status_and_base_identity() {
+    for (names, kind) in [
+        (["LIG", "LIG"], Kind::PiStacking),
+        (["DC", "DT"], Kind::BaseStacking),
+    ] {
+        for (offset, height, status) in [
+            (0.0, 3.4, Some(Status::Accepted)),
+            (3.0, 3.4, Some(Status::Uncertain)),
+            (4.0, 3.4, None),
+            (3.0, 4.6, None),
+            (3.0, 2.4, None),
+        ] {
+            let mut m = Model::default();
+            let a = m.residue(names[0]);
+            let b = m.residue(names[1]);
+            let atoms = [m.ring(a, [0.; 3]), m.ring(b, [offset, 0., height])];
+            let (top, frame) = m.build();
+            let report = calculate(&top, &frame, None, &RUN).unwrap();
+            let detailed = calculate_detailed(&top, &frame, None, &RUN).unwrap();
+            assert_eq!(detailed.report, report);
+            let mut events = report
+                .between(&top, &atoms[0], &atoms[1])
+                .unwrap()
+                .filter(|e| matches!(e.kind, Kind::PiStacking | Kind::BaseStacking));
+            let event = events.next();
+            assert_eq!(event.map(|e| (e.kind, e.status)), status.map(|s| (kind, s)));
+            assert!(events.next().is_none());
+        }
+    }
+}
+
+#[test]
+fn off_axis_cation_pi_requires_a_nearby_ring() {
+    for (charge, position, status) in [
+        (1, [0., 0., 4.], Some(Status::Accepted)),
+        (1, [3., 0., 4.], Some(Status::Uncertain)),
+        (1, [3.5, 0., 4.9], Some(Status::Uncertain)),
+        (1, [4., 0., 5.7], None),
+        (1, [4., 0., 2.8], None),
+        (-1, [3., 0., 4.], None),
+    ] {
+        let mut m = Model::default();
+        let a = m.residue("LIG");
+        let ring = m.ring(a, [0.; 3]);
+        let b = m.residue("ION");
+        let mut ion = AtomSpec::new("N1", Element::from_symbol("N").unwrap(), b);
+        ion.formal_charge = Some(charge);
+        let key = m.atom_spec(ion, Some(position));
+        let report = m.report();
+        let mut events = report
+            .interactions
+            .iter()
+            .filter(|e| matches!(e.kind, Kind::CationPi | Kind::AnionPi));
+        let event = events.next();
+        assert_eq!(
+            event.map(|e| (e.kind, e.status)),
+            status.map(|s| (Kind::CationPi, s)),
+            "charge {charge}, position {position:?}"
+        );
+        assert!(events.next().is_none());
+        if let Some(e) = event {
+            assert_eq!(e.participants, [vec![key], ring]);
+        }
+    }
 }
 
 #[test]

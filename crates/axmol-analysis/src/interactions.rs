@@ -14,22 +14,27 @@
 //! Heuristics adapted from AX Inter `8c85e4d` (config and detector families),
 //! not a reproduction of its preparation, feature typing or validation pipeline.
 //! Distances in angstroms, angles in degrees. D-A 2.3–3.5 with D-H-A >= 130;
-//! X-A 2.5–4 with C-X-A >= 150. Both require explicit covalent anchors.
+//! X-A 2.5–4 with C-X-A >= 150. Both require a covalent anchor.
+//! Halogen contacts from 140 to below 150 degrees are uncertain and also
+//! require a neutral donor and an X-A distance within the van der Waals sum.
 //! Water bridges and near-coplanar base pairs require two hydrogen bonds.
 //! Cys SG-SG 2.038 +/- 10% is evaluated before the three-hop covalent exclusion.
 //! Reports include uncertain candidates. Filter by `Status::Accepted` for confirmed rules.
 //! Detailed results also expose rejected site fits and uncertain bridges or
 //! Watson–Crick pairs supported by missing-H candidates.
-//! Charge uses explicit formal charge or common Asp/Glu/Lys/Arg site labels.
+//! Charge uses explicit formal charge, common Asp/Glu/Lys/Arg site labels,
+//! or reliable four-carbon single-bond topology for quaternary ammonium.
 //! A compatible covalent O-H bond suppresses the default Asp/Glu side-chain charge.
 //! Rings use standard residue names or explicit aromatic 5/6-cycles, not Kekule
 //! perception. Missing bonds or incomplete masks may change chemical typing and
 //! exclusions; retain complete residues and filter results for display afterwards.
+//! Close, roughly parallel local ring faces and off-axis cation-pi contacts may
+//! be reported as uncertain. These candidates do not change the accepted rules.
 #![allow(clippy::many_single_char_names)] // Atom indices and Cartesian components.
 
 use axmol_core::{
-    AtomKey, BondKind, BondOrder, CoordinateFrame, PositionAngstrom as Point, ResidueKey, Topology,
-    TopologyId, TopologyRevision,
+    AtomKey, BondKind, BondOrder, BondSource, CoordinateFrame, PositionAngstrom as Point,
+    ResidueKey, Topology, TopologyId, TopologyRevision,
     geometry::{angle_degrees, cartesian_distance as distance},
 };
 use std::{
@@ -362,7 +367,19 @@ fn sites<'a>(
             neighbors: vec![],
         });
     }
+    connect_sites(top, &mut atoms, &slots, &labels, flag)?;
+    Ok(atoms)
+}
+
+fn connect_sites(
+    top: &Topology,
+    atoms: &mut [Site<'_>],
+    slots: &HashMap<AtomKey, usize>,
+    labels: &HashMap<ResidueKey, &str>,
+    flag: &AtomicBool,
+) -> Result<(), InteractionError> {
     let mut protonated = BTreeSet::new();
+    let mut ammonium = vec![Some(0_u8); atoms.len()];
     for bond in top.bonds() {
         check(flag)?;
         if bond.kind() != BondKind::Covalent {
@@ -373,10 +390,30 @@ fn sites<'a>(
             atoms[j].neighbors.push((i, bond.order()));
         }
 
-        // Topology supplies protonation evidence even when the H position is unavailable.
+        // Charge perception uses compatible topology even without positions.
         let (Some(a), Some(b)) = (top.atom(bond.atom_a()), top.atom(bond.atom_b())) else {
             continue;
         };
+        // A masked or missing atom still contributes to valence in the active conformer.
+        for (n, other) in [(a, b), (b, a)] {
+            if n.formal_charge().is_none()
+                && n.element().atomic_number() == Some(7)
+                && let Some(&i) = slots.get(&n.key())
+                && other
+                    .alternate_location()
+                    .is_none_or(|alt| labels.get(&other.residue()) == Some(&alt))
+            {
+                if other.residue() == n.residue()
+                    && other.element().atomic_number() == Some(6)
+                    && bond.order() == BondOrder::Single
+                    && bond.source() != BondSource::GeometryInferred
+                {
+                    ammonium[i] = ammonium[i].map(|count| count.saturating_add(1));
+                } else {
+                    ammonium[i] = None;
+                }
+            }
+        }
         let (oxygen, hydrogen) = match (a.element().atomic_number(), b.element().atomic_number()) {
             (Some(8), Some(1)) => (a, b),
             (Some(1), Some(8)) => (b, a),
@@ -395,8 +432,10 @@ fn sites<'a>(
             protonated.insert(res);
         }
     }
-    for atom in &mut atoms {
-        if atom.formal.is_none()
+    for (atom, carbon_bonds) in atoms.iter_mut().zip(ammonium) {
+        if carbon_bonds == Some(4) {
+            atom.charge = 1;
+        } else if atom.formal.is_none()
             && atom.z == 8
             && carboxyl_oxygen(atom.comp, atom.name)
             && !protonated.contains(&atom.res)
@@ -404,7 +443,7 @@ fn sites<'a>(
             atom.charge = -1;
         }
     }
-    Ok(atoms)
+    Ok(())
 }
 
 // Insert after visiting so each pair appears only once.
@@ -454,7 +493,7 @@ fn directed(s: &[Site<'_>], i: usize, j: usize, d: f64, out: &mut Vec<Interactio
     }
     let (kind, anchor, minimum) = match a.z {
         7 | 8 | 16 if (2.3..=3.5).contains(&d) && a.charge >= 0 => (Kind::HydrogenBond, 1, 130.),
-        17 | 35 | 53 if (2.5..=4.).contains(&d) => (Kind::HalogenBond, 6, 150.),
+        17 | 35 | 53 if (2.5..=4.).contains(&d) => (Kind::HalogenBond, 6, 140.),
         _ => return,
     };
     let best = a
@@ -475,7 +514,22 @@ fn directed(s: &[Site<'_>], i: usize, j: usize, d: f64, out: &mut Vec<Interactio
         })
         .max_by(|a, b| a.0.total_cmp(&b.0));
     if let Some((angle, key)) = best {
+        let status = if kind == Kind::HalogenBond && angle < 150. {
+            let (Some(x), Some(y)) = (
+                crate::elements::vdw_radius(a.z),
+                crate::elements::vdw_radius(b.z),
+            ) else {
+                return;
+            };
+            if a.charge != 0 || d > f64::from(x) + f64::from(y) {
+                return;
+            }
+            Status::Uncertain
+        } else {
+            Status::Accepted
+        };
         out.push(Interaction {
+            status,
             via: Some(key),
             angle_degrees: Some(angle),
             ..contact(kind, a, b, d)
@@ -680,6 +734,7 @@ fn analyze(
         aromatic[i] = true;
     }
     let mut interactions = Vec::new();
+    let mut stacked = BTreeSet::new();
     let cutoff = if extra.is_some() {
         details::CONTACT_LIMIT
     } else {
@@ -700,11 +755,13 @@ fn analyze(
                     rings[j - s.len()].atom(&s, i, d, &mut interactions);
                 }
             } else if let Some(event) = rings[i - s.len()].pair(&rings[j - s.len()], &s, false) {
+                stacked.insert((i - s.len(), j - s.len()));
                 interactions.push(event);
             }
         },
     )?;
     groups::detect(&s, &rings, &mut interactions, cancelled)?;
+    rings::weak_stacking(&s, &rings, &stacked, &mut interactions, cancelled)?;
     metal::detect(&s, &mut interactions, cancelled)?;
     motifs(&s, &rings, &mut interactions, extra.as_deref_mut());
     interactions.retain(|event| {

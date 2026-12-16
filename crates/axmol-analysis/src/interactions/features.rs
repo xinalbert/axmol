@@ -11,7 +11,8 @@ pub struct AtomFeatures {
     pub donor: bool,
     pub donor_missing_hydrogen: bool,
     pub acceptor: bool,
-    /// Per-site sign from the formal charge or residue label. Do not sum over a group.
+    /// Per-site sign from formal charge, residue labels or covalent topology.
+    /// Do not sum over a group.
     pub charge_sign: i8,
     pub hydrophobic: bool,
     pub alkyl: bool,

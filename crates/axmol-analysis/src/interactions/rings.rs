@@ -1,6 +1,6 @@
 use super::{
     AtomKey, AtomicBool, BTreeMap, BTreeSet, BondOrder, Interaction, InteractionError, Kind, Point,
-    Site, Status, angle_degrees, check, distance, groups, linked,
+    Site, Status, angle_degrees, check, distance, groups, linked, pairs,
 };
 
 pub(super) struct Ring {
@@ -164,6 +164,122 @@ fn templates(comp: &str) -> &'static [&'static str] {
     }
 }
 
+pub(super) fn weak_stacking(
+    s: &[Site<'_>],
+    rings: &[Ring],
+    accepted: &BTreeSet<(usize, usize)>,
+    out: &mut Vec<Interaction>,
+    flag: &AtomicBool,
+) -> Result<(), InteractionError> {
+    let mut local = Vec::new();
+    for (i, ring) in rings.iter().enumerate() {
+        check(flag)?;
+        let atom = &s[ring.members[0]];
+        let (ids, faces): (&[usize], &[&str]) = if atom.comp == "FMN" {
+            // The conjugated isoalloxazine faces extend beyond the aromatic cycle
+            // annotated in the component dictionary. Use them only for candidates.
+            let ids: Vec<_> = s
+                .iter()
+                .enumerate()
+                .filter_map(|(j, a)| (a.res == atom.res).then_some(j))
+                .collect();
+            for face in ["C4A N5 C5A C9A N10 C10", "N1 C2 N3 C4 C4A C10"] {
+                if let Some(face) = template_face(s, &ids, face)
+                    && face
+                        .members
+                        .iter()
+                        .zip(face.members.iter().cycle().skip(1))
+                        .all(|(&a, &b)| linked(s, a, b, 1))
+                {
+                    local.push((i, face));
+                }
+            }
+            continue;
+        } else if ring.members.len() > 6 {
+            (&ring.members, templates(atom.comp))
+        } else {
+            continue;
+        };
+        for name in faces {
+            if let Some(face) = template_face(s, ids, name) {
+                local.push((i, face));
+            }
+        }
+    }
+    let faces: Vec<_> = rings
+        .iter()
+        .enumerate()
+        .chain(local.iter().map(|(i, r)| (*i, r)))
+        .collect();
+    let mut candidates: BTreeMap<_, Interaction> = BTreeMap::new();
+    pairs(
+        faces.iter().map(|(_, face)| face.center),
+        5.5,
+        flag,
+        |i, j, d| {
+            let ((a, f), (b, g)) = (faces[i], faces[j]);
+            let pair = (a.min(b), a.max(b));
+            if a != b
+                && !accepted.contains(&pair)
+                && let Some(event) = weak_face_pair(f, g, s, d)
+            {
+                let best = candidates.entry(pair).or_insert_with(|| event.clone());
+                if event.distance_angstrom < best.distance_angstrom {
+                    *best = event;
+                }
+            }
+        },
+    )?;
+    out.extend(candidates.into_values());
+    Ok(())
+}
+
+fn template_face(s: &[Site<'_>], ids: &[usize], template: &str) -> Option<Ring> {
+    let members = template
+        .split_whitespace()
+        .map(|name| ids.iter().copied().find(|&i| s[i].name == name))
+        .collect::<Option<Vec<_>>>()?;
+    Ring::new(members, s)
+}
+
+fn weak_face_pair(a: &Ring, b: &Ring, s: &[Site<'_>], d: f64) -> Option<Interaction> {
+    let tilt = angle(dot(a.normal, b.normal));
+    let delta = sub(a.center, b.center);
+    let heights = [a.normal, b.normal].map(|n| dot(delta, n).abs());
+    if tilt > 35.
+        || heights
+            .iter()
+            .any(|&h| !(2.7..=4.5).contains(&h) || d * d - h * h > 3.6 * 3.6)
+    {
+        return None;
+    }
+    let mut close = false;
+    for &i in &a.members {
+        if b.excluded(s, i) {
+            return None;
+        }
+        for &j in &b.members {
+            if groups::clash(&s[i], &s[j]) {
+                return None;
+            }
+            close |= distance(s[i].p, s[j].p) <= 3.8;
+        }
+    }
+    close.then(|| Interaction {
+        status: Status::Uncertain,
+        site_fit: None,
+        kind: if a.nucleotide(s) && b.nucleotide(s) {
+            Kind::BaseStacking
+        } else {
+            Kind::PiStacking
+        },
+        participants: [a.keys(s), b.keys(s)],
+        via: None,
+        distance_angstrom: d,
+        angle_degrees: Some(tilt),
+    })
+}
+
 // Only traverse explicit aromatic edges, starting at the smallest slot of a cycle.
 fn cycles(s: &[Site<'_>], path: &mut Vec<usize>, found: &mut Vec<Vec<usize>>) {
     let start = path[0];
@@ -196,13 +312,12 @@ pub(super) fn find(s: &[Site<'_>], flag: &AtomicBool) -> Result<Vec<Ring>, Inter
     }
     for ids in residues.values() {
         for template in templates(s[ids[0]].comp) {
-            if let Some(ring) = template
-                .split_whitespace()
-                .map(|name| ids.iter().copied().find(|&i| s[i].name == name))
-                .collect::<Option<Vec<_>>>()
-            {
-                candidates.push(ring);
-            }
+            candidates.extend(
+                template
+                    .split_whitespace()
+                    .map(|name| ids.iter().copied().find(|&i| s[i].name == name))
+                    .collect::<Option<Vec<_>>>(),
+            );
         }
     }
     let mut systems: BTreeMap<_, Vec<Ring>> = BTreeMap::new();
