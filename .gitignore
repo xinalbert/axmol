@@ -2,9 +2,19 @@
 /target/
 /dist/
 
-# Local build and investigation logs
+# Local build logs
 /build-activity.log
-/investigation.cany/journal/*.jsonl
+
+# Generated investigation and verification artifacts
+/feed.json
+/usage.json
+/craft.json
+/transcript.json
+/inbox/
+/checks/
+/investigation.cany/
+/capture/
+/reference/
 
 # Operating-system metadata
 .DS_Store
