@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | [axmol-core](axmol-core/src/lib.rs) | 稳定身份、分子拓扑、坐标帧和晶胞 | `topology.rs` 的层级遍历、`bond_graph.rs` 的成键邻居、`frame.rs` 的坐标帧 |
 | [axmol-select](axmol-select/src/lib.rs) | 单拓扑选择与单帧空间查询 | 表达式、拓扑绑定的 `AtomSet`、`byres` 和 `NeighborSearch` |
-| [axmol-analysis](axmol-analysis/src/lib.rs) | 单帧结构分析 | DSSP 蛋白二级结构、逐原子 SASA 及残基和链汇总 |
+| [axmol-analysis](axmol-analysis/src/lib.rs) | 单帧结构分析 | DSSP 蛋白二级结构、逐原子 SASA 及残基和链汇总、[残基间互作候选](axmol-analysis/src/interactions.rs) |
 | [axmol-io](axmol-io/src/lib.rs) | 格式适配、归一化结构、诊断和读写 | `file.rs` 路由文件，`export/` 写出结构，`gromacs/` 读取 GRO、TOP／ITP 和 TPR，`ligand/` 读取小分子及分子图。`trajectory/` 包含 XTC、TRR、DCD、AMBER 轨迹、磁盘索引和帧投影。 |
 | [axmol-app](axmol-app/src/lib.rs) | 应用库和桌面程序 | `document.rs` 和 `commands/` 提供场景与命令，`axmol_app::select` 继续导出 `axmol-select`。表示及绘制位于 `representation/`、`surface/`、`render_data.rs`、`gpu/` 和 `raster/`。 |
 | [axmol-python](axmol-python/src/lib.rs) | PyO3 原生扩展 | `lib.rs` 注册 `axmol._native`，`session.rs` 管理会话入口，`commands.rs` 桥接应用命令，`reports.rs` 和 `error.rs` 转换返回值与异常。 |
@@ -123,6 +123,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 `RigidTransform::apply_to_frame` 返回更新后的帧，保留缺坐标标记、占有率、时间和原晶胞参考轴。`refine_superposition` 可按 Å 截止距离剔除离群点并重新拟合。桌面的 `align` 先配对蛋白链，再调用相同的拟合接口。 [测量 API](axmol-core/src/geometry.rs) · [拟合 API](axmol-core/src/geometry/superposition.rs)
 
 ### 计算 DSSP 和溶剂可及面积
+
+使用 `interactions::calculate(topology, frame, included, cancelled)` 计算单帧笛卡尔互作，不使用 PBC。`included` 用于选择构象，请保留完整残基、氢、水和金属位点周围的配位原子。调用 `report.between(topology, &left, &right)?` 可按两组 `AtomKey` 查询互作，基团中任一原子匹配即可，水桥按两端匹配。切帧或改变构象后重新计算。
+
+`report.interactions` 包含 `Accepted` 与 `Uncertain`，仅需通过全部已实现判据的结果时按 `Status::Accepted` 过滤。`calculate_detailed` 另返回 8 Å 内的重原子接触、常见供体缺氢候选及 `decisions`。后者包含缺氢支持的待定水桥、被拒绝的二硫键和金属几何候选，不是所有排除项的完整日志。`features::perceive` 返回电荷组、烷基组及芳香环系。金属位点和配位腿共享 `site_fit`，提供配位数、理想几何和角度 RMS（度）。
+
+默认规则参照 AX Inter `8c85e4d` 的 `config.py` 和 `interactions/`。使用标准残基名与输入共价拓扑识别基团，非标准芳环需显式芳香键。仅按残基名推断的电荷及阴离子–π 保持待定。缺失键或部分掩码会改变分组和几何判定。结果不表示结合能，尚未验证与 RDKit 特征感知的全量一致性。
 
 添加 `axmol-analysis = { path = "path/to/axmol/crates/axmol-analysis" }`。已有拓扑和坐标的程序可直接调用分析函数。以下示例另用 `axmol-io` 读入结构文件。
 

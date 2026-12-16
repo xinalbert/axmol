@@ -21,7 +21,7 @@
 | `crates/axmol-core/` | 领域数据模型 | 拓扑、坐标帧、identity 变更 | 零依赖；不可依赖 UI、GPU 或文件格式 crate |
 | `crates/axmol-io/` | 文件格式 adapter | 结构导入和写出、diagnostic 或 provenance 变更 | 项目依赖 core，gzip 使用 flate2 的 `zlib-rs` 后端。mmCIF 范围见 adapter，包括蛋白二级结构区间 |
 | `crates/axmol-select/` | 单拓扑和单帧查询 | 选择表达式、位图、原子邻域和残基接触 | 仅依赖 core，供独立 Rust 程序使用 |
-| `crates/axmol-analysis/` | 单帧结构分析 | DSSP 二级结构和 SASA | 仅依赖 core，与应用共用计算 |
+| `crates/axmol-analysis/` | 单帧结构分析 | DSSP 二级结构、SASA 和残基间互作 | 仅依赖 core，与应用共用计算 |
 | `crates/axmol-app/` | 应用领域库与桌面二进制 | 对象/实例、场景选择、egui 和 wgpu 分子视口 | `lib.rs` 依赖 core/io/select/analysis，`select` 是兼容导出，`src/bin/axmol-desktop-app/` 需要 desktop feature |
 | `crates/axmol-python/` | CPython 扩展 | Python 会话、绑定与异常 | 应用库启用 `offscreen`，打包使用 CPython 3.11 的稳定 ABI |
 | `pyproject.toml`、`python/` | Python 构建、公共包与安装回归 | 构建 wheel、类型声明及 Python 测试 | maturin 构建 `axmol._native`，`python/axmol` 提供公开入口 |
@@ -120,6 +120,10 @@
 | `crates/axmol-analysis/src/dssp/rules.rs` | 帧内 DSSP 赋值 | 氢键、β 梯状配对、螺旋、turn、bend、PPII | 当前帧的 Å 坐标、可取消计算 |
 | `crates/axmol-analysis/tests/fixtures/dssp/` | 独立 DSSP 边界样本 | 1UBQ、1TTA、1FHA 主链坐标与公开 4.6.1 参考表 | 螺旋起止、孤立和跨链 β 配对、断链首残基 |
 | `crates/axmol-analysis/src/sasa.rs` | 独立溶剂可及面积 | `calculate`、`calculate_spheres`、`SasaOptions` | 按结构层级聚合、参与原子和自定义半径 |
+| `crates/axmol-analysis/src/interactions.rs`、`interactions/rings.rs` | 单帧残基间互作 | `calculate`、`Report`、`Interaction`、`Kind` | 原子对、环几何、水桥和碱基配对；不修改拓扑 |
+| `crates/axmol-analysis/src/interactions/groups.rs`、`interactions/metal.rs` | 基团互作与配位环境 | `features::perceive`、`Status`、`SiteFit` | 电荷、烷基、疏水去重和五种理想配位几何拟合 |
+| `crates/axmol-analysis/src/interactions/details.rs` | 详细互作报告 | `calculate_detailed`、`DetailedReport` | 重原子空间接触、缺氢待判定记录，使用 `report.between` 查询两组选区间的互作 |
+| `crates/axmol-analysis/src/interactions/hydrogen.rs`、`features.rs` | 蛋白补氢和化学特征 | `hydrogen::plan`、`features::perceive` | 生成带父原子键的氢坐标和独立原子、环标注 |
 | `crates/axmol-app/src/representation/nucleic.rs` | 核酸表示几何 | C4′/P 锚点、链断点、支杆与碱基底板 | 核酸 cartoon 和残基归属 |
 | `crates/axmol-app/src/surface.rs` | 表面场前置数据 | 半径、探针、Gaussian 参数、网格预算、空间分桶、缓存键 | VdW/SAS/SES/Gaussian 网格输入或科学边界变化 |
 | `crates/axmol-app/src/surface/ses.rs` | SES 探针中心 | 外部连通、边界样本与 CPU 几何对照 | 探针可达性、空腔或距离场输入变化 |

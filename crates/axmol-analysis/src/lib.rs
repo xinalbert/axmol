@@ -6,6 +6,8 @@
 pub mod dssp;
 #[doc(hidden)]
 pub mod elements;
+pub use interactions::{features, hydrogen};
+pub mod interactions;
 #[doc(hidden)]
 pub mod protein;
 pub mod sasa;
