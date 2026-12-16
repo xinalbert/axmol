@@ -192,6 +192,8 @@ fn write_connections(
     let bonds = topology.bonds().iter().filter_map(|bond| {
         // A shared component template could recreate an instance-specific deletion.
         (bond.source() == BondSource::ExplicitFile
+            || (bond.source() == BondSource::GeometryInferred
+                && structure.is_hydrogen_attachment(bond))
             || (bond.source() == BondSource::ComponentDictionary
                 && !structure.suppressed_bonds().is_empty()))
         .then(|| bond_serials(topology, bond, serials))

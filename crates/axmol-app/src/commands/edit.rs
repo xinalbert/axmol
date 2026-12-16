@@ -21,6 +21,9 @@ pub struct AtomInput<'a> {
 /// An explicit structural operation, shared by the desktop, scripts, and Python.
 #[derive(Debug, Clone, Copy)]
 pub enum StructureEdit<'a> {
+    AddHydrogens {
+        selection: &'a str,
+    },
     AddAtom {
         selection: &'a str,
         atom: AtomInput<'a>,
@@ -98,6 +101,56 @@ fn new_atom(input: AtomInput<'_>) -> Result<NewAtom<'_>, CommandError> {
     })
 }
 
+fn prepare_hydrogen_edit(
+    structure: &ImportedStructure,
+    frame: usize,
+    keys: &HashSet<AtomKey>,
+) -> Result<EditedRecord, CommandError> {
+    if keys.is_empty() {
+        return Err(edit_error("no atoms selected in this object"));
+    }
+    structure.validate_inline_edit(frame).map_err(edit_error)?;
+    let data = structure
+        .load_frame(frame)
+        .map_err(|e| edit_error(e.to_string()))?;
+    let plan = axmol_analysis::hydrogen::plan(
+        structure.topology(),
+        &data,
+        keys,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .map_err(|e| edit_error(e.to_string()))?;
+    if let Some(key) = plan.unresolved.first() {
+        return Err(edit_error(format!(
+            "cannot place hydrogens at {key} ({} unresolved sites), check local geometry or narrow the selection",
+            plan.unresolved.len()
+        )));
+    }
+    if plan.additions.is_empty() {
+        return Err(edit_error(
+            "no missing hydrogens on selected standard protein atoms",
+        ));
+    }
+    let hydrogen = element("H")?;
+    let batch: Vec<_> = plan
+        .additions
+        .into_iter()
+        .map(|h| {
+            (
+                h.parent,
+                NewAtom {
+                    name: h.name,
+                    element: hydrogen,
+                    position: h.position,
+                },
+            )
+        })
+        .collect();
+    structure
+        .edited(frame, RecordEdit::AttachAtoms(&batch))
+        .map_err(edit_error)
+}
+
 fn exactly_one<T: Copy>(keys: &HashSet<T>, entity: &str) -> Result<T, CommandError> {
     match keys.iter().next() {
         Some(&key) if keys.len() == 1 => Ok(key),
@@ -137,6 +190,9 @@ pub fn prepare_edit(
             .collect())
     };
     let edited = match edit {
+        StructureEdit::AddHydrogens { selection } => {
+            return prepare_hydrogen_edit(structure, frame, &selected(selection)?);
+        }
         StructureEdit::AddAtom { selection, atom } => structure.edited(
             frame,
             RecordEdit::AddAtom {

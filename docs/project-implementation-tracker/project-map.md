@@ -123,7 +123,7 @@
 | `crates/axmol-analysis/src/interactions.rs`、`interactions/rings.rs` | 单帧残基间互作 | `calculate`、`Report`、`Interaction`、`Kind` | 原子对、环几何、水桥和碱基配对；不修改拓扑 |
 | `crates/axmol-analysis/src/interactions/groups.rs`、`interactions/metal.rs` | 基团互作与配位环境 | `features::perceive`、`Status`、`SiteFit` | 电荷、烷基、疏水去重和五种理想配位几何拟合 |
 | `crates/axmol-analysis/src/interactions/details.rs` | 详细互作报告 | `calculate_detailed`、`DetailedReport` | 重原子空间接触、缺氢待判定记录，使用 `report.between` 查询两组选区间的互作 |
-| `crates/axmol-analysis/src/interactions/hydrogen.rs`、`features.rs` | 蛋白补氢和化学特征 | `hydrogen::plan`、`features::perceive` | 生成带父原子键的氢坐标和独立原子、环标注 |
+| `crates/axmol-analysis/src/interactions/hydrogen.rs`、`features.rs` | 蛋白补氢和化学特征 | `hydrogen::plan`、`features::perceive` | 生成带父原子键的氢坐标和独立原子、环标注，App `h_add` 通过 IO 批量编辑 |
 | `crates/axmol-app/src/representation/nucleic.rs` | 核酸表示几何 | C4′/P 锚点、链断点、支杆与碱基底板 | 核酸 cartoon 和残基归属 |
 | `crates/axmol-app/src/surface.rs` | 表面场前置数据 | 半径、探针、Gaussian 参数、网格预算、空间分桶、缓存键 | VdW/SAS/SES/Gaussian 网格输入或科学边界变化 |
 | `crates/axmol-app/src/surface/ses.rs` | SES 探针中心 | 外部连通、边界样本与 CPU 几何对照 | 探针可达性、空腔或距离场输入变化 |

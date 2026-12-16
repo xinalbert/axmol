@@ -2230,6 +2230,93 @@ fn append_repeated_pdb_labels_and_save() {
 }
 
 #[test]
+fn save_hydrogenated_protein_preserves_coordinates_and_connections() {
+    fn pairs(topology: &axmol_core::Topology) -> Vec<[usize; 2]> {
+        let mut pairs = topology
+            .bonds()
+            .iter()
+            .map(|bond| {
+                let mut pair = [bond.atom_a(), bond.atom_b()]
+                    .map(|key| topology.atom_index(key).unwrap().get());
+                pair.sort_unstable();
+                pair
+            })
+            .collect::<Vec<_>>();
+        pairs.sort_unstable();
+        pairs
+    }
+    let mut viewer = app();
+    viewer.load_text(
+        include_str!("../../../../../axmol-io/tests/fixtures/rcsb/1crn.pdb"),
+        ImportFormat::Pdb,
+        "crambin",
+    );
+    viewer.run_command("ax h_add crambin");
+    let dir = tempfile::tempdir().unwrap();
+    for (ext, format) in [("pdb", ImportFormat::Pdb), ("cif", ImportFormat::Mmcif)] {
+        let path = dir.path().join(format!("hydrogens.{ext}"));
+        viewer.save_console(path.to_str().unwrap()).unwrap();
+        let expected = viewer.active_structure().unwrap();
+        let import =
+            axmol_io::import_text(format, &std::fs::read_to_string(path).unwrap()).unwrap();
+        let actual = &import.structures()[0];
+        assert_eq!(actual.topology().atom_count(), 642);
+        assert!(actual.infers_missing_bonds());
+        assert_eq!(pairs(actual.topology()), pairs(expected.topology()));
+        let before = expected.load_frame(0).unwrap();
+        let after = actual.load_frame(0).unwrap();
+        for (a, b) in expected
+            .topology()
+            .atoms()
+            .iter()
+            .zip(actual.topology().atoms())
+        {
+            assert_eq!((a.name(), a.element()), (b.name(), b.element()));
+            let xyz = before
+                .position(expected.topology().atom_index(a.key()).unwrap())
+                .unwrap();
+            let saved = after
+                .position(actual.topology().atom_index(b.key()).unwrap())
+                .unwrap();
+            assert!(
+                xyz.into_iter()
+                    .zip(saved)
+                    .all(|(x, y)| (x - y).abs() <= 0.00051)
+            );
+        }
+    }
+}
+
+#[test]
+fn hydrogen_edit_keeps_distance_bonds_across_session_reload() {
+    let mut viewer = app();
+    viewer.load_text(
+        include_str!("../../../../../axmol-io/tests/fixtures/rcsb/1crn.pdb"),
+        ImportFormat::Pdb,
+        "crambin",
+    );
+    let before = viewer.mol.as_ref().unwrap().bonds.len();
+    assert!(viewer.active_structure().unwrap().infers_missing_bonds());
+    viewer.run_command("ax h_add crambin");
+    let record = viewer.active_structure().unwrap();
+    let count = record.topology().atom_count();
+    assert!(count > 627);
+    assert!(record.infers_missing_bonds());
+    let bonds = viewer.mol.as_ref().unwrap().bonds.len();
+    assert!(bonds >= before + count - 327);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("hydrogens.axmol");
+    viewer.save_session(&path, false).unwrap();
+    let mut reopened = app();
+    reopened.open_session(&path).unwrap();
+    assert_eq!(
+        reopened.active_structure().unwrap().topology().atom_count(),
+        count
+    );
+    assert_eq!(reopened.mol.as_ref().unwrap().bonds.len(), bonds);
+}
+
+#[test]
 fn desktop_structural_edits_survive_a_session_round_trip() {
     let mut viewer = app();
     viewer.load_text(

@@ -112,6 +112,17 @@ impl Commands {
         }
     }
 
+    /// Add missing standard protein hydrogens. Return (atom count, residue count).
+    #[pyo3(signature = (object_name, *, selection="all"))]
+    fn h_add(
+        &self,
+        py: Python<'_>,
+        object_name: &str,
+        selection: &str,
+    ) -> PyResult<(usize, usize)> {
+        self.edit(py, object_name, StructureEdit::AddHydrogens { selection })
+    }
+
     /// Add an atom to one selected residue. Return (atom count, residue count).
     #[pyo3(signature = (object_name, *, selection, name, element, position))]
     fn add_atom(

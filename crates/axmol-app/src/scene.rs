@@ -585,10 +585,16 @@ fn infer_missing_bond_views(mol: &mut Molecule, structure: &ImportedStructure) {
         })
         .collect();
     let mut template_atoms = vec![false; mol.atoms.len()];
+    let mut bonded_hydrogens = HashSet::new();
     let existing: std::collections::HashSet<_> = mol
         .bonds
         .iter()
         .map(|bond| {
+            for slot in [bond.a, bond.b] {
+                if mol.atoms[slot].z == 1 && bond.kind == BondKind::Covalent {
+                    bonded_hydrogens.insert(slot);
+                }
+            }
             if bond.source == BondSource::ComponentDictionary {
                 template_atoms[bond.a] = true;
                 template_atoms[bond.b] = true;
@@ -603,6 +609,7 @@ fn infer_missing_bond_views(mol: &mut Molecule, structure: &ImportedStructure) {
         &template_atoms,
         &suppressed,
         structure.provenance().format() == ImportFormat::Gro,
+        &bonded_hydrogens,
     );
     mol.bonds.extend(
         inferred
@@ -681,9 +688,14 @@ fn infer_bonds(
     template_atoms: &[bool],
     suppressed: &HashSet<(usize, usize)>,
     gro: bool,
+    bonded_hydrogens: &HashSet<usize>,
 ) -> Vec<BondView> {
     const SEARCH_PADDING: f64 = 0.01;
     let mut left: Vec<u8> = atoms.iter().map(|a| max_bonds(a.z)).collect();
+    // An explicitly attached H must not compete with inferred heavy-atom connectivity.
+    for &slot in bonded_hydrogens {
+        left[slot] = 0;
+    }
     let max_radius = atoms.iter().map(|atom| atom.vdw).fold(0.0, f32::max);
     // The sulfur correction gives the largest possible cutoff. Padding
     // includes pairs that pass because of f32 distance and radius rounding.
@@ -1879,11 +1891,18 @@ mod bond_tests {
         }
         assert_eq!(expected.first(), Some(&(0, 2)));
         assert!(expected.contains(&(7, 8)));
-        let actual: Vec<_> =
-            infer_bonds(atoms, source, CONNECT_CUTOFF, &template, &suppressed, false)
-                .iter()
-                .map(|bond| (bond.a, bond.b))
-                .collect();
+        let actual: Vec<_> = infer_bonds(
+            atoms,
+            source,
+            CONNECT_CUTOFF,
+            &template,
+            &suppressed,
+            false,
+            &HashSet::new(),
+        )
+        .iter()
+        .map(|bond| (bond.a, bond.b))
+        .collect();
         assert_eq!(actual, expected);
     }
 }

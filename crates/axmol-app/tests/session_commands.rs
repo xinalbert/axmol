@@ -77,6 +77,124 @@ fn reinitialize_keeps_unselected_atoms_and_rejects_destructive_targets() {
 }
 
 #[test]
+fn hydrogen_command_preserves_crambin_and_bonds_each_hydrogen() {
+    use axmol_app::commands::{Invocation, parse_line};
+    let mut session = Session::new();
+    session
+        .execute(load(Path::new(CRAMBIN), "sample", false))
+        .unwrap();
+    let key = object_key(&session);
+    let initial = session
+        .document()
+        .object(key)
+        .unwrap()
+        .frame()
+        .present_positions()
+        .map(|(_, p)| p)
+        .collect::<Vec<_>>();
+    session.execute(select("backbone_ca", "name CA")).unwrap();
+    let words = parse_line("h_add sample --selection 'resi 1'").unwrap();
+    let Invocation::Command(cmd) = Invocation::parse(&words, "").unwrap() else {
+        panic!()
+    };
+    session.execute(cmd).unwrap();
+    assert_eq!(members(&session, "elem H and not resi 1").len(), 0);
+    assert_eq!(members(&session, "elem H").len(), 9);
+    let words = parse_line("h_add sample").unwrap();
+    let Invocation::Command(cmd) = Invocation::parse(&words, "").unwrap() else {
+        panic!()
+    };
+    session.execute(cmd).unwrap();
+    assert_eq!(members(&session, "backbone_ca").len(), 46);
+    let object = session.document().object(key).unwrap();
+    let top = object.topology();
+    let frame = object.frame();
+    let mut retained = Vec::new();
+    let mut hydrogen_count = 0;
+    for (slot, p) in frame.present_positions() {
+        let atom = top.atom_by_index(slot).unwrap();
+        if atom.element().atomic_number() != Some(1) {
+            retained.push(p);
+            continue;
+        }
+        hydrogen_count += 1;
+        let bonds: Vec<_> = top
+            .bonds()
+            .iter()
+            .filter(|b| b.atom_a() == atom.key() || b.atom_b() == atom.key())
+            .collect();
+        assert_eq!(bonds.len(), 1);
+        let bond = bonds[0];
+        let parent = if bond.atom_a() == atom.key() {
+            bond.atom_b()
+        } else {
+            bond.atom_a()
+        };
+        let heavy = top.atom(parent).unwrap();
+        assert_eq!(heavy.residue(), atom.residue());
+        assert_ne!(heavy.name(), "SG");
+        let length = match heavy.element().atomic_number() {
+            Some(6) => 1.09,
+            Some(7) => 1.01,
+            Some(8) => 0.96,
+            _ => panic!(),
+        };
+        let distance = axmol_core::geometry::cartesian_distance(
+            p,
+            frame.position(top.atom_index(parent).unwrap()).unwrap(),
+        );
+        assert!((distance - length).abs() < 1e-8);
+    }
+    assert_eq!(initial, retained);
+    assert_eq!(hydrogen_count, 315);
+    let features = axmol_analysis::features::perceive(
+        top,
+        frame,
+        None,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .unwrap();
+    assert!(
+        features
+            .atoms
+            .iter()
+            .any(|a| a.donor && top.atom(a.atom).unwrap().name() == "N")
+    );
+    assert!(
+        features
+            .atoms
+            .iter()
+            .any(|a| a.acceptor && top.atom(a.atom).unwrap().name() == "O")
+    );
+    let mut rings: Vec<_> = features
+        .aromatic_rings
+        .iter()
+        .map(|ring| {
+            let residue = top.atom(ring[0]).unwrap().residue();
+            top.residue(residue)
+                .unwrap()
+                .auth_sequence()
+                .unwrap()
+                .numeric()
+                .unwrap()
+        })
+        .collect();
+    rings.sort_unstable();
+    assert_eq!(rings, [13, 29, 44]);
+    let result = session.execute(Command::Edit {
+        object_name: "sample",
+        edit: StructureEdit::AddHydrogens { selection: "all" },
+    });
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("no missing hydrogens")
+    );
+    assert_eq!(members(&session, "elem H").len(), hydrogen_count);
+}
+
+#[test]
 fn edits_inline_frames_without_losing_retained_selection_members() {
     let path = Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),

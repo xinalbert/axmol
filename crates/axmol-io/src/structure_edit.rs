@@ -32,6 +32,8 @@ pub enum BondEdit {
 /// An edit resolved against one normalized record.
 #[derive(Debug, Clone, Copy)]
 pub enum RecordEdit<'a> {
+    /// New singly bonded atoms in nondecreasing parent slot order.
+    AttachAtoms(&'a [(AtomKey, NewAtom<'a>)]),
     AddAtom {
         residue: ResidueKey,
         atom: NewAtom<'a>,
@@ -159,12 +161,19 @@ impl ImportedStructure {
                 .iter()
                 .enumerate()
                 .map(|(index, data)| {
-                    remap_frame(
+                    remap_positions(
                         data,
                         &topology,
                         old,
                         &previous_slots,
-                        added_atom,
+                        added_atom.iter().map(|a| a.position).chain(
+                            match edit {
+                                RecordEdit::AttachAtoms(batch) => batch,
+                                _ => &[],
+                            }
+                            .iter()
+                            .map(|(_, a)| a.position),
+                        ),
                         if index == frame { moved } else { None },
                     )
                 })
@@ -247,6 +256,8 @@ impl ImportedStructure {
         };
         if let Some(atom) = added_atom {
             field(atom.name)?;
+        }
+        if added_atom.is_some() || matches!(edit, RecordEdit::AttachAtoms(_)) {
             if self.frames.len() != 1 {
                 return Err(
                     "adding an atom requires a single-frame record with explicit coordinates"
@@ -320,7 +331,7 @@ impl ImportedStructure {
             } => Some(ordered_endpoints(endpoints)),
             _ => None,
         };
-        if matches!(edit, RecordEdit::Bond { .. })
+        if matches!(edit, RecordEdit::Bond { .. } | RecordEdit::AttachAtoms(_))
             && structure.infers_missing_bonds() != self.infers_missing_bonds()
         {
             structure.bond_inference_override = Some(self.infers_missing_bonds());
@@ -401,9 +412,17 @@ impl ImportedStructure {
                     .map_or(CoordinateRecord::Hetatm, |i| self.coordinate_records[i]),
                 _ => CoordinateRecord::Hetatm,
             };
+            let mut inherited = new_record;
             structure.coordinate_records = previous_slots
                 .iter()
-                .map(|slot| slot.map_or(new_record, |i| self.coordinate_records[i]))
+                .map(|slot| match slot {
+                    Some(i) => {
+                        inherited = self.coordinate_records[*i];
+                        inherited
+                    }
+                    None if matches!(edit, RecordEdit::AttachAtoms(_)) => inherited,
+                    None => new_record,
+                })
                 .collect();
         }
         if !self.cif_labels.is_empty() {
@@ -442,7 +461,8 @@ impl ImportedStructure {
             let format = self.provenance().format();
             // PQR keeps atom annotations but no per-bond annotations.
             if !record.bonds.is_empty()
-                || matches!(edit, RecordEdit::Bond { .. }) && format != ImportFormat::Pqr
+                || matches!(edit, RecordEdit::Bond { .. } | RecordEdit::AttachAtoms(_))
+                    && format != ImportFormat::Pqr
             {
                 record.bonds = bond_slots
                     .iter()
@@ -575,6 +595,13 @@ fn rebuild_atoms_and_bonds(
     let mut atoms = HashMap::new();
     let mut previous_slots = Vec::new();
     let mut added = added;
+    let mut pending = match edit {
+        RecordEdit::AttachAtoms(batch) => batch,
+        _ => &[],
+    }
+    .iter()
+    .peekable();
+    let mut attached = Vec::new();
     let after_slot = match edit {
         RecordEdit::AddAtom { residue, .. } => old
             .atoms()
@@ -613,6 +640,19 @@ fn rebuild_atoms_and_bonds(
             .map_err(error_text)?;
         atoms.insert(atom.key(), key);
         previous_slots.push(Some(slot));
+        while pending
+            .peek()
+            .is_some_and(|(parent, _)| *parent == atom.key())
+        {
+            let Some((_, child)) = pending.next() else {
+                break;
+            };
+            let mut spec = AtomSpec::new(child.name, child.element, residue);
+            spec.alternate_location = atom.alternate_location().map(str::to_owned);
+            let child_key = builder.add_atom(spec).map_err(error_text)?;
+            attached.push((key, child_key));
+            previous_slots.push(None);
+        }
         if after_slot == Some(slot)
             && let Some((residue, atom)) = added.take()
         {
@@ -631,7 +671,20 @@ fn rebuild_atoms_and_bonds(
     if previous_slots.is_empty() {
         return Err("edit would remove every atom; delete the object instead".into());
     }
-    Ok((previous_slots, rebuild_bonds(old, builder, &atoms, edit)?))
+    let mut bonds = rebuild_bonds(old, builder, &atoms, edit)?;
+    for (atom_a, atom_b) in attached {
+        builder
+            .add_bond(BondSpec {
+                atom_a,
+                atom_b,
+                order: BondOrder::Single,
+                kind: BondKind::Covalent,
+                source: BondSource::GeometryInferred,
+            })
+            .map_err(error_text)?;
+        bonds.push(None);
+    }
+    Ok((previous_slots, bonds))
 }
 
 fn rebuild_bonds(
@@ -713,8 +766,41 @@ fn field(value: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn validate_attachments(
+    topology: &Topology,
+    batch: &[(AtomKey, NewAtom<'_>)],
+) -> Result<(), String> {
+    if batch.is_empty() {
+        return Err("empty atom batch".into());
+    }
+    let mut names: HashSet<_> = topology
+        .atoms()
+        .iter()
+        .map(|a| (a.residue(), a.name().to_ascii_uppercase()))
+        .collect();
+    let mut prior = None;
+    for &(parent, child) in batch {
+        let atom = topology.atom(parent).ok_or("unknown attachment parent")?;
+        let slot = topology.atom_index(parent);
+        if slot < prior {
+            return Err("attachment parents must be in topology order".into());
+        }
+        prior = slot;
+        field(child.name)?;
+        if !names.insert((atom.residue(), child.name.to_ascii_uppercase())) {
+            return Err(format!(
+                "duplicate atom name {} in residue {}",
+                child.name,
+                atom.residue()
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn validate_target(topology: &Topology, edit: RecordEdit<'_>) -> Result<(), String> {
     match edit {
+        RecordEdit::AttachAtoms(batch) => validate_attachments(topology, batch)?,
         RecordEdit::AddAtom { residue, atom } => {
             if topology.residue(residue).is_none() {
                 return Err("unknown residue".into());
@@ -869,6 +955,24 @@ pub(crate) fn remap_frame(
     added: Option<NewAtom<'_>>,
     moved: Option<(usize, PositionAngstrom)>,
 ) -> Result<CoordinateFrame, String> {
+    remap_positions(
+        frame,
+        topology,
+        old,
+        slots,
+        added.into_iter().map(|a| a.position),
+        moved,
+    )
+}
+
+fn remap_positions(
+    frame: &CoordinateFrame,
+    topology: &Topology,
+    old: &Topology,
+    slots: &[Option<usize>],
+    mut added: impl Iterator<Item = PositionAngstrom>,
+    moved: Option<(usize, PositionAngstrom)>,
+) -> Result<CoordinateFrame, String> {
     let index_at = |slot: usize| old.atom_index(old.atoms()[slot].key()).expect("owned atom");
     let positions = slots
         .iter()
@@ -877,7 +981,7 @@ pub(crate) fn remap_frame(
                 .filter(|(index, _)| index == i)
                 .map(|(_, position)| position)
                 .or_else(|| frame.position(index_at(*i))),
-            None => added.map(|atom| atom.position),
+            None => added.next(),
         })
         .collect();
     let properties = FrameProperties::empty()

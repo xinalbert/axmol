@@ -292,6 +292,8 @@ redo
 
 以下命令假设已载入名为 `sample` 的结构。对象名或选择表达式包含空格时用引号包围。
 
+**蛋白补氢** 使用 `ax h_add sample`，或用 `ax h_add sample --selection "chain A"` 指定要补氢的重原子。命令只支持单帧内嵌坐标，按标准氨基酸模板生成氢和单键，保留已有坐标。默认按游离 N 端带正电、Asp/Glu 去质子化、Lys/Arg 质子化、HIS 在 NE2 加氢处理。支持 HID、HIE、HIP 和二硫键。不会按 pH 预测或进行能量优化。遇到混合构象、局部几何不足或无可补氢位点时返回错误。桌面结构编辑会清空场景撤销历史，建议先保存会话。
+
 ```text
 ax residue add sample --chain B --number 101 --name GLY --atom-name CA --element C --position 20,10,5
 ax atom add sample --selection "chain B and resi 101" --name N --element N --position 18,10,5
@@ -645,6 +647,8 @@ undo
 大 XTC 平滑后用 `save_session --external-xtc "work.axmol"` 保存关联会话：除原始 XTC 外，同目录生成 `.axcoords` 无损坐标文件。移动或归档时保留这三类文件及其相对路径；重开会核对 SHA-256。关联会话的拓扑及显示元数据上限为 512 MiB，普通内嵌会话仍有 128 MiB 载荷限制。通用结构导出沿用各格式的来源字段要求，GRO 来源目前无法直接写成 PDB/mmCIF。
 
 ## 保存结构、会话与压缩
+
+执行 `ax h_add crambin` 后，使用 `save model.pdb` 或 `save model.cif` 保存当前模型。两种格式都写出新增氢原子及其坐标。PDB 用 `CONECT` 保存氢与母原子的连接，回读时键级为未知。mmCIF 用 `_struct_conn` 保存连接及单键键级。使用 `export_structure --selected` 时，只有选区内的原子和两端均在选区内的键会写出。
 
 `save PATH` 根据扩展名选择格式。`.pdb` / `.ent`、`.cif` / `.mmcif`、`.mol2`、`.mol`、`.sdf`、`.xyz`、`.pqr` 和 `.pdbqt` 写出活动结构当前帧的标准文本，只有显式使用 `.gz`（如 `model.pdb.gz`）才 gzip 压缩。`.axmol` 使用 AXMol 压缩会话容器，保留场景与视图状态。`png PATH.png` 保存分子图像，省略路径时默认 `axmol_view.png`。
 

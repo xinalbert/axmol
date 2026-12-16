@@ -287,15 +287,17 @@ fn write_connections(
 ) -> Result<()> {
     let topology = structure.topology();
     let mut neighbors: BTreeMap<_, Vec<_>> = BTreeMap::new();
-    for bond in topology
-        .bonds()
-        .iter()
-        .filter(|bond| bond.source() == BondSource::ExplicitFile)
-    {
+    for bond in topology.bonds().iter().filter(|bond| {
+        bond.source() == BondSource::ExplicitFile
+            || (bond.source() == BondSource::GeometryInferred
+                && structure.is_hydrogen_attachment(bond))
+    }) {
         let Some([first, second]) = bond_serials(topology, bond, serials) else {
             continue;
         };
-        if bond.kind() != BondKind::Covalent || bond.order() != BondOrder::Unknown {
+        if bond.kind() != BondKind::Covalent
+            || (bond.order() != BondOrder::Unknown && !structure.is_hydrogen_attachment(bond))
+        {
             return Err(invalid(format!(
                 "PDB CONECT cannot preserve {:?} {:?} between {} and {}",
                 bond.order(),

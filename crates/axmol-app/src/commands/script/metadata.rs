@@ -21,6 +21,7 @@ pub(super) enum Kind {
     ExportImage,
     DeleteObject,
     AddAtom,
+    AddHydrogens,
     ChangeAtom,
     DeleteAtoms,
     AddBond,
@@ -93,6 +94,21 @@ pub(super) const COMMANDS: &[Spec] = &[
         result: "Reports the deleted object.",
         python: "delete_object(\"sample\")",
         example: "delete object sample",
+    },
+    Spec {
+        kind: Kind::AddHydrogens,
+        name: "h_add",
+        positional: Some(("OBJECT", "Exact object name.")),
+        options: &[option(
+            "--selection",
+            "EXPR",
+            "Protein parent atoms to hydrogenate (default all).",
+            false,
+        )],
+        summary: "Add missing hydrogens to standard protein residues in one inline frame using fixed protonation templates.",
+        result: "Reports atom and residue totals. Existing coordinates are preserved.",
+        python: "h_add(\"sample\", selection=\"chain A\")",
+        example: "h_add sample --selection \"chain A\"",
     },
     Spec {
         kind: Kind::AddAtom,
@@ -534,6 +550,9 @@ impl Spec {
             Kind::DeleteObject => Command::DeleteObject {
                 object_name: argument,
             },
+            Kind::AddHydrogens => edit(StructureEdit::AddHydrogens {
+                selection: value(0).unwrap_or("all"),
+            }),
             Kind::AddAtom => edit(StructureEdit::AddAtom {
                 selection: required(0),
                 atom: atom(required(1), required(2), required(3))?,

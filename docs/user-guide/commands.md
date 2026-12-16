@@ -20,6 +20,25 @@ Reports the deleted object.
 delete object sample
 ```
 
+## h_add
+
+Add missing hydrogens to standard protein residues in one inline frame using fixed protonation templates.
+
+```text
+h_add OBJECT [--selection EXPR]
+```
+
+Python: `scene.cmd.h_add("sample", selection="chain A")`
+
+- `OBJECT` — Exact object name.
+- `--selection` — Protein parent atoms to hydrogenate (default all).
+
+Reports atom and residue totals. Existing coordinates are preserved.
+
+```text
+h_add sample --selection "chain A"
+```
+
 ## atom add
 
 Add an atom to a uniquely selected residue.

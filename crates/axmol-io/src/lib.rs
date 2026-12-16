@@ -253,22 +253,50 @@ impl ImportedStructure {
         &self.pdbqt_torsion_trees
     }
 
+    fn is_hydrogen_attachment(&self, bond: &axmol_core::Bond) -> bool {
+        bond.kind() == axmol_core::BondKind::Covalent
+            && matches!(
+                bond.order(),
+                axmol_core::BondOrder::Single | axmol_core::BondOrder::Unknown
+            )
+            && [bond.atom_a(), bond.atom_b()].into_iter().any(|key| {
+                self.topology
+                    .atom(key)
+                    .is_some_and(|atom| atom.element().symbol() == Some("H"))
+            })
+    }
+
     /// Whether this record's incomplete connectivity is supplemented by distance.
     #[must_use]
     pub fn infers_missing_bonds(&self) -> bool {
         self.bond_inference_override.unwrap_or_else(|| {
             let format = self.provenance.format();
             let bonds = self.topology.bonds();
-            !self.has_explicit_bond_table()
-                && format != ImportFormat::CrystalCif
-                && (bonds.is_empty()
-                    || bonds
-                        .iter()
-                        .filter(|bond| bond.source() != axmol_core::BondSource::ComponentDictionary)
-                        .count()
-                        * 4
-                        < self.topology.atoms().len()
-                    || format == ImportFormat::Pdbqt)
+            if self.has_explicit_bond_table() || format == ImportFormat::CrystalCif {
+                return false;
+            }
+            if bonds.is_empty() || format == ImportFormat::Pdbqt {
+                return true;
+            }
+            // Explicit H attachments alone do not describe the protein backbone.
+            let heavy_only = matches!(format, ImportFormat::Pdb | ImportFormat::Mmcif)
+                && bonds.iter().any(|bond| self.is_hydrogen_attachment(bond));
+            let atom_count = if heavy_only {
+                self.topology
+                    .atoms()
+                    .iter()
+                    .filter(|atom| atom.element().symbol() != Some("H"))
+                    .count()
+            } else {
+                self.topology.atom_count()
+            };
+            bonds
+                .iter()
+                .filter(|bond| bond.source() != axmol_core::BondSource::ComponentDictionary)
+                .filter(|bond| !heavy_only || !self.is_hydrogen_attachment(bond))
+                .count()
+                * 4
+                < atom_count
         })
     }
 
