@@ -13,11 +13,11 @@ use crate::{
     AxmolApp, LoadedFile, command::Command, object_panel::SceneCommand, selection::is_water_residue,
 };
 
-pub(crate) const HELP: &str = "sequence show|hide | sequence height N | sequence fasta|structure | sequence record N | sequence clear (clear FASTA) | sequence select|add|toggle POS[-POS] ... (structure positions start at 1)";
+pub(crate) const HELP: &str = "sequence show|hide | sequence height N | sequence fasta|structure | sequence record N | sequence clear (clear FASTA) | sequence select|add|toggle [CHAIN:]RESI[-RESI] ... (model residue IDs, e.g. A:10-10A B:13)";
 
 const RESIDUE_WIDTH: f32 = 12.0;
 const ROW_HEIGHT: f32 = 25.0;
-const NUMBER_INTERVAL: usize = 10;
+const NUMBER_INTERVAL: i32 = 10;
 
 #[derive(Clone, Copy)]
 pub(crate) enum SequenceCommand<'a> {
@@ -28,7 +28,6 @@ pub(crate) enum SequenceCommand<'a> {
     FastaRecord(usize),
     ClearFasta,
     Select(Mode, &'a str),
-    Range(Mode, usize, usize),
 }
 
 #[derive(Clone, Copy)]
@@ -48,9 +47,6 @@ impl<'a> SequenceCommand<'a> {
             Self::FastaRecord(record) => format!("record {record}"),
             Self::ClearFasta => "clear".into(),
             Self::Select(mode, positions) => format!("{} {positions}", mode.name()),
-            Self::Range(mode, start, end) => {
-                format!("{} {}-{}", mode.name(), start.min(end), start.max(end))
-            }
         };
         format!("sequence {action}")
     }
@@ -126,7 +122,8 @@ struct Entry {
     residue: ResidueKey,
     atom_slots: Vec<usize>,
     text: String,
-    number: Option<String>,
+    number: String,
+    tick: bool,
     tooltip: String,
     left: f32,
     right: f32,
@@ -196,27 +193,24 @@ fn build_entries(topology: &Topology) -> (Vec<Entry>, Vec<ChainRow>) {
         let start = entries.len();
         let mut x = 0.0;
         for (index, residue) in residues.into_iter().enumerate() {
-            let number = residue
-                .auth_sequence()
-                .or_else(|| residue.label_sequence())
-                .map_or("—", axmol_core::ResidueNumber::raw);
+            let sequence = residue.auth_sequence().or_else(|| residue.label_sequence());
+            let number = sequence.map_or("—", axmol_core::ResidueNumber::raw);
             let number = format!("{number}{}", residue.insertion_code().unwrap_or(""));
             let label = residue_code(residue.name()).unwrap_or_else(|| residue.name());
             let label: String = label.chars().take(14).collect();
             let right = x + RESIDUE_WIDTH.max(text_width(&label) + 4.0);
-            let tooltip = format!(
-                "{} {} · chain {}\nSequence position {}",
-                residue.name(),
-                number,
-                chain,
-                entries.len() + 1,
-            );
+            let tooltip = format!("{} {number} · chain {chain}", residue.name());
+            let tick = index == 0
+                || (residue.insertion_code().is_none()
+                    && sequence
+                        .and_then(axmol_core::ResidueNumber::numeric)
+                        .is_some_and(|n| n % NUMBER_INTERVAL == 0));
             entries.push(Entry {
                 residue: residue.key(),
                 atom_slots: atoms.remove(&residue.key()).unwrap_or_default(),
                 text: label,
-                number: (index == 0 || (index + 1).is_multiple_of(NUMBER_INTERVAL))
-                    .then_some(number),
+                number,
+                tick,
                 tooltip,
                 left: x,
                 right,
@@ -224,7 +218,7 @@ fn build_entries(topology: &Topology) -> (Vec<Entry>, Vec<ChainRow>) {
             x = right;
         }
         rows.push(ChainRow {
-            label: chain.chars().take(14).collect(),
+            label: chain.to_owned(),
             entries: start..entries.len(),
             top,
         });
@@ -255,15 +249,68 @@ impl SequencePanel {
         }
     }
 
-    fn keys(&self, first: usize, last: usize) -> Result<&[Entry], String> {
-        let lo = first.min(last).checked_sub(1);
-        lo.and_then(|lo| self.entries.get(lo..first.max(last)))
-            .ok_or_else(|| {
-                format!(
-                    "sequence positions must be between 1 and {}",
-                    self.entries.len()
-                )
-            })
+    fn model_range(&self, first: usize, last: usize) -> String {
+        let mut parts = Vec::new();
+        for row in &self.rows {
+            let lo = row.entries.start.max(first.min(last));
+            let hi = (row.entries.end - 1).min(first.max(last));
+            if lo > hi {
+                continue;
+            }
+            let mut part = format!("{}:{}", row.label, self.entries[lo].number);
+            if hi != lo {
+                part.push('-');
+                part.push_str(&self.entries[hi].number);
+            }
+            parts.push(part);
+        }
+        parts.join(" ")
+    }
+
+    fn model_keys(&self, positions: &str) -> Result<HashSet<ResidueKey>, String> {
+        let mut keys = HashSet::new();
+        for token in positions.split_whitespace() {
+            let (chain, range) = token
+                .split_once(':')
+                .map_or((None, token), |(chain, range)| (Some(chain), range));
+            // A leading minus belongs to the first residue, as in A:-4--1.
+            let split = range.char_indices().skip(1).find(|&(_, c)| c == '-');
+            let (first, last) =
+                split.map_or((range, range), |(i, _)| (&range[..i], &range[i + 1..]));
+            let mut found_chain = false;
+            for row in &self.rows {
+                if chain.is_some_and(|id| id != row.label) {
+                    continue;
+                }
+                let entries = &self.entries[row.entries.clone()];
+                let find = |id: &str| {
+                    let mut matches = entries
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, entry)| entry.number == id);
+                    let index = matches.next().map(|(index, _)| index);
+                    if matches.next().is_some() {
+                        return Err(format!("ambiguous model residue {}:{id}", row.label));
+                    }
+                    Ok(index)
+                };
+                if let (Some(start), Some(end)) = (find(first)?, find(last)?) {
+                    if found_chain && chain.is_some() {
+                        return Err(format!("ambiguous model residue or range {token:?}"));
+                    }
+                    found_chain = true;
+                    keys.extend(
+                        entries[start.min(end)..=start.max(end)]
+                            .iter()
+                            .map(|entry| entry.residue),
+                    );
+                }
+            }
+            if !found_chain {
+                return Err(format!("unknown model residue or range {token:?}"));
+            }
+        }
+        Ok(keys)
     }
 }
 
@@ -331,29 +378,13 @@ impl AxmolApp {
                 return Ok(());
             }
             SequenceCommand::Select(mode, positions) => (mode, positions),
-            SequenceCommand::Range(mode, first, last) => {
-                self.require_structure_sequence()?;
-                self.refresh_sequence();
-                let entries = self.sequence_panel.keys(first, last)?;
-                let keys = entries.iter().map(|entry| entry.residue).collect();
-                return self.select_sequence_residues(mode, &keys);
-            }
         };
         self.require_structure_sequence()?;
         self.refresh_sequence();
         if positions.is_empty() {
             return Err(HELP.into());
         }
-        let mut keys = HashSet::new();
-        for range in positions.split_whitespace() {
-            let (first, last) = range.split_once('-').unwrap_or((range, range));
-            let parse = |pos: &str| {
-                pos.parse::<usize>()
-                    .map_err(|_| format!("invalid sequence position {pos:?}"))
-            };
-            let entries = self.sequence_panel.keys(parse(first)?, parse(last)?)?;
-            keys.extend(entries.iter().map(|entry| entry.residue));
-        }
+        let keys = self.sequence_panel.model_keys(positions)?;
         self.select_sequence_residues(mode, &keys)
     }
 
@@ -439,6 +470,7 @@ impl AxmolApp {
             panel = panel.exact_size(height.clamp(min_height, max_height));
             ui.ctx().request_repaint();
         }
+        let mut selection = None;
         let edit = panel
             .show(ui, |ui| {
                 if fasta {
@@ -476,7 +508,8 @@ impl AxmolApp {
                         if !self.sequence_panel.fasta.is_empty() && ui.button("FASTA").clicked() {
                             return Some(SequenceCommand::Fasta);
                         }
-                        self.sequence_panel.draw_strip(ui, mol)
+                        selection = self.sequence_panel.draw_strip(ui, mol);
+                        None
                     })
                     .inner;
                 ui.take_available_height();
@@ -485,6 +518,10 @@ impl AxmolApp {
             .inner;
         if let Some(size) = Self::resized_panel(ui, "sequence_panel") {
             self.echo_command(&SequenceCommand::Height(size.y).console_text());
+        }
+        if let Some((mode, start, end)) = selection {
+            let range = self.sequence_panel.model_range(start, end);
+            self.submit(Command::Sequence(SequenceCommand::Select(mode, &range)));
         }
         if let Some((edit, control)) = edit {
             if let Some(response) = control {
@@ -503,11 +540,7 @@ impl AxmolApp {
 }
 
 impl SequencePanel {
-    fn draw_strip(
-        &mut self,
-        ui: &mut Ui,
-        mol: &crate::Molecule,
-    ) -> Option<SequenceCommand<'static>> {
+    fn draw_strip(&mut self, ui: &mut Ui, mol: &crate::Molecule) -> Option<(Mode, usize, usize)> {
         let Some(content_height) = self.rows.last().map(|row| row.top + ROW_HEIGHT) else {
             ui.label("No sequence residues");
             ui.take_available_height();
@@ -596,7 +629,7 @@ impl SequencePanel {
         // A number can extend past the left edge of its residue cell.
         let first = entries[..first_visible]
             .iter()
-            .rposition(|entry| entry.number.is_some())
+            .rposition(|entry| entry.tick)
             .unwrap_or(first_visible);
         for (index, entry) in entries.iter().enumerate().skip(first) {
             if left + entry.left > clip.right() {
@@ -620,13 +653,13 @@ impl SequencePanel {
                     (a.min(b)..=a.max(b)).contains(&(row.entries.start + index))
                 }),
             );
-            if let Some(number) = &entry.number {
+            if entry.tick {
                 let next_tick = entries[index + 1..]
                     .iter()
-                    .find(|entry| entry.number.is_some())
+                    .find(|entry| entry.tick)
                     .map_or(f32::INFINITY, |entry| entry.left);
                 let label = painter.layout_no_wrap(
-                    number.clone(),
+                    entry.number.clone(),
                     egui::FontId::monospace(9.0),
                     tick_color,
                 );
@@ -689,7 +722,7 @@ impl SequencePanel {
                 self.drag = None;
                 self.anchor = Some(drag.start);
                 return Gesture {
-                    edit: end.map(|end| SequenceCommand::Range(drag.mode, drag.start + 1, end + 1)),
+                    edit: end.map(|end| (drag.mode, drag.start, end)),
                     range: None,
                 };
             }
@@ -721,14 +754,14 @@ impl SequencePanel {
                     },
                 )
             };
-            edit = Some(SequenceCommand::Range(mode, start + 1, index + 1));
+            edit = Some((mode, start, index));
         }
         Gesture { edit, range: None }
     }
 }
 
 struct Gesture {
-    edit: Option<SequenceCommand<'static>>,
+    edit: Option<(Mode, usize, usize)>,
     range: Option<(usize, usize)>,
 }
 
@@ -838,9 +871,31 @@ mod tests {
     }
 
     #[test]
+    fn ticks_and_reverse_ranges_follow_signed_model_numbers() {
+        let mut app = AxmolApp::new(None, Vec::new(), None, std::sync::Arc::default());
+        let pdb = [-4, -1, 0, 18, 20].into_iter().enumerate().map(|(i,n)|
+            format!("ATOM  {:5}  CA  ALA A{n:4}       {i}.000   0.000   0.000  1.00  0.00           C\n",i+1)
+        ).collect::<String>();
+        app.load_text(&pdb, ImportFormat::Pdb, "signed.pdb");
+        app.run_command("sequence select A:-4--1");
+        assert_eq!(mask(&app), &[true, true, false, false, false]);
+        let panel = &app.sequence_panel;
+        assert_eq!(panel.model_range(1, 0), "A:-4--1");
+        assert_eq!(
+            panel
+                .entries
+                .iter()
+                .filter(|e| e.tick)
+                .map(|e| e.number.as_str())
+                .collect::<Vec<_>>(),
+            ["-4", "0", "20"]
+        );
+    }
+
+    #[test]
     fn sequence_commands_resolve_numbering_and_edit_the_shared_selection() {
         let mut app = app();
-        app.run_command("sequence select 1-2");
+        app.run_command("sequence select A:10-10A");
         assert_eq!(
             app.sequence_panel
                 .entries
@@ -862,22 +917,21 @@ mod tests {
             assert!((entry.right - entry.left - RESIDUE_WIDTH).abs() < f32::EPSILON);
         }
         assert!(ligand.right - ligand.left > RESIDUE_WIDTH);
-        assert_eq!(first.number.as_deref(), Some("10"));
-        assert_eq!(inserted.number, None);
-        assert_eq!(nucleic.number.as_deref(), Some("10"));
-        app.run_command("sequence add 4");
+        assert!(first.tick && nucleic.tick && !inserted.tick);
+        assert_eq!(inserted.tooltip, "GLY 10A · chain A");
+        app.run_command("sequence add B:13");
         assert_eq!(mask(&app), &[true, true, true, false, true, false]);
-        app.run_command("sequence toggle 1 3");
+        app.run_command("sequence toggle 10");
         assert_eq!(mask(&app), &[true, false, false, true, true, false]);
-        app.run_command("sequence select 2 5");
+        app.run_command("sequence select A:10A B:5");
         assert_eq!(mask(&app), &[true, false, false, true, true, false]);
-        assert!(app.log.last().unwrap().contains("between 1 and 4"));
+        assert!(app.log.last().unwrap().contains("unknown model residue"));
         app.run_command("select name N");
-        app.run_command("sequence toggle 1");
+        app.run_command("sequence toggle A:10");
         assert_eq!(mask(&app), &[false, true, true, false, false, false]);
         app.run_command("sequence hide");
         assert!(!app.sequence_panel.open);
-        app.run_command("sequence add 3");
+        app.run_command("sequence add B:10");
         assert_eq!(mask(&app), &[false, true, true, true, false, false]);
         app.run_command("sequence show");
         assert!(app.sequence_panel.open);
@@ -887,11 +941,11 @@ mod tests {
         std::fs::write(&path, "1\nOther molecule\nHe 0.0 0.0 0.0\n").unwrap();
         app.execute(Command::Append(&path)).unwrap();
         app.wait_for_imports();
-        app.run_command("sequence add 1");
+        app.run_command("sequence add —");
         assert_eq!(mask(&app), &[true]);
         assert_eq!(app.selection_count(), 4);
         app.run_command("object 1");
-        app.run_command("sequence select 2-3");
+        app.run_command("sequence select A:10A B:10");
         assert_eq!(mask(&app), &[true, false, false, true, false, false]);
         assert_eq!(app.selection_count(), 2);
     }
@@ -987,6 +1041,8 @@ mod tests {
             .cloned()
             .collect();
         assert_eq!(commands.len(), 4);
+        assert_eq!(commands[0], "> sequence select A:10");
+        assert_eq!(commands[3], "> sequence select A:10A B:10-13");
         let mut replay = self::app();
         for command in commands {
             replay.run_command(&command);
