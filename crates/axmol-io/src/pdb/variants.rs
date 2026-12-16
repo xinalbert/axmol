@@ -117,7 +117,7 @@ impl Record {
             ));
         }
         // These models are independent, so source order disambiguates repeated atom names.
-        atom.identity.record_row = Some(self.model.rows.len());
+        atom.identity.record_row = Some(super::RowIdentity::Line(atom.line));
         self.model.rows.push(atom);
         self.atoms.push(data);
         Ok(())

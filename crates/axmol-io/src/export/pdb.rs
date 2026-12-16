@@ -31,7 +31,15 @@ pub(super) fn write(
             writeln!(writer, "MODEL     {:>4}", model + 1)?;
         }
         let first = (model == 0).then_some(first_serials.as_mut_slice());
-        write_model(writer, structure, frame_index, atoms, &mut serial, first)?;
+        write_model(
+            writer,
+            structure,
+            frame_index,
+            atoms,
+            &mut serial,
+            first,
+            multiple,
+        )?;
         if multiple {
             writeln!(writer, "ENDMDL")?;
         }
@@ -48,6 +56,7 @@ fn write_model(
     atoms: &[ExportAtom<'_>],
     serial: &mut usize,
     mut first_serials: Option<&mut [Option<usize>]>,
+    multiple: bool,
 ) -> Result<()> {
     let frame = &structure.load_frame(frame_index)?;
     let terminations: HashSet<_> = structure.chain_terminations(frame_index).iter().collect();
@@ -61,7 +70,7 @@ fn write_model(
     for (slot, row) in atoms.iter().enumerate() {
         *serial += 1;
         let label = AtomLabel::new(structure, row)?;
-        occupied.insert(row, &label)?;
+        occupied.insert(row, &label, multiple)?;
         let position = row.position(frame, frame_index)?;
         write_atom(writer, row, &label, frame, *serial, position)?;
         if let Some(serials) = &mut first_serials {
@@ -85,7 +94,12 @@ struct PdbIdentities<'a> {
 }
 
 impl<'a> PdbIdentities<'a> {
-    fn insert(&mut self, row: &ExportAtom<'_>, label: &AtomLabel<'a>) -> Result<()> {
+    fn insert(
+        &mut self,
+        row: &ExportAtom<'_>,
+        label: &AtomLabel<'a>,
+        multiple: bool,
+    ) -> Result<()> {
         let residue = row.atom.residue();
         if self
             .chains
@@ -104,7 +118,9 @@ impl<'a> PdbIdentities<'a> {
                 residue,
             )
             .is_some_and(|previous| previous != residue)
-            || !self
+            // Single-model output assigns a fresh unique serial to every atom.
+            // Multi-model serials span frames and cannot align repeated labels.
+            || multiple && !self
                 .atoms
                 .insert((residue, label.name, label.alternate, label.record))
         {

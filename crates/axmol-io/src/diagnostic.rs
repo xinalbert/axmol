@@ -32,6 +32,8 @@ pub enum ImportDiagnosticCode {
     DuplicateConnection,
     /// A source atom identifier is ambiguous for connection resolution.
     DuplicateSourceSerial,
+    /// Repeated PDB atom labels were distinguished by serial or source line.
+    RepeatedAtomLabel,
     /// A model has a different atom-identity set and became a separate structure.
     ModelTopologySplit,
     /// A source feature has no current `AXMol` interpretation.

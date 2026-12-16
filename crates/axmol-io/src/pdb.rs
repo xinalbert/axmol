@@ -45,7 +45,7 @@ pub fn import_pdb_reader(reader: impl Read) -> Result<ImportResult, PdbImportErr
 /// # Errors
 ///
 /// Returns [`PdbImportError`] for missing required atom data, malformed
-/// coordinates, duplicate atom identities in one model, or a core invariant
+/// coordinates, or a core invariant
 /// failure while normalizing the parsed source.
 pub fn import_pdb_text(text: &str) -> Result<ImportResult, PdbImportError> {
     import_cancellable(text, &|| false)
@@ -59,7 +59,7 @@ pub(crate) fn import_cancellable(
     let parsed = parse_document(text, &mut diagnostics, cancelled)?;
     let mut groups: Vec<ModelGroup> = Vec::new();
 
-    for model in parsed.models {
+    for mut model in parsed.models {
         if cancelled() {
             return Err(PdbImportError::Cancelled);
         }
@@ -71,7 +71,7 @@ pub(crate) fn import_cancellable(
             ));
             continue;
         }
-        ensure_unique_atom_identities(&model)?;
+        distinguish_repeated_labels(&mut model, &mut diagnostics);
 
         if let Some(group) = groups.iter_mut().find(|group| group.accepts(&model)) {
             group.push_frame(&model, parsed.unit_cell)?;
@@ -181,7 +181,10 @@ impl fmt::Display for PdbImportError {
                 write!(formatter, "PDB line {line} has invalid {field}: {value:?}")
             }
             Self::DuplicateAtomIdentity { line, model_number } => {
-                write!(formatter, "PDB line {line} duplicates an atom identity")?;
+                write!(
+                    formatter,
+                    "PDB line {line} repeats an atom label without distinct atom serials"
+                )?;
                 if let Some(model_number) = model_number {
                     write!(formatter, " in MODEL {model_number}")?;
                 }
@@ -282,8 +285,14 @@ struct PdbAtomIdentity {
     residue: PdbResidueIdentity,
     name: String,
     alternate_location: Option<String>,
-    // Coordinate-only variants build one independent record per model.
-    record_row: Option<usize>,
+    record_row: Option<RowIdentity>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum RowIdentity {
+    Serial(i32),
+    // Source lines are unique across MODEL blocks, preventing ambiguous frame merges.
+    Line(usize),
 }
 
 #[derive(Debug)]
@@ -918,15 +927,46 @@ fn build_frame(
     })
 }
 
-fn ensure_unique_atom_identities(model: &PdbModel) -> Result<(), PdbImportError> {
-    let rows = model.rows.iter().map(|row| (&row.identity, row.line));
-    if let Some(line) = crate::model_frame::duplicate_line(rows) {
-        return Err(PdbImportError::DuplicateAtomIdentity {
-            line,
-            model_number: model.number,
-        });
+fn distinguish_repeated_labels(model: &mut PdbModel, diagnostics: &mut Vec<ImportDiagnostic>) {
+    let mut seen = HashSet::new();
+    let mut repeated = HashSet::new();
+    let mut first = None;
+    for row in &model.rows {
+        if !seen.insert(&row.identity) {
+            first.get_or_insert(row.line);
+            repeated.insert(row.identity.clone());
+        }
     }
-    Ok(())
+    let Some(line) = first else { return };
+    let mut serials = HashSet::new();
+    let use_serials = model
+        .rows
+        .iter()
+        .filter(|row| repeated.contains(&row.identity))
+        .all(|row| {
+            row.serial
+                .is_some_and(|serial| serials.insert((&row.identity, serial)))
+        });
+    let mut count = 0;
+    for row in &mut model.rows {
+        if repeated.contains(&row.identity) {
+            row.identity.record_row = match row.serial {
+                Some(serial) if use_serials => Some(RowIdentity::Serial(serial)),
+                _ => Some(RowIdentity::Line(row.line)),
+            };
+            count += 1;
+        }
+    }
+    let reason = if use_serials {
+        "distinguished by PDB serials"
+    } else {
+        "missing or repeated serials, kept by source line as an independent model"
+    };
+    diagnostics.push(ImportDiagnostic::warning(
+        ImportDiagnosticCode::RepeatedAtomLabel,
+        line,
+        format!("Warning: kept {count} atoms with repeated labels ({reason})"),
+    ));
 }
 
 fn required_text(
@@ -1317,6 +1357,62 @@ mod tests {
             "END".to_owned(),
         ]
         .join("\n")
+    }
+
+    #[test]
+    fn repeated_labels_use_serials_across_reordered_models() {
+        let a = "HETATM 3728  C   MOL C 255      44.490  43.190  50.250  1.00  0.00           C";
+        let b = "HETATM 3729  C   MOL C 255      43.810  41.800  50.050  1.00  0.00           C";
+        let input = format!(
+            "MODEL        1\n{a}\n{b}\nENDMDL\nMODEL        2\n{b}\n{a}\nENDMDL\nCONECT 3728 3729\nEND\n"
+        );
+        let result = import_pdb_text(&input).unwrap();
+        assert_eq!(
+            result.diagnostics()[0].code(),
+            ImportDiagnosticCode::RepeatedAtomLabel
+        );
+        assert_eq!(result.structures().len(), 1);
+        let record = &result.structures()[0];
+        let topology = record.topology();
+        assert_eq!(topology.atom_count(), 2);
+        assert_eq!(topology.bonds().len(), 1);
+        for atom in topology.atoms() {
+            assert_eq!(atom.name(), "C");
+            let index = topology.atom_index(atom.key()).unwrap();
+            assert_eq!(
+                record.frames()[0].position(index),
+                record.frames()[1].position(index)
+            );
+        }
+    }
+
+    #[test]
+    fn ambiguous_rows_survive_without_guessing_frame_or_bond_matches() {
+        let a = "HETATM    1  C   MOL C 255       1.000   0.000   0.000  1.00  0.00           C";
+        let b = a.replace("    1  C", "       C");
+        let input = format!(
+            "MODEL        1\n{a}\n{a}\nENDMDL\nMODEL        2\n{b}\n{b}\nENDMDL\nCONECT    1    2\nEND\n"
+        );
+        let result = import_pdb_text(&input).unwrap();
+        assert_eq!(result.structures().len(), 2);
+        for record in result.structures() {
+            assert_eq!(record.topology().atom_count(), 2);
+            assert!(record.topology().bonds().is_empty());
+        }
+        assert_eq!(
+            result
+                .diagnostics()
+                .iter()
+                .filter(|d| d.code() == ImportDiagnosticCode::RepeatedAtomLabel)
+                .count(),
+            2
+        );
+        assert!(
+            result
+                .diagnostics()
+                .iter()
+                .any(|d| d.code() == ImportDiagnosticCode::UnresolvedConnection)
+        );
     }
 
     #[test]

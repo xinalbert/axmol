@@ -2200,6 +2200,36 @@ fn desktop_bond_edits_preserve_inference_and_survive_a_session_round_trip() {
 }
 
 #[test]
+fn append_repeated_pdb_labels_and_save() {
+    let mut viewer = app();
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("complex.pdb");
+    fs::write(
+        &source,
+        concat!(
+            "HETATM    1  C   MOL C 255       1.000   0.000   0.000  1.00  0.00           C\n",
+            "HETATM    1  C   MOL C 255       2.500   0.000   0.000  1.00  0.00           C\n",
+            "END\n",
+        ),
+    )
+    .unwrap();
+    viewer.run_command(&format!("append \"{}\"", source.display()));
+    viewer.wait_for_imports();
+    assert!(
+        viewer
+            .log
+            .iter()
+            .any(|line| line.contains("Warning: kept 2 atoms with repeated labels"))
+    );
+    let topology = viewer.active_structure().unwrap().topology();
+    assert_eq!(topology.atom_count(), 2);
+    let saved = dir.path().join("saved.pdb");
+    viewer.save_console(saved.to_str().unwrap()).unwrap();
+    let result = axmol_io::import_pdb_text(&fs::read_to_string(saved).unwrap()).unwrap();
+    assert_eq!(result.structures()[0].topology().atom_count(), 2);
+}
+
+#[test]
 fn desktop_structural_edits_survive_a_session_round_trip() {
     let mut viewer = app();
     viewer.load_text(
