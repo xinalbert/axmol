@@ -1295,8 +1295,25 @@ fn parse_connections<'a>(
     }
 
     let mut connections = Vec::new();
+    let mut omitted_types = HashSet::new();
     for row in struct_conn.rows() {
         let line = row.first().map_or(0, |token| token.line);
+        let connection_type = struct_conn
+            .token(row, "_struct_conn.conn_type_id")
+            .and_then(CifToken::present_value)
+            .unwrap_or("?");
+        let Some(kind) = bond_kind(connection_type) else {
+            if omitted_types.insert(connection_type) {
+                diagnostics.push(ImportDiagnostic::warning(
+                    ImportDiagnosticCode::UnsupportedFeature,
+                    line,
+                    format!(
+                        "_struct_conn type {connection_type} was omitted from the bond topology"
+                    ),
+                ));
+            }
+            continue;
+        };
         let Some(first) = connection_locator(struct_conn, row, "ptnr1") else {
             diagnostics.push(ImportDiagnostic::warning(
                 ImportDiagnosticCode::UnresolvedConnection,
@@ -1313,9 +1330,6 @@ fn parse_connections<'a>(
             ));
             continue;
         };
-        let kind = struct_conn
-            .token(row, "_struct_conn.conn_type_id")
-            .map_or(BondKind::Covalent, |token| bond_kind(&token.value));
         let order = struct_conn
             .token(row, "_struct_conn.pdbx_value_order")
             .map_or(BondOrder::Unknown, |token| bond_order(&token.value));
@@ -1407,11 +1421,13 @@ fn connection_locator<'a>(
     })
 }
 
-fn bond_kind(value: &str) -> BondKind {
-    if value.to_ascii_lowercase().starts_with("metalc") {
-        BondKind::Coordination
-    } else {
-        BondKind::Covalent
+fn bond_kind(value: &str) -> Option<BondKind> {
+    match value.to_ascii_lowercase().as_str() {
+        "metalc" => Some(BondKind::Coordination),
+        "covale" | "disulf" | "modres" | "covale_base" | "covale_phosphate" | "covale_sugar" => {
+            Some(BondKind::Covalent)
+        }
+        _ => None,
     }
 }
 
@@ -2001,6 +2017,28 @@ covale sing AA GLY 42 N B AA GLY 42 CA .
                 .iter()
                 .any(|diagnostic| diagnostic.code() == ImportDiagnosticCode::ModelTopologySplit)
         );
+    }
+
+    #[test]
+    fn keeps_only_topology_bonds_from_struct_conn() {
+        let input = standard_input().replace(
+            "covale sing AA GLY 42 N B AA GLY 42 CA .",
+            "hydrog ? AA GLY 42 N B AA GLY 42 CA .\n\
+             hydrog ? AA GLY 42 N B AA GLY 42 CA .\n\
+             saltbr ? AA GLY 42 N B AA GLY 42 CA .\n\
+             covale sing AA GLY 42 N B AA GLY 42 CA .",
+        );
+        let result = import_mmcif_text(&input).unwrap();
+        let [bond] = result.structures()[0].topology().bonds() else {
+            panic!("only the covalent annotation should create a bond");
+        };
+        assert_eq!(bond.kind(), BondKind::Covalent);
+        assert_eq!(bond.order(), BondOrder::Single);
+        assert_eq!(result.diagnostics().len(), 2);
+        for (diagnostic, kind) in result.diagnostics().iter().zip(["hydrog", "saltbr"]) {
+            assert_eq!(diagnostic.code(), ImportDiagnosticCode::UnsupportedFeature);
+            assert!(diagnostic.message().contains(kind));
+        }
     }
 
     #[test]

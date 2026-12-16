@@ -172,7 +172,7 @@ altloc 必须保留，并给出明确活动构象策略。同一残基关联原�
 
 建议统一入口返回 `ImportResult { structures, warnings, provenance }`。warnings 包含格式、字段/记录位置、严重程度和是否影响科学解释；遇到不支持的必需语义时应失败或降级并明确报告。
 
-当前 `axmol-io` 的 mmCIF adapter 已实现 tokenizer、loop 表和 `_atom_site` 归一化，并保留 author/label 编号、插入码、altloc、source ID、元素、formal charge、model correspondence、`_cell`、显式 `_struct_conn`、`_struct_conf` 蛋白螺旋和 `_struct_sheet_range`。小分子分数坐标使用 coreCIF 适配器。`chem_comp_bond` 支持组件键级，源文件声明的生物组装可按帧展开。
+当前 `axmol-io` 的 mmCIF adapter 已实现 tokenizer、loop 表和 `_atom_site` 归一化，并保留 author/label 编号、插入码、altloc、source ID、元素、formal charge、model correspondence、`_cell`、显式 `_struct_conn` 的共价和配位键、`_struct_conf` 蛋白螺旋和 `_struct_sheet_range`。`hydrog`、`saltbr` 等拓扑未表示的连接类型按类型报告导入诊断。小分子分数坐标使用 coreCIF 适配器。`chem_comp_bond` 支持组件键级，源文件声明的生物组装可按帧展开。
 
 PDB/mmCIF 先做解析器评估。pdbtbx 可作为纯 Rust 候选，但其 README 明确列出多类元数据与连接/二级结构支持缺口，因此不能仅凭“支持 mmCIF”就认定满足 PyMOL 类需求。[E7]
 
