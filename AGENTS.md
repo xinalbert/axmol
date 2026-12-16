@@ -8,6 +8,13 @@
 
 当前根 workspace 包含六个 Cargo 包。`axmol-analysis` 只依赖 `axmol-core`，提供独立的 DSSP 和 SASA 计算。`axmol-select` 只依赖 `axmol-core`，提供单拓扑表达式求值、原子和残基选择。`axmol-app` 的库目标提供 Document、scene selection、公开的 `select` 模块和 `commands::Session`。用 `--no-default-features` 可构建无窗口命令入口，读取结构、保存和计数选区、着色、切帧及测距。`axmol-python` 将该会话提供给 CPython 3.11 及以上版本。桌面目标 `axmol-desktop-app` 与库共用导入、结构注册、选择解析和调色板。`desktop` feature 默认启用，桌面使用 eframe 和 wgpu 分子视口，附有 CPU 回退。分子 PNG 在透明目标上合成，整窗截图记录带预览背景的应用界面。桌面球棒、线框、cartoon、ribbon 和表面使用整数附件异步拾取。mmCIF 支持 adapter 明列的 `_atom_site`、`_cell`、`_struct_conn`、`_struct_conf` 蛋白螺旋与 `_struct_sheet_range`。显式 PBC 属于 `axmol-app`，仅适用于同一未平移实例和相容 unit cell。
 
+## 临时文件与构建目录
+
+- `/Volumes/albert_xin/dev-data/` 存在时，将临时项目、临时克隆、性能测试和临时构建产物放在该目录下，临时文件使用其 `tmp/` 子目录。该目录不存在时，统一使用当前仓库根目录的 `temp/`，按需创建。
+- 构建和测试时将 `TMPDIR` 指向选定的临时文件目录。调用 `mktemp` 时显式传入该目录下的绝对路径模板。禁止主动向 `/tmp`、`/private/tmp` 或 `/var/tmp` 写入大型构建产物。
+- Cargo 优先使用外接盘上项目自己的 `target/`。内置盘上的工作副本使用独立的 `CARGO_TARGET_DIR`，优先放在 `/Volumes/albert_xin/dev-data/` 下，回退时使用当前仓库的 `temp/target/`。临时工作副本的构建产物放在该副本的临时目录内。
+- 临时构建完成后清理本次创建的可再生产物。按本次任务的路径清理，保留项目常用构建缓存和已有文件。
+
 ## 源码与模块边界
 
 - workspace 成员位于 `crates/`，各包的 Rust 源码和 WGSL 放在包内 `src/`，集成测试和示例分别放在包内 `tests/` 和 `examples/`；根目录 `Cargo.toml` 是 virtual workspace。路径以 [源码布局](crates/README.md) 为准。
